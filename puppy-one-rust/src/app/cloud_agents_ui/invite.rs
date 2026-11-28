@@ -112,12 +112,14 @@ impl WindowCloud {
             false,
             t,
         );
+        let back = self.add_back(cx);
         v_flex()
             .id("cloud-agent-invite")
             .debug_selector(|| "cloud-agent-invite".into())
             .min_w_0()
             .text_size(px(theme::ty().ui.meta))
             .line_height(px(LINE))
+            .when_some(back, |d, back| d.child(div().mb(px(12.)).child(back)))
             .child(one)
             .child(div().mt(px(4.)).child(two))
             .into_any_element()

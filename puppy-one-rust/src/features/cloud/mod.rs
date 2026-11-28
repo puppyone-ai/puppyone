@@ -26,6 +26,8 @@ pub use billing::{
     settle as settle_billing,
 };
 pub use catalog::{CloudCatalog, State as CatalogState, global as global_catalog, owner_of};
+#[cfg(feature = "dev-capture")]
+pub use chat_apps::lab_client as lab_chats_client;
 pub use chat_apps::{
     AddFlow, CloudChats, FlowError, NAME_MAX as CHAT_NAME_MAX, Stage as ChatStage,
 };

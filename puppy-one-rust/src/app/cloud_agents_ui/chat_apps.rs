@@ -7,9 +7,7 @@ use super::dialog::TILE_MARK;
 use super::invite::{Mark, action, copy_icon};
 use super::*;
 use crate::features::cloud::{AddFlow, CHAT_NAME_MAX, ChatStage, FlowError};
-use crate::ui::components::{
-    IconButton, QrCode, Segment, SegmentedControl, Select, SelectOption, SettingRow, Switch,
-};
+use crate::ui::components::{IconButton, QrCode, Select, SelectOption, SettingRow, Switch};
 use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::chat_apps::{Change, Chat, Platform, Stopped, WhoCanAsk};
 
@@ -166,12 +164,9 @@ pub(super) fn banner(chat: &Chat) -> Option<Banner> {
     }
 }
 
-/// The add seat's glyph.
-const ADD_ICON: &str = "message-square-plus";
-
 /// Each app's own logo, unaltered. Telegram's is a full circle and fills the
 /// mark; the others sit on a plain round ground, like Agent brand marks.
-fn platform_logo(platform: Platform) -> (&'static str, bool) {
+pub(super) fn platform_logo(platform: Platform) -> (&'static str, bool) {
     match platform {
         Platform::Telegram => ("integrations/telegram.svg", true),
         Platform::Slack => ("integrations/slack.png", false),
@@ -201,7 +196,7 @@ pub(super) fn platform_mark(platform: Platform, size: f32, t: Theme) -> Div {
 impl WindowCloud {
     // --- roster -----------------------------------------------------------
     /// The chat tiles: knocking first (answered where they knock), then the
-    /// chats it is in; the "Add to chat" seat for managers.
+    /// chats it is in. Adding one is the roster's one add seat.
     pub(super) fn chat_tiles(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let chats = self.chats.read(cx);
         if !chats.available() {
@@ -216,9 +211,6 @@ impl WindowCloud {
             .map(|c| self.knock_tile(c, width, cx))
             .collect();
         tiles.extend(active.iter().map(|c| self.chat_tile(c, width, manage, cx)));
-        if manage {
-            tiles.push(self.add_chat_seat(width, cx));
-        }
         tiles
     }
     pub(super) fn chat_note(&self, cx: &App) -> Option<AnyElement> {
@@ -331,39 +323,6 @@ impl WindowCloud {
             )
             .into_any_element()
     }
-    fn add_chat_seat(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let t = cx.palette();
-        let start = self.chats.clone();
-        Self::tile("cloud-chat-add-seat".into(), width)
-            .hover(|d| d.bg(theme::alpha(t.accent, 0.08)))
-            .cursor(theme::clickable_cursor())
-            .child(
-                div()
-                    .mb(px(6.))
-                    .size(px(TILE_MARK))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border(px(1.5))
-                    .border_dashed()
-                    .border_color(theme::alpha(t.accent, 0.7))
-                    .bg(theme::alpha(t.accent, 0.08))
-                    .text_color(t.accent_text)
-                    .child(Icon::new(ADD_ICON).with_size(px(20.)).stroke(1.75)),
-            )
-            .child(
-                div()
-                    .text_size(px(theme::ty().ui.caption))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.accent_text)
-                    .child(tr("native.chatApps.addToChat")),
-            )
-            .on_click(move |_, _, cx| start.update(cx, |c, cx| c.open_add(cx)))
-            .into_any_element()
-    }
-
     // --- adding -----------------------------------------------------------
     pub(super) fn chat_flow(&self, cx: &mut Context<Self>) -> AnyElement {
         let chats = self.chats.read(cx);
@@ -374,13 +333,6 @@ impl WindowCloud {
         if let ChatStage::In(chat) = &flow.stage {
             return self.chat_in(chat, cx);
         }
-        let picker =
-            SegmentedControl::new("cloud-chat-app").segments(chats.platforms.iter().map(|&p| {
-                let entity = self.chats.clone();
-                Segment::new(app_name(p))
-                    .selected(p == flow.platform)
-                    .on_select(move |_, cx| entity.update(cx, |c, cx| c.choose(p, cx)))
-            }));
         let slack_ready = chats.slack_ready().is_some();
         let total = flow.steps(slack_ready);
         let knocked = matches!(flow.stage, ChatStage::Knocked(_));
@@ -417,7 +369,7 @@ impl WindowCloud {
             .min_w_0()
             .gap(px(14.))
             .text_size(px(theme::ty().ui.meta))
-            .child(h_flex().child(picker));
+            .children(self.add_back(cx));
         let mut body = v_flex().gap(px(4.));
         for step in steps {
             body = body.child(step);
@@ -1552,9 +1504,8 @@ mod tests {
     /// is checked against the bundled files.
     #[test]
     fn every_chat_glyph_is_bundled() {
-        let logos = [Platform::Telegram, Platform::Slack, Platform::Wecom]
+        let paths = [Platform::Telegram, Platform::Slack, Platform::Wecom]
             .map(|p| platform_logo(p).0.to_owned());
-        let paths = logos.into_iter().chain([format!("icons/{ADD_ICON}.svg")]);
         for path in paths {
             assert!(
                 po_ui::assets::embedded(&path).is_some(),

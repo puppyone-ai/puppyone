@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct ChatServer {
     manage: bool,
+    /// This person may invite Agents too (else the Agents' links answer 403).
+    invites: bool,
     chats: Vec<Value>,
     link_state: String,
     writes: Vec<(String, String, Value)>,
@@ -84,7 +86,13 @@ fn open(cx: &mut TestAppContext, server: Shared) -> (Entity<Shell>, &mut VisualT
     let base = cloud_project_responder();
     let responder = with_catalog(Arc::new(move |request| match answer(&server, request) {
         Some(data) => Ok(json!({"code": 0, "data": data})),
-        None if request.path.ends_with("/agent-links") => Err(crate::cloud::auth::Error::Http(403)),
+        None if request.path.ends_with("/agent-links") => {
+            if server.lock().unwrap().invites {
+                Ok(json!({"code": 0, "data": {"links": [], "connections": []}}))
+            } else {
+                Err(crate::cloud::auth::Error::Http(403))
+            }
+        }
         None => base(request),
     }));
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
@@ -110,12 +118,21 @@ fn roster(view: &Entity<Shell>, cx: &mut VisualTestContext) {
     });
     draw(cx);
 }
+/// The roster's add seat, then a row of the list.
+fn add_from_seat(cx: &mut VisualTestContext, row: &'static str) {
+    let seat = cx.debug_bounds("cloud-agents-add-seat").unwrap();
+    cx.simulate_click(seat.center(), Modifiers::none());
+    draw(cx);
+    let row = cx.debug_bounds(row).unwrap();
+    cx.simulate_click(row.center(), Modifiers::none());
+    draw(cx);
+}
 fn writes(server: &Shared) -> Vec<(String, String, Value)> {
     server.lock().unwrap().writes.clone()
 }
 
-/// A manager sees the chats and the "Add to chat" seat; anyone else sees the
-/// chats, no seat, a line saying who can add, and no way into a chat.
+/// A manager sees the chats and the add seat; anyone else sees the chats, no
+/// seat, a line saying who can add, and no way into a chat.
 #[gpui::test]
 fn only_managers_add_chats_or_open_them(cx: &mut TestAppContext) {
     let server: Shared = Arc::new(Mutex::new(ChatServer {
@@ -128,7 +145,7 @@ fn only_managers_add_chats_or_open_them(cx: &mut TestAppContext) {
     let tile = cx
         .debug_bounds("cloud-chat:c1")
         .expect("the chat is a tile");
-    assert!(cx.debug_bounds("cloud-chat-add-seat").is_none());
+    assert!(cx.debug_bounds("cloud-agents-add-seat").is_none());
     cx.simulate_click(tile.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("cloud-chat-manage").is_none());
@@ -141,23 +158,27 @@ fn only_managers_add_chats_or_open_them(cx: &mut TestAppContext) {
         s.cloud.read(cx).chats.read(cx).can_manage
     });
     draw(cx);
-    assert!(cx.debug_bounds("cloud-chat-add-seat").is_some());
+    assert!(cx.debug_bounds("cloud-agents-add-seat").is_some());
     let tile = cx.debug_bounds("cloud-chat:c1").unwrap();
     cx.simulate_click(tile.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("cloud-chat-manage").is_some());
 }
 
-/// In a project with nobody in it yet, the Header's seat opens the roster
-/// for a manager who can add chats: inviting an Agent and adding to a chat
-/// sit side by side there, and neither is skipped.
+/// Adding opens one list of where an Agent can come in from: the person's
+/// Agents as one row, then each chat app. A row leads to that place's steps,
+/// and "All" leads back to the list.
 #[gpui::test]
-fn the_empty_seat_offers_both_the_agent_and_the_chat(cx: &mut TestAppContext) {
+fn adding_lists_the_agent_and_each_chat_app(cx: &mut TestAppContext) {
     let server: Shared = Arc::new(Mutex::new(ChatServer {
         manage: true,
+        invites: true,
         ..Default::default()
     }));
     let (view, cx) = open(cx, server);
+    settle_cloud(&view, cx, "the Agents", &|s, cx| {
+        s.cloud.read(cx).agents.read(cx).manageable
+    });
     draw(cx);
     view.update_in(cx, |s, window, cx| {
         s.cloud.update(cx, |c, cx| {
@@ -165,11 +186,52 @@ fn the_empty_seat_offers_both_the_agent_and_the_chat(cx: &mut TestAppContext) {
         })
     });
     draw(cx);
-    assert!(cx.debug_bounds("cloud-agent-invite").is_none());
-    let seat = cx.debug_bounds("cloud-chat-add-seat").unwrap();
-    cx.simulate_click(seat.center(), Modifiers::none());
+    assert!(cx.debug_bounds("cloud-agents-choose").is_some());
+    for row in [
+        "agents-add:agent",
+        "agents-add:telegram",
+        "agents-add:slack",
+        "agents-add:wecom",
+    ] {
+        assert!(cx.debug_bounds(row).is_some(), "{row}");
+    }
+    let telegram = cx.debug_bounds("agents-add:telegram").unwrap();
+    cx.simulate_click(telegram.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("cloud-chat-add").is_some());
+    assert!(cx.debug_bounds("cloud-chat-telegram-group").is_some());
+    let back = cx.debug_bounds("agents-add-back").unwrap();
+    cx.simulate_click(back.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-agents-choose").is_some());
+    let agent = cx.debug_bounds("agents-add:agent").unwrap();
+    cx.simulate_click(agent.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-agent-invite").is_some());
+    assert!(cx.debug_bounds("cloud-chat-add").is_none());
+}
+
+/// The empty Cloud project's rows open the Agents dialog on that place's
+/// steps.
+#[gpui::test]
+fn a_start_view_row_opens_its_steps(cx: &mut TestAppContext) {
+    let server: Shared = Arc::new(Mutex::new(ChatServer {
+        manage: true,
+        ..Default::default()
+    }));
+    let (view, cx) = open(cx, server);
+    view.update(cx, |s, cx| {
+        s.editor.update(cx, |_, cx| {
+            cx.emit(crate::app::editor_area::EditorEvent::AddAgent(
+                crate::app::cloud_agents_ui::AddTarget::Chat(
+                    crate::workspace::cloud::chat_apps::Platform::Wecom,
+                ),
+            ))
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-add").is_some());
+    assert!(cx.debug_bounds("cloud-agents-choose").is_none());
 }
 
 /// On a phone: the direct-chat link shows as a QR code here (nothing opens on
@@ -182,9 +244,7 @@ fn telegram_can_be_scanned_with_a_phone(cx: &mut TestAppContext) {
     }));
     let (view, cx) = open(cx, server.clone());
     roster(&view, cx);
-    let seat = cx.debug_bounds("cloud-chat-add-seat").unwrap();
-    cx.simulate_click(seat.center(), Modifiers::none());
-    draw(cx);
+    add_from_seat(cx, "agents-add:telegram");
     assert!(cx.debug_bounds("cloud-chat-telegram-qr").is_none());
     let scan = cx.debug_bounds("cloud-chat-telegram-scan").unwrap();
     cx.simulate_click(scan.center(), Modifiers::none());
@@ -213,9 +273,7 @@ fn a_telegram_chat_knocks_and_is_let_in(cx: &mut TestAppContext) {
     }));
     let (view, cx) = open(cx, server.clone());
     roster(&view, cx);
-    let seat = cx.debug_bounds("cloud-chat-add-seat").unwrap();
-    cx.simulate_click(seat.center(), Modifiers::none());
-    draw(cx);
+    add_from_seat(cx, "agents-add:telegram");
     assert!(cx.debug_bounds("cloud-chat-add").is_some());
     assert!(cx.debug_bounds("cloud-agent-invite-step:2").is_some());
     assert!(cx.debug_bounds("cloud-agent-invite-step:3").is_none());

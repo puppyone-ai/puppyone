@@ -23,7 +23,10 @@
 //! `agents-fixture:<roster|thinking|done|empty|invite|invite-connecting>` (the Cloud Header with
 //! fixture Agents, nobody asking to join, Claude Code thinking or just done, or nobody yet;
 //! `invite`: nobody until the message
-//! goes out, then Claude Code asks to join), `agents:<more|invite>` (their dialog), `agents-panel`
+//! goes out, then Claude Code asks to join), `agents:<more|invite>` (their dialog),
+//! `chats-fixture` (its chat apps: Telegram, Slack and WeCom, none added yet),
+//! `agents-add[:<agent|slack|telegram|wecom>]` (the Agents dialog on where an
+//! Agent can come in from, or on that place's steps), `agents-panel`
 //! (the list under the Header's Agents entry), `computer-peek` (the Header
 //! Computer button's live preview), `agents-copy` (the invite copied),
 //! `agents-allow` (the first asking Agent let in), `agents-lapse` (the
@@ -120,6 +123,11 @@ enum Step {
     AgentsFixture(String),
     /// `agents:<opener>`: the Agents dialog (`more` its roster, `invite` the invite).
     Agents(String),
+    /// `chats-fixture`: the hosted project's chat apps, none added yet.
+    ChatsFixture,
+    /// `agents-add[:<place>]`: the Agents dialog on the list of where an
+    /// Agent can come in from, or on that place's steps.
+    AgentsAdd(String),
     /// `agents-panel`: the list under the Header's Agents entry.
     AgentsPanel,
     /// `computer-peek`: the Header Computer button's live preview.
@@ -228,6 +236,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "pin" => Step::Pin(path()),
                 "agents-fixture" => Step::AgentsFixture(arg.to_string()),
                 "agents" => Step::Agents(arg.to_string()),
+                "chats-fixture" => Step::ChatsFixture,
+                "agents-add" => Step::AgentsAdd(arg.to_string()),
                 "agents-panel" => Step::AgentsPanel,
                 "computer-peek" => Step::ComputerPeek,
                 "agents-copy" => Step::AgentsCopy,
@@ -832,6 +842,32 @@ impl Shell {
                 };
                 self.cloud
                     .update(cx, |c, cx| c.press_agents(opener, window, cx));
+            }
+            Step::ChatsFixture => {
+                let client = crate::features::cloud::lab_chats_client();
+                self.cloud.update(cx, |c, cx| {
+                    c.capture_hosted = true;
+                    c.chats.update(cx, |chats, cx| {
+                        chats.attach_client("lab-project", client, cx)
+                    })
+                });
+            }
+            Step::AgentsAdd(place) => {
+                use crate::app::cloud_agents_ui::AddTarget;
+                use crate::workspace::cloud::chat_apps::Platform;
+                let cloud = self.cloud.read(cx);
+                if !cloud.agents.read(cx).manageable || !cloud.chats.read(cx).available() {
+                    return false;
+                }
+                let target = match place.as_str() {
+                    "agent" => Some(AddTarget::Agent),
+                    "slack" => Some(AddTarget::Chat(Platform::Slack)),
+                    "telegram" => Some(AddTarget::Chat(Platform::Telegram)),
+                    "wecom" => Some(AddTarget::Chat(Platform::Wecom)),
+                    _ => None,
+                };
+                self.cloud
+                    .update(cx, |c, cx| c.open_agents_add(target, window, cx));
             }
             Step::AgentsPanel => {
                 let agents = self.cloud.read(cx).agents.read(cx);

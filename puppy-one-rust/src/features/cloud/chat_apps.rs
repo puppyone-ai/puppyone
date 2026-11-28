@@ -192,7 +192,8 @@ impl CloudChats {
         }
         self.set_dialog_open(dialog_open, cx);
     }
-    #[cfg(test)]
+    /// Tests and captures: a Project's chats read through `client`.
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn attach_client(&mut self, project: &str, client: Client, cx: &mut Context<Self>) {
         self.attach(
             Some(Scope {
@@ -885,6 +886,28 @@ impl Default for CloudChats {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Captures: a Project whose Cloud offers Telegram, Slack and WeCom, with
+/// no chat added yet, for a person who may add one.
+#[cfg(feature = "dev-capture")]
+pub fn lab_client() -> Client {
+    use crate::{cloud::auth::model::ApiRequest, workspace::cloud::services::Transport};
+    use serde_json::{Value, json};
+    struct Lab;
+    impl Transport for Lab {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            let list =
+                request.method == reqwest::Method::GET && request.path.ends_with("/chat-apps");
+            Ok(if list {
+                json!({"can_manage": true, "conversations": [], "connections": [],
+                    "platforms": ["telegram", "slack", "wecom"]})
+            } else {
+                json!({})
+            })
+        }
+    }
+    Client::new(Arc::new(Lab))
 }
 
 #[cfg(test)]

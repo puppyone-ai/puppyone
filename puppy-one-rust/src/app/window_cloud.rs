@@ -82,6 +82,8 @@ pub(super) struct WindowCloud {
     pub agents_anchor: AgentsAnchor,
     /// The Header's Agents list is open.
     pub(super) agents_panel: bool,
+    /// The Agents dialog shows where an Agent can come in from.
+    pub(super) agents_choosing: bool,
     /// Where the Header's Computer button is.
     pub(super) computer_anchor: ComputerAnchor,
     /// The Computer button's live preview shows (the pointer rests on it).
@@ -235,6 +237,7 @@ impl WindowCloud {
             screen,
             agents_anchor: Default::default(),
             agents_panel: false,
+            agents_choosing: false,
             computer_anchor: Default::default(),
             computer_peek: false,
             computer_peek_timer: None,

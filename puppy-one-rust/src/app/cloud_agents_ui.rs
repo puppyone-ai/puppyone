@@ -23,9 +23,11 @@ use gpui_kit::{
     component::Sizable as _,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
+mod add;
 mod chat_apps;
 mod dialog;
 mod invite;
+pub(super) use add::{AddTarget, Pick, add_list, your_agents};
 pub(super) use chat_apps::{ChatInputs, chat_title};
 #[cfg(test)]
 pub(in crate::app) fn banner_of(
@@ -663,7 +665,7 @@ impl WindowCloud {
                             .cursor(theme::clickable_cursor())
                             .hover(|d| d.bg(theme::alpha(t.text, 0.12)).text_color(t.text))
                             .child(Icon::new("plus").with_size(px(10.5)).stroke(2.2))
-                            .child(tr("native.agents.invite"))
+                            .child(tr("native.agentsAdd.add"))
                             .on_click(move |_, window, cx| invite(window, cx)),
                     )
                 })
@@ -1162,7 +1164,7 @@ impl WindowCloud {
                                 .debug_selector(|| "cloud-agents-panel-invite".into())
                                 .variant(ButtonVariant::Outline)
                                 .icon(Icon::new("plus").with_size(px(12.)).stroke(2.))
-                                .label(tr("native.agents.invite"))
+                                .label(tr("native.agentsAdd.add"))
                                 .h(px(24.))
                                 .px(px(8.))
                                 .gap(px(4.))
@@ -1448,9 +1450,8 @@ impl WindowCloud {
     /// Deny into keyboard reach.
     fn request_card(&self, cx: &App) -> Option<AnyElement> {
         let agents = self.agents.read(cx);
-        // The open dialog, or the empty project's start view, answers it
-        // instead: never a second place to say yes.
-        if !agents.manageable || agents.inline || self.dialog_open(DialogKey::Agents, cx) {
+        // The open dialog answers it instead: never a second place to say yes.
+        if !agents.manageable || self.dialog_open(DialogKey::Agents, cx) {
             return None;
         }
         let request = agents.requests.first()?;
@@ -1612,17 +1613,17 @@ impl WindowCloud {
         }
         self.agents_panel = false;
         self.show_popover(None, cx);
-        // A manager who can also add the project to a chat picks between the
-        // two on the roster; the invite is one seat there.
-        let chats = self.chats.read(cx);
-        let roster = matches!(opener, Opener::Invite) && chats.available() && chats.can_manage;
+        // A manager who can also add the project to a chat picks the place
+        // from one list: their Agent, or a chat app.
+        let choose = matches!(opener, Opener::Invite) && self.can_choose(cx);
         self.agents.update(cx, |a, cx| {
-            if roster {
+            if choose {
                 a.open_roster(cx)
             } else {
                 a.open(opener, cx)
             }
         });
+        self.agents_choosing = choose;
         if !self.dialog_open(DialogKey::Agents, cx) {
             self.open_dialog(DialogKey::Agents, cx);
         }
@@ -1664,6 +1665,7 @@ impl WindowCloud {
             cx.notify();
             return;
         }
+        self.agents_choosing = false;
         self.close_dialog(DialogKey::Agents, cx);
         self.focus_window(window, cx);
         self.refresh(cx);

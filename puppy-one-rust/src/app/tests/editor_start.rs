@@ -2,9 +2,10 @@
 //! in the single empty editor pane, plus the Explorer empty-state note.
 use super::*;
 use crate::{
-    app::editor_start::{StartAgent, StartContext, StartInvite},
+    app::editor_start::{StartAgent, StartContext, StartHandoff},
     editor::workbench::layout::Direction,
     features::create_new::Entry,
+    workspace::cloud::chat_apps::Platform,
 };
 use core::prelude::v1::test;
 use std::path::Path;
@@ -316,7 +317,6 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
                 StartContext {
                     hosted: false,
                     loading: false,
-                    cloud_agents_manageable: false,
                     local_agents: Vec::new(),
                     ..Default::default()
                 },
@@ -334,7 +334,6 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
                 StartContext {
                     hosted: false,
                     loading: false,
-                    cloud_agents_manageable: false,
                     local_agents: vec![StartAgent {
                         runtime_id: "claude".into(),
                         icon_key: "claude",
@@ -350,15 +349,15 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("editor-start-agent-row").is_some());
     assert!(cx.debug_bounds("editor-start-agent:claude").is_some());
 
-    // A Cloud project its viewer cannot manage: no hand-off.
-    let cloud = |cx: &mut VisualTestContext, manageable: bool, invite: StartInvite| {
+    // A Cloud project someone is in, or one its viewer cannot manage: the
+    // project's own start list, with no Agent row.
+    let cloud = |cx: &mut VisualTestContext, handoff: Option<StartHandoff>| {
         view.update(cx, |s, cx| {
             s.editor.update(cx, |e, cx| {
                 e.set_start_context(
                     StartContext {
                         hosted: true,
-                        cloud_agents_manageable: manageable,
-                        invite,
+                        handoff,
                         ..Default::default()
                     },
                     cx,
@@ -367,31 +366,23 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
         });
         draw(cx);
     };
-    cloud(cx, false, StartInvite::Give);
-    assert!(cx.debug_bounds("editor-start-copy-invite").is_none());
+    cloud(cx, None);
+    assert!(cx.debug_bounds("agents-add").is_none());
     assert!(cx.debug_bounds("editor-start-agent-row").is_none());
 
-    // Its owner hands it to an Agent from the start view, step by step.
-    cloud(cx, true, StartInvite::Give);
-    assert!(cx.debug_bounds("editor-start-handoff").is_some());
-    assert!(cx.debug_bounds("editor-start-copy-invite").is_some());
-    assert!(
-        view.read_with(cx, |s, cx| s.editor.read(cx).shows_cloud_handoff(cx)),
-        "the start view answers the Agents in place of the Header"
-    );
-    cloud(cx, true, StartInvite::Waiting);
-    assert!(cx.debug_bounds("editor-start-waiting").is_some());
+    // Nobody in yet, for its manager: where an Agent can come in from —
+    // the person's Agents as one row, then each chat app this Cloud offers.
     cloud(
         cx,
-        true,
-        StartInvite::Knocking {
-            request: "r1".into(),
-            name: "Claude".into(),
-            deciding: false,
-        },
+        Some(StartHandoff {
+            agents: vec!["claude", "codex"],
+            yours: true,
+            platforms: vec![Platform::Slack, Platform::Telegram],
+        }),
     );
-    assert!(cx.debug_bounds("editor-start-knock").is_some());
-    assert!(cx.debug_bounds("editor-start-allow").is_some());
-    cloud(cx, true, StartInvite::Joined("Claude".into()));
-    assert!(cx.debug_bounds("editor-start-joined").is_some());
+    assert!(cx.debug_bounds("agents-add").is_some());
+    assert!(cx.debug_bounds("agents-add:agent").is_some());
+    assert!(cx.debug_bounds("agents-add:slack").is_some());
+    assert!(cx.debug_bounds("agents-add:telegram").is_some());
+    assert!(cx.debug_bounds("agents-add:wecom").is_none());
 }

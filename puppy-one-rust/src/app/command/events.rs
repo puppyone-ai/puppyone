@@ -839,7 +839,6 @@ impl Shell {
         let hosted = self.hosted_project(cx).is_some() || self.cloud.read(cx).capture_hosted();
         let loading =
             self.opening(cx) || self.session.project.read(cx).picking || self.files(cx).folder_busy;
-        let cloud_agents_manageable = hosted && self.cloud.read(cx).agents.read(cx).manageable;
         let local_agents = if hosted {
             Vec::new()
         } else {
@@ -857,27 +856,32 @@ impl Shell {
                 })
                 .collect()
         };
-        let (invite, invite_alert, project_name) = if cloud_agents_manageable {
-            let agents = self.cloud.read(cx).agents.read(cx);
-            (
-                editor_start::StartInvite::of(agents),
-                editor_start::invite_alert(agents),
-                agents.project_name().unwrap_or_default().to_owned(),
-            )
-        } else {
-            Default::default()
-        };
+        // Nobody in yet, and this person may bring someone in: where an
+        // Agent can come in from. Once an Agent or a chat is in, the
+        // project's own start list.
+        let cloud = self.cloud.read(cx);
+        let (agents, chats) = (cloud.agents.read(cx), cloud.chats.read(cx));
+        let nobody = agents.agents.is_empty() && chats.active().next().is_none();
+        let handoff = (hosted && agents.manageable && nobody).then(|| {
+            let (agents, yours) = super::super::cloud_agents_ui::your_agents(cx);
+            editor_start::StartHandoff {
+                agents,
+                yours,
+                platforms: if chats.available() && chats.can_manage {
+                    chats.platforms.clone()
+                } else {
+                    Vec::new()
+                },
+            }
+        });
         editor_start::StartContext {
             hosted,
             loading,
-            cloud_agents_manageable,
             local_agents,
-            invite,
-            invite_alert,
-            project_name,
+            handoff,
         }
     }
-    /// Observes local Agent discovery and Cloud Agent permissions so the
+    /// Observes local Agent discovery, the Cloud Agents and chats, so the
     /// start view stays live.
     pub(in crate::app) fn wire_editor_start(&self, cx: &mut Context<Self>) {
         let launcher = self.sidebar.read(cx).launcher.clone();
@@ -885,6 +889,9 @@ impl Shell {
             .detach();
         let cloud_agents = self.cloud.read(cx).agents.clone();
         cx.observe(&cloud_agents, |s, _, cx| s.sync_editor_start(cx))
+            .detach();
+        let chats = self.cloud.read(cx).chats.clone();
+        cx.observe(&chats, |s, _, cx| s.sync_editor_start(cx))
             .detach();
         // Files arriving or a file opening end the empty project's invite.
         let explorer = self.explorer.session.clone();
@@ -894,15 +901,11 @@ impl Shell {
         cx.observe(&docs, |s, _, cx| s.sync_editor_start(cx))
             .detach();
     }
-    /// Pushes updated start-view context into the editor area, and tells
-    /// the Cloud Agents whether the start view answers their requests.
+    /// Pushes updated start-view context into the editor area.
     pub(in crate::app) fn sync_editor_start(&mut self, cx: &mut Context<Self>) {
         let start = self.start_context(cx);
         self.editor
             .update(cx, |e, cx| e.set_start_context(start, cx));
-        let inline = self.editor.read(cx).shows_cloud_handoff(cx);
-        let agents = self.cloud.read(cx).agents.clone();
-        agents.update(cx, |a, cx| a.set_inline(inline, cx));
     }
     /// Writes the active hosted Cloud project's current Explorer root file
     /// previews through to the shared Home SWR cache so returning Home never
@@ -948,18 +951,10 @@ impl Shell {
                 self.sidebar
                     .update(cx, |s, cx| s.launch_local_agent(&runtime_id, window, cx));
             }
-            editor_area::EditorEvent::CopyInvite => {
-                let agents = self.cloud.read(cx).agents.clone();
-                agents.update(cx, |a, cx| {
-                    if a.invite_phase() == crate::features::cloud::InvitePhase::Lapsed {
-                        a.reset_invite(cx);
-                    }
-                    a.copy_invite(cx)
-                });
-            }
-            editor_area::EditorEvent::AnswerAgent { request, allow } => {
-                let agents = self.cloud.read(cx).agents.clone();
-                agents.update(cx, |a, cx| a.decide(request, *allow, cx));
+            editor_area::EditorEvent::AddAgent(target) => {
+                let target = *target;
+                self.cloud
+                    .update(cx, |c, cx| c.open_agents_add(Some(target), window, cx));
             }
             editor_area::EditorEvent::OpenFile(path) => {
                 let path = path.clone();

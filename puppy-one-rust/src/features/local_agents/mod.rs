@@ -5,7 +5,9 @@
 //! ([`settings`]), and the chat runtimes of the detected Agents.
 mod chat_recipes;
 mod discovery;
-pub(crate) use discovery::{Installations, store as installation_store};
+pub(crate) use discovery::{
+    Installations, existing_store as existing_installation_store, store as installation_store,
+};
 mod settings;
 mod setup;
 

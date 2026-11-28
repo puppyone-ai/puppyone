@@ -43,15 +43,18 @@ impl WindowCloud {
         let project = agents.project_name().unwrap_or_default().to_owned();
         let inviting = agents.invite_open;
         let chats = self.chats.read(cx);
+        let choosing = self.agents_choosing;
         let adding_chat = chats.flow.is_some();
         let managed = chats.managed().cloned();
         let change_failed = agents.change_failed || agents.decision_failed;
         // The title on the project's name, as the invite's mockup sets it:
         // 15px at 600 beside the name at the dialog's 13px.
-        let title = if adding_chat {
-            "native.chatApps.addTitle"
+        let title = if choosing {
+            "native.agentsAdd.title"
         } else if inviting {
             "native.agentInvite.title"
+        } else if adding_chat {
+            "native.chatApps.addTitle"
         } else {
             "cloud.share.agent.title"
         };
@@ -84,12 +87,15 @@ impl WindowCloud {
             Some(chat) => self.chat_heading(chat, cx),
             None => heading.into_any_element(),
         };
+        // The list first; an invite opened over a chat's wait shows itself.
         let body = if let Some(chat) = &managed {
             self.chat_manage(chat, cx)
-        } else if adding_chat {
-            self.chat_flow(cx)
+        } else if choosing {
+            self.agents_choose(cx)
         } else if inviting {
             self.invite_flow(cx)
+        } else if adding_chat {
+            self.chat_flow(cx)
         } else {
             v_flex()
                 .id("cloud-agents-roster-section")
@@ -122,7 +128,7 @@ impl WindowCloud {
             .child(body)
     }
     /// The grid: requests first, then whoever is at work, then the ones at
-    /// rest, and the invite seat last.
+    /// rest, the chats, and the one seat for adding last.
     fn roster(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let agents = self.agents.read(cx);
         let (_, width) = columns(ROSTER_WIDTH);
@@ -135,11 +141,11 @@ impl WindowCloud {
             .map(|r| self.asking_tile(r, width, cx))
             .collect();
         tiles.extend(sorted.iter().map(|a| self.agent_tile(a, width, cx)));
-        if manageable {
-            tiles.push(self.invite_seat(width, cx));
-        }
-        // A chat is a tile like an Agent; "Add to chat" sits beside the invite.
+        // A chat is a tile like an Agent.
         tiles.extend(self.chat_tiles(width, cx));
+        if manageable || self.can_choose(cx) {
+            tiles.push(self.add_seat(width, cx));
+        }
         div()
             .w(px(ROSTER_WIDTH))
             .pb(px(4.))
@@ -364,11 +370,17 @@ impl WindowCloud {
             .into_any_element()
     }
     /// `AgentInviteSeat`: the empty seat at the end of the row; pressing it
-    /// turns the dialog to the invite.
-    fn invite_seat(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// turns the dialog to where an Agent can come in from, or, with no chat
+    /// apps to pick, to the invite.
+    fn add_seat(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
-        let start = self.agents.clone();
-        Self::tile("cloud-agent-invite-seat".into(), width)
+        let choose = self.can_choose(cx);
+        let (id, label) = if choose {
+            ("cloud-agents-add-seat", "native.agentsAdd.add")
+        } else {
+            ("cloud-agent-invite-seat", "cloud.share.agent.invite.seat")
+        };
+        Self::tile(id.into(), width)
             .hover(|d| d.bg(theme::alpha(t.accent, 0.08)))
             .cursor(theme::clickable_cursor())
             .child(
@@ -393,9 +405,16 @@ impl WindowCloud {
                     .line_height(px(16.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.accent_text)
-                    .child(tr("cloud.share.agent.invite.seat")),
+                    .child(tr(label)),
             )
-            .on_click(move |_, _, cx| start.update(cx, |a, cx| a.start_invite(cx)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if choose {
+                    s.agents_choosing = true;
+                    cx.notify();
+                } else {
+                    s.pick_add(AddTarget::Agent, cx);
+                }
+            }))
             .into_any_element()
     }
 }

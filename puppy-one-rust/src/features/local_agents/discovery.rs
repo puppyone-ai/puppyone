@@ -29,6 +29,10 @@ pub(crate) struct Installations {
 struct Shared(Entity<Installations>);
 impl Global for Shared {}
 
+/// The store once discovery has begun; reading never begins it.
+pub(crate) fn existing_store(cx: &App) -> Option<Entity<Installations>> {
+    cx.try_global::<Shared>().map(|shared| shared.0.clone())
+}
 pub(crate) fn store(cx: &mut App) -> Entity<Installations> {
     if let Some(shared) = cx.try_global::<Shared>() {
         return shared.0.clone();
