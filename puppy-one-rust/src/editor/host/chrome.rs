@@ -198,7 +198,37 @@ impl DocumentEditor {
         if let Some((phase, msg)) = panicked {
             self.install_faulted_surface(phase, msg, cx);
         }
+        self.sync_find_chrome_mode(cx);
         cx.notify();
+    }
+
+    pub(super) fn uses_docked_pane_chrome(&self, cx: &App) -> bool {
+        !self.file_mode
+            && self
+                .surface
+                .as_ref()
+                .is_some_and(|s| s.uses_native_child_view(cx))
+            && !crate::web_host::supports_cutouts()
+    }
+
+    pub(super) fn sync_find_chrome_mode(&self, cx: &mut App) {
+        let Some(bar) = &self.find else { return };
+        let docked = self.uses_docked_pane_chrome(cx);
+        let cutout_native = crate::web_host::supports_cutouts();
+        let top_inset = self.chrome_inset;
+        let current = bar.read(cx);
+        if current.docked == docked
+            && current.cutout_native == cutout_native
+            && (current.top_inset - top_inset).abs() <= f32::EPSILON
+        {
+            return;
+        }
+        bar.update(cx, |b, cx| {
+            b.top_inset = top_inset;
+            b.docked = docked;
+            b.cutout_native = cutout_native;
+            cx.notify();
+        });
     }
 
     // --- find -------------------------------------------------------------------
@@ -226,8 +256,12 @@ impl DocumentEditor {
             }
         };
         let top_inset = self.chrome_inset;
+        let docked = self.uses_docked_pane_chrome(cx);
+        let cutout_native = crate::web_host::supports_cutouts();
         bar.update(cx, |b, cx| {
             b.top_inset = top_inset;
+            b.docked = docked;
+            b.cutout_native = cutout_native;
             b.show(window, cx);
         });
         cx.notify();

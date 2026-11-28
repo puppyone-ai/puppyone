@@ -15,22 +15,37 @@ use std::rc::Rc;
 /// `PANE_HANDLE_REVEAL_RATIO`.
 pub const REVEAL_RATIO: f32 = 1. / 3.;
 const MENU_MAX_HEIGHT: f32 = 360.;
-/// The menu's top inside its pane: the 13px handle 4px down, then a 4px gap.
-const MENU_TOP: f32 = 4. + 13. + 4.;
+/// Top offset of the floating micro-pill handle inside its pane.
+pub const HANDLE_TOP: f32 = 4.;
+/// Width of the unified micro-pill handle (`⋯`).
+pub const HANDLE_WIDTH: f32 = 34.;
+/// Height of the unified micro-pill handle (`⋯`).
+pub const HANDLE_HEIGHT: f32 = 16.;
+/// Full-pill corner radius (`HANDLE_HEIGHT / 2`).
+pub const HANDLE_RADIUS: f32 = HANDLE_HEIGHT / 2.;
+/// Height of the docked fallback strip when a native WebView backend cannot
+/// cut floating holes without hiding the entire view (e.g. Win32 WebView2).
+pub const DOCKED_STRIP_HEIGHT: f32 = 22.;
+/// The menu's top inside its pane: the 16px pill handle 4px down, then a 4px gap.
+const MENU_TOP: f32 = HANDLE_TOP + HANDLE_HEIGHT + 4.;
 
 /// `useAnchoredOverlayPosition` with `placementPreference: "below"`: the
 /// menu stays below its handle and scrolls within the space left above the
 /// window's 8px margin, up to its 360px maximum.
-fn menu_max_height(pane_top: f32, viewport_height: f32) -> f32 {
-    (viewport_height - pane_top - MENU_TOP - 8.).clamp(1., MENU_MAX_HEIGHT)
+fn menu_max_height(pane_top: f32, top_offset: f32, viewport_height: f32) -> f32 {
+    (viewport_height - pane_top - top_offset - 8.).clamp(1., MENU_MAX_HEIGHT)
 }
 
-/// Where a pane menu draws: its pane, and the height of the window it must
-/// stay inside.
+/// Where a pane menu draws: its pane, vertical offsets, and the height of the
+/// window it must stay inside.
 #[derive(Clone, Copy, Debug)]
 pub struct MenuPlace {
     pub pane: Bounds<Pixels>,
     pub viewport_height: Pixels,
+    /// Extra top inset above the handle (headerless pane chrome).
+    pub top_inset: f32,
+    /// Whether the handle sits in a docked strip above the pane body.
+    pub docked: bool,
 }
 const ACTION: f32 = 28.;
 
@@ -216,30 +231,116 @@ impl PaneDrag {
             .or_else(|| self.live_bounds.as_ref().and_then(|b| b.get()))
     }
 }
-/// The handle (`.desktop-editor-pane-handle-shell` / `-handle`).
+/// The unified micro-pill handle (`.desktop-editor-pane-handle-shell` / `-handle`).
+///
+/// Every editor pane — pure GPUI (Markdown, Code, CSV, PDF, Image) and native
+/// WebView (HTML, Whiteboard, Office, Structured, Media, App Preview) — shares
+/// the same rounded pill capsule so it stays legible over both light documents
+/// and dark/vivid HTML pages. When floating (`!docked`) and revealed, the pill
+/// reports its exact rounded bounds to `ui::native_cover` so cutout-capable
+/// WebView hosts (`WKWebView`) punch a matching rounded hole with click/drag
+/// pass-through. On WebView backends that cannot cut floating holes (`docked`),
+/// the same pill sits centered in a slim canvas strip above the WebView.
+#[allow(clippy::too_many_arguments)]
 pub fn handle(
     dark: bool,
     revealed: bool,
+    open: bool,
     top_inset: f32,
+    docked: bool,
+    cutout_native: bool,
     name: &str,
     label: SharedString,
     drag: Option<PaneDrag>,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let t_ = Theme::new(dark);
-    let color = theme::mix(t_.muted, Rgba::default(), 0.68);
-    let hover = theme::mix(t_.muted, Rgba::default(), 0.82);
+    let pill_bg = theme::mix(t_.overlay, t_.panel_raised, 0.92);
+    let pill_border = if dark {
+        theme::alpha(t_.border, 0.92)
+    } else {
+        theme::mix(t_.border_subtle, Rgba::default(), 0.92)
+    };
+    let pill_border_hover = theme::mix(t_.muted, t_.border, 0.45);
+    let dot_color = if open {
+        t_.text
+    } else {
+        theme::mix(t_.muted, Rgba::default(), 0.78)
+    };
+    let dot_hover = t_.text;
+    let shadow = theme::elevation_low(&t_);
     let dot = || {
         div()
-            .size(px(2.))
-            .bg(color)
-            .group_hover("desktop-editor-pane-handle", move |s| s.bg(hover))
+            .size(px(2.5))
+            .rounded_full()
+            .bg(dot_color)
+            .group_hover("desktop-editor-pane-handle", move |s| s.bg(dot_hover))
     };
+    let pill = div()
+        .id("desktop-editor-pane-handle")
+        .debug_selector({
+            let name = name.to_owned();
+            move || format!("pane-handle:{name}")
+        })
+        .group("desktop-editor-pane-handle")
+        .relative()
+        .w(px(HANDLE_WIDTH))
+        .h(px(HANDLE_HEIGHT))
+        .rounded(px(HANDLE_RADIUS))
+        .border_1()
+        .border_color(if open { pill_border_hover } else { pill_border })
+        .bg(pill_bg)
+        .shadow(vec![shadow])
+        .hover(move |s| s.border_color(pill_border_hover))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(3.))
+        .cursor(CursorStyle::OpenHand)
+        .tooltip(tooltip(label))
+        .when_some(drag, |d, drag| {
+            d.on_drag(drag, |drag, offset, window, cx| {
+                super::pane_preview::PanePreview::start(drag, offset, window, cx)
+            })
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| on_toggle(window, cx))
+        .child(dot())
+        .child(dot())
+        .child(dot())
+        .when(!docked && revealed && cutout_native, |d| {
+            // `-1.` expands out of the 1px border box so the rounded cutout
+            // matches the pill's outer border edge (`34 × 16`) without clipping it.
+            d.child(crate::ui::native_cover::reporter(-1., HANDLE_RADIUS))
+        });
+
+    if docked {
+        return div()
+            .id("desktop-editor-pane-handle-shell")
+            .group("desktop-editor-pane-handle-shell")
+            .flex_none()
+            .h(px(DOCKED_STRIP_HEIGHT))
+            .w_full()
+            .bg(t_.canvas)
+            .border_b_1()
+            .border_color(t_.divider)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .opacity(if revealed || open { 1. } else { 0.72 })
+                    .hover(|s| s.opacity(1.))
+                    .child(pill),
+            )
+            .into_any_element();
+    }
+
     div()
         .id("desktop-editor-pane-handle-shell")
         .group("desktop-editor-pane-handle-shell")
         .absolute()
-        .top(px(4. + top_inset))
+        .top(px(HANDLE_TOP + top_inset))
         .left_0()
         .right_0()
         .flex()
@@ -250,35 +351,10 @@ pub fn handle(
                 .h(px(20.))
                 .flex()
                 .justify_center()
+                .items_start()
                 .opacity(if revealed { 1. } else { 0. })
                 .hover(|s| s.opacity(1.))
-                .child(
-                    div()
-                        .id("desktop-editor-pane-handle")
-                        .debug_selector({
-                            let name = name.to_owned();
-                            move || format!("pane-handle:{name}")
-                        })
-                        .group("desktop-editor-pane-handle")
-                        .w(px(27.))
-                        .h(px(13.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(2.))
-                        .cursor(CursorStyle::OpenHand)
-                        .tooltip(tooltip(label))
-                        .when_some(drag, |d, drag| {
-                            d.on_drag(drag, |drag, offset, window, cx| {
-                                super::pane_preview::PanePreview::start(drag, offset, window, cx)
-                            })
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| on_toggle(window, cx))
-                        .child(dot())
-                        .child(dot())
-                        .child(dot()),
-                ),
+                .child(pill),
         )
         .into_any_element()
 }
@@ -297,6 +373,8 @@ pub fn menu(
     let MenuPlace {
         pane,
         viewport_height,
+        top_inset,
+        docked,
     } = place;
     if !chrome.open {
         return None;
@@ -451,13 +529,25 @@ pub fn menu(
         rows.push(row);
     }
     let dismiss = on_dismiss.clone();
-    let top = px(MENU_TOP);
+    let top_offset = if docked { 4. } else { MENU_TOP + top_inset };
+    let max_h_offset = if docked {
+        DOCKED_STRIP_HEIGHT + 4.
+    } else {
+        MENU_TOP + top_inset
+    };
+    let handle_center_y = if docked {
+        pane.origin.y + px(DOCKED_STRIP_HEIGHT / 2.)
+    } else {
+        pane.origin.y + px(HANDLE_TOP + top_inset + HANDLE_HEIGHT / 2.)
+    };
+    let top = px(top_offset);
     let mut surface = Menu::new("desktop-editor-pane-menu")
         .palette(t_)
         .elevation(SurfaceElevation::Low)
         .max_w(pane.size.width - px(16.))
         .max_h(px(menu_max_height(
             f32::from(pane.origin.y),
+            max_h_offset,
             f32::from(viewport_height),
         )))
         .scroll_handle(chrome.scroll.clone())
@@ -466,8 +556,8 @@ pub fn menu(
         .on_mouse_down_out(move |e: &MouseDownEvent, window, cx| {
             // A press on the handle toggles instead (it is "inside").
             let handle = Bounds::centered_at(
-                point(pane.center().x, pane.origin.y + px(4. + 6.5)),
-                size(px(27.), px(13.)),
+                point(pane.center().x, handle_center_y),
+                size(px(HANDLE_WIDTH), px(HANDLE_HEIGHT)),
             );
             if !handle.contains(&e.position) {
                 dismiss(false, window, cx);
@@ -566,10 +656,10 @@ mod tests {
     /// handle and, near the window's bottom, scrolls within the space left.
     #[test]
     fn the_menu_scrolls_within_the_space_below_its_handle() {
-        assert_eq!(menu_max_height(0., 800.), MENU_MAX_HEIGHT);
-        // A pane starting 426px down a 600px window: 600 - 426 - 21 - 8.
-        assert_eq!(menu_max_height(426., 600.), 145.);
-        assert_eq!(menu_max_height(590., 600.), 1.);
+        assert_eq!(menu_max_height(0., MENU_TOP, 800.), MENU_MAX_HEIGHT);
+        // A pane starting 426px down a 600px window: 600 - 426 - 24 - 8.
+        assert_eq!(menu_max_height(426., MENU_TOP, 600.), 142.);
+        assert_eq!(menu_max_height(590., MENU_TOP, 600.), 1.);
     }
 
     #[test]

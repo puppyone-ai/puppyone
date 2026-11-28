@@ -205,6 +205,7 @@ pub struct DocumentEditor {
     find: Option<Entity<crate::editor::workbench::find::FindBar>>,
     find_subscription: Option<Subscription>,
     bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    native_pointer_zone: Option<(u64, crate::web_host::RevealZoneRegistration, Task<()>)>,
     extensions: Option<ExtensionHost>,
     references: Option<crate::editor::navigation::ReferenceContext>,
     workspace: Option<Arc<crate::workspace::Workspace>>,
@@ -270,6 +271,7 @@ impl DocumentEditor {
             find: None,
             find_subscription: None,
             bounds: Rc::new(std::cell::Cell::new(None)),
+            native_pointer_zone: None,
             extensions: None,
             references: None,
             workspace: None,
@@ -1213,12 +1215,7 @@ impl DocumentEditor {
     pub fn set_chrome_inset(&mut self, top: f32, cx: &mut Context<Self>) {
         if self.chrome_inset != top {
             self.chrome_inset = top;
-            if let Some(bar) = &self.find {
-                bar.update(cx, |b, cx| {
-                    b.top_inset = top;
-                    cx.notify();
-                });
-            }
+            self.sync_find_chrome_mode(cx);
             let mut panicked = None;
             if let Some(surface) = &self.surface
                 && let Err(payload) =
@@ -1582,10 +1579,61 @@ fn label(name: &str) -> String {
     name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned()
 }
 
+impl DocumentEditor {
+    fn ensure_native_pointer_zone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_mode || self.session.is_none() {
+            self.native_pointer_zone = None;
+            return;
+        }
+        let key = window.window_handle().window_id().as_u64();
+        if self
+            .native_pointer_zone
+            .as_ref()
+            .is_some_and(|(registered, _, _)| *registered == key)
+        {
+            return;
+        }
+        let (reg, rx) = crate::web_host::register_reveal_zone(
+            window,
+            self.bounds.clone(),
+            crate::editor::workbench::pane::REVEAL_RATIO,
+        );
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            while let Ok(signal) = rx.recv().await {
+                let alive = weak.update_in(cx, |this, window, cx| match signal {
+                    crate::web_host::NativePointerSignal::RevealHot(hot) => {
+                        let native_view = this
+                            .surface
+                            .as_ref()
+                            .is_some_and(|s| s.uses_native_child_view(cx));
+                        if hot && !native_view {
+                            return;
+                        }
+                        if this.chrome.hot != hot {
+                            this.chrome.hot = hot;
+                            cx.notify();
+                        }
+                    }
+                    crate::web_host::NativePointerSignal::WebClick => {
+                        if this.chrome.open {
+                            this.close_pane_menu(false, window, cx);
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        self.native_pointer_zone = Some((key, reg, task));
+    }
+}
+
 impl Render for DocumentEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::platform::watchdog::activity("editor.render");
         crate::web_host::frame_drawn(window);
+        self.ensure_native_pointer_zone(window, cx);
         use crate::editor::workbench::pane;
         let weak = cx.entity().downgrade();
         let bounds_cell = self.bounds.clone();
@@ -1613,6 +1661,8 @@ impl Render for DocumentEditor {
         } else {
             self.chrome_inset
         };
+        let docked_chrome = self.uses_docked_pane_chrome(cx);
+        let cutout_native = crate::web_host::supports_cutouts();
         let label = self.session.as_ref().map(|s| s.name.clone());
         let chrome = label.as_ref().map(|name| {
             let handle_label = crate::localization::tf(
@@ -1625,7 +1675,10 @@ impl Render for DocumentEditor {
             let handle = pane::handle(
                 self.dark,
                 self.chrome.revealed(),
+                self.chrome.open,
                 top_inset,
+                docked_chrome,
+                cutout_native,
                 name,
                 handle_label.into(),
                 self.pane_drag.clone().map(|mut drag| {
@@ -1650,6 +1703,8 @@ impl Render for DocumentEditor {
                     pane::MenuPlace {
                         pane: bounds,
                         viewport_height: window.viewport_size().height,
+                        top_inset,
+                        docked: docked_chrome,
                     },
                     Rc::new(move |action, window, cx| {
                         let _ = run.update(cx, |this, cx| this.run_pane_action(action, window, cx));
@@ -1668,6 +1723,17 @@ impl Render for DocumentEditor {
         let (handle, menu) = chrome
             .filter(|_| !self.file_mode)
             .map_or((None, None), |(h, m)| (Some(h), m));
+        let (docked_handle, floating_handle) = if docked_chrome {
+            (handle, None)
+        } else {
+            (None, handle)
+        };
+        let find_bar = self.find_bar(cx);
+        let (docked_find, floating_find) = if docked_chrome {
+            (find_bar, None)
+        } else {
+            (None, find_bar)
+        };
         let banner = banner.map(|b| {
             if self.chrome_inset > 0. {
                 div()
@@ -1680,12 +1746,24 @@ impl Render for DocumentEditor {
                 b
             }
         });
+        let docked_handle = docked_handle.map(|h| {
+            if banner.is_none() && self.chrome_inset > 0. {
+                div()
+                    .flex_none()
+                    .w_full()
+                    .pt(px(self.chrome_inset))
+                    .child(h)
+                    .into_any_element()
+            } else {
+                h
+            }
+        });
         let surface_handles_inset = self
             .surface
             .as_ref()
             .is_some_and(|s| s.supports_chrome_inset());
         let surface_el = self.isolated_surface_element(cx).map(|el| {
-            if top_inset > 0. && !surface_handles_inset {
+            if top_inset > 0. && !surface_handles_inset && !docked_chrome {
                 div()
                     .size_full()
                     .pt(px(top_inset))
@@ -1712,8 +1790,8 @@ impl Render for DocumentEditor {
             .w_full()
             .children(surface_el)
             .children(reading)
-            .children(self.find_bar(cx))
-            .children(handle)
+            .children(floating_find)
+            .children(floating_handle)
             .children(menu);
         div()
             .id("desktop-editor-pane")
@@ -1751,6 +1829,8 @@ impl Render for DocumentEditor {
             }))
             .child(measure)
             .children(banner)
+            .children(docked_handle)
+            .children(docked_find)
             .child(body)
     }
 }

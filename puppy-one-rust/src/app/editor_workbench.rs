@@ -209,6 +209,7 @@ impl EditorArea {
             h_flex()
                 .id(SharedString::from(format!("{id}-{slot}")))
                 .debug_selector(move || format!("{id}-{slot}"))
+                .relative()
                 .h(px(theme::control()))
                 .px(px(10.))
                 .gap(px(6.))
@@ -216,6 +217,9 @@ impl EditorArea {
                 .text_size(px(theme::ty().ui.body))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
+                .when(crate::web_host::supports_cutouts(), |d| {
+                    d.child(crate::ui::native_cover::reporter(0., 6.))
+                })
         };
         let glyph =
             |name: &'static str, color: Rgba| Icon::new(name).with_size(px(14.)).color(color);

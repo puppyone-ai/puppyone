@@ -561,6 +561,9 @@ struct AppPreviewSurface {
     view: Entity<AppPreviewView>,
 }
 impl ViewerSurface for AppPreviewSurface {
+    fn uses_native_child_view(&self, cx: &App) -> bool {
+        self.view.read(cx).frame.is_some()
+    }
     fn element(&self) -> AnyElement {
         self.view.clone().into_any_element()
     }

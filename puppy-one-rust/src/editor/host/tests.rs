@@ -1857,3 +1857,130 @@ fn opening_markdown_in_host_avoids_frame_one_renotify_and_uses_content_language(
         crate::ui::fonts::install(cx);
     });
 }
+
+/// Regression for puppyone#209: an HTML pane wakes its unified floating pill
+/// handle when the native WebView pointer enters the top third, reports a
+/// rounded `native_cover` cutout only while revealed, switches back and forth
+/// between Interact and Source through the pane menu, and reports a cutout for
+/// the open Find bar as well.
+#[gpui::test]
+fn html_pane_handle_wakes_over_webview_reports_cutout_and_switches_to_source(
+    cx: &mut TestAppContext,
+) {
+    let html = "<!doctype html><html><body><h1>Hello</h1></body></html>";
+    let (view, _messages, cx) = setup(cx, "demo/landing.html", html);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+
+    let (window_id, bounds) = view.read_with(cx, |v, cx| {
+        assert!(
+            v.surface
+                .as_ref()
+                .is_some_and(|s| s.uses_native_child_view(cx)),
+            "HTML preview must declare a native child WebView"
+        );
+        assert!(!v.chrome.revealed());
+        let id = v
+            .native_pointer_zone
+            .as_ref()
+            .expect("DocumentEditor must register native pointer zone")
+            .0;
+        (id, v.bounds.get().expect("pane bounds recorded"))
+    });
+
+    // While hidden, no handle cutout is reported over the HTML page.
+    let _ = crate::ui::native_cover::take(window_id);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let hidden_cutouts = crate::ui::native_cover::take(window_id);
+    assert!(
+        hidden_cutouts.is_empty(),
+        "hidden pane handle must not cut a hole into the HTML WebView: {hidden_cutouts:?}"
+    );
+
+    // Native pointer moves into the top third over WKWebView: handle wakes and
+    // emits a rounded pill cutout when cutouts are supported.
+    let top_third = (
+        f32::from(bounds.center().x),
+        f32::from(bounds.origin.y + bounds.size.height * 0.15),
+    );
+    crate::web_host::notify_native_pointer_move(window_id, Some(top_third));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.chrome.revealed()));
+
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let revealed_cutouts = crate::ui::native_cover::take(window_id);
+    if crate::web_host::supports_cutouts() {
+        assert!(
+            revealed_cutouts.iter().any(|c| {
+                (f32::from(c.bounds.size.width) - crate::editor::workbench::pane::HANDLE_WIDTH)
+                    .abs()
+                    < 1.0
+                    && (f32::from(c.bounds.size.height)
+                        - crate::editor::workbench::pane::HANDLE_HEIGHT)
+                        .abs()
+                        < 1.0
+                    && (c.radius - crate::editor::workbench::pane::HANDLE_RADIUS).abs() < 0.5
+            }),
+            "revealed floating pill must report its exact rounded cutout: {revealed_cutouts:?}"
+        );
+    }
+
+    // Open pane menu and switch HTML from Interact (`preview`) -> Source -> Interact.
+    view.update_in(cx, |v, w, cx| {
+        v.toggle_pane_menu(w, cx);
+        assert!(v.pane_menu_open());
+        assert_eq!(
+            v.contribution(cx).segmented.as_ref().map(|s| s.value),
+            Some("preview")
+        );
+        v.run_pane_action(Action::Segment("source"), w, cx);
+        assert_eq!(
+            v.contribution(cx).segmented.as_ref().map(|s| s.value),
+            Some("source")
+        );
+        assert!(
+            !v.surface
+                .as_ref()
+                .is_some_and(|s| s.uses_native_child_view(cx)),
+            "HTML source mode uses the native code editor, not a child WebView"
+        );
+        v.run_pane_action(Action::Segment("preview"), w, cx);
+        assert_eq!(
+            v.contribution(cx).segmented.as_ref().map(|s| s.value),
+            Some("preview")
+        );
+        assert!(
+            v.surface
+                .as_ref()
+                .is_some_and(|s| s.uses_native_child_view(cx)),
+            "switching back to Interact restores the native child WebView"
+        );
+        v.close_pane_menu(false, w, cx);
+    });
+
+    // Moving pointer below the top third hides the handle and clears cutouts.
+    let lower_two_thirds = (
+        f32::from(bounds.center().x),
+        f32::from(bounds.origin.y + bounds.size.height * 0.7),
+    );
+    crate::web_host::notify_native_pointer_move(window_id, Some(lower_two_thirds));
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |v, _| v.chrome.revealed()));
+    let _ = crate::ui::native_cover::take(window_id);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(crate::ui::native_cover::take(window_id).is_empty());
+
+    // Open Find bar over HTML: reports a rounded cutout on cutout-capable hosts.
+    view.update_in(cx, |v, w, cx| v.open_find(w, cx));
+    let _ = crate::ui::native_cover::take(window_id);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let find_cutouts = crate::ui::native_cover::take(window_id);
+    if crate::web_host::supports_cutouts() {
+        assert!(
+            find_cutouts
+                .iter()
+                .any(|c| f32::from(c.bounds.size.width) >= 300.0 && (c.radius - 8.0).abs() < 0.5),
+            "floating Find bar over HTML must report its rounded cutout: {find_cutouts:?}"
+        );
+    }
+}

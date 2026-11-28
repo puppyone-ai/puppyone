@@ -6,6 +6,7 @@ use crate::platform::webview::{Content, LOCAL_SCHEME, PreparedContent, SCHEME, e
 use std::{borrow::Cow, cell::Cell};
 
 pub(super) const SUPPORTED: bool = true;
+pub(super) const SUPPORTS_CUTOUTS: bool = false;
 
 /// Intercepts `window.fetch` calls targeting PuppyOne's custom schemes inside
 /// WebView2 and maps them onto Wry's synthetic `http://<scheme>.local/` hosts
@@ -119,6 +120,7 @@ impl Drop for BackendHost {
 impl BackendHost {
     pub(super) fn build(
         window: &impl raw_window_handle::HasWindowHandle,
+        _window_key: u64,
         content: Content,
         dark: bool,
     ) -> Result<Self, String> {

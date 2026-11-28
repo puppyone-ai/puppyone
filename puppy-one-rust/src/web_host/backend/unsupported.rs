@@ -2,12 +2,14 @@
 use crate::platform::webview::Content;
 
 pub(super) const SUPPORTED: bool = false;
+pub(super) const SUPPORTS_CUTOUTS: bool = false;
 
 pub(super) struct BackendHost;
 
 impl BackendHost {
     pub(super) fn build(
         _window: &impl raw_window_handle::HasWindowHandle,
+        _window_key: u64,
         _content: Content,
         _dark: bool,
     ) -> Result<Self, String> {

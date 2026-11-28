@@ -613,6 +613,9 @@ impl crate::editor::registry::SurfaceTestProbe for WhiteboardSurface {
 }
 
 impl ViewerSurface for WhiteboardSurface {
+    fn uses_native_child_view(&self, _cx: &App) -> bool {
+        self.mode.get() != Mode::Source
+    }
     #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
     fn as_test_probe(&self) -> Option<&dyn crate::editor::registry::SurfaceTestProbe> {
         Some(self)

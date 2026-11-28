@@ -40,12 +40,19 @@ impl NativeBackend {
         imp::SUPPORTED
     }
 
+    /// Whether this backend can punch rounded floating cutouts without hiding
+    /// the entire embedded WebView (`CAShapeLayer` on macOS vs Win32 child HWND).
+    pub(super) const fn supports_cutouts() -> bool {
+        imp::SUPPORTS_CUTOUTS
+    }
+
     pub(super) fn build(
         window: &impl raw_window_handle::HasWindowHandle,
+        window_key: u64,
         content: Content,
         dark: bool,
     ) -> Result<Self, String> {
-        imp::BackendHost::build(window, content, dark).map(Self)
+        imp::BackendHost::build(window, window_key, content, dark).map(Self)
     }
 
     pub(super) fn place(&self, bounds: (f32, f32, f32, f32)) {

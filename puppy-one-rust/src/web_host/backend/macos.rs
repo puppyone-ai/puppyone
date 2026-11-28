@@ -18,11 +18,18 @@ use std::{
 use wry::{WebViewBuilderExtMacos, WebViewExtMacOS};
 
 pub(super) const SUPPORTED: bool = true;
+pub(super) const SUPPORTS_CUTOUTS: bool = true;
 
 thread_local! {
     /// Where each clipping view lets the pointer through (`x, y, w, h` from
     /// its top-left), by [`clip_key`].
     static HOLES: RefCell<HashMap<usize, Vec<[f32; 4]>>> = RefCell::new(Default::default());
+    /// Live `NSWindow` pointer -> `(gpui window_key, active WebHost count)`.
+    static NS_WINDOWS: RefCell<HashMap<usize, (u64, usize)>> = RefCell::new(Default::default());
+    /// Process-lifetime local AppKit event monitor tracking pointer moves and
+    /// clicks over `WKWebView` child views so floating GPUI pane chrome wakes
+    /// cleanly and open menus dismiss on outside WebView clicks.
+    static POINTER_MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
 pub(in crate::web_host) struct BackendHost {
@@ -30,6 +37,8 @@ pub(in crate::web_host) struct BackendHost {
     resources: PreparedContent,
     pub(super) protocol: macos_stream::Owner,
     clip: RefCell<Option<Retained<AnyObject>>>,
+    window_key: u64,
+    ns_window: Cell<usize>,
     shown: Cell<(f32, f32, f32, f32)>,
     bounds: Cell<(f32, f32, f32, f32)>,
     visible: Cell<bool>,
@@ -45,6 +54,7 @@ impl std::ops::Deref for BackendHost {
 impl Drop for BackendHost {
     fn drop(&mut self) {
         self.yield_focus_to_window();
+        unregister_ns_window(self.ns_window.replace(0));
         if let Some(clip) = self.clip.borrow_mut().take() {
             HOLES.with(|all| all.borrow_mut().remove(&clip_key(&clip)));
             // SAFETY: a live NSView on the main thread.
@@ -60,6 +70,7 @@ impl Drop for BackendHost {
 impl BackendHost {
     pub(super) fn build(
         window: &impl raw_window_handle::HasWindowHandle,
+        window_key: u64,
         content: Content,
         _dark: bool,
     ) -> Result<Self, String> {
@@ -109,15 +120,39 @@ impl BackendHost {
             }
         }
 
-        Ok(Self {
+        let host = Self {
             view,
             resources,
             protocol,
             clip: RefCell::new(None),
+            window_key,
+            ns_window: Cell::new(0),
             shown: Cell::new((0., 0., 0., 0.)),
             bounds: Cell::new((0., 0., 0., 0.)),
             visible: Cell::new(false),
-        })
+        };
+        host.register_window_if_needed(web_ptr);
+        Ok(host)
+    }
+
+    fn register_window_if_needed(&self, view: *mut AnyObject) {
+        if self.ns_window.get() != 0 || view.is_null() {
+            return;
+        }
+        // SAFETY: `view` is a live NSView on the main thread.
+        let ns_win: *mut AnyObject = unsafe { msg_send![view, window] };
+        if ns_win.is_null() {
+            return;
+        }
+        let ptr = ns_win as usize;
+        self.ns_window.set(ptr);
+        NS_WINDOWS.with(|map| {
+            let mut map = map.borrow_mut();
+            let entry = map.entry(ptr).or_insert((self.window_key, 0));
+            entry.0 = self.window_key;
+            entry.1 += 1;
+        });
+        ensure_pointer_monitor();
     }
 
     pub(super) fn webview_ptr(&self) -> *mut AnyObject {
@@ -370,6 +405,7 @@ impl BackendHost {
             if parent.is_null() {
                 return;
             }
+            self.register_window_if_needed(parent);
             let flipped: bool = msg_send![parent, isFlipped];
             let outer: CgRect = msg_send![parent, bounds];
             let (x, y, w, h) = shown;
@@ -399,6 +435,100 @@ impl BackendHost {
 
 fn clip_key(clip: &Retained<AnyObject>) -> usize {
     Retained::as_ptr(clip) as usize
+}
+
+fn unregister_ns_window(ptr: usize) {
+    if ptr == 0 {
+        return;
+    }
+    NS_WINDOWS.with(|map| {
+        let mut map = map.borrow_mut();
+        if let Some((_, count)) = map.get_mut(&ptr) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                map.remove(&ptr);
+            }
+        }
+    });
+}
+
+fn ensure_pointer_monitor() {
+    POINTER_MONITOR.with(|slot| {
+        if slot.borrow().is_some() {
+            return;
+        }
+        const LEFT_MOUSE_DOWN: usize = 1;
+        const RIGHT_MOUSE_DOWN: usize = 3;
+        const MOUSE_MOVED: usize = 5;
+        const MOUSE_EXITED: usize = 9;
+        let mask: u64 = (1u64 << LEFT_MOUSE_DOWN)
+            | (1u64 << RIGHT_MOUSE_DOWN)
+            | (1u64 << MOUSE_MOVED)
+            | (1u64 << MOUSE_EXITED);
+        let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+            if event.is_null() {
+                return event;
+            }
+            // SAFETY: local AppKit event monitor executes on the main thread
+            // with a live `NSEvent`. Returning `event` leaves AppKit dispatch
+            // completely untouched.
+            unsafe {
+                let ns_window: *mut AnyObject = msg_send![event, window];
+                if ns_window.is_null() {
+                    return event;
+                }
+                let window_key =
+                    NS_WINDOWS.with(|map| map.borrow().get(&(ns_window as usize)).map(|(k, _)| *k));
+                let Some(window_key) = window_key else {
+                    return event;
+                };
+                let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+                if content_view.is_null() {
+                    return event;
+                }
+                let loc: CgPoint = msg_send![event, locationInWindow];
+                let null_view: *const AnyObject = std::ptr::null();
+                let pt: CgPoint = msg_send![content_view, convertPoint: loc, fromView: null_view];
+                let bounds: CgRect = msg_send![content_view, bounds];
+                let flipped: bool = msg_send![content_view, isFlipped];
+                let x = pt.x as f32;
+                let y = if flipped {
+                    pt.y as f32
+                } else {
+                    (bounds.height - pt.y) as f32
+                };
+                let inside =
+                    x >= 0. && y >= 0. && x <= bounds.width as f32 && y <= bounds.height as f32;
+                let kind: usize = msg_send![event, type];
+                match kind {
+                    MOUSE_MOVED | MOUSE_EXITED => {
+                        crate::web_host::notify_native_pointer_move(
+                            window_key,
+                            inside.then_some((x, y)),
+                        );
+                    }
+                    LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN if inside => {
+                        crate::web_host::notify_native_mouse_down(window_key, (x, y));
+                    }
+                    _ => {}
+                }
+            }
+            event
+        });
+        // SAFETY: `+[NSEvent addLocalMonitorForEventsMatchingMask:handler:]`
+        // called on the main thread; retaining the returned monitor handle keeps
+        // it registered for the process lifetime.
+        let monitor: *mut AnyObject = unsafe {
+            msg_send![
+                class!(NSEvent),
+                addLocalMonitorForEventsMatchingMask: mask,
+                handler: &*handler
+            ]
+        };
+        if let Some(retained) = unsafe { Retained::retain(monitor) } {
+            *slot.borrow_mut() = Some(retained);
+        }
+    });
 }
 
 pub(crate) fn clip_class() -> &'static AnyClass {

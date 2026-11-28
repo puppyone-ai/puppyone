@@ -111,6 +111,9 @@ struct OfficeSurface {
     view: Entity<OfficeView>,
 }
 impl ViewerSurface for OfficeSurface {
+    fn uses_native_child_view(&self, cx: &App) -> bool {
+        self.view.read(cx).frame.is_some()
+    }
     fn subscribe(&self, events: SurfaceEvents, cx: &mut App) -> Option<Subscription> {
         Some(
             cx.subscribe(&self.view, move |_, event: &SurfaceEvent, cx| {

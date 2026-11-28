@@ -527,6 +527,10 @@ impl HtmlSurface {
 }
 
 impl ViewerSurface for HtmlSurface {
+    fn uses_native_child_view(&self, _cx: &App) -> bool {
+        self.mode.get() != Mode::Source && !self.interact.is_empty.get()
+    }
+
     fn set_reference_context(&self, context: Option<ReferenceContext>, cx: &mut App) {
         self.interact.set_references(context.clone());
         self.source.set_reference_context(context, cx);

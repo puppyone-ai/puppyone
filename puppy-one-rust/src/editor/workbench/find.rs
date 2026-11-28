@@ -26,6 +26,11 @@ pub struct FindBar {
     pub open: bool,
     /// Room reserved above the bar for floating pane chrome.
     pub top_inset: f32,
+    /// When `true`, render inline above the pane body instead of floating over
+    /// a native child WebView that cannot cut floating holes.
+    pub docked: bool,
+    /// Whether the floating bar reports its bounds to `ui::native_cover`.
+    pub cutout_native: bool,
     /// `EditorFindResult`.
     pub current: usize,
     pub total: usize,
@@ -55,6 +60,8 @@ impl FindBar {
             input,
             open: false,
             top_inset: 0.,
+            docked: false,
+            cutout_native: true,
             current: 0,
             total: 0,
             dark,
@@ -150,12 +157,16 @@ impl Render for FindBar {
         } else {
             theme::mix(t_.border_subtle, Rgba::default(), 0.86)
         };
-        div()
+        let widget = div()
             .id("editor-find-widget")
             .occlude()
-            .absolute()
-            .top(px(10. + self.top_inset))
-            .right(px(12.))
+            .when(!self.docked, |d| {
+                d.absolute()
+                    .top(px(10. + self.top_inset))
+                    .right(px(12.))
+                    .shadow(vec![shadow])
+            })
+            .when(self.docked, |d| d.relative())
             .w(px(304.))
             .h(px(theme::control()))
             .flex()
@@ -168,7 +179,6 @@ impl Render for FindBar {
             .rounded(px(8.))
             .bg(theme::mix(t_.overlay, t_.panel_raised, 0.88))
             .text_color(t_.subtle)
-            .shadow(vec![shadow])
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let key = e.keystroke.key.as_str();
                 if key == "escape" {
@@ -236,5 +246,24 @@ impl Render for FindBar {
                 button("editor-find-close", "x", "editor.find.close", true)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close))),
             )
+            .when(!self.docked && self.cutout_native, |d| {
+                // `-1.` clears the 1px border box so the cutout includes the border.
+                d.child(crate::ui::native_cover::reporter(-1., 8.))
+            });
+        if self.docked {
+            return div()
+                .flex_none()
+                .w_full()
+                .px(px(12.))
+                .py(px(4.))
+                .bg(t_.canvas)
+                .border_b_1()
+                .border_color(t_.divider)
+                .flex()
+                .justify_end()
+                .child(widget)
+                .into_any_element();
+        }
+        widget.into_any_element()
     }
 }

@@ -217,6 +217,12 @@ pub trait ViewerSurface {
     fn supports_chrome_inset(&self) -> bool {
         false
     }
+    /// Whether this surface is currently hosting an OS-native child view
+    /// (such as a `WKWebView` or `WebView2` `WebFrame`) that draws above
+    /// GPUI's canvas and intercepts OS pointer events.
+    fn uses_native_child_view(&self, _cx: &App) -> bool {
+        false
+    }
     /// How far the document's own scroller is from its top, and whether
     /// its top edge is a pinned header row, which never fades.
     fn scroll_state(&self, _cx: &App) -> (f32, bool) {
