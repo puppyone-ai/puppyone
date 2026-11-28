@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { describeCloudOpeningFailure } from "../../../../src/features/cloud/cloudOpeningFailure";
 import { formatCloudDiagnostic } from "../../../../src/features/cloud/cloudPresentation";
+import { workspaceFailure } from "../../../../src/features/cloud/files/cloudWorkspaceProtocol";
 
 // What "Couldn't open Cloud Computer" says, decided by what the user can do
 // next. Before this table nearly every workspace failure read as the same
@@ -58,6 +59,22 @@ describe("Cloud Computer opening failures by the user's next step", () => {
     expect(formatted).toContain("cloud.opening.diagnosticCode");
     expect(formatted).toContain("workbench_start_timeout");
     expect(formatted).toContain("req-7f3a");
+  });
+
+  it("preserves the server operation id for status-polling workspace failures", () => {
+    const pollingError = workspaceFailure(
+      "This workspace could not be opened.",
+      503,
+      "workbench_connection_unavailable",
+      true,
+      "op-poll-1494",
+    );
+    const failure = describeCloudOpeningFailure(pollingError, "workspace");
+    expect(failure.message.diagnostic).toEqual({
+      status: 503,
+      code: "workbench_connection_unavailable",
+      requestId: "op-poll-1494",
+    });
   });
 
   it("shows the HTTP status when the server named no code", () => {

@@ -8,8 +8,13 @@ export type WorkspaceOpeningResult = { workspace: CloudWorkbench; entries?: Work
 
 export const WORKSPACE_FILE_LIMIT = 8 * 1024 * 1024;
 
-export const workspaceFailure = (message: string, status = 409, code?: string, retryable = true) =>
-  Object.assign(new Error(message), { status, code, retryable });
+export const workspaceFailure = (
+  message: string,
+  status = 409,
+  code?: string,
+  retryable = true,
+  requestId?: string,
+) => Object.assign(new Error(message), { status, code, retryable, ...(requestId ? { requestId } : {}) });
 
 export function parseWorkspaceVersion(value: string): WorkspaceVersion {
   if (!value.startsWith("cloud-workspace:")) throw workspaceFailure("Reload this file before saving: its workspace revision is unavailable.");

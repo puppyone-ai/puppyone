@@ -86,6 +86,20 @@ impl Failure {
     fn described(status: Option<u16>, reason: Option<&str>, retryable: Option<bool>) -> Self {
         Self::described_stage(status, reason, retryable, super::failure::Stage::Workspace)
     }
+    fn described_with_id(
+        status: Option<u16>,
+        reason: Option<&str>,
+        retryable: Option<bool>,
+        correlation_id: Option<&str>,
+    ) -> Self {
+        let cause = super::failure::Cause {
+            status,
+            reason: reason.and_then(super::failure::diagnostic_code),
+            retryable,
+            request_id: correlation_id.and_then(crate::cloud::auth::model::RequestId::parse),
+        };
+        Self::of(cause, reason, super::failure::Stage::Workspace)
+    }
     fn described_stage(
         status: Option<u16>,
         reason: Option<&str>,
@@ -219,10 +233,11 @@ fn state(row: &model::Runtime) -> Result<bool, Failure> {
     if let Some(operation) = &row.operation
         && let Some(error) = &operation.error
     {
-        return Err(Failure::described(
+        return Err(Failure::described_with_id(
             Some(503),
             Some(error),
             Some(operation.retryable),
+            operation.id.as_deref(),
         ));
     }
     if matches!(row.state.as_str(), "retained" | "cleanup_pending") {
@@ -991,6 +1006,34 @@ mod tests {
             files_calls.load(Ordering::SeqCst),
             1,
             "handoff entries from wait_seconds=20 should be reused without a second /files call"
+        );
+    }
+
+    #[test]
+    fn status_polling_operation_error_preserves_operation_id_in_diagnostic() {
+        let row = super::model::Runtime {
+            id: "ws-1".into(),
+            project_id: "project-a".into(),
+            generation: "gen-1".into(),
+            state: "paused".into(),
+            operation: Some(super::model::Operation {
+                id: Some("op-poll-1494".into()),
+                pending: false,
+                error: Some("workbench_connection_unavailable".into()),
+                deadline: None,
+                retryable: true,
+                phase: Some("failed".into()),
+            }),
+            sandbox: serde_json::Value::Null,
+        };
+        let failure = super::state(&row).expect_err("operation error must fail opening");
+        assert_eq!(failure.code, "workspace-connection-unavailable");
+        assert_eq!(
+            failure.diagnostic(),
+            Some((
+                Some("workbench_connection_unavailable".to_owned()),
+                Some("op-poll-1494".to_owned()),
+            ))
         );
     }
 }

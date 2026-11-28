@@ -37,5 +37,5 @@ export type CloudScreenSession = { url: string; protocols: string[]; transport: 
 
 /** A Cloud workspace row as the workbench API reports it. */
 export type CloudWorkbench = { id: string; project_id: string; generation: string; state: string; target_ref: string;
-  operation?: { pending: boolean; phase: string | null; deadline: string | null; error: string | null; retryable: boolean };
+  operation?: { id?: string | null; pending: boolean; phase: string | null; deadline: string | null; error: string | null; retryable: boolean };
   sandbox?: CloudSandbox };
