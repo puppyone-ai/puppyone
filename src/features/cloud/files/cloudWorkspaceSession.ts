@@ -76,7 +76,13 @@ export function createCloudWorkspaceSession({ session, context, apiBaseUrl, asse
         throw failure("Cloud returned a different workspace.");
       }
       if (row.operation?.error) {
-        throw failure("This workspace could not be opened.", 503, row.operation.error, row.operation.retryable);
+        throw failure(
+          "This workspace could not be opened.",
+          503,
+          row.operation.error,
+          row.operation.retryable,
+          row.operation.id ?? undefined,
+        );
       }
       if (row.state === "running" && !row.operation?.pending) return result;
       if (["retained", "cleanup_pending"].includes(row.state)) {

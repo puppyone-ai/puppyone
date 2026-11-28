@@ -107,6 +107,8 @@ pub(super) struct Runtime {
 }
 #[derive(Clone, Deserialize)]
 pub(super) struct Operation {
+    #[serde(default)]
+    pub id: Option<String>,
     pub pending: bool,
     pub error: Option<String>,
     pub deadline: Option<String>,
