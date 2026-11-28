@@ -141,7 +141,10 @@ impl SettingsWorkspaceSurface {
         });
         let error = unavailable
             .or_else(|| snapshot.as_ref().and_then(|s| s.error))
-            .map(|error| SettingsNote::new(error.to_string()).danger());
+            .map(|error| {
+                let message = crate::features::cloud::account::error_message(error, Some(status));
+                SettingsNote::new(message).danger()
+            });
         let payments = crate::features::flags::payments_enabled(&self.preferences, cx);
         // The balance belongs to the account, so it is topped up here, the
         // page the account entry in every Header opens.

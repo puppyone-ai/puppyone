@@ -485,6 +485,32 @@ describe("Main-only template authorization", () => {
     expect(fixture.requestCloudApi).not.toHaveBeenCalled();
     fixture.service.dispose();
   });
+
+  it("refuses to start browser sign-in when secure credential storage is unavailable", async () => {
+    const fixture = createFixture({ credential: null });
+    fixture.credentialStore.assertAvailable = vi.fn(() => {
+      const error = new Error("Secure credential storage is unavailable on this device.");
+      error.code = "SECURE_STORAGE_UNAVAILABLE";
+      error.reason = "unavailable";
+      throw error;
+    });
+    await expect(fixture.service.startOAuth({ apiBase: API })).rejects.toMatchObject({
+      code: "SECURE_STORAGE_UNAVAILABLE",
+      reason: "unavailable",
+    });
+    expect(fixture.openExternal).not.toHaveBeenCalled();
+    expect(fixture.startCallbackServer).not.toHaveBeenCalled();
+    expect(fixture.messages).toContainEqual([
+      "cloud-auth:error",
+      {
+        message: "Secure credential storage is unavailable on this device.",
+        code: "SECURE_STORAGE_UNAVAILABLE",
+        reason: "unavailable",
+      },
+    ]);
+    expect((await fixture.service.readState()).status).toBe("signed-out");
+    fixture.service.dispose();
+  });
 });
 
 function createFixture({

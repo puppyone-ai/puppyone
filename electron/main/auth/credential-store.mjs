@@ -78,10 +78,15 @@ export function createCredentialStore({
     return next;
   }
 
+  function assertAvailable() {
+    getSecureStorageMode({ secureStorage, platform, allowInsecureStorage });
+  }
+
   return {
     read,
     write,
     clear,
+    assertAvailable,
     getPath: () => filePath,
   };
 }
@@ -163,6 +168,7 @@ function getSecureStorageMode({ secureStorage, platform, allowInsecureStorage })
       : "Secure credential storage is unavailable on this device.",
   );
   error.code = "SECURE_STORAGE_UNAVAILABLE";
+  error.reason = backend === "basic_text" ? "linux_basic_text" : "unavailable";
   throw error;
 }
 

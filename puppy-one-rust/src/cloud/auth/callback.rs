@@ -117,6 +117,13 @@ pub(super) fn run(
                 let listener = listener.try_clone().map_err(|_| Error::Unavailable)?;
                 let host = host.clone();
                 std::thread::spawn(move || keep_return(listener, host, path, locale));
+            } else if matches!(result, Err(Error::SecureStorage | Error::Unsupported)) {
+                respond(
+                    &mut candidate.stream,
+                    (503, Outcome::StorageUnavailable),
+                    locale,
+                    None,
+                );
             } else {
                 respond(&mut candidate.stream, (400, Outcome::Failed), locale, None);
             }

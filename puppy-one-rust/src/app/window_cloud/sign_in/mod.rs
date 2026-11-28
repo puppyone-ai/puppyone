@@ -338,7 +338,7 @@ impl WindowCloud {
                 })
             })
             .flatten()
-            .map(|e| e.to_string());
+            .map(|e| account::error_message(e, snapshot.as_ref().map(|s| s.status)));
 
         let viewport = window.viewport_size();
         let viewport_w = f32::from(viewport.width);

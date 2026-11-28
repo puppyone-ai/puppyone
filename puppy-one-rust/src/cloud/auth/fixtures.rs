@@ -16,6 +16,7 @@ pub type ScreenResponder =
 pub(super) struct MemoryStore {
     pub saved: Mutex<Option<Credential>>,
     pub before_save: Mutex<Option<Hook>>,
+    pub unavailable: AtomicBool,
     pub fail_save: AtomicBool,
     pub fail_clear: AtomicBool,
 }
@@ -28,7 +29,7 @@ impl Store for MemoryStore {
         if let Some(hook) = hook {
             hook();
         }
-        if self.fail_save.load(Ordering::SeqCst) {
+        if self.fail_save.load(Ordering::SeqCst) || self.unavailable.load(Ordering::SeqCst) {
             return Err(Error::SecureStorage);
         }
         *self.saved.lock().unwrap() = Some(value.clone());
@@ -40,6 +41,9 @@ impl Store for MemoryStore {
         }
         *self.saved.lock().unwrap() = None;
         Ok(())
+    }
+    fn is_available(&self) -> bool {
+        !self.unavailable.load(Ordering::SeqCst)
     }
 }
 pub(super) struct FakeRemote {

@@ -15,6 +15,7 @@ pub(super) enum Outcome {
     AlreadyUsed,
     StateMismatch,
     Failed,
+    StorageUnavailable,
 }
 impl Outcome {
     fn key(self) -> &'static str {
@@ -25,7 +26,53 @@ impl Outcome {
             Self::AlreadyUsed => "alreadyUsed",
             Self::StateMismatch => "stateMismatch",
             Self::Failed => "failed",
+            Self::StorageUnavailable => "storageUnavailable",
         }
+    }
+}
+
+fn storage_unavailable_copy(locale: &str) -> (&'static str, &'static str, &'static str) {
+    match locale {
+        "es" => (
+            "No se pudo guardar la sesión",
+            "PuppyOne Desktop no puede acceder al almacenamiento seguro de credenciales en este dispositivo.",
+            "Vuelve a la aplicación para ver cómo desbloquear o activar el almacén de credenciales del sistema.",
+        ),
+        "pt-BR" => (
+            "Não foi possível salvar o login",
+            "O PuppyOne Desktop não consegue acessar o armazenamento seguro de credenciais neste dispositivo.",
+            "Volte ao aplicativo para ver como desbloquear ou ativar o armazenamento de credenciais do sistema.",
+        ),
+        "fr" => (
+            "Impossible d’enregistrer la connexion",
+            "PuppyOne Desktop ne peut pas accéder au stockage sécurisé des identifiants sur cet appareil.",
+            "Retournez dans l’application pour voir comment déverrouiller ou activer le trousseau du système.",
+        ),
+        "de" => (
+            "Anmeldung konnte nicht gespeichert werden",
+            "PuppyOne Desktop kann auf diesem Gerät nicht auf den sicheren Anmeldedatenspeicher zugreifen.",
+            "Kehre zur App zurück, um den Schlüsselbund oder die Anmeldeinformationsverwaltung zu aktivieren.",
+        ),
+        "ja" => (
+            "ログイン情報を保存できませんでした",
+            "このデバイスで安全な資格情報ストレージにアクセスできません。",
+            "アプリに戻り、システムのキーチェーンや資格情報ストレージを有効またはロック解除する手順を確認してください。",
+        ),
+        "ko" => (
+            "로그인을 저장할 수 없습니다",
+            "이 기기에서 안전한 자격 증명 저장소에 접근할 수 없습니다.",
+            "앱으로 돌아가 시스템 키체인 또는 자격 증명 저장소를 잠금 해제하거나 활성화하는 방법을 확인하세요.",
+        ),
+        "zh-Hans" => (
+            "无法保存登录状态",
+            "PuppyOne Desktop 无法访问此设备的安全凭据存储。",
+            "请返回应用查看解锁或启用系统凭据存储的指引。",
+        ),
+        _ => (
+            "Sign-in could not be saved",
+            "PuppyOne Desktop cannot access secure credential storage on this device.",
+            "Return to the app for steps to unlock or enable your system credential store.",
+        ),
     }
 }
 
@@ -102,7 +149,10 @@ pub(super) fn response(
 ) -> Vec<u8> {
     let copy = &data()["copy"][locale];
     let text = |i: usize| copy[outcome.key()][i].as_str().unwrap_or_default();
-    let (title, description, next) = (text(0), text(1), text(2));
+    let (title, description, next) = match outcome {
+        Outcome::StorageUnavailable => storage_unavailable_copy(locale),
+        _ => (text(0), text(1), text(2)),
+    };
     let success = outcome == Outcome::Success;
     let tone = if success {
         "--po-success"
@@ -313,5 +363,19 @@ mod tests {
         assert!(!success.contains("<script") && !success.contains("<img"));
         // The page is set in the browser's system face; it embeds none.
         assert!(!success.contains("@font-face"));
+
+        for tag in ["en", "es", "pt-BR", "fr", "de", "ja", "ko", "zh-Hans"] {
+            let page =
+                String::from_utf8(response(503, Outcome::StorageUnavailable, tag, None)).unwrap();
+            assert!(page.starts_with("HTTP/1.1 503 "));
+            assert!(page.contains(&format!(r#"<html lang="{tag}">"#)));
+            assert!(page.contains(r#"role="alert""#));
+            assert!(!page.contains("/auth/return/"));
+        }
+        let zh_storage =
+            String::from_utf8(response(503, Outcome::StorageUnavailable, "zh-Hans", None)).unwrap();
+        assert!(zh_storage.contains("无法保存登录状态"));
+        assert!(zh_storage.contains("安全凭据存储"));
+        assert!(!zh_storage.contains("请返回应用重试"));
     }
 }

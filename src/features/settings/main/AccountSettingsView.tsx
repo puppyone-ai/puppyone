@@ -7,6 +7,7 @@ import {
 } from "../../../lib/cloudApi";
 import {
   clearDesktopCloudSession,
+  formatDesktopCloudAuthError,
   onDesktopCloudAuthError,
   startDesktopCloudOAuth,
   supportsDesktopCloudOAuth,
@@ -109,11 +110,11 @@ export function AccountSettingsView({
     t,
   });
 
-  useEffect(() => onDesktopCloudAuthError((message) => {
+  useEffect(() => onDesktopCloudAuthError((message, details) => {
     setOperation(null);
     setAuthMessage(null);
-    setAuthError(message);
-  }), []);
+    setAuthError(formatDesktopCloudAuthError(message, t, details, "settings.account.error.signInStart"));
+  }), [t]);
 
   useEffect(() => {
     if (!cloudSession) return;
@@ -135,7 +136,7 @@ export function AccountSettingsView({
       await startDesktopCloudOAuth(resolvedApiBaseUrl);
       setAuthMessage(t("settings.account.message.finishInBrowser"));
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : t("settings.account.error.signInStart"));
+      setAuthError(formatDesktopCloudAuthError(error, t, undefined, "settings.account.error.signInStart"));
     } finally {
       window.setTimeout(() => setOperation((current) => current === "signin" ? null : current), 1200);
     }
@@ -151,7 +152,7 @@ export function AccountSettingsView({
       onCloudSessionChange(null);
       setAuthMessage(t("settings.account.message.signedOut"));
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : t("settings.account.error.signOut"));
+      setAuthError(formatDesktopCloudAuthError(error, t, undefined, "settings.account.error.signOut"));
     } finally {
       setOperation(null);
     }

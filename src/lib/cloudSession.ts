@@ -133,16 +133,106 @@ export function onDesktopCloudAuthStateChanged(
   });
 }
 
+export type DesktopCloudAuthErrorDetails = {
+  code?: string;
+  reason?: string;
+};
+
+const SECURE_STORAGE_ERROR_PATTERNS = [
+  "Secure credential storage is unavailable on this device.",
+  "Secure credential storage is using the unprotected Linux basic_text backend.",
+] as const;
+
+export function isSecureStorageUnavailableError(
+  errorOrMessage: unknown,
+  details?: DesktopCloudAuthErrorDetails,
+): boolean {
+  if (details?.code === "SECURE_STORAGE_UNAVAILABLE") return true;
+  if (
+    errorOrMessage
+    && typeof errorOrMessage === "object"
+    && "code" in errorOrMessage
+    && (errorOrMessage as { code?: unknown }).code === "SECURE_STORAGE_UNAVAILABLE"
+  ) {
+    return true;
+  }
+  const message = errorOrMessage instanceof Error
+    ? errorOrMessage.message
+    : typeof errorOrMessage === "string"
+      ? errorOrMessage
+      : "";
+  return SECURE_STORAGE_ERROR_PATTERNS.some((pattern) => message.includes(pattern));
+}
+
+export function resolveSecureStorageErrorKey(
+  errorOrMessage: unknown,
+  details?: DesktopCloudAuthErrorDetails,
+  platformOverride?: string,
+): string {
+  const message = errorOrMessage instanceof Error
+    ? errorOrMessage.message
+    : typeof errorOrMessage === "string"
+      ? errorOrMessage
+      : "";
+  if (
+    details?.reason === "linux_basic_text"
+    || message.includes("unprotected Linux basic_text backend")
+  ) {
+    return "settings.account.error.secureStorageLinux";
+  }
+  const platform = (
+    platformOverride
+    ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")
+  ).toLowerCase();
+  if (platform === "darwin" || platform === "macos" || platform.includes("mac")) {
+    return "settings.account.error.secureStorageMac";
+  }
+  if (platform === "win32" || platform === "windows" || platform.includes("win")) {
+    return "settings.account.error.secureStorageWindows";
+  }
+  if (platform === "linux" || platform.includes("linux")) {
+    return "settings.account.error.secureStorageLinux";
+  }
+  return "settings.account.error.secureStorageUnavailable";
+}
+
+export function formatDesktopCloudAuthError(
+  errorOrMessage: unknown,
+  t: (id: string) => string,
+  details?: DesktopCloudAuthErrorDetails,
+  fallbackKey?: string,
+): string {
+  if (isSecureStorageUnavailableError(errorOrMessage, details)) {
+    return t(resolveSecureStorageErrorKey(errorOrMessage, details));
+  }
+  if (errorOrMessage instanceof Error && errorOrMessage.message.trim()) {
+    return errorOrMessage.message.trim();
+  }
+  if (typeof errorOrMessage === "string" && errorOrMessage.trim()) {
+    return errorOrMessage.trim();
+  }
+  return fallbackKey ? t(fallbackKey) : "Cloud sign-in failed.";
+}
+
 export function onDesktopCloudAuthError(
-  callback: (message: string) => void,
+  callback: (message: string, details?: DesktopCloudAuthErrorDetails) => void,
 ): () => void {
   const bridge = typeof window !== "undefined" ? window.puppyoneDesktop : undefined;
   if (!bridge || typeof bridge.onCloudAuthError !== "function") return () => {};
 
   return bridge.onCloudAuthError((payload) => {
-    callback(typeof payload?.message === "string" && payload.message.trim()
-      ? payload.message.trim()
-      : "Cloud sign-in failed.");
+    const details = payload?.code || payload?.reason
+      ? {
+          ...(typeof payload.code === "string" && payload.code ? { code: payload.code } : {}),
+          ...(typeof payload.reason === "string" && payload.reason ? { reason: payload.reason } : {}),
+        }
+      : undefined;
+    callback(
+      typeof payload?.message === "string" && payload.message.trim()
+        ? payload.message.trim()
+        : "Cloud sign-in failed.",
+      details,
+    );
   });
 }
 

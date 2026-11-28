@@ -156,4 +156,26 @@ describe("desktop OAuth loopback callback", () => {
     });
     expect(await response.text()).toContain("ログインが完了しました");
   });
+
+  it("shows localized secure-storage guidance instead of generic retry when storage is unavailable", async () => {
+    const server = await startLoopbackCallbackServer({
+      onCallback: async () => {
+        const error = new Error("Secure credential storage is unavailable on this device.");
+        error.code = "SECURE_STORAGE_UNAVAILABLE";
+        throw error;
+      },
+      isExpectedCallback: () => true,
+      getLocale: () => "zh-Hans",
+    });
+    const response = await fetch(`${server.redirectUri}?state=state-1&code=code-1`, {
+      headers: { "Accept-Language": "en-US" },
+    });
+    expect(response.status).toBe(503);
+    const page = await response.text();
+    expect(page).toContain('<html lang="zh-Hans">');
+    expect(page).toContain("无法保存登录状态");
+    expect(page).toContain("安全凭据存储");
+    expect(page).not.toContain("请返回应用重试");
+    expect(page).not.toContain("/auth/return/");
+  });
 });
