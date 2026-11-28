@@ -13,7 +13,11 @@ use crate::{
     },
 };
 use gpui::*;
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Soon enough after an Agent is allowed, gentle enough for the Header.
 const REFRESH: Duration = Duration::from_secs(10);
@@ -27,6 +31,8 @@ const COPIED_FLASH: Duration = Duration::from_millis(1600);
 /// An Agent's first connection waits for its machine, up to seven minutes;
 /// past this, one let in that has not connected is said not to have.
 const CONNECT_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long the Header says an Agent is done after it is seen to stop.
+const DONE_SHOWN: Duration = Duration::from_secs(60);
 
 /// What opened the Agents dialog: the roster (captures), or the invite
 /// (the Header list's `Invite`, or the Agents entry while nobody is here).
@@ -131,6 +137,10 @@ pub struct CloudAgents {
     pub confirming: Option<String>,
     pub removing: Option<String>,
     pub change_failed: bool,
+    /// Agents seen to stop working, by id, and since when (ms).
+    done: HashMap<String, i64>,
+    /// Ends "done" on time, even between reads.
+    done_timer: Option<Task<()>>,
 }
 
 /// Whether an Agent has reached the workspace: any session of its grant. A
@@ -139,11 +149,20 @@ fn connected(agent: &WorkspaceAgent) -> bool {
     !agent.activity_known || agent.active || agent.last_active_at.is_some()
 }
 
+/// Seen to stop at `since` (ms), it is still said to be done at `now`.
+fn still_done(since: i64, now: i64) -> bool {
+    now - since < DONE_SHOWN.as_millis() as i64
+}
+
 /// `workspaceAgentStatus`: the server lists recent sessions only, so an
 /// empty history means "nothing recent", never "never".
 pub fn status(agent: &WorkspaceAgent, now_secs: i64) -> Option<String> {
     if agent.active {
-        return Some(tr("cloud.share.agent.status.active").to_string());
+        return Some(if agent.busy {
+            tr("cloud.share.agent.status.active").to_string()
+        } else {
+            tr("native.agents.thinking").to_string()
+        });
     }
     if !agent.activity_known {
         return None;
@@ -197,6 +216,8 @@ impl CloudAgents {
             confirming: None,
             removing: None,
             change_failed: false,
+            done: HashMap::new(),
+            done_timer: None,
         }
     }
     /// The hosted Project at its root for the signed-in account
@@ -405,11 +426,15 @@ impl CloudAgents {
         self.manageable = true;
         self.known = true;
         self.requests = inventory.pending;
-        self.agents = agents::resolve(
-            &inventory.connections,
-            sessions.as_deref(),
-            crate::clock::now_ms(),
-        );
+        let was_active: HashSet<String> = self
+            .agents
+            .iter()
+            .filter(|a| a.active)
+            .map(|a| a.agent.id.clone())
+            .collect();
+        let now = crate::clock::now_ms();
+        self.agents = agents::resolve(&inventory.connections, sessions.as_deref(), now);
+        self.note_done(&was_active, now, cx);
         let pending: HashSet<&str> = self.requests.iter().map(|r| r.id.as_str()).collect();
         self.deciding.retain(|id| pending.contains(id.as_str()));
         // A removed Agent's tile leaves with the list that no longer holds it.
@@ -457,6 +482,57 @@ impl CloudAgents {
         if answered {
             self.end_wait(cx);
         }
+        cx.notify();
+    }
+    /// An Agent seen to stop working is done for a while; one at work
+    /// again, or gone, is not. Sessions that could not be read say nothing,
+    /// so they end no work.
+    fn note_done(&mut self, was_active: &HashSet<String>, now: i64, cx: &mut Context<Self>) {
+        for agent in &self.agents {
+            if agent.active {
+                self.done.remove(&agent.agent.id);
+            } else if agent.activity_known && was_active.contains(&agent.agent.id) {
+                self.done.insert(agent.agent.id.clone(), now);
+            }
+        }
+        let here: HashSet<&str> = self.agents.iter().map(|a| a.agent.id.as_str()).collect();
+        self.done
+            .retain(|id, since| here.contains(id.as_str()) && still_done(*since, now));
+        self.schedule_done(cx);
+    }
+    fn schedule_done(&mut self, cx: &mut Context<Self>) {
+        let Some(&first) = self.done.values().min() else {
+            self.done_timer = None;
+            return;
+        };
+        let left = first + DONE_SHOWN.as_millis() as i64 - crate::clock::now_ms();
+        let left = Duration::from_millis(left.max(0) as u64);
+        self.done_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            let _ = this.update(cx, |s, cx| {
+                let now = crate::clock::now_ms();
+                s.done.retain(|_, since| still_done(*since, now));
+                s.schedule_done(cx);
+                cx.notify();
+            });
+        }));
+    }
+    /// The Agent that last stopped working, while the Header says it is done.
+    pub fn done(&self) -> Option<&WorkspaceAgent> {
+        self.done_at(crate::clock::now_ms())
+    }
+    fn done_at(&self, now: i64) -> Option<&WorkspaceAgent> {
+        self.done
+            .iter()
+            .filter(|(_, since)| still_done(**since, now))
+            .max_by_key(|(_, since)| **since)
+            .and_then(|(id, _)| self.agents.iter().find(|a| &a.agent.id == id && !a.active))
+    }
+    /// Captures: the Agent with this id has just stopped working.
+    #[cfg(feature = "dev-capture")]
+    pub fn capture_done(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.done.insert(id.to_owned(), crate::clock::now_ms());
+        self.schedule_done(cx);
         cx.notify();
     }
     fn end_wait(&mut self, cx: &mut Context<Self>) {
@@ -799,7 +875,8 @@ impl CloudAgents {
     }
 }
 /// Captures: a project with Agents at work, at rest and one asking to join;
-/// `roster`, nobody asking; `empty`, nobody yet; `invite`, nobody yet until
+/// `roster`, nobody asking; `thinking`, the same with Claude Code between
+/// commands; `done`, with it just stopped; `empty`, nobody yet; `invite`, nobody yet until
 /// the message goes out, then Claude Code asks to join and, allowed, is in;
 /// `invite-connecting`, the same, but allowed it never reaches the workspace.
 #[cfg(feature = "dev-capture")]
@@ -847,10 +924,15 @@ pub fn lab_client(variant: &str) -> Client {
                 if request.path.ends_with("/access/sessions") && self.0 == "invite-connecting" {
                     json!([])
                 } else if request.path.ends_with("/access/sessions") {
+                    let (running, last) = match self.0.as_str() {
+                        "thinking" => (0, ago(60)),
+                        "done" => (0, ago(200)),
+                        _ => (1, ago(5)),
+                    };
                     json!([
                         {"grant_id": "g-claude", "state": "active", "created_at": ago(900),
-                            "closed_at": null, "lease_until": ago(-60), "commands_running": 1,
-                            "last_command_at": ago(5)},
+                            "closed_at": null, "lease_until": ago(-60), "commands_running": running,
+                            "last_command_at": last},
                         {"grant_id": "g-codex", "state": "closed", "created_at": ago(301),
                             "closed_at": ago(300), "lease_until": ago(270)},
                     ])
@@ -865,7 +947,9 @@ pub fn lab_client(variant: &str) -> Client {
                             agent("cursor", "Cursor", "sign_in"),
                             agent("helper", "Research helper", "sign_in"),
                         ],
-                        "pending": if self.0 == "roster" { json!([]) } else { json!([{"id": "robo",
+                        "pending": if matches!(self.0.as_str(), "roster" | "thinking" | "done") {
+                            json!([])
+                        } else { json!([{"id": "robo",
                             "name": "Robo", "avatar": "other", "admission": "sign_in",
                             "requested_at": ago(60), "expires_at": ago(-540)}]) },
                     })
@@ -1038,14 +1122,16 @@ mod tests {
         }
     }
 
-    /// `workspaceAgentStatus`: working now, when it last worked, nothing
-    /// recent, and nothing at all when its sessions could not be read.
+    /// `workspaceAgentStatus`: working now, or thinking between commands;
+    /// when it last worked, nothing recent, and nothing at all when its
+    /// sessions could not be read.
     #[test]
     fn the_status_says_when_an_agent_last_worked() {
         let now = 1_793_361_600; // 2026-10-30T12:00:00Z
         let one = |active: bool, last: Option<i64>, known: bool| WorkspaceAgent {
             agent: serde_json::from_value(agent("c1")).unwrap(),
             active,
+            busy: active,
             last_active_at: last.map(|ago| {
                 chrono::DateTime::from_timestamp(now - ago, 0)
                     .unwrap()
@@ -1057,6 +1143,11 @@ mod tests {
             status(&one(true, None, true), now).as_deref(),
             Some("Working now")
         );
+        let thinking = WorkspaceAgent {
+            busy: false,
+            ..one(true, Some(60), true)
+        };
+        assert_eq!(status(&thinking, now).as_deref(), Some("Thinking"));
         assert_eq!(
             status(&one(false, Some(300), true), now).as_deref(),
             Some("Last worked 5 minutes ago")
@@ -1477,6 +1568,7 @@ mod tests {
         let at = |known, active, last: Option<&str>| WorkspaceAgent {
             agent: serde_json::from_value(agent("c1")).unwrap(),
             active,
+            busy: active,
             last_active_at: last.map(str::to_owned),
             activity_known: known,
         };
@@ -1501,6 +1593,43 @@ mod tests {
         json!([{"grant_id": grant, "state": "active", "created_at": "2026-10-30T12:00:00Z",
             "closed_at": null, "lease_until": "2099-01-01T00:00:00Z", "commands_running": 1,
             "last_command_at": "2026-10-30T12:00:05Z"}])
+    }
+
+    /// An Agent seen to stop working is done for a minute. Sessions that
+    /// could not be read end no work, and work again ends being done.
+    #[gpui::test]
+    fn an_agent_seen_to_stop_working_is_done_for_a_while(cx: &mut TestAppContext) {
+        let (server, agents) = setup(cx);
+        let read = |cx: &mut TestAppContext| {
+            agents.update(cx, |a, cx| a.refresh(cx));
+            cx.run_until_parked();
+            agents.read_with(cx, |a, _| a.done().map(|a| a.agent.id.clone()))
+        };
+        let working = |server: &Server| *server.sessions.lock().unwrap() = Some(session("g-c1"));
+        let stopped = |server: &Server| *server.sessions.lock().unwrap() = Some(json!([]));
+        working(&server);
+        assert_eq!(read(cx), None);
+        *server.sessions_down.lock().unwrap() = true;
+        assert_eq!(read(cx), None);
+        *server.sessions_down.lock().unwrap() = false;
+        assert_eq!(read(cx), None);
+        stopped(&server);
+        assert_eq!(read(cx).as_deref(), Some("c1"));
+        // Still done on the next read, until it works again.
+        assert_eq!(read(cx).as_deref(), Some("c1"));
+        working(&server);
+        assert_eq!(read(cx), None);
+        stopped(&server);
+        assert_eq!(read(cx).as_deref(), Some("c1"));
+        // A minute on, it is no longer said to be done.
+        agents.update(cx, |a, _| {
+            for since in a.done.values_mut() {
+                *since -= DONE_SHOWN.as_millis() as i64;
+            }
+        });
+        agents.read_with(cx, |a, _| assert!(a.done().is_none()));
+        assert_eq!(read(cx), None);
+        agents.read_with(cx, |a, _| assert!(a.done.is_empty()));
     }
 
     /// The server lists recent sessions only: an Agent that has connected

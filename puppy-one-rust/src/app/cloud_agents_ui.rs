@@ -15,6 +15,7 @@ use crate::ui::{
     agent_brands, agent_creature,
     components::{Button, ButtonVariant, Icon, SurfaceFrame, tooltip},
     moments::paint,
+    motion::ease_in_out,
 };
 use crate::workspace::cloud::agents::{Admission, AgentRequest, WorkspaceAgent};
 use gpui_kit::{
@@ -264,23 +265,99 @@ fn hop(mark: Div, name: &str) -> AnyElement {
 enum Presence {
     /// Nobody works: a quiet icon like History's.
     Quiet,
-    /// Somebody works: their name, or how many work.
-    Working(String),
+    /// Somebody works: who (a name, or how many), and what they are doing.
+    Working(String, Doing),
+    /// The Agent that worked last has just stopped, by name.
+    Done(String),
     /// An Agent asks to join and this person may answer.
     Asking,
 }
-fn presence(agents: &[WorkspaceAgent], requests: &[AgentRequest], manageable: bool) -> Presence {
+/// What an Agent at work is doing, said after who it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Doing {
+    /// At its commands.
+    Busy,
+    /// Between them.
+    Thinking,
+    /// Several Agents at work.
+    Several,
+}
+impl Doing {
+    fn of(agent: &WorkspaceAgent) -> Self {
+        if agent.busy {
+            Self::Busy
+        } else {
+            Self::Thinking
+        }
+    }
+    /// `is working`, `is thinking`, `are working`.
+    fn says(self) -> &'static str {
+        tr(match self {
+            Self::Busy => "native.agents.doing.working",
+            Self::Thinking => "native.agents.doing.thinking",
+            Self::Several => "native.agents.doing.several",
+        })
+    }
+}
+fn presence(
+    agents: &[WorkspaceAgent],
+    requests: &[AgentRequest],
+    manageable: bool,
+    done: Option<&WorkspaceAgent>,
+) -> Presence {
     if manageable && !requests.is_empty() {
         return Presence::Asking;
     }
     let mut working = agents.iter().filter(|a| a.active);
     match (working.next(), working.count()) {
-        (None, _) => Presence::Quiet,
-        (Some(one), 0) => Presence::Working(one.agent.name.clone()),
-        (Some(_), more) => {
-            Presence::Working(tf("native.agents.working", &[("count", (more + 1).into())]))
-        }
+        (None, _) => done.map_or(Presence::Quiet, |a| Presence::Done(a.agent.name.clone())),
+        (Some(one), 0) => Presence::Working(one.agent.name.clone(), Doing::of(one)),
+        (Some(_), more) => Presence::Working(
+            tf("native.agents.working", &[("count", (more + 1).into())]),
+            Doing::Several,
+        ),
     }
+}
+/// A list's word for an Agent at work: working, or thinking between commands.
+fn at_work(agent: &WorkspaceAgent) -> &'static str {
+    tr(if agent.busy {
+        "native.agents.active"
+    } else {
+        "native.agents.thinking"
+    })
+}
+
+/// Three dots that rise in turn while an Agent works, as someone typing
+/// does; still for a person who asked for less motion.
+fn working_dots(t: Theme) -> Div {
+    let still = crate::platform::accessibility::reduce_motion();
+    h_flex()
+        .flex_none()
+        .items_center()
+        .gap(px(2.5))
+        .children((0..3).map(move |index| {
+            let dot = div().relative().size(px(3.)).rounded_full().bg(t.muted);
+            if still {
+                dot.opacity(0.7).into_any_element()
+            } else {
+                dot.with_animation(
+                    ElementId::NamedInteger("agent-working-dot".into(), index),
+                    Animation::new(Duration::from_millis(1200)).repeat(),
+                    move |dot, delta| {
+                        let rise = dot_rise(delta, index);
+                        dot.opacity(0.25 + 0.75 * rise).top(px(-1.5 * rise))
+                    },
+                )
+                .into_any_element()
+            }
+        }))
+}
+/// How far one dot has risen (0–1) at `delta` through the cycle: each rises
+/// and falls in the cycle's first half, an eighth after the one before.
+fn dot_rise(delta: f32, index: u64) -> f32 {
+    let phase = (delta - index as f32 * 0.125).rem_euclid(1.);
+    let rise = 1. - (phase - 0.25).abs() / 0.25;
+    if rise > 0. { ease_in_out(rise) } else { 0. }
 }
 
 /// Concise scannable copy for one Agent row: its name, live status or relative
@@ -294,7 +371,7 @@ struct RowFace {
 }
 fn row_face(agent: &WorkspaceAgent, now: i64) -> RowFace {
     let when = if agent.active {
-        tr("native.agents.active").to_string()
+        at_work(agent).to_string()
     } else if !agent.activity_known {
         String::new()
     } else {
@@ -586,7 +663,7 @@ impl WindowCloud {
             let avatars = ordered.into_iter().take(shown).enumerate().map(|(i, a)| {
                 let open = on_open.clone();
                 let tip = if a.active {
-                    format!("{} · {}", a.agent.name, tr("native.agents.active"))
+                    format!("{} · {}", a.agent.name, at_work(a))
                 } else {
                     a.agent.name.clone()
                 };
@@ -683,9 +760,12 @@ impl WindowCloud {
 
     /// `CloudWorkspaceAgentsTool`: the Header's one Agents entry, built from
     /// the real Agent logos themselves (never a generic robot or people icon).
-    /// Quiet miniature stack while nobody works; active logo(s) + green dot +
-    /// name while working; waiting logo + accent dot when an Agent asks to
-    /// join; quiet dashed `+` squircle when no Agent is here yet.
+    /// Quiet miniature stack while nobody works; while someone works, their
+    /// logo(s) and a sentence with them as its subject (`Claude Code is
+    /// working`, `is thinking`, `2 agents are working`) ending in rising
+    /// dots; for a minute after, `Claude Code is done`; waiting logo + accent
+    /// dot when an Agent asks to join; quiet dashed `+` squircle when no
+    /// Agent is here yet.
     pub(super) fn agents_control(&self, cx: &App) -> Option<AnyElement> {
         let agents = self.agents.read(cx);
         let listed = !agents.agents.is_empty() || !agents.requests.is_empty();
@@ -702,13 +782,26 @@ impl WindowCloud {
         let label = tr("cloud.share.agent.title");
         let disabled = checking && !listed;
         let press = self.listener(|s, _: &ClickEvent, window, cx| s.press_agents_entry(window, cx));
-        let entry: AnyElement = match presence(&agents.agents, &agents.requests, agents.manageable)
-        {
-            Presence::Working(who) => {
-                let active_faces: Vec<(&str, Option<&str>, bool, bool)> = agents
+        let done = agents.done();
+        let state = presence(&agents.agents, &agents.requests, agents.manageable, done);
+        let entry: AnyElement = match state {
+            speaking @ (Presence::Working(..) | Presence::Done(_)) => {
+                let (who, says, live) = match speaking {
+                    Presence::Working(who, doing) => (who, doing.says(), true),
+                    Presence::Done(who) => (who, tr("native.agents.doing.done"), false),
+                    _ => unreachable!(),
+                };
+                // Who is at work, or the one just done.
+                let faces: Vec<(&str, Option<&str>, bool, bool)> = agents
                     .agents
                     .iter()
-                    .filter(|a| a.active)
+                    .filter(|a| {
+                        if live {
+                            a.active
+                        } else {
+                            done.is_some_and(|d| d.agent.id == a.agent.id)
+                        }
+                    })
                     .map(|a| {
                         (
                             a.agent.name.as_str(),
@@ -727,9 +820,9 @@ impl WindowCloud {
                     .id("cloud-workspace-agents")
                     .debug_selector(|| "cloud-workspace-agents".into())
                     .role(Role::Button)
-                    .aria_label(format!("{label} · {who}"))
+                    .aria_label(format!("{label} · {who} {says}"))
                     .h(px(theme::control_compact()))
-                    .max_w(px(210.))
+                    .max_w(px(260.))
                     .px(px(7.))
                     .flex()
                     .items_center()
@@ -737,15 +830,27 @@ impl WindowCloud {
                     .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
                     .text_size(px(ty.meta))
                     .line_height(px(ty.meta_line_height))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
                     .when(self.agents_panel, |d| d.bg(t.active))
                     .when(!self.agents_panel, |d| d.bg(theme::alpha(t.text, 0.05)))
                     .hover(|d| d.bg(t.active))
                     .cursor(theme::clickable_cursor())
-                    .child(header_agent_stack(&active_faces, false, ring_ground, t))
-                    .child(div().size(px(6.)).flex_none().rounded_full().bg(t.success))
-                    .child(div().min_w_0().truncate().child(who))
+                    .child(header_agent_stack(&faces, false, ring_ground, t))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(who),
+                            )
+                            .child(div().flex_none().text_color(t.muted).child(says))
+                            .when(live, |d| d.child(working_dots(t))),
+                    )
                     .on_click(press)
                     .into_any_element()
             }
@@ -1520,6 +1625,7 @@ mod tests {
                 expires_at: None,
             },
             active,
+            busy: active,
             last_active_at: None,
             activity_known: true,
         }
@@ -1536,7 +1642,8 @@ mod tests {
     }
 
     /// `CloudWorkspaceAgentsTool`: quiet while nobody works; who works, by
-    /// name or by count, while they do; an Agent asking to join first.
+    /// name or by count, and what they do, while they do; the one just done
+    /// for a while after; an Agent asking to join first.
     #[test]
     fn the_header_entry_says_who_works_and_who_asks() {
         let request = AgentRequest {
@@ -1548,26 +1655,59 @@ mod tests {
             expires_at: String::new(),
         };
         let quiet = [named("a", "Grok Bot", false), named("b", "Cursor", false)];
-        assert_eq!(presence(&quiet, &[], true), Presence::Quiet);
+        assert_eq!(presence(&quiet, &[], true, None), Presence::Quiet);
         let one = [named("a", "Grok Bot", true), named("b", "Cursor", false)];
         assert_eq!(
-            presence(&one, &[], true),
-            Presence::Working("Grok Bot".into())
+            presence(&one, &[], true, None),
+            Presence::Working("Grok Bot".into(), Doing::Busy)
+        );
+        // Quiet a while between commands, it is thinking.
+        let mut thinking = one.clone();
+        thinking[0].busy = false;
+        assert_eq!(
+            presence(&thinking, &[], true, None),
+            Presence::Working("Grok Bot".into(), Doing::Thinking)
         );
         let two = [named("a", "Grok Bot", true), named("b", "Cursor", true)];
         assert_eq!(
-            presence(&two, &[], true),
-            Presence::Working("2 agents".into())
+            presence(&two, &[], true, None),
+            Presence::Working("2 agents".into(), Doing::Several)
+        );
+        // Just stopped, it is done; anyone at work speaks over it.
+        assert_eq!(
+            presence(&quiet, &[], true, Some(&quiet[1])),
+            Presence::Done("Cursor".into())
         );
         assert_eq!(
-            presence(&two, std::slice::from_ref(&request), true),
+            presence(&one, &[], true, Some(&one[1])),
+            Presence::Working("Grok Bot".into(), Doing::Busy)
+        );
+        assert_eq!(
+            presence(&two, std::slice::from_ref(&request), true, None),
             Presence::Asking
         );
         // Someone who may not answer a request sees who works instead.
         assert_eq!(
-            presence(&one, &[request], false),
-            Presence::Working("Grok Bot".into())
+            presence(&one, &[request], false, None),
+            Presence::Working("Grok Bot".into(), Doing::Busy)
         );
+        assert_eq!(
+            [Doing::Busy, Doing::Thinking, Doing::Several].map(Doing::says),
+            ["is working", "is thinking", "are working"]
+        );
+    }
+
+    /// The working dots rise one after another, each back at rest for the
+    /// second half of its cycle.
+    #[test]
+    fn the_working_dots_rise_in_turn() {
+        assert!((dot_rise(0.25, 0) - 1.).abs() < 1e-6);
+        assert!(dot_rise(0.25, 1) < dot_rise(0.25, 0));
+        assert!((dot_rise(0.375, 1) - 1.).abs() < 1e-6);
+        assert!((dot_rise(0.5, 2) - 1.).abs() < 1e-6);
+        for index in 0..3 {
+            assert_eq!(dot_rise(0.9, index), 0.);
+        }
     }
 
     fn named(id: &str, name: &str, active: bool) -> WorkspaceAgent {
@@ -1616,6 +1756,11 @@ mod tests {
             ("Codex", "Working")
         );
         assert_eq!(face.detail.as_deref(), Some("Ends Nov 29"));
+        let mut thinking = working.clone();
+        thinking.busy = false;
+        let face = row_face(&thinking, now);
+        assert!(face.live);
+        assert_eq!(face.when, "Thinking");
 
         let face = row_face(&earlier, now);
         assert!(!face.live);

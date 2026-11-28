@@ -409,6 +409,7 @@ mod tests {
                 expires_at: None,
             },
             active,
+            busy: active,
             last_active_at: last.map(str::to_owned),
             activity_known: known,
         };

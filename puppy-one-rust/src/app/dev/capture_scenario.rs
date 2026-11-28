@@ -20,8 +20,9 @@
 //! `home-actions:<index>` (its actions menu), `pin:<path>` (a file pinned
 //! above the tree), `template` (a template
 //! link's card, with `PUPPYONE_TEMPLATE_LAB`), `agents-fixture` /
-//! `agents-fixture:<roster|empty|invite|invite-connecting>` (the Cloud Header with fixture Agents,
-//! nobody asking to join, or nobody yet; `invite`: nobody until the message
+//! `agents-fixture:<roster|thinking|done|empty|invite|invite-connecting>` (the Cloud Header with
+//! fixture Agents, nobody asking to join, Claude Code thinking or just done, or nobody yet;
+//! `invite`: nobody until the message
 //! goes out, then Claude Code asks to join), `agents:<more|invite>` (their dialog), `agents-panel`
 //! (the list under the Header's Agents entry), `computer-peek` (the Header
 //! Computer button's live preview), `agents-copy` (the invite copied),
@@ -813,7 +814,10 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| {
                     c.capture_hosted = true;
                     c.agents.update(cx, |a, cx| {
-                        a.attach_client("lab-project", &name, client, cx)
+                        a.attach_client("lab-project", &name, client, cx);
+                        if variant == "done" {
+                            a.capture_done("claude", cx);
+                        }
                     });
                 });
             }

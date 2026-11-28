@@ -16,6 +16,9 @@ use std::sync::Arc;
 /// the next. "Running a command at this instant" would be false for much of
 /// a busy task, so a recent command still counts.
 const ACTIVE_GRACE_MS: i64 = 120_000;
+/// Within this of a command an Agent is still at its commands; quiet longer
+/// than this, but not past [`ACTIVE_GRACE_MS`], it is thinking.
+const BUSY_GRACE_MS: i64 = 30_000;
 /// How much of an invite's secret is shown; the rest is masked, as it is the
 /// key to the project.
 const SHOWN_SECRET: usize = 8;
@@ -118,7 +121,11 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceAgent {
     pub agent: ConnectedAgent,
+    /// At work: running commands, or between the commands of one task.
     pub active: bool,
+    /// Running a command now, or one moments ago; at work but not busy, it
+    /// is thinking.
+    pub busy: bool,
     pub last_active_at: Option<String>,
     /// False when the sessions could not be read, which is not the same as
     /// there being none.
@@ -147,12 +154,13 @@ pub fn resolve(
                 return WorkspaceAgent {
                     agent: agent.clone(),
                     active: false,
+                    busy: false,
                     last_active_at: None,
                     activity_known: false,
                 };
             };
             let mut last: Option<(i64, &str)> = None;
-            let mut active = false;
+            let mut running = false;
             for session in sessions.iter().filter(|s| s.grant_id == agent.grant_id) {
                 let reports_commands = session.commands_running.is_some();
                 let at = if reports_commands {
@@ -169,15 +177,14 @@ pub fn resolve(
                 let open = session.state != "closed"
                     && millis(&session.lease_until).is_some_and(|lease| lease > now_ms);
                 if open && (!reports_commands || session.commands_running.unwrap_or(0) > 0) {
-                    active = true;
+                    running = true;
                 }
             }
-            if last.is_some_and(|(ms, _)| now_ms - ms < ACTIVE_GRACE_MS) {
-                active = true;
-            }
+            let quiet_for = last.map(|(ms, _)| now_ms - ms);
             WorkspaceAgent {
                 agent: agent.clone(),
-                active,
+                active: running || quiet_for.is_some_and(|quiet| quiet < ACTIVE_GRACE_MS),
+                busy: running || quiet_for.is_some_and(|quiet| quiet < BUSY_GRACE_MS),
                 last_active_at: last.map(|(_, at)| at.to_owned()),
                 activity_known: true,
             }
@@ -407,6 +414,47 @@ mod tests {
         let quiet = one(Some(&[closed_connection]));
         assert!(!quiet.active);
         assert_eq!(quiet.last_active_at, Some(at(700)));
+    }
+
+    /// At work, an Agent is busy at its commands, or thinking between them
+    /// once it has been quiet a while; past the grace it rests.
+    #[test]
+    fn an_agent_at_work_is_busy_or_thinking() {
+        let idle = Session {
+            grant_id: "g1".into(),
+            state: "active".into(),
+            created_at: at(9000),
+            lease_until: at(-30),
+            commands_running: Some(0),
+            ..Default::default()
+        };
+        let with = |running: u32, seconds_ago: i64| {
+            one(Some(&[Session {
+                commands_running: Some(running),
+                last_command_at: Some(at(seconds_ago)),
+                ..idle.clone()
+            }]))
+        };
+        let running = with(1, 600);
+        assert!(running.active && running.busy);
+        let moments_ago = with(0, 10);
+        assert!(moments_ago.active && moments_ago.busy);
+        let thinking = with(0, 60);
+        assert!(thinking.active && !thinking.busy);
+        let resting = with(0, 600);
+        assert!(!resting.active && !resting.busy);
+        // A server that only reports connections: busy while one is open.
+        let open = Session {
+            grant_id: "g1".into(),
+            state: "active".into(),
+            created_at: at(900),
+            lease_until: at(-30),
+            ..Default::default()
+        };
+        let older = one(Some(&[open]));
+        assert!(older.active && older.busy);
+        // Unreadable sessions say nothing.
+        assert!(!one(None).busy);
     }
 
     #[test]
