@@ -1145,7 +1145,7 @@ declare global {
         callback: (state: DesktopCloudAuthStateSnapshot) => void,
       ) => () => void;
       onCloudAuthError: (
-        callback: (payload: { message?: string }) => void,
+        callback: (payload: { message?: string; code?: string; reason?: string }) => void,
       ) => () => void;
       requestCloudApi: (request: {
         apiBaseUrl: string;

@@ -263,6 +263,49 @@ pub fn unavailable(cx: &App) -> Option<Error> {
         .read(cx)
         .unavailable
 }
+/// Localized user-facing message for Cloud authentication errors (#121).
+/// Never exposes raw English fallback strings when the UI is in another locale,
+/// and gives OS-specific next steps when system credential storage is blocked.
+pub fn error_message(error: Error, status: Option<Status>) -> &'static str {
+    error_message_for_os(
+        error,
+        status,
+        crate::platform::capabilities::Capabilities::probe().os,
+    )
+}
+pub(crate) fn error_message_for_os(
+    error: Error,
+    status: Option<Status>,
+    os: crate::platform::os::Os,
+) -> &'static str {
+    use crate::platform::os::Os;
+    let key = match error {
+        Error::SecureStorage if status == Some(Status::StorageBlocked) => {
+            "native.auth.error.secureStorageSignOut"
+        }
+        Error::SecureStorage | Error::Unsupported => match os {
+            Os::Macos => "native.auth.error.secureStorageMac",
+            Os::Windows => "native.auth.error.secureStorageWindows",
+            Os::Linux => "native.auth.error.secureStorageLinux",
+            Os::Other => "native.auth.error.secureStorageGeneric",
+        },
+        Error::Configuration => "native.auth.error.configuration",
+        Error::Unavailable => "native.auth.error.unavailable",
+        Error::Timeout => "native.auth.error.timeout",
+        Error::InvalidResponse => "native.auth.error.invalidResponse",
+        Error::InvalidCredentials => "native.auth.error.invalidCredentials",
+        Error::SessionChanged => "native.auth.error.sessionChanged",
+        Error::Cancelled => "native.auth.error.cancelled",
+        Error::Expired => "native.auth.error.expired",
+        Error::NoProviders => "native.auth.error.noProviders",
+        Error::RemoteLogoutUnavailable => "native.auth.error.remoteLogoutUnavailable",
+        Error::Http(_) | Error::Service(_, _) | Error::Response(..) => {
+            "native.auth.error.requestFailed"
+        }
+        Error::OutcomeUnknown => "native.auth.error.outcomeUnknown",
+    };
+    crate::localization::t(key)
+}
 /// Starts the browser sign-in (`CloudSignedOutRoute`).
 pub fn sign_in(cx: &App) {
     if let Some(service) = cx.try_global::<CloudAccountService>() {
@@ -402,5 +445,30 @@ mod tests {
             assert!(s.prepare_close(cx).unwrap());
             assert!(s.admitted().is_none());
         });
+    }
+
+    #[test]
+    fn localized_cloud_auth_error_messages_give_actionable_os_guidance() {
+        use crate::platform::os::Os;
+        let prev = crate::localization::current_code();
+        crate::localization::set_current("zh-Hans");
+        let mac_zh = error_message_for_os(Error::SecureStorage, Some(Status::SignedOut), Os::Macos);
+        assert!(mac_zh.contains("钥匙串访问"), "{mac_zh}");
+        let win_zh = error_message_for_os(Error::Unsupported, Some(Status::SignedOut), Os::Windows);
+        assert!(win_zh.contains("Windows 凭据管理器"), "{win_zh}");
+        let linux_zh =
+            error_message_for_os(Error::SecureStorage, Some(Status::SignedOut), Os::Linux);
+        assert!(linux_zh.contains("GNOME Keyring"), "{linux_zh}");
+        let signout_zh = error_message_for_os(
+            Error::SecureStorage,
+            Some(Status::StorageBlocked),
+            Os::Macos,
+        );
+        assert!(signout_zh.contains("退出登录"), "{signout_zh}");
+
+        crate::localization::set_current("en");
+        let mac_en = error_message_for_os(Error::SecureStorage, Some(Status::SignedOut), Os::Macos);
+        assert!(mac_en.contains("Keychain Access"), "{mac_en}");
+        crate::localization::set_current(&prev);
     }
 }

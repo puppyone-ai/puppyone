@@ -206,17 +206,18 @@ impl Broker {
         completion.deadline = None;
         let _ = self.update(&completion, |s| {
             s.login = None;
-            s.status = if error == Error::SecureStorage {
-                Status::StorageBlocked
-            } else if matches!(s.status, Status::SigningIn | Status::SignedOut)
-                && s.session.as_ref().is_some_and(Session::fresh)
-            {
-                Status::Authenticated
-            } else if s.credential.is_some() {
-                Status::Offline
-            } else {
-                Status::SignedOut
-            };
+            s.status =
+                if error == Error::SecureStorage && (s.credential.is_some() || s.logout_pending) {
+                    Status::StorageBlocked
+                } else if matches!(s.status, Status::SigningIn | Status::SignedOut)
+                    && s.session.as_ref().is_some_and(Session::fresh)
+                {
+                    Status::Authenticated
+                } else if s.credential.is_some() {
+                    Status::Offline
+                } else {
+                    Status::SignedOut
+                };
             s.error = Some(error);
         });
     }
@@ -294,6 +295,10 @@ impl Broker {
         std::thread::spawn(move || {
             let mut fence = fence;
             fence.deadline = Some(deadline);
+            if !broker.store.is_available() {
+                broker.fail(&fence, Error::SecureStorage);
+                return;
+            }
             let environment = broker.state.lock().unwrap().environment.clone();
             let result = broker
                 .remote

@@ -974,3 +974,23 @@ fn a_same_account_sign_in_replays_what_is_safe_once() {
         }
     }
 }
+
+#[test]
+fn unavailable_secure_storage_fails_sign_in_before_opening_browser() {
+    let remote = Arc::new(FakeRemote::default());
+    let store = Arc::new(MemoryStore::default());
+    store.unavailable.store(true, Ordering::SeqCst);
+    let (broker, browser) = Broker::new(env(), remote.clone(), store.clone());
+    broker.sign_in();
+    wait(|| {
+        snapshot(&broker).status == Status::SignedOut
+            && snapshot(&broker).error == Some(Error::SecureStorage)
+    });
+    assert!(
+        browser.try_recv().is_err(),
+        "browser must not open when secure storage is unavailable"
+    );
+    assert_eq!(remote.providers_calls.load(Ordering::SeqCst), 0);
+    assert!(store.load().unwrap().is_none());
+    broker.shutdown();
+}

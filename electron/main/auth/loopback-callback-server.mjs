@@ -76,7 +76,16 @@ export async function startLoopbackCallbackServer({
         logger.warn?.("PuppyOne browser sign-in handoff failed.", {
           error: error instanceof Error ? error.message : String(error),
         });
-        if (!response.headersSent) respond(response, 400, "failed", locale, geistFont);
+        const storageUnavailable = error?.code === "SECURE_STORAGE_UNAVAILABLE";
+        if (!response.headersSent) {
+          respond(
+            response,
+            storageUnavailable ? 503 : 400,
+            storageUnavailable ? "storageUnavailable" : "failed",
+            locale,
+            geistFont,
+          );
+        }
         void close().catch(() => undefined);
       }
       return;
@@ -118,7 +127,14 @@ export async function startLoopbackCallbackServer({
       logger.warn?.("PuppyOne loopback callback failed.", {
         error: error instanceof Error ? error.message : String(error),
       });
-      respond(response, 500, "failed", locale, geistFont);
+      const storageUnavailable = error?.code === "SECURE_STORAGE_UNAVAILABLE";
+      respond(
+        response,
+        storageUnavailable ? 503 : 500,
+        storageUnavailable ? "storageUnavailable" : "failed",
+        locale,
+        geistFont,
+      );
       void close().catch(() => undefined);
     }
   });

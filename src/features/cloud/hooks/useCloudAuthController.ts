@@ -3,8 +3,10 @@ import { useLocalization } from "@puppyone/localization/react";
 import { openCloudApp } from "../../../lib/cloudApi";
 import {
   getCachedDesktopCloudAuthState,
+  isSecureStorageUnavailableError,
   onDesktopCloudAuthError,
   onDesktopCloudAuthStateChanged,
+  resolveSecureStorageErrorKey,
   startDesktopCloudOAuth,
   supportsDesktopCloudOAuth,
 } from "../../../lib/cloudSession";
@@ -13,6 +15,10 @@ import {
   formatCloudMessage,
   type CloudMessageDescriptor,
 } from "../cloudPresentation";
+
+type AuthControllerError =
+  | { kind: "descriptor"; descriptor: CloudMessageDescriptor }
+  | { kind: "localeKey"; key: string };
 
 export function useCloudAuthController({
   cloudApiBaseUrl,
@@ -23,12 +29,16 @@ export function useCloudAuthController({
   const [signingIn, setSigningIn] = useState(() => (
     getCachedDesktopCloudAuthState()?.status === "signing-in"
   ));
-  const [error, setError] = useState<CloudMessageDescriptor | null>(null);
+  const [error, setError] = useState<AuthControllerError | null>(null);
 
   useEffect(() => {
-    return onDesktopCloudAuthError((message) => {
+    return onDesktopCloudAuthError((message, details) => {
       setSigningIn(false);
-      setError(cloudMessage("auth-start-failed", undefined, message));
+      if (isSecureStorageUnavailableError(message, details)) {
+        setError({ kind: "localeKey", key: resolveSecureStorageErrorKey(message, details) });
+        return;
+      }
+      setError({ kind: "descriptor", descriptor: cloudMessage("auth-start-failed", undefined, message) });
     });
   }, []);
 
@@ -58,17 +68,26 @@ export function useCloudAuthController({
       }
     } catch (loginError) {
       setSigningIn(false);
-      setError(cloudMessage(
-        "auth-start-failed",
-        undefined,
-        loginError instanceof Error ? loginError.message : undefined,
-      ));
+      if (isSecureStorageUnavailableError(loginError)) {
+        setError({ kind: "localeKey", key: resolveSecureStorageErrorKey(loginError) });
+        return;
+      }
+      setError({
+        kind: "descriptor",
+        descriptor: cloudMessage(
+          "auth-start-failed",
+          undefined,
+          loginError instanceof Error ? loginError.message : undefined,
+        ),
+      });
     }
   };
 
   return {
     signingIn,
-    error: error ? formatCloudMessage(error, t) : null,
+    error: error
+      ? (error.kind === "localeKey" ? t(error.key) : formatCloudMessage(error.descriptor, t))
+      : null,
     startSignIn: () => void startCloudLogin(),
   };
 }

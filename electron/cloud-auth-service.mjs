@@ -106,6 +106,19 @@ export function createCloudAuthService({
     if (!normalizedApiBase) throw new Error("Cloud API base URL is invalid.");
     await ensureCredentialLoaded();
     if (authStatus === "signing-out") throw createSessionChangedError();
+    if (typeof credentialStore.assertAvailable === "function") {
+      try {
+        credentialStore.assertAvailable();
+      } catch (error) {
+        if (error?.code === "SECURE_STORAGE_UNAVAILABLE") {
+          broadcastAuthError(safeErrorMessage(error, "Secure credential storage is unavailable on this device."), {
+            code: error.code,
+            reason: error.reason,
+          });
+        }
+        throw error;
+      }
+    }
     const normalizedProvider = normalizeOAuthProvider(provider);
     const startKey = getOAuthStartKey(normalizedApiBase);
     const pendingState = findPendingOAuthState(startKey);
@@ -163,7 +176,7 @@ export function createCloudAuthService({
         callbackServer = await startCallbackServer({
           logger, appPath: app.getAppPath?.(), getLocale, returnAppUrl,
           onReturnToApp: revealWindow,
-          onCallback: (callbackUrl) => handleCallback(callbackUrl),
+          onCallback: (callbackUrl) => handleCallback(callbackUrl, { rethrowStorageUnavailable: true }),
           isExpectedCallback: (callbackUrl) => isExpectedPendingCallback(callbackUrl),
           onLoginRequest: receiveSession,
         });
@@ -209,7 +222,7 @@ export function createCloudAuthService({
     }
   }
 
-  async function handleCallback(callbackUrl) {
+  async function handleCallback(callbackUrl, { rethrowStorageUnavailable = false } = {}) {
     try {
       const url = new URL(callbackUrl);
       const state = url.searchParams.get("state");
@@ -237,6 +250,7 @@ export function createCloudAuthService({
       return await finishNativeSignIn(pending, data);
     } catch (error) {
       reportSignInFailure("Cloud OAuth callback failed:", error);
+      if (rethrowStorageUnavailable && error?.code === "SECURE_STORAGE_UNAVAILABLE") throw error;
       return null;
     }
   }
@@ -253,7 +267,10 @@ export function createCloudAuthService({
     logger.error?.(context, safeErrorMessage(error));
     // A sign-out in progress owns the status until it finishes clearing.
     if (!runtimeSession && authStatus !== "signing-out") setAuthStatus(credential ? "offline-authenticated" : "signed-out", { broadcast: false });
-    broadcastAuthError(safeErrorMessage(error, "Cloud sign-in failed."));
+    broadcastAuthError(safeErrorMessage(error, "Cloud sign-in failed."), {
+      code: typeof error?.code === "string" ? error.code : undefined,
+      reason: typeof error?.reason === "string" ? error.reason : undefined,
+    });
     broadcastPublicState();
     revealWindow();
   }
@@ -737,10 +754,13 @@ export function createCloudAuthService({
     }
   }
 
-  function broadcastAuthError(message) {
+  function broadcastAuthError(message, details = {}) {
+    const payload = details?.code
+      ? { message, code: details.code, ...(details.reason ? { reason: details.reason } : {}) }
+      : { message };
     for (const window of getWindows()) {
       if (window.isDestroyed()) continue;
-      window.webContents.send("cloud-auth:error", { message });
+      window.webContents.send("cloud-auth:error", payload);
     }
   }
 
