@@ -24,7 +24,7 @@ use crate::{
     localization::{t, tf},
     platform::{
         html_page_store,
-        webview::{Budgeted, Content, Entry, Ipc, SCHEME, Source},
+        webview::{Budgeted, Content, Entry, Ipc, Reporting, SCHEME, Source},
     },
     theme,
     ui::appearance::ActiveAppearance,
@@ -43,6 +43,9 @@ const INTERACTION_CSS: &str = include_str!("../../../assets/web/html-preview-int
 /// `projectCloudHtml`: a hosted document's assets come through its
 /// provider, at most 64 references and 4 MiB per projection.
 const MAX_REFERENCES: usize = 64;
+/// How far the other mode has to have scrolled the page (of its whole
+/// height) for Interact to follow it.
+const SCROLL_MOVED: f32 = 0.01;
 
 /// Where allowances and page storage are kept; tests keep theirs apart.
 fn store() -> PathBuf {
@@ -118,6 +121,14 @@ struct State {
     js_errors: Vec<HtmlJsError>,
     has_annotations: bool,
     fullpage_slices: Option<FullpageSlices>,
+    /// The text the running page was made from.
+    shown: Option<blake3::Hash>,
+    /// Where the page was scrolled to when Edit or Source took its place.
+    suspended_at: f32,
+    /// The shown page's resources that could not be read, and the reports
+    /// of them.
+    unloaded: HashSet<PathBuf>,
+    reports: Option<Task<()>>,
 }
 
 /// Interact's page and its decisions, shared by the surface and the Edit
@@ -221,9 +232,72 @@ impl Interact {
             .read(cx)
             .evaluate("window.__puppyoneReportScroll&&window.__puppyoneReportScroll()");
     }
+    /// Edit or Source takes the page's place: it keeps running, hidden, so
+    /// coming back costs nothing.
+    pub fn suspend(&self, cx: &App) {
+        self.query_scroll(cx);
+        self.state.borrow_mut().suspended_at = self.scroll_ratio.get();
+    }
+    /// Back from Edit or Source. A page that still shows the document's text
+    /// carries on as it was (what its scripts drew, what the person opened,
+    /// the resources it already read) and only follows where the other mode
+    /// was scrolled to; a changed text loads again.
+    pub fn resume(&self, cx: &mut App) {
+        let text = self.source.text(cx).unwrap_or_default();
+        let current = self.state.borrow().shown == Some(blake3::hash(text.as_bytes()));
+        if !current {
+            return self.refresh(cx);
+        }
+        let (from, to) = (self.state.borrow().suspended_at, self.scroll_ratio.get());
+        if to > 0. && (to - from).abs() > SCROLL_MOVED {
+            let script = scroll_script(to);
+            self.frame
+                .update(cx, |f, _| f.set_restore_script(Some(script.clone())));
+            self.frame.read(cx).evaluate(&script);
+        } else {
+            // The other mode's position is not the page's: ask it again.
+            self.query_scroll(cx);
+        }
+        self.redraw(cx);
+    }
+    /// How many of the shown page's resources could not be read.
+    pub fn unloaded(&self) -> usize {
+        self.state.borrow().unloaded.len()
+    }
+    /// Says that resources the page needs could not be read, with a reload
+    /// that reads them again.
+    pub fn unloaded_notice(&self) -> Option<crate::ui::components::FloatingNotice> {
+        use crate::ui::components::{FloatingNotice, NoticeAction, NoticeTone};
+        let count = self.unloaded();
+        if count == 0 {
+            return None;
+        }
+        let (retry, dismiss) = (self.clone(), self.clone());
+        Some(
+            FloatingNotice::new(
+                "html-unloaded",
+                tf("native.html.unloaded", &[("count", count.into())]),
+            )
+            .tone(NoticeTone::Warning)
+            .action(NoticeAction::new(
+                "html-unloaded-retry",
+                t("common.action.retry"),
+                move |_, cx| retry.refresh(cx),
+            ))
+            .on_dismiss(move |_, cx| {
+                dismiss.state.borrow_mut().unloaded.clear();
+                dismiss.redraw(cx);
+            }),
+        )
+    }
     #[cfg(test)]
     pub fn bound_name(&self) -> String {
         self.name.borrow().clone()
+    }
+    /// Which shown page this is (each load is a new one).
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.state.borrow().generation
     }
     #[cfg(test)]
     pub fn current_entry_html(&self, cx: &App) -> Option<String> {
@@ -498,9 +572,12 @@ impl Interact {
         }
         let budget = viewer_budget("html-artifact");
         let (tx, rx) = async_channel::unbounded::<String>();
+        let (unavailable, reports) = async_channel::unbounded::<PathBuf>();
         {
             let mut st = self.state.borrow_mut();
             st.generation += 1;
+            st.shown = Some(blake3::hash(text.as_bytes()));
+            st.unloaded.clear();
             #[cfg(test)]
             {
                 st.channel = Some(tx.clone());
@@ -510,7 +587,10 @@ impl Interact {
             .assets
             .clone()
             .filter(|_| self.folder.is_none())
-            .map(|source| Source(Arc::new(Budgeted::new(source, MAX_REFERENCES, budget))));
+            .map(|source| {
+                let budgeted = Budgeted::new(source, MAX_REFERENCES, budget);
+                Source(Arc::new(Reporting::new(budgeted, unavailable)))
+            });
         let content = preview_content(
             text,
             &scripts,
@@ -536,7 +616,24 @@ impl Interact {
                 cx.update(|cx| this.receive(message, base, folder, cx));
             }
         });
-        self.state.borrow_mut().inbox = Some(inbox);
+        let this = Rc::downgrade(&self.0);
+        let reports = cx.spawn(async move |cx| {
+            while let Ok(path) = reports.recv().await {
+                let Some(this) = this.upgrade().map(Interact) else {
+                    break;
+                };
+                cx.update(|cx| {
+                    if this.state.borrow_mut().unloaded.insert(path) {
+                        this.redraw(cx);
+                    }
+                });
+            }
+        });
+        {
+            let mut st = self.state.borrow_mut();
+            st.inbox = Some(inbox);
+            st.reports = Some(reports);
+        }
         if self.file_mode {
             self.emit_tool(HtmlToolEvent::StateChanged, cx);
         }
@@ -915,13 +1012,9 @@ impl Interact {
                 {
                     let clamped = (ratio as f32).clamp(0.0, 1.0);
                     self.scroll_ratio.set(clamped);
-                    let restore = format!(
-                        "(()=>{{const el=document.scrollingElement||document.documentElement||document.body;\
-                         if(!el)return;const m=Math.max(0,el.scrollHeight-el.clientHeight);\
-                         if(m>0)window.scrollTo(0,m*{clamped:.6});}})()"
-                    );
-                    self.frame
-                        .update(cx, |f, _| f.set_restore_script(Some(restore)));
+                    self.frame.update(cx, |f, _| {
+                        f.set_restore_script(Some(scroll_script(clamped)))
+                    });
                 }
             }
             _ => {}
@@ -1084,6 +1177,15 @@ pub(crate) fn probe_content(text: &str, ipc: Ipc) -> Content {
     let mut scripts = html_page::link_script(None);
     scripts.push_str(&preview_scroll_script(0.));
     preview_content(text, &scripts, false, None, None, ipc)
+}
+
+/// Scrolls the page to `ratio` of its height.
+fn scroll_script(ratio: f32) -> String {
+    format!(
+        "(()=>{{const el=document.scrollingElement||document.documentElement||document.body;\
+         if(!el)return;const m=Math.max(0,el.scrollHeight-el.clientHeight);\
+         if(m>0)window.scrollTo(0,m*{ratio:.6});}})()"
+    )
 }
 
 fn preview_scroll_script(initial_ratio: f32) -> String {

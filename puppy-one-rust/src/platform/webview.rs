@@ -36,6 +36,9 @@ const ENTRY: &str = "__entry__";
 pub enum SourceError {
     NotFound,
     TooLarge,
+    /// The resource exists but could not be read now (the Cloud did not
+    /// answer, the sign-in was briefly unavailable): `503`, never a `404`.
+    Unavailable,
 }
 
 /// Relative resources that do not live in a local folder (a Cloud
@@ -274,6 +277,41 @@ impl<S: ResourceSource> ResourceSource for Budgeted<S> {
         } else {
             Err(SourceError::NotFound)
         }
+    }
+}
+/// A source that tells its owner which resources could not be read now
+/// ([`SourceError::Unavailable`]), so the page that is missing them can say so.
+pub struct Reporting<S> {
+    inner: S,
+    unavailable: async_channel::Sender<PathBuf>,
+}
+impl<S> Reporting<S> {
+    pub fn new(inner: S, unavailable: async_channel::Sender<PathBuf>) -> Self {
+        Self { inner, unavailable }
+    }
+}
+impl<S: ResourceSource> ResourceSource for Reporting<S> {
+    fn is_live(&self) -> bool {
+        self.inner.is_live()
+    }
+    fn read(&self, relative: &Path) -> Option<Vec<u8>> {
+        self.read_checked(relative, u64::MAX).ok()
+    }
+    fn open(&self, relative: &Path) -> std::io::Result<Option<ResourceStream>> {
+        self.inner.open(relative)
+    }
+    fn mime(&self, relative: &Path) -> Option<&'static str> {
+        self.inner.mime(relative)
+    }
+    fn size(&self, relative: &Path) -> Option<u64> {
+        self.inner.size(relative)
+    }
+    fn read_checked(&self, relative: &Path, max_bytes: u64) -> Result<Vec<u8>, SourceError> {
+        let read = self.inner.read_checked(relative, max_bytes);
+        if read == Err(SourceError::Unavailable) {
+            let _ = self.unavailable.try_send(relative.to_path_buf());
+        }
+        read
     }
 }
 /// What a host serves.
@@ -840,6 +878,44 @@ mod tests {
         // total crosses 15 bytes; a third is past the reference budget.
         assert_eq!(respond(&content, "/img/a.png").0, 404);
         assert_eq!(respond(&content, "/img/b.png").0, 404);
+    }
+
+    /// A resource that exists but cannot be read now is a `503`, not a
+    /// missing file, and the page's owner hears which one it was; a file
+    /// that is not there is not reported.
+    #[test]
+    fn an_unreadable_resource_is_unavailable_and_reported_and_a_missing_one_is_not() {
+        let reader = Source::with_size(
+            |_| None,
+            |relative| match relative.to_str() {
+                Some("page.js") => Err(SourceError::Unavailable),
+                Some("style.css") => Ok(b"body{}".to_vec()),
+                _ => Err(SourceError::NotFound),
+            },
+        );
+        let (unavailable, reports) = async_channel::unbounded();
+        let budgeted = Budgeted::new(reader, 8, 1024);
+        let content = Content {
+            root: None,
+            source: Some(Source(std::sync::Arc::new(Reporting::new(
+                budgeted,
+                unavailable,
+            )))),
+            entry: Entry::Html("<p>hi</p>".into()),
+            max_bytes: 64,
+            assets: vec![],
+            ipc: None,
+            policy: None,
+            frames: None,
+            disk_assets: None,
+            locked: false,
+        }
+        .prepare();
+        assert_eq!(respond(&content, "/page.js").0, 503);
+        assert_eq!(respond(&content, "/missing.js").0, 404);
+        assert_eq!(respond(&content, "/style.css").0, 200);
+        assert_eq!(reports.try_recv(), Ok(PathBuf::from("page.js")));
+        assert!(reports.try_recv().is_err());
     }
 
     #[test]

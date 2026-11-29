@@ -304,3 +304,43 @@ fn a_late_previous_provider_cannot_replace_a_rebound_preview_or_subscription() {
     assert_eq!(stale.subscribers(), 0);
     assert_eq!(current.subscribers(), 1);
 }
+
+/// A hosted page's resource that fails in transit is read again before the
+/// page hears it is unavailable; a missing file or a refusal is answered at
+/// once, and nothing is read more often than the waits allow.
+#[test]
+fn a_hosted_page_resource_is_read_again_after_a_passing_failure() {
+    use crate::platform::webview::{ResourceSource, SourceError};
+    use crate::workspace::testing::Memory;
+    let provider = Arc::new(Memory::new("memory://fixtures/assets/"));
+    let assets = WorkspaceAssets {
+        workspace: Workspace::from_provider(provider.clone()).unwrap(),
+        base: PathBuf::from("site"),
+        retries: &[Duration::ZERO, Duration::ZERO],
+    };
+    let page = Path::new("page.js");
+    let fail = |kinds: &[ErrorKind]| {
+        *provider.failing_previews.lock().unwrap() = kinds.iter().copied().collect();
+        provider.calls.store(0, Ordering::SeqCst);
+    };
+    let calls = || provider.calls.load(Ordering::SeqCst);
+
+    fail(&[ErrorKind::Io, ErrorKind::OutcomeUnknown]);
+    assert_eq!(assets.read_checked(page, 64), Ok(vec![1, 2, 3]));
+    assert_eq!(calls(), 3);
+
+    fail(&[ErrorKind::Io; 3]);
+    assert_eq!(assets.read_checked(page, 64), Err(SourceError::Unavailable));
+    assert_eq!(calls(), 3, "two waits, three reads");
+
+    fail(&[ErrorKind::NotFound]);
+    assert_eq!(assets.read_checked(page, 64), Err(SourceError::NotFound));
+    assert_eq!(calls(), 1);
+
+    fail(&[ErrorKind::PermissionDenied]);
+    assert_eq!(assets.read_checked(page, 64), Err(SourceError::Unavailable));
+    assert_eq!(calls(), 1, "a refusal is not read again");
+
+    fail(&[]);
+    assert_eq!(assets.read_checked(page, 2), Err(SourceError::TooLarge));
+}

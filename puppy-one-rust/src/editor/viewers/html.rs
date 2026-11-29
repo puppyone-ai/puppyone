@@ -57,6 +57,16 @@ enum Mode {
 
 type FlushCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+/// Edit's note that the page's scripts do not run there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ScriptsNote {
+    #[default]
+    Hidden,
+    Shown,
+    /// Closed: not shown again while the document is open.
+    Dismissed,
+}
+
 pub fn open(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> Box<dyn ViewerSurface> {
     Box::new(surface(request, window, cx))
 }
@@ -75,17 +85,19 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
     let empty = cx.new(|_| EmptyPage);
     let mode = Rc::new(Cell::new(Mode::Preview));
     let visual: Rc<RefCell<Option<html_visual::Session>>> = Rc::new(RefCell::new(None));
+    let scripts_note: Rc<Cell<ScriptsNote>> = Rc::default();
     let source_panel = Rc::new(Cell::new(false));
     let split = request.file_mode.then(|| {
         let mode = mode.clone();
         let visual = visual.clone();
         let interact = interact.clone();
         let empty = empty.clone();
+        let note = scripts_note.clone();
         let source = source.clone();
         let panel_open = source_panel.clone();
         cx.new(|cx| {
             SourceSplit::new(
-                move || page_element(mode.get(), &visual, &interact, &empty),
+                move || page_element(mode.get(), &visual, &interact, &empty, &note),
                 move || panel_open.get().then(|| source.element()),
                 cx,
             )
@@ -129,6 +141,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
         let name = name.clone();
         let read_only = read_only.clone();
         let scroll_ratio = scroll_ratio.clone();
+        let scripts_note = scripts_note.clone();
         interact.set_on_edit(Rc::new(move |cx| {
             let lower = name.borrow().to_ascii_lowercase();
             if mode.get() != Mode::Preview
@@ -143,7 +156,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
             if !html_visual::admits(&doc_name, &text) {
                 return;
             }
-            interact_ref.query_scroll(cx);
+            interact_ref.suspend(cx);
             let (mode, visual, interact_ref, source, split, dark, read_only, scroll_ratio) = (
                 mode.clone(),
                 visual.clone(),
@@ -154,6 +167,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
                 read_only.clone(),
                 scroll_ratio.clone(),
             );
+            let scripts_note = scripts_note.clone();
             let _ = cx.update_window(window_handle, move |_, window, cx| {
                 let unavailable: html_visual::Unavailable = {
                     let (mode, visual, interact, split) = (
@@ -166,7 +180,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
                         if mode.get() != Mode::Edit {
                             return;
                         }
-                        interact.refresh(cx);
+                        interact.resume(cx);
                         mode.set(Mode::Preview);
                         *interact.notice.borrow_mut() = Some(t("editor.html.unsupported").into());
                         if let Some(split) = &split {
@@ -184,6 +198,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
                         interact.emit_find_result(current, total, cx);
                     })
                 };
+                scripts_note.set(note_scripts(scripts_note.get(), &text));
                 let session = html_visual::Session::start(
                     html_visual::Params {
                         text,
@@ -226,6 +241,7 @@ fn surface(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> HtmlS
         read_only,
         scroll_ratio,
         visual,
+        scripts_note,
     }
 }
 
@@ -315,12 +331,95 @@ fn meta_http_equiv(tag: &str) -> Option<String> {
     })
 }
 
+/// Whether the page runs a script. Edit shows the page without them, so
+/// what they draw is missing there; JSON and other data blocks never run.
+fn runs_scripts(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("<script") {
+        rest = &rest[at..];
+        let named = rest[7..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_ascii_whitespace() || c == '>' || c == '/');
+        let Some(close) = tag_end(rest) else {
+            return named;
+        };
+        if named {
+            let kind = attribute(&rest[7..close], "type").unwrap_or_default();
+            let kind = kind.trim();
+            if kind.is_empty()
+                || kind == "module"
+                || kind.contains("javascript")
+                || kind.contains("ecmascript")
+                || kind == "text/jscript"
+                || kind == "text/livescript"
+            {
+                return true;
+            }
+        }
+        rest = &rest[close + 1..];
+    }
+    false
+}
+
+/// The value of the attribute `name` in a tag's attribute text, outside
+/// quotes; an attribute without a value is empty.
+fn attribute(attributes: &str, name: &str) -> Option<String> {
+    let mut rest = attributes;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace() || c == '=' || c == '/')
+            .unwrap_or(rest.len());
+        let attribute = &rest[..end];
+        rest = rest[end..].trim_start();
+        let value = match rest.strip_prefix('=') {
+            Some(value) => {
+                let value = value.trim_start();
+                let (value, after) = match value.chars().next() {
+                    Some(quote @ ('"' | '\'')) => match value[1..].find(quote) {
+                        Some(close) => (&value[1..close + 1], &value[close + 2..]),
+                        None => (&value[1..], ""),
+                    },
+                    _ => {
+                        let end = value
+                            .find(|c: char| c.is_ascii_whitespace())
+                            .unwrap_or(value.len());
+                        (&value[..end], &value[end..])
+                    }
+                };
+                rest = after;
+                value
+            }
+            None => "",
+        };
+        if attribute == name {
+            return Some(value.to_owned());
+        }
+    }
+}
+
+/// Edit's scripts note for `text`, unless the person closed it.
+fn note_scripts(note: ScriptsNote, text: &str) -> ScriptsNote {
+    match note {
+        ScriptsNote::Dismissed => ScriptsNote::Dismissed,
+        _ if runs_scripts(text) => ScriptsNote::Shown,
+        _ => ScriptsNote::Hidden,
+    }
+}
+
 fn page_element(
     mode: Mode,
     visual: &RefCell<Option<html_visual::Session>>,
     interact: &Interact,
     empty: &Entity<EmptyPage>,
+    scripts_note: &Rc<Cell<ScriptsNote>>,
 ) -> AnyElement {
+    use crate::ui::components::{FloatingNotice, NoticeTone};
     let body = match mode {
         Mode::Source => div().size_full().into_any_element(),
         Mode::Edit => match visual.borrow().as_ref() {
@@ -330,22 +429,49 @@ fn page_element(
         Mode::Preview if interact.is_empty.get() => empty.clone().into_any_element(),
         Mode::Preview => interact.element(),
     };
-    let notice = interact.notice.borrow().clone().map(|text| {
+    let mut notices = Vec::new();
+    if let Some(text) = interact.notice.borrow().clone() {
         let notice = interact.notice.clone();
-        div().flex_shrink_0().p(px(8.)).child(
-            crate::ui::components::FloatingNotice::new("html-editor-notice", text)
-                .tone(crate::ui::components::NoticeTone::Danger)
+        notices.push(
+            FloatingNotice::new("html-editor-notice", text)
+                .tone(NoticeTone::Danger)
                 .on_dismiss(move |window, _| {
                     notice.borrow_mut().take();
                     window.refresh();
                 }),
-        )
-    });
+        );
+    }
+    if mode == Mode::Preview
+        && let Some(unloaded) = interact.unloaded_notice()
+    {
+        notices.push(unloaded);
+    }
+    if mode == Mode::Edit && scripts_note.get() == ScriptsNote::Shown {
+        let note = scripts_note.clone();
+        notices.push(
+            FloatingNotice::new("html-edit-scripts", t("native.html.editScripts"))
+                .tone(NoticeTone::Info)
+                .on_dismiss(move |window, _| {
+                    note.set(ScriptsNote::Dismissed);
+                    window.refresh();
+                }),
+        );
+    }
     div()
         .size_full()
         .flex()
         .flex_col()
-        .children(notice)
+        .when(!notices.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .p(px(8.))
+                    .children(notices),
+            )
+        })
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -365,6 +491,7 @@ struct HtmlSurface {
     scroll_ratio: Rc<Cell<f32>>,
     /// The Edit page while Edit mode is shown.
     visual: Rc<RefCell<Option<html_visual::Session>>>,
+    scripts_note: Rc<Cell<ScriptsNote>>,
 }
 
 impl Drop for HtmlSurface {
@@ -422,7 +549,9 @@ impl HtmlSurface {
             self.notify_split(cx);
             return false;
         }
-        self.interact.query_scroll(cx);
+        self.interact.suspend(cx);
+        self.scripts_note
+            .set(note_scripts(self.scripts_note.get(), &text));
         let unavailable: html_visual::Unavailable = {
             let (mode, visual, interact, split) = (
                 self.mode.clone(),
@@ -434,7 +563,7 @@ impl HtmlSurface {
                 if mode.get() != Mode::Edit {
                     return;
                 }
-                interact.refresh(cx);
+                interact.resume(cx);
                 mode.set(Mode::Preview);
                 *interact.notice.borrow_mut() = Some(t("editor.html.unsupported").into());
                 if let Some(split) = &split {
@@ -493,7 +622,7 @@ impl HtmlSurface {
             visual.borrow_mut().take();
             source.reveal_range(None, window, cx);
             if next == Mode::Preview {
-                interact.refresh(cx);
+                interact.resume(cx);
             }
             mode.set(next);
             if let Some(split) = &split {
@@ -543,7 +672,13 @@ impl ViewerSurface for HtmlSurface {
         if self.mode.get() == Mode::Source {
             return self.source.element();
         }
-        page_element(self.mode.get(), &self.visual, &self.interact, &self.empty)
+        page_element(
+            self.mode.get(),
+            &self.visual,
+            &self.interact,
+            &self.empty,
+            &self.scripts_note,
+        )
     }
 
     fn subscribe(&self, events: SurfaceEvents, cx: &mut App) -> Option<Subscription> {
@@ -713,9 +848,9 @@ impl ViewerSurface for HtmlSurface {
 
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {
         match cmd {
-            HostCommand::HtmlReload => {
-                self.interact.frame.update(cx, |f, _| f.reload());
-            }
+            // A new load, as Retry is: fresh read budgets and nothing
+            // reported about the page it replaces.
+            HostCommand::HtmlReload => self.interact.refresh(cx),
             HostCommand::Prepare => {
                 if let Some(session) = self.visual.borrow().as_ref() {
                     session.prepare(window, cx, |_, _| {});
@@ -831,9 +966,11 @@ impl ViewerSurface for HtmlSurface {
             if !self.start_visual(window, cx) {
                 return;
             }
+        } else if next == Mode::Source && self.mode.get() == Mode::Preview {
+            self.interact.suspend(cx);
         }
         if next == Mode::Preview {
-            self.interact.refresh(cx);
+            self.interact.resume(cx);
         }
         self.mode.set(next);
         self.notify_split(cx);
@@ -1110,6 +1247,7 @@ mod tests {
             read_only: Rc::new(Cell::new(false)),
             scroll_ratio,
             visual: Rc::new(RefCell::new(None)),
+            scripts_note: Rc::default(),
         }
     }
 
@@ -1184,6 +1322,243 @@ mod tests {
             let html = surface.interact.current_entry_html(cx).unwrap();
             assert!(html.contains("init=0.780000"), "{html}");
         });
+    }
+
+    /// Leaves Edit the way the page does: its last scroll position, then the
+    /// answer to the `prepare` barrier.
+    fn leave_edit(surface: &HtmlSurface, ratio: f32, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| surface.pane_segment(PaneSegmentId::Preview, window, cx));
+        let scroll = format!(r#"{{"type":"scroll","ratio":{ratio}}}"#);
+        assert!(cx.update(|_, _| surface.html_visual_deliver(&scroll)));
+        assert!(
+            cx.update(|_, _| surface.html_visual_deliver(r#"{"type":"prepared","request":1}"#))
+        );
+        cx.run_until_parked();
+        assert_eq!(surface.mode.get(), Mode::Preview);
+    }
+
+    fn enter_edit(surface: &HtmlSurface, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| surface.pane_segment(PaneSegmentId::Edit, window, cx));
+        assert!(cx.update(|_, _| surface.html_visual_deliver(r#"{"type":"ready"}"#)));
+        cx.run_until_parked();
+    }
+
+    /// Edit and back costs the page nothing: an unchanged document keeps the
+    /// running page (what its scripts drew, the resources it read) and only
+    /// follows a scroll made in Edit; Source and back does the same; a
+    /// changed document loads again.
+    #[gpui::test]
+    fn a_round_trip_keeps_the_running_page_unless_the_document_changed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            if cx.try_global::<gpui_kit::component::Theme>().is_none() {
+                gpui_kit::init(cx);
+            }
+        });
+        let text = "<!doctype html><html><body><h1>Chart</h1><script src=\"page.js\"></script></body></html>";
+        let (_, cx) = cx.add_window_view(|_, _| EmptyPage);
+        let surface: Rc<HtmlSurface> = cx.update(|window, cx| {
+            Rc::new(open_html_surface(
+                "html-keep",
+                "site/index.html",
+                text,
+                None,
+                None,
+                window,
+                cx,
+            ))
+        });
+        let evaluated: Rc<RefCell<Vec<String>>> = Rc::default();
+        let recorder = evaluated.clone();
+        cx.update(|_, cx| {
+            surface.interact.frame.update(cx, |f, _| {
+                f.record_evaluations(move |script| recorder.borrow_mut().push(script.into()))
+            })
+        });
+        let shown = cx.update(|_, _| surface.interact.generation());
+        let scrolled_to = |ratio: &str| {
+            evaluated
+                .borrow()
+                .iter()
+                .any(|s| s.contains("scrollTo") && s.contains(ratio))
+        };
+
+        // Interact was scrolled to 0.3; Edit, left where it opened.
+        cx.update(|_, cx| surface.html_page_deliver(r#"{"type":"scroll","ratio":0.3}"#, cx));
+        enter_edit(&surface, cx);
+        leave_edit(&surface, 0.3, cx);
+        assert_eq!(cx.update(|_, _| surface.interact.generation()), shown);
+        assert!(!scrolled_to("0.300000"));
+
+        // Edit's page is too short to scroll: Interact stays where it was
+        // and is asked for its own position again.
+        enter_edit(&surface, cx);
+        evaluated.borrow_mut().clear();
+        leave_edit(&surface, 0., cx);
+        assert_eq!(cx.update(|_, _| surface.interact.generation()), shown);
+        assert!(
+            evaluated
+                .borrow()
+                .iter()
+                .any(|s| s.contains("__puppyoneReportScroll()"))
+        );
+        assert!(!scrolled_to("0.000000"));
+
+        // Scrolled in Edit: Interact follows, still without loading again.
+        cx.update(|_, cx| surface.html_page_deliver(r#"{"type":"scroll","ratio":0.3}"#, cx));
+        enter_edit(&surface, cx);
+        leave_edit(&surface, 0.7, cx);
+        assert_eq!(cx.update(|_, _| surface.interact.generation()), shown);
+        assert!(scrolled_to("0.700000"));
+
+        // Source and back, nothing typed.
+        cx.update(|window, cx| {
+            surface.pane_segment(PaneSegmentId::Source, window, cx);
+            surface.pane_segment(PaneSegmentId::Preview, window, cx);
+        });
+        assert_eq!(cx.update(|_, _| surface.interact.generation()), shown);
+
+        // An edit made in Edit: the page loads the new text.
+        enter_edit(&surface, cx);
+        let from = text.find("Chart").unwrap();
+        let edit = format!(
+            r#"{{"type":"edit","generation":1,"edits":[{{"from":{from},"to":{},"insert":"Plot"}}]}}"#,
+            from + 5
+        );
+        assert!(cx.update(|_, _| surface.html_visual_deliver(&edit)));
+        leave_edit(&surface, 0.7, cx);
+        assert!(cx.update(|_, _| surface.interact.generation()) > shown);
+        let html = cx.update(|_, cx| surface.interact.current_entry_html(cx).unwrap());
+        assert!(html.contains("<h1>Plot</h1>"), "{html}");
+    }
+
+    /// Edit does not run the page's scripts, and says so once per document:
+    /// closed, the note stays closed; a page without scripts has none.
+    #[gpui::test]
+    fn edit_says_the_page_scripts_do_not_run_there(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            if cx.try_global::<gpui_kit::component::Theme>().is_none() {
+                gpui_kit::init(cx);
+            }
+        });
+        let (_, cx) = cx.add_window_view(|_, _| EmptyPage);
+        let open = |text: &str, cx: &mut VisualTestContext| -> Rc<HtmlSurface> {
+            cx.update(|window, cx| {
+                Rc::new(open_html_surface(
+                    "html-note",
+                    "site/index.html",
+                    text,
+                    None,
+                    None,
+                    window,
+                    cx,
+                ))
+            })
+        };
+        let plain = open("<!doctype html><body><h1>Plain</h1></body>", cx);
+        enter_edit(&plain, cx);
+        assert_eq!(plain.scripts_note.get(), ScriptsNote::Hidden);
+
+        let drawn = open(
+            "<!doctype html><body><div id=\"chart\"></div><script src=\"page.js\"></script></body>",
+            cx,
+        );
+        enter_edit(&drawn, cx);
+        assert_eq!(drawn.scripts_note.get(), ScriptsNote::Shown);
+        drawn.scripts_note.set(ScriptsNote::Dismissed);
+        leave_edit(&drawn, 0., cx);
+        enter_edit(&drawn, cx);
+        assert_eq!(drawn.scripts_note.get(), ScriptsNote::Dismissed);
+    }
+
+    #[test]
+    fn scripts_that_run_are_told_from_data_blocks() {
+        for text in [
+            "<script>draw()</script>",
+            "<SCRIPT SRC=\"page.js\"></SCRIPT>",
+            "<script type=\"module\" src=\"app.js\"></script>",
+            "<script type='text/javascript'>draw()</script>",
+            "<script defer src=page.js></script>",
+            "<script type=\"\">draw()</script>",
+            "<p>x</p><script",
+        ] {
+            assert!(runs_scripts(text), "{text}");
+        }
+        for text in [
+            "<p>No scripts</p>",
+            "<script type=\"application/ld+json\">{}</script>",
+            "<script type=\"application/json\" data-type=\"module\">{}</script>",
+            "<scripted-element></scripted-element>",
+            "<noscript>Turn scripts on</noscript>",
+        ] {
+            assert!(!runs_scripts(text), "{text}");
+        }
+    }
+
+    /// A hosted page's resource that could not be read now is counted and
+    /// offered again; loading the page again starts the count over.
+    #[gpui::test]
+    fn resources_a_hosted_page_could_not_read_are_reported_with_a_retry(cx: &mut TestAppContext) {
+        use crate::platform::webview::{ResourceSource, Source, SourceError};
+        cx.update(|cx| {
+            if cx.try_global::<gpui_kit::component::Theme>().is_none() {
+                gpui_kit::init(cx);
+            }
+        });
+        let text = "<!doctype html><body><script src=\"page.js\"></script></body>";
+        let (_, cx) = cx.add_window_view(|_, _| EmptyPage);
+        let surface = cx.update(|window, cx| {
+            let resolved = resolve(&EditorDocument::with_source(
+                "site/index.html",
+                SourceKind::Cloud,
+            ));
+            surface(
+                &SurfaceRequest {
+                    id: "html-unloaded",
+                    name: "site/index.html",
+                    input: SurfaceInput::Text(text),
+                    format: resolved.format,
+                    resolved_extension: Some(".html"),
+                    dark: false,
+                    scale: Scale::default(),
+                    workspace: None,
+                    file_mode: false,
+                    folder: None,
+                    web_source: Some(Source::with_size(
+                        |_| None,
+                        |_| Err(SourceError::Unavailable),
+                    )),
+                    assets: None,
+                    references: None,
+                    source_kind: SourceKind::Cloud,
+                    models: Default::default(),
+                },
+                window,
+                cx,
+            )
+        });
+        let read = |cx: &mut VisualTestContext, path: &str| {
+            cx.update(|_, cx| {
+                let frame = surface.interact.frame.read(cx);
+                let source = frame.content().unwrap().source.clone().unwrap();
+                source.read_checked(std::path::Path::new(path), 1024)
+            })
+        };
+        assert_eq!(read(cx, "page.js"), Err(SourceError::Unavailable));
+        assert_eq!(read(cx, "page.js"), Err(SourceError::Unavailable));
+        assert_eq!(read(cx, "data.js"), Err(SourceError::Unavailable));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, _| surface.interact.unloaded()), 2);
+        assert!(
+            cx.update(|_, _| surface.interact.unloaded_notice())
+                .is_some()
+        );
+
+        cx.update(|_, cx| surface.interact.refresh(cx));
+        assert_eq!(cx.update(|_, _| surface.interact.unloaded()), 0);
+        assert!(
+            cx.update(|_, _| surface.interact.unloaded_notice())
+                .is_none()
+        );
     }
 
     /// `TODO-94`: `rebind_name` updates `Interact`'s bound path and immediately

@@ -207,18 +207,81 @@ enum FolderCompleted {
     Children(Arc<Workspace>, PathBuf, workspace::Result<Vec<Node>>),
 }
 
+/// A hosted page's resource that could not be read in transit (the Cloud
+/// did not answer, the sign-in was briefly unavailable) is read again after
+/// these waits before the page is told it is unavailable.
+pub(super) const ASSET_RETRIES: [Duration; 3] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+];
+
+/// A hosted document's relative resources (its scripts, styles, images and
+/// data), read on the web view's request thread.
 pub(super) struct WorkspaceAssets {
     pub workspace: Arc<Workspace>,
     pub base: PathBuf,
+    /// The waits between attempts ([`ASSET_RETRIES`]; tests wait none).
+    pub retries: &'static [Duration],
+}
+
+impl WorkspaceAssets {
+    fn attempt(&self, path: &Path) -> workspace::Result<Option<Vec<u8>>> {
+        Ok(match self.workspace.resource(path)?.data()? {
+            workspace::PreviewData::Bytes { bytes, .. } => Some(bytes.to_vec()),
+            workspace::PreviewData::LocalFile(_) => None,
+        })
+    }
 }
 
 impl crate::platform::webview::ResourceSource for WorkspaceAssets {
     fn read(&self, relative: &Path) -> Option<Vec<u8>> {
+        self.read_checked(relative, u64::MAX).ok()
+    }
+
+    fn read_checked(
+        &self,
+        relative: &Path,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, crate::platform::webview::SourceError> {
+        use crate::platform::webview::SourceError;
+        use workspace::ErrorKind;
         let path = self.base.join(relative);
-        match self.workspace.resource(&path).ok()?.data().ok()? {
-            workspace::PreviewData::Bytes { bytes, .. } => Some(bytes.to_vec()),
-            workspace::PreviewData::LocalFile(_) => None,
-        }
+        let mut waits = self.retries.iter();
+        let mut attempts = 1;
+        let error = loop {
+            match self.attempt(&path) {
+                Ok(Some(bytes)) if bytes.len() as u64 <= max_bytes => return Ok(bytes),
+                Ok(Some(_)) => return Err(SourceError::TooLarge),
+                Ok(None) => return Err(SourceError::NotFound),
+                // The page asked for something that is not there.
+                Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::InvalidInput) => {
+                    return Err(SourceError::NotFound);
+                }
+                // Reading is safe to repeat; a refusal or a replaced
+                // Workspace is not going to change by waiting.
+                Err(e) if matches!(e.kind, ErrorKind::Io | ErrorKind::OutcomeUnknown) => {
+                    match waits.next() {
+                        Some(wait) => {
+                            std::thread::sleep(*wait);
+                            attempts += 1;
+                        }
+                        None => break e,
+                    }
+                }
+                Err(e) => break e,
+            }
+        };
+        crate::platform::diagnostics::warn(
+            "[html-preview] resource unavailable",
+            serde_json::json!({
+                "kind": format!("{:?}", error.kind),
+                "detail": error.detail,
+                "attempts": attempts,
+                "extension": relative.extension().map(|e| e.to_string_lossy().into_owned()),
+            }),
+        );
+        Err(SourceError::Unavailable)
     }
 }
 

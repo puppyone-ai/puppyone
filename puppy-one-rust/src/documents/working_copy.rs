@@ -7,9 +7,9 @@
 //! opening progress and directory tree listings stay outside `WorkingCopy`.
 
 use super::{
-    ClientMessage, HostMessage, Intent, OBSERVATION_QUIET_RETRY, OBSERVATION_RETRIES, Phase,
-    PresentationKey, Resource, SAVED_STATUS_DURATION, SaveStatus, WATCH_RETRIES, WorkspaceAssets,
-    auto_save,
+    ASSET_RETRIES, ClientMessage, HostMessage, Intent, OBSERVATION_QUIET_RETRY,
+    OBSERVATION_RETRIES, Phase, PresentationKey, Resource, SAVED_STATUS_DURATION, SaveStatus,
+    WATCH_RETRIES, WorkspaceAssets, auto_save,
     drafts::{self, DraftCoordinator, RecoveryPlan},
     io::{self, IoLane},
     read_budget, reconcile,
@@ -1057,6 +1057,7 @@ impl WorkingCopy {
                 crate::platform::webview::Source(Arc::new(WorkspaceAssets {
                     workspace: ws.clone(),
                     base: relative.parent().map(PathBuf::from).unwrap_or_default(),
+                    retries: if cfg!(test) { &[] } else { &ASSET_RETRIES },
                 }))
             });
 

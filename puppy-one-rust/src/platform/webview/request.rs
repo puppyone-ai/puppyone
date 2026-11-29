@@ -263,6 +263,9 @@ fn resource(
                 ProtocolResponse::error(413, "Resource exceeds its preview budget")
             }
             Err(super::SourceError::NotFound) => ProtocolResponse::error(404, "Not found"),
+            Err(super::SourceError::Unavailable) => {
+                ProtocolResponse::error(503, "Resource unavailable")
+            }
         });
     }
     file(

@@ -344,7 +344,9 @@
       "native.agentsAdd.telegramHow": "Ask it in a group or a DM",
       "native.agentsAdd.wecomHow": "Mention it in a group",
       "native.agentsAdd.add": "Add",
-      "native.agentsAdd.all": "All"
+      "native.agentsAdd.all": "All",
+      "native.html.unloaded": "{count, plural, one {# file} other {# files}} this page needs couldn’t be loaded.",
+      "native.html.editScripts": "Edit doesn’t run this page’s scripts, so what they draw (charts, tables, dates) isn’t shown here. Leave Edit to see it; to change it, edit the source code."
     },
     "zh-Hans": {
       "native.agent.fork": "分叉对话",
@@ -689,7 +691,9 @@
       "native.agentsAdd.telegramHow": "群里或私聊问它",
       "native.agentsAdd.wecomHow": "群里 @ 它",
       "native.agentsAdd.add": "添加",
-      "native.agentsAdd.all": "全部"
+      "native.agentsAdd.all": "全部",
+      "native.html.unloaded": "这页要用的 {count} 个文件没能加载。",
+      "native.html.editScripts": "编辑模式不运行这页的脚本，脚本画出的内容（图表、表格、日期等）不会显示在这里。退出编辑就能看到；要改这些内容，请改源代码。"
     },
     "ja": {
       "native.agent.fork": "会話をフォーク",
@@ -1034,7 +1038,9 @@
       "native.agentsAdd.telegramHow": "グループか DM で質問",
       "native.agentsAdd.wecomHow": "グループでメンション",
       "native.agentsAdd.add": "追加",
-      "native.agentsAdd.all": "すべて"
+      "native.agentsAdd.all": "すべて",
+      "native.html.unloaded": "このページで使う {count} 個のファイルを読み込めませんでした。",
+      "native.html.editScripts": "編集ではこのページのスクリプトを実行しないため、スクリプトが描く内容（グラフ、表、日付など）はここに表示されません。編集を終えると表示されます。変更するにはソースコードを編集してください。"
     },
     "ko": {
       "native.agent.fork": "대화 포크",
@@ -1379,7 +1385,9 @@
       "native.agentsAdd.telegramHow": "그룹이나 DM에서 질문",
       "native.agentsAdd.wecomHow": "그룹에서 멘션",
       "native.agentsAdd.add": "추가",
-      "native.agentsAdd.all": "전체"
+      "native.agentsAdd.all": "전체",
+      "native.html.unloaded": "이 페이지에 필요한 파일 {count}개를 불러오지 못했습니다.",
+      "native.html.editScripts": "편집에서는 이 페이지의 스크립트를 실행하지 않으므로 스크립트가 그리는 내용(차트, 표, 날짜 등)이 여기에 표시되지 않습니다. 편집을 끝내면 볼 수 있고, 바꾸려면 소스 코드를 수정하세요."
     },
     "es": {
       "native.agent.fork": "Bifurcar conversación",
@@ -1724,7 +1732,9 @@
       "native.agentsAdd.telegramHow": "En grupo o en privado",
       "native.agentsAdd.wecomHow": "Menciónalo en un grupo",
       "native.agentsAdd.add": "Añadir",
-      "native.agentsAdd.all": "Todo"
+      "native.agentsAdd.all": "Todo",
+      "native.html.unloaded": "{count, plural, one {No se pudo cargar # archivo} other {No se pudieron cargar # archivos}} que necesita esta página.",
+      "native.html.editScripts": "Editar no ejecuta los scripts de esta página, así que lo que dibujan (gráficos, tablas, fechas) no se muestra aquí. Sal de Editar para verlo; para cambiarlo, edita el código fuente."
     },
     "pt-BR": {
       "native.agent.fork": "Bifurcar conversa",
@@ -2069,7 +2079,9 @@
       "native.agentsAdd.telegramHow": "Em grupo ou no privado",
       "native.agentsAdd.wecomHow": "Mencione-o em um grupo",
       "native.agentsAdd.add": "Adicionar",
-      "native.agentsAdd.all": "Todos"
+      "native.agentsAdd.all": "Todos",
+      "native.html.unloaded": "{count, plural, one {Não foi possível carregar # arquivo} other {Não foi possível carregar # arquivos}} de que esta página precisa.",
+      "native.html.editScripts": "Editar não executa os scripts desta página, então o que eles desenham (gráficos, tabelas, datas) não aparece aqui. Saia de Editar para ver; para mudar, edite o código-fonte."
     },
     "fr": {
       "native.agent.fork": "Dupliquer la conversation",
@@ -2414,7 +2426,9 @@
       "native.agentsAdd.telegramHow": "En groupe ou en privé",
       "native.agentsAdd.wecomHow": "Mentionnez-le dans un groupe",
       "native.agentsAdd.add": "Ajouter",
-      "native.agentsAdd.all": "Tout"
+      "native.agentsAdd.all": "Tout",
+      "native.html.unloaded": "{count, plural, one {# fichier nécessaire à cette page n’a pas pu être chargé} other {# fichiers nécessaires à cette page n’ont pas pu être chargés}}.",
+      "native.html.editScripts": "Modifier n’exécute pas les scripts de cette page : ce qu’ils dessinent (graphiques, tableaux, dates) n’apparaît pas ici. Quittez Modifier pour le voir ; pour le changer, modifiez le code source."
     },
     "de": {
       "native.agent.fork": "Unterhaltung abzweigen",
@@ -2759,7 +2773,9 @@
       "native.agentsAdd.telegramHow": "In Gruppe oder privat fragen",
       "native.agentsAdd.wecomHow": "Erwähn ihn in einer Gruppe",
       "native.agentsAdd.add": "Hinzufügen",
-      "native.agentsAdd.all": "Alle"
+      "native.agentsAdd.all": "Alle",
+      "native.html.unloaded": "{count, plural, one {# Datei, die diese Seite braucht, konnte} other {# Dateien, die diese Seite braucht, konnten}} nicht geladen werden.",
+      "native.html.editScripts": "Bearbeiten führt die Skripte dieser Seite nicht aus, deshalb fehlt hier, was sie zeichnen (Diagramme, Tabellen, Daten). Beende Bearbeiten, um es zu sehen; ändern lässt es sich im Quelltext."
     }
   }
 }

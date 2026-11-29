@@ -20,6 +20,8 @@ pub struct Memory {
     pub hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The next writes that fail (storage unavailable).
     pub failing_writes: AtomicUsize,
+    /// How the next previews fail, in order.
+    pub failing_previews: Mutex<std::collections::VecDeque<ErrorKind>>,
 }
 impl Memory {
     pub fn new(namespace: &str) -> Self {
@@ -41,6 +43,7 @@ impl Memory {
             calls: AtomicUsize::new(0),
             hook: Mutex::new(None),
             failing_writes: AtomicUsize::new(0),
+            failing_previews: Mutex::default(),
         }
     }
     fn snapshot(&self) -> TextSnapshot {
@@ -103,6 +106,9 @@ impl DocumentStoragePort for Memory {
 impl ResourcePort for Memory {
     fn preview(&self, _: &RelativePath) -> Result<PreviewData> {
         self.called();
+        if let Some(kind) = self.failing_previews.lock().unwrap().pop_front() {
+            return Err(Error::new(kind, "Preview failed"));
+        }
         Ok(PreviewData::Bytes {
             mime: "image/png".into(),
             bytes: Arc::from([1, 2, 3]),
