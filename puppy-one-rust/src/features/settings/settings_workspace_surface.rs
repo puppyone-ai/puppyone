@@ -307,10 +307,16 @@ impl SettingsWorkspaceSurface {
             })
             .detach();
         }
-        // `useAccountPlan`: coming back to the window reads Plan again.
+        // `useAccountPlan` / `AccountAICredits`: coming back to the window
+        // reads Plan or AI balance again so Polar checkouts settle immediately.
         cx.observe_window_activation(window, |s, window, cx| {
-            if window.is_window_active() && s.page == Page::Plan {
+            if !window.is_window_active() {
+                return;
+            }
+            if s.page == Page::Plan {
                 s.activate_plan(cx);
+            } else if s.page == Page::Account {
+                s.refresh_compute(cx);
             }
         })
         .detach();
@@ -378,6 +384,7 @@ impl SettingsWorkspaceSurface {
                 other_app_imports: true,
                 host_devices: crate::workspace::hosts::AVAILABLE,
                 cloud_enabled: true,
+                payments_enabled: true,
                 account_available: true,
                 scope: Some(scope),
                 cloud_computer_available: true,
@@ -483,6 +490,7 @@ impl SettingsWorkspaceSurface {
                 .other_app_imports,
             host_devices: crate::workspace::hosts::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
+            payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
             scope: self.settings_space(cx).map(|space| {
                 if space.is_default {

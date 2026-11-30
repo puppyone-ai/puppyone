@@ -1,5 +1,6 @@
 import { useDesktopPreference } from "../../../preferencesStore";
 import { useAccountAvailable, useHostDevicesEnabled } from "../../flags";
+import { usePaymentsExperience } from "../../payments/usePaymentsExperience";
 import { SidebarRoot, SidebarRow, SidebarScrollArea } from "@puppyone/shared-ui";
 import { useLocalization } from "@puppyone/localization";
 import { SidebarGroup } from "../../../components/sidebar";
@@ -11,8 +12,9 @@ export function SettingsSidebar({ activeSection, cloudEnabled, currentSpace, cur
   const otherAppImportsEnabled = useDesktopPreference(s => s.experimentalSettings.enableOtherAppImports);
   const { t } = useLocalization();
   const accountAvailable = useAccountAvailable();
+  const paymentsEnabled = usePaymentsExperience();
   const hostDevicesEnabled = useHostDevicesEnabled();
-  const groups = resolveSettingsSidebarGroups({ currentSpaceAvailable: Boolean(currentSpaceId), cloudEnabled, accountAvailable, otherAppImportsEnabled, localWorkspaceAvailable, hostDevicesEnabled });
+  const groups = resolveSettingsSidebarGroups({ currentSpaceAvailable: Boolean(currentSpaceId), cloudEnabled, paymentsEnabled, accountAvailable, otherAppImportsEnabled, localWorkspaceAvailable, hostDevicesEnabled });
 
   return (
     <SidebarRoot className="desktop-settings-sidebar" aria-label={t("settings.sidebar.desktopApp")}>

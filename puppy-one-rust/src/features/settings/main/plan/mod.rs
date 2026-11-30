@@ -409,7 +409,17 @@ impl SettingsWorkspaceSurface {
         self.load_operations(cx);
     }
     pub(in crate::features::settings) fn activate_plan(&mut self, cx: &mut Context<Self>) {
-        self.load_plan(false, cx);
+        let awaiting_add_on = matches!(
+            self.plan_page.controller.add_on.message,
+            Some((
+                "settings.plan.addOnCheckoutOpened" | "settings.plan.addOnPending",
+                false
+            ))
+        );
+        self.load_plan(awaiting_add_on, cx);
+        if awaiting_add_on {
+            self.load_operations(cx);
+        }
         if let Some(wake) = &self.plan_page.controller.poll_wake {
             let _ = wake.try_send(());
         }
@@ -485,11 +495,27 @@ impl SettingsWorkspaceSurface {
             .summary
             .as_ref()
             .is_some_and(|s| s.seat_changes_available);
+        let current_plan = self
+            .plan_page
+            .snapshot
+            .summary
+            .as_ref()
+            .and_then(|s| {
+                self.plan_page
+                    .snapshot
+                    .catalog
+                    .as_ref()
+                    .and_then(|c| c.plans.iter().find(|p| p.id == s.plan_id))
+            })
+            .cloned();
         let controller = &mut self.plan_page.controller;
         if controller.acting || controller.polling.is_some() || !available {
             return;
         }
-        let seats = controller.seats.max(1);
+        let seats = current_plan
+            .as_ref()
+            .map(|p| billing::clamp_seats(controller.seats, p))
+            .unwrap_or_else(|| controller.seats.max(1));
         let linked = billing::seat_operation(&controller.operations, seats).map(|o| o.id.clone());
         let intent = format!(
             "seat-quote:{org}:{seats}:{}",

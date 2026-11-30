@@ -509,12 +509,21 @@ it("tells a downgrade apart from a payment before it is confirmed", async () => 
   const keep = await render(<QuoteTiming quote={quoteOf({})} summary={SCHEDULED_TEAM} />);
   expect(keep.querySelector("p")!.dataset.confirm).toBe("Keep current plan");
 
-  const pay = await render(
+  const inPlace = await render(
     <QuoteTiming
-      quote={quoteOf({ target_seats: 4, target_amount_cents: 8000 })}
+      quote={quoteOf({ target_seats: 4, target_amount_cents: 8000, application_mode: "plan_change" })}
       summary={summaryOf({ plan_id: "team_v2", seat_quantity: 3 })}
     />,
   );
-  expect([pay.querySelector("p")!.dataset.confirm, pay.querySelector("p")!.dataset.browser])
+  expect([inPlace.querySelector("p")!.dataset.confirm, inPlace.querySelector("p")!.dataset.browser])
+    .toEqual(["Confirm", "false"]);
+
+  const checkout = await render(
+    <QuoteTiming
+      quote={quoteOf({ target_plan_id: "team_v2", target_seats: 1, target_amount_cents: 2000, application_mode: "checkout" })}
+      summary={summaryOf({ plan_id: "free", status: "free", seat_quantity: 1 })}
+    />,
+  );
+  expect([checkout.querySelector("p")!.dataset.confirm, checkout.querySelector("p")!.dataset.browser])
     .toEqual(["Confirm and pay", "true"]);
 });
