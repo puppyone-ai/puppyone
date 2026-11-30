@@ -92,17 +92,28 @@ impl WindowCloud {
                         cx.emit(CloudEvent::OpenCloud(project.clone()));
                     })),
             ),
-            Recovery::Account => dialog.footer(
-                Button::new("cloud-open-account")
-                    .variant(ButtonVariant::Solid)
-                    .label(tr("settings.sidebar.account"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.close_cloud_recovery(cx);
-                        cx.emit(CloudEvent::OpenSettings(
-                            crate::features::settings::Page::Account,
-                        ));
-                    })),
-            ),
+            Recovery::Account => {
+                let open_plan = failure.code == "workspace-plan-required"
+                    && crate::features::flags::cloud_enabled(&self.preferences, cx)
+                    && crate::features::flags::payments_enabled(&self.preferences, cx);
+                let (label_key, page) = if open_plan {
+                    ("settings.sidebar.seats", crate::features::settings::Page::Plan)
+                } else {
+                    (
+                        "settings.sidebar.account",
+                        crate::features::settings::Page::Account,
+                    )
+                };
+                dialog.footer(
+                    Button::new("cloud-open-account")
+                        .variant(ButtonVariant::Solid)
+                        .label(tr(label_key))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.close_cloud_recovery(cx);
+                            cx.emit(CloudEvent::OpenSettings(page));
+                        })),
+                )
+            }
             Recovery::None => dialog,
         }
     }

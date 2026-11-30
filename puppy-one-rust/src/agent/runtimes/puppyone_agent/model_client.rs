@@ -277,12 +277,12 @@ enum ManagedStreamItem {
 fn managed_refusal(error: crate::cloud::auth::Error) -> String {
     use crate::cloud::auth::Error;
     let (code, reference) = match error {
-        Error::Http(402) | Error::Response(402, _, _) => {
-            return crate::localization::t("agent.compute.paymentUnavailable").to_owned();
-        }
         Error::Cancelled => return "Turn stopped".to_owned(),
         Error::Response(_, Some(code), diagnostic) if code.starts_with("ai_") => {
             (code, diagnostic.request_id)
+        }
+        Error::Http(402) | Error::Response(402, _, _) => {
+            return crate::localization::t("agent.compute.paymentUnavailable").to_owned();
         }
         _ => {
             return "PuppyOne compute did not complete the request; it was not replayed".to_owned();
@@ -596,6 +596,19 @@ mod tests {
         assert_eq!(
             refused("ai_usage_pending", Some("r-1")),
             "PuppyOne compute could not answer the request. Reference: r-1"
+        );
+        // HTTP 402 with an explicit `ai_*` code (such as `ai_balance_insufficient`)
+        // must surface the reviewed AI message and reference, never the generic 402 fallback.
+        assert_eq!(
+            managed_refusal(Error::Response(
+                402,
+                Some("ai_balance_insufficient"),
+                Diagnostic {
+                    retryable: None,
+                    request_id: RequestId::parse("ref-402"),
+                },
+            )),
+            "Add credit to use this model. Reference: ref-402"
         );
         assert_eq!(
             managed_refusal(Error::Unavailable),

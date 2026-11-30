@@ -72,6 +72,25 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
 
     verify_icon(app, channel)
 
+    # Verify `desktop-cloud.json` is bundled and valid for published channels:
+    # a missing or malformed file silently disables accounts and all billing.
+    if channel in ('stable', 'internal'):
+        cloud_path = contents / 'Resources/desktop-cloud.json'
+        if not cloud_path.is_file():
+            raise ValueError(f'{app.name} is missing Resources/desktop-cloud.json')
+        cloud = json.loads(cloud_path.read_text(encoding='utf-8'))
+        validated = identity.cloud_configuration(cloud.get('apiBase', ''), cloud.get('webOrigin', ''))
+        if cloud.get('schemaVersion') != 1 or validated != cloud:
+            raise ValueError(f'Resources/desktop-cloud.json has invalid schema: {cloud!r}')
+        from urllib.parse import urlparse
+        expected_host = 'api.puppyone.ai' if channel == 'stable' else 'qubits-api.puppyone.ai'
+        actual_host = urlparse(cloud['apiBase']).hostname
+        if actual_host != expected_host:
+            raise ValueError(
+                f'Resources/desktop-cloud.json apiBase host {actual_host!r} does not match '
+                f'{channel} host {expected_host!r}'
+            )
+
     stem = re.compile(rf'^puppyone-{re.escape(version)}-(arm64|x64)\.(dmg|zip)$')
     dmgs = sorted(directory.glob('*.dmg'))
     zips = sorted(directory.glob('*.zip'))

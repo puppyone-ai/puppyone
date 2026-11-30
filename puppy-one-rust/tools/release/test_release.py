@@ -526,6 +526,12 @@ class PackagedBuildTest(unittest.TestCase):
         resources.mkdir(parents=True)
         executable.parent.mkdir(parents=True)
         (resources / 'build-info.json').write_bytes(identity.build_info(build))
+        cloud_api = 'https://api.puppyone.ai/api/v1' if channel == 'stable' else 'https://qubits-api.puppyone.ai/api/v1'
+        cloud_web = 'https://try.puppyone.ai' if channel == 'stable' else 'https://qubits-try.puppyone.ai'
+        (resources / 'desktop-cloud.json').write_text(
+            json.dumps(identity.cloud_configuration(cloud_api, cloud_web)),
+            encoding='utf-8',
+        )
         reported = {key: build[key] for key in packaged.SHARED}
         reported['updateFeedUrl'] = feed_url or identity.platform_feed(channel, 'mac')
         reported.update(reports or {})
@@ -583,6 +589,26 @@ class PackagedBuildTest(unittest.TestCase):
             self.release(out)
             with self.assertRaisesRegex(ValueError, 'Invalid native icon'):
                 packaged.verify_macos(out, 'internal', verify_icon=invalid)
+
+    def test_missing_or_wrong_channel_desktop_cloud_json_is_refused(self):
+        import json
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out, channel='stable')
+            (app / 'Contents/Resources/desktop-cloud.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'desktop-cloud.json'):
+                packaged.verify_macos(out, 'stable', verify_icon=lambda a, c: None)
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out, channel='stable')
+            wrong = identity.cloud_configuration(
+                'https://qubits-api.puppyone.ai/api/v1',
+                'https://qubits-try.puppyone.ai',
+            )
+            (app / 'Contents/Resources/desktop-cloud.json').write_text(
+                json.dumps(wrong),
+                encoding='utf-8',
+            )
+            with self.assertRaisesRegex(ValueError, 'api.puppyone.ai'):
+                packaged.verify_macos(out, 'stable', verify_icon=lambda a, c: None)
 
 
 class IconInputTest(unittest.TestCase):
