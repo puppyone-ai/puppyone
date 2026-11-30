@@ -83,12 +83,19 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
         if cloud.get('schemaVersion') != 1 or validated != cloud:
             raise ValueError(f'Resources/desktop-cloud.json has invalid schema: {cloud!r}')
         from urllib.parse import urlparse
-        expected_host = 'api.puppyone.ai' if channel == 'stable' else 'qubits-api.puppyone.ai'
-        actual_host = urlparse(cloud['apiBase']).hostname
-        if actual_host != expected_host:
+        expected_api_host = 'api.puppyone.ai' if channel == 'stable' else 'qubits-api.puppyone.ai'
+        actual_api_host = urlparse(cloud['apiBase']).hostname
+        if actual_api_host != expected_api_host:
             raise ValueError(
-                f'Resources/desktop-cloud.json apiBase host {actual_host!r} does not match '
-                f'{channel} host {expected_host!r}'
+                f'Resources/desktop-cloud.json apiBase host {actual_api_host!r} does not match '
+                f'{channel} host {expected_api_host!r}'
+            )
+        expected_web_host = 'try.puppyone.ai' if channel == 'stable' else 'qubits-try.puppyone.ai'
+        actual_web_host = urlparse(cloud['webOrigin']).hostname
+        if actual_web_host != expected_web_host:
+            raise ValueError(
+                f'Resources/desktop-cloud.json webOrigin host {actual_web_host!r} does not match '
+                f'{channel} host {expected_web_host!r}'
             )
 
     stem = re.compile(rf'^puppyone-{re.escape(version)}-(arm64|x64)\.(dmg|zip)$')

@@ -147,20 +147,25 @@ impl Environment {
         })
     }
     /// `loadDesktopCloudConfiguration`: a packaged app reads only its public
-    /// `desktop-cloud.json` (`schemaVersion: 1`) beside the executable; a
-    /// development build reads only `VITE_DESKTOP_CLOUD_API_URL` /
+    /// `desktop-cloud.json` (`schemaVersion: 1`) from its platform bundle
+    /// layout; a development build reads only `VITE_DESKTOP_CLOUD_API_URL` /
     /// `VITE_DESKTOP_CLOUD_WEB_URL`. Missing or invalid configuration fails
     /// closed — there is no production fallback.
     pub fn configured() -> Result<Self> {
         let exe = std::env::current_exe().map_err(|_| Error::Configuration)?;
         let dir = exe.parent().ok_or(Error::Configuration)?;
-        let packaged = [
-            dir.join("../Resources/desktop-cloud.json"),
-            dir.join("desktop-cloud.json"),
+        let packaged = Self::packaged_configuration_path(dir);
+        Self::from_sources(packaged.as_deref(), |name| std::env::var(name).ok())
+    }
+    fn packaged_configuration_path(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        [
+            exe_dir.join("../Resources/desktop-cloud.json"),
+            exe_dir.join("resources/desktop-cloud.json"),
+            exe_dir.join("../share/puppyone/desktop-cloud.json"),
+            exe_dir.join("desktop-cloud.json"),
         ]
         .into_iter()
-        .find(|path| path.is_file());
-        Self::from_sources(packaged.as_deref(), |name| std::env::var(name).ok())
+        .find(|path| path.is_file())
     }
     fn from_sources(
         packaged: Option<&std::path::Path>,
@@ -859,5 +864,46 @@ mod source_tests {
             _ => None,
         };
         assert!(Environment::from_sources(None, legacy).is_err());
+    }
+
+    #[test]
+    fn packaged_configuration_path_finds_macos_windows_and_linux_bundle_layouts() {
+        let mac = tempfile::tempdir().unwrap();
+        let mac_bin = mac.path().join("Contents/MacOS");
+        let mac_res = mac.path().join("Contents/Resources");
+        std::fs::create_dir_all(&mac_bin).unwrap();
+        std::fs::create_dir_all(&mac_res).unwrap();
+        let mac_cfg = mac_res.join("desktop-cloud.json");
+        std::fs::write(&mac_cfg, "{}").unwrap();
+        assert_eq!(
+            Environment::packaged_configuration_path(&mac_bin).as_deref(),
+            Some(mac_bin.join("../Resources/desktop-cloud.json").as_path())
+        );
+
+        let win = tempfile::tempdir().unwrap();
+        let win_res = win.path().join("resources");
+        std::fs::create_dir_all(&win_res).unwrap();
+        let win_cfg = win_res.join("desktop-cloud.json");
+        std::fs::write(&win_cfg, "{}").unwrap();
+        assert_eq!(
+            Environment::packaged_configuration_path(win.path()).as_deref(),
+            Some(win_cfg.as_path())
+        );
+
+        let linux = tempfile::tempdir().unwrap();
+        let linux_bin = linux.path().join("usr/bin");
+        let linux_share = linux.path().join("usr/share/puppyone");
+        std::fs::create_dir_all(&linux_bin).unwrap();
+        std::fs::create_dir_all(&linux_share).unwrap();
+        let linux_cfg = linux_share.join("desktop-cloud.json");
+        std::fs::write(&linux_cfg, "{}").unwrap();
+        assert_eq!(
+            Environment::packaged_configuration_path(&linux_bin).as_deref(),
+            Some(
+                linux_bin
+                    .join("../share/puppyone/desktop-cloud.json")
+                    .as_path()
+            )
+        );
     }
 }

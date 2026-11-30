@@ -225,11 +225,14 @@ impl SettingsWorkspaceSurface {
     /// `AccountAICredits`: read the wallet when Account shows, then every
     /// 30 s while it stays on screen.
     pub(super) fn refresh_compute(&mut self, cx: &mut Context<Self>) {
+        self.refresh_compute_now(false, cx);
+    }
+    pub(super) fn refresh_compute_now(&mut self, force: bool, cx: &mut Context<Self>) {
         if !crate::features::flags::payments_enabled(&self.preferences, cx) {
             return;
         }
         let compute = crate::features::model_connections::global_compute(cx);
-        compute.update(cx, |c, cx| c.refresh(false, cx));
+        compute.update(cx, |c, cx| c.refresh(force, cx));
         if self.compute_timer.is_none() {
             self.compute_timer = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -316,7 +319,7 @@ impl SettingsWorkspaceSurface {
             if s.page == Page::Plan {
                 s.activate_plan(cx);
             } else if s.page == Page::Account {
-                s.refresh_compute(cx);
+                s.refresh_compute_now(true, cx);
             }
         })
         .detach();

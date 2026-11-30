@@ -284,7 +284,7 @@ impl ModelConnectionService {
             let (next_plan, receipt_job) = {
                 let mut state = self.state.lock().unwrap();
                 let (rerun, receipt_job) = state.managed.finish_refresh(generation, user, outcome);
-                let next_plan = if rerun {
+                let next_plan = if rerun && state.payments_enabled {
                     state.managed.begin_refresh(true)
                 } else {
                     None
@@ -377,6 +377,9 @@ impl ModelConnectionService {
         };
         let validated = {
             let mut state = self.state.lock().unwrap();
+            if !state.payments_enabled {
+                return;
+            }
             let v = state.managed.validate_checkout_pack(&pack_id);
             if v.is_some() {
                 state.managed.pending = true;

@@ -238,8 +238,13 @@ impl SettingsWorkspaceSurface {
             section = section.child(SettingsNote::new(tr("settings.space.choose")));
         }
         let waiting = signed_in && space.is_some();
+        let member_without_summary =
+            waiting && snapshot.summary.is_none() && snapshot.can_manage_billing == Some(false);
         let body = if restoring
-            || (waiting && snapshot.summary.is_none() && (snapshot.loading || !snapshot.error))
+            || (waiting
+                && snapshot.summary.is_none()
+                && !member_without_summary
+                && (snapshot.loading || !snapshot.error))
         {
             self.plan_loading(t)
         } else if let (true, Some(_), Some(_)) = (signed_in, org, snapshot.summary.as_ref()) {
@@ -249,7 +254,10 @@ impl SettingsWorkspaceSurface {
             let holding = pricing::resolve_holding(None, None);
             v_flex()
                 .gap(px(16.))
-                .when(waiting, |d| {
+                .when(member_without_summary, |d| {
+                    d.child(SettingsNote::new(tr("settings.plan.space.managedByOwner")))
+                })
+                .when(waiting && !member_without_summary, |d| {
                     d.child(
                         div()
                             .id("plan-load-error")
@@ -267,7 +275,9 @@ impl SettingsWorkspaceSurface {
                 .child(self.plan_rows(
                     &view,
                     &holding,
-                    if waiting {
+                    if member_without_summary {
+                        Reader::Member
+                    } else if waiting {
                         Reader::Unread
                     } else {
                         Reader::SignedOut
