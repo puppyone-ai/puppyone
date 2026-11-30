@@ -57,8 +57,10 @@ pub struct Visibility {
     pub other_app_imports: bool,
     /// `hostDevicesEnabled`: the other computers' release gate.
     pub host_devices: bool,
-    /// `useCloudEnabled()`: Plan and the "Cloud" heading.
+    /// `useCloudEnabled()`: Space settings and the "Cloud" heading.
     pub cloud_enabled: bool,
+    /// `usePaymentsExperience()`: Plan page visibility (never show a blank Plan panel).
+    pub payments_enabled: bool,
     /// `useAccountAvailable()`: Account, with or without Cloud.
     pub account_available: bool,
     /// The space Settings manages, once it is known.
@@ -113,11 +115,15 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
                     if members {
                         items.push(item(Space, "settings.space.membersAndSettings", "users"));
                     }
-                    items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+                    if visibility.payments_enabled {
+                        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+                    }
                 }
                 Scope::Team { owner } => {
                     items.push(item(Space, "settings.space.membersAndSettings", "users"));
-                    items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+                    if visibility.payments_enabled {
+                        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+                    }
                     if owner {
                         items.push(item(
                             SpaceSettings,
@@ -133,14 +139,14 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
                 items,
             });
         }
-        // No space to scope by yet: the account, and with Cloud the plans
+        // No space to scope by yet: the account, and with Cloud + Payments the plans
         // (signed out, they read as prices with a way to sign in).
         None => {
             let mut items = vec![];
             if visibility.account_available {
                 items.push(item(Account, "settings.sidebar.account", "user-round"));
             }
-            if visibility.cloud_enabled {
+            if visibility.cloud_enabled && visibility.payments_enabled {
                 items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
             }
             groups.push(Group {
@@ -248,6 +254,7 @@ mod tests {
     fn plan_navigation_keeps_price_reachable_without_a_project_and_follows_cloud() {
         let on = Visibility {
             cloud_enabled: true,
+            payments_enabled: true,
             account_available: true,
             ..Default::default()
         };
@@ -258,6 +265,12 @@ mod tests {
         assert!(all.contains(&Page::Account));
         assert!(all.contains(&Page::Plan));
         assert!(!all.contains(&Page::Host));
+        let payments_off = Visibility {
+            payments_enabled: false,
+            ..on
+        };
+        assert!(available(Page::Account, payments_off));
+        assert!(!available(Page::Plan, payments_off));
         let off = Visibility {
             cloud_enabled: false,
             ..on
@@ -278,6 +291,7 @@ mod tests {
     fn personal_scope_is_the_account_and_its_plan() {
         let personal = Visibility {
             cloud_enabled: true,
+            payments_enabled: true,
             account_available: true,
             scope: Some(Scope::Personal { members: false }),
             ..Default::default()
@@ -304,6 +318,7 @@ mod tests {
     fn team_scope_is_members_plan_and_the_owners_settings() {
         let member = Visibility {
             cloud_enabled: true,
+            payments_enabled: true,
             account_available: true,
             scope: Some(Scope::Team { owner: false }),
             ..Default::default()
@@ -327,6 +342,7 @@ mod tests {
     fn account_follows_the_build_without_a_scope() {
         let off = Visibility {
             account_available: true,
+            payments_enabled: true,
             ..Default::default()
         };
         let first = &groups(off)[0];
@@ -355,6 +371,7 @@ mod tests {
             other_app_imports: true,
             host_devices: true,
             cloud_enabled: true,
+            payments_enabled: true,
             account_available: true,
             scope: Some(Scope::Team { owner: true }),
             cloud_computer_available: true,

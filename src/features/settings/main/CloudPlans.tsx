@@ -365,6 +365,15 @@ export function describeQuoteTiming(
       opensBrowser: false,
     };
   }
+  // Only a new subscription opens Polar checkout in the browser; an in-place
+  // upgrade or seat change on an existing subscription applies immediately.
+  if (quote && quote.application_mode !== "checkout") {
+    return {
+      confirm: "settings.plan.confirm",
+      note: "",
+      opensBrowser: false,
+    };
+  }
   return { confirm: "settings.plan.confirmAndPay", note: t("settings.plan.quoteNote"), opensBrowser: true };
 }
 

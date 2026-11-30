@@ -82,6 +82,7 @@ export function SettingsView({
 
   if (!isSettingsSectionAvailable(activeSection, {
     cloudEnabled,
+    paymentsEnabled,
     accountAvailable,
     otherAppImportsEnabled,
     localWorkspaceAvailable: workspace !== null,

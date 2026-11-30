@@ -167,6 +167,33 @@ fn managed_service_claims_trial_preserves_context_window_and_never_caches_failur
 }
 
 #[test]
+fn payments_disabled_never_reads_wallet_or_claims_trial() {
+    let dir = tempfile::tempdir().unwrap();
+    let gw = ScriptedGateway::new(1_000_000, 0);
+    let service = ModelConnectionService::with_gateway(
+        dir.path().to_path_buf(),
+        None,
+        Some(gw.clone()),
+        Duration::from_secs(5),
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        // Default `payments_enabled == false`: signing in or refreshing must never
+        // contact managed billing endpoints or auto-claim the lifetime trial credit.
+        service.adopt_session(Some(ManagedSession::of(test_binding("u-opt-out", 1))));
+        service.refresh_managed_now(true).await;
+        assert!(
+            gw.calls.lock().unwrap().is_empty(),
+            "expected zero managed billing calls when payments is disabled, got {:?}",
+            *gw.calls.lock().unwrap()
+        );
+    });
+}
+
+#[test]
 fn custom_connections_require_tool_evidence_and_preserve_leases_across_rename() {
     let dir = tempfile::tempdir().unwrap();
     let service = ModelConnectionService::with_gateway(

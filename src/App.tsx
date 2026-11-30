@@ -148,6 +148,7 @@ import {
   CloudLinkDisconnectDialog,
 } from "./features/cloud/project/CloudLinkDisconnectDialog";
 import { useAccountAvailable, useCloudEnabled, useHostDevicesEnabled } from "./features/flags";
+import { usePaymentsExperience } from "./features/payments/usePaymentsExperience";
 import {
   DesktopCreateEntryMenu,
   DesktopNodeActionMenu,
@@ -296,6 +297,7 @@ function AppContent() {
   // it pays for are available whenever the build has accounts. Cloud projects
   // and the Cloud Computer stay hidden until the user opts into the experiment.
   const accountAvailable = useAccountAvailable();
+  const paymentsEnabled = usePaymentsExperience();
   const hostDevicesEnabled = useHostDevicesEnabled();
   const cloudEnabled = useCloudEnabled();
   // The remaining experiment only changes the presentation of incoming Git work.
@@ -793,6 +795,7 @@ function AppContent() {
   useEffect(() => {
     if (!isSettingsSectionAvailable(activeSettingsSection, {
       cloudEnabled,
+      paymentsEnabled,
       accountAvailable,
       otherAppImportsEnabled: enableOtherAppImports,
       hostDevicesEnabled,
@@ -800,7 +803,7 @@ function AppContent() {
     })) {
       setActiveSettingsSection(accountAvailable ? "account" : "general");
     }
-  }, [accountAvailable, activeSettingsSection, cloudEnabled, settingsSpace?.id, enableOtherAppImports, hostDevicesEnabled]);
+  }, [accountAvailable, activeSettingsSection, cloudEnabled, paymentsEnabled, settingsSpace?.id, enableOtherAppImports, hostDevicesEnabled]);
 
   useEffect(() => {
     const preventFileDropNavigation = (event: DragEvent) => {
