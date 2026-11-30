@@ -300,8 +300,12 @@ export function withManagedConnection({ connections, getAuth, apiBase, requestPu
         const purchase = await getAuth().requestSessionApi(origin, "/ai/checkouts", { method: "POST",
           headers: { "Idempotency-Key": randomUUID() }, body: JSON.stringify({ pack_id: packId }) });
         const url = new URL(purchase.checkout_url);
-        const host = catalog.sandbox ? "sandbox.polar.sh" : "polar.sh";
-        if (url.protocol !== "https:" || url.hostname !== host || url.username || url.password) throw connectionError("INVALID_RESPONSE");
+        const allowedHosts = catalog.sandbox
+          ? new Set(["sandbox.polar.sh"])
+          : new Set(["polar.sh", "buy.polar.sh", "checkout.polar.sh"]);
+        if (url.protocol !== "https:" || !allowedHosts.has(url.hostname) || url.username || url.password) {
+          throw connectionError("INVALID_RESPONSE");
+        }
         await openExternal(url.href);
       } else if (action !== "refresh") throw connectionError("INVALID_COMMAND");
       await refresh(true);
