@@ -26,6 +26,9 @@ fn the_wallet_reads_like_the_product() {
     assert_eq!(money(0), "$0.00");
     assert!(parse_balance(&serde_json::json!({"balance_micro_usd": 1})).is_none());
     assert!(checkout_url("https://polar.sh/checkout/abc", false).is_some());
+    assert!(checkout_url("https://buy.polar.sh/polar_c_abc", false).is_some());
+    assert!(checkout_url("https://checkout.polar.sh/polar_c_abc", false).is_some());
+    assert!(checkout_url("https://buy.polar.sh/polar_c_abc", true).is_none());
     assert!(checkout_url("https://sandbox.polar.sh/c", true).is_some());
     assert!(checkout_url("https://sandbox.polar.sh/c", false).is_none());
     assert!(checkout_url("http://polar.sh/c", false).is_none());

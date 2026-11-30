@@ -306,6 +306,21 @@ describe("Main-owned managed Agent connection", () => {
     } : { checkout_url: "https://attacker.example/checkout" });
     await expect(service.managed({ action: "checkout", packId: "test-credit" })).rejects.toThrow("INVALID_RESPONSE");
   });
+
+  it("accepts Polar production checkout hosts (buy.polar.sh / checkout.polar.sh) when sandbox is false", async () => {
+    const { service, auth, requestPublic, openExternal } = fixture();
+    requestPublic.mockResolvedValue({
+      sandbox: false,
+      models: [{ id: "m1", name: "M1", context_window: 128_000, input_micro_usd_per_1m: 1, output_micro_usd_per_1m: 2 }],
+      packs: [{ id: "agent-5", name: "$5", price_cents: 500, credit_micro_usd: 5_000_000 }],
+      trial_credit_micro_usd: 0,
+    });
+    auth.requestSessionApi.mockImplementation(async (_base, path) => path === "/ai/balance" ? {
+      available_micro_usd: 1, balance_micro_usd: 1, reserved_micro_usd: 0,
+    } : { checkout_url: "https://buy.polar.sh/polar_c_prod_123" });
+    await service.managed({ action: "checkout", packId: "agent-5" });
+    expect(openExternal).toHaveBeenCalledWith("https://buy.polar.sh/polar_c_prod_123");
+  });
 });
 
 

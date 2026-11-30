@@ -236,8 +236,26 @@ async function verifyPackagedWindowsBuild({
     const cloudConfig = JSON.parse(
       await fs.readFile(path.join(resourcesDirectory, "desktop-cloud.json"), "utf8"),
     );
-    if (typeof cloudConfig?.apiBase !== "string" || typeof cloudConfig?.webOrigin !== "string") {
+    if (
+      cloudConfig?.schemaVersion !== 1 ||
+      typeof cloudConfig?.apiBase !== "string" ||
+      typeof cloudConfig?.webOrigin !== "string"
+    ) {
       throw new Error("Packaged Windows GPUI application must embed valid desktop-cloud.json.");
+    }
+    if (identity.channel === "stable" || identity.channel === "internal") {
+      const expectedApiHost = identity.channel === "stable" ? "api.puppyone.ai" : "qubits-api.puppyone.ai";
+      const expectedWebHost = identity.channel === "stable" ? "try.puppyone.ai" : "qubits-try.puppyone.ai";
+      if (new URL(cloudConfig.apiBase).hostname !== expectedApiHost) {
+        throw new Error(
+          `Packaged Windows GPUI desktop-cloud.json apiBase must point to ${expectedApiHost}.`,
+        );
+      }
+      if (new URL(cloudConfig.webOrigin).hostname !== expectedWebHost) {
+        throw new Error(
+          `Packaged Windows GPUI desktop-cloud.json webOrigin must point to ${expectedWebHost}.`,
+        );
+      }
     }
 
     const stamped = await readExecutableIdentity(executablePath);

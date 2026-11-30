@@ -124,16 +124,19 @@ pub fn money(micro: i64) -> String {
 }
 
 /// A checkout URL only at the payment provider (`sandbox.polar.sh` in
-/// sandbox), over HTTPS, without credentials.
+/// sandbox; Polar production checkout hosts otherwise), over HTTPS, without credentials.
 pub fn checkout_url(value: &str, sandbox: bool) -> Option<String> {
     let url = url::Url::parse(value).ok()?;
-    let host = if sandbox {
-        "sandbox.polar.sh"
+    let host_allowed = if sandbox {
+        url.host_str() == Some("sandbox.polar.sh")
     } else {
-        "polar.sh"
+        matches!(
+            url.host_str(),
+            Some("polar.sh" | "buy.polar.sh" | "checkout.polar.sh")
+        )
     };
     (url.scheme() == "https"
-        && url.host_str() == Some(host)
+        && host_allowed
         && url.username().is_empty()
         && url.password().is_none())
     .then(|| url.to_string())

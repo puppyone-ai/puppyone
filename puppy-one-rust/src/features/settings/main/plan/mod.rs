@@ -50,6 +50,9 @@ struct Controller {
     requote: bool,
     /// The checkout opened for the change under way, to open it again.
     checkout_url: Option<String>,
+    /// Customer Portal was opened in the browser: force a fresh read when the
+    /// window regains focus so card/cancellation changes bypass the 30 s cache.
+    portal_opened: bool,
 }
 /// Where a change is confirmed: in the row of the plan it moves to, in the
 /// current plan's people panel, or beside the scheduled change it keeps
@@ -69,6 +72,8 @@ struct AddOnChange {
     message: Option<(&'static str, bool)>,
     /// The intent and its key, kept across a retry of the same intent.
     key: Option<(String, String)>,
+    /// Expected `(add_on_id, quantity)` once a checkout/update settles.
+    expected: Option<(String, u64)>,
 }
 
 #[derive(Default)]
@@ -330,6 +335,23 @@ impl SettingsWorkspaceSurface {
                     return;
                 }
                 s.plan_page.snapshot = settle_billing(&namespace, &org, cached, loaded, cx);
+                if let (Some((expected_id, expected_qty)), Some(summary)) = (
+                    s.plan_page.controller.add_on.expected.as_ref(),
+                    s.plan_page.snapshot.summary.as_ref(),
+                ) {
+                    let actual_qty = summary
+                        .add_ons
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|item| item.add_on_id == *expected_id)
+                        .map(|item| item.quantity)
+                        .sum::<u64>();
+                    if actual_qty == *expected_qty {
+                        s.plan_page.controller.add_on.expected = None;
+                        s.plan_page.controller.add_on.message = None;
+                    }
+                }
                 s.seed_seats();
                 cx.notify();
             })
@@ -366,6 +388,9 @@ impl SettingsWorkspaceSurface {
     /// The operations under way for this space; one still in flight is
     /// watched, never repeated.
     fn load_operations(&mut self, cx: &mut Context<Self>) {
+        if self.plan_page.snapshot.can_manage_billing == Some(false) {
+            return;
+        }
         let (Some(client), Some((namespace, org))) = (
             crate::features::cloud::billing_client(cx),
             self.plan_page.context.clone(),
@@ -416,8 +441,10 @@ impl SettingsWorkspaceSurface {
                 false
             ))
         );
-        self.load_plan(awaiting_add_on, cx);
-        if awaiting_add_on {
+        let awaiting_portal = std::mem::take(&mut self.plan_page.controller.portal_opened);
+        let force = awaiting_add_on || awaiting_portal;
+        self.load_plan(force, cx);
+        if force {
             self.load_operations(cx);
         }
         if let Some(wake) = &self.plan_page.controller.poll_wake {
@@ -776,6 +803,7 @@ impl SettingsWorkspaceSurface {
                 match result {
                     Ok(url) => {
                         s.plan_page.controller.keys.forget(&intent);
+                        s.plan_page.controller.portal_opened = true;
                         cx.open_url(&url);
                     }
                     Err(error) => s.plan_failed(error, "cloud.billing.portalFailed"),
@@ -960,6 +988,8 @@ impl SettingsWorkspaceSurface {
                             {
                                 add_on.key = None;
                                 add_on.draft = None;
+                                add_on.expected =
+                                    Some((change.add_on_id.clone(), change.target_quantity));
                                 cx.open_url(&url);
                                 add_on.message = Some(("settings.plan.addOnCheckoutOpened", false));
                                 s.refresh_plan(cx);
@@ -970,7 +1000,11 @@ impl SettingsWorkspaceSurface {
                             add_on.key = None;
                             add_on.draft = None;
                             if change.outcome == "pending_provider_confirmation" {
+                                add_on.expected =
+                                    Some((change.add_on_id.clone(), change.target_quantity));
                                 add_on.message = Some(("settings.plan.addOnPending", false));
+                            } else {
+                                add_on.expected = None;
                             }
                             s.refresh_plan(cx);
                         }

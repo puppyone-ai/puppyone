@@ -65,7 +65,13 @@ type PlanPageProps = {
  */
 export function CloudPlans(props: PlanPageProps) {
   const { session, organizationId } = props;
-  if (props.restoring || (session && organizationId && !props.summary && (props.loading || !props.loadError))) {
+  const memberWithoutSummary = Boolean(
+    session && organizationId && !props.summary && props.canManageBilling === false
+  );
+  if (
+    props.restoring ||
+    (session && organizationId && !props.summary && !memberWithoutSummary && (props.loading || !props.loadError))
+  ) {
     return <PlanLoading localization={props.localization} />;
   }
   if (session !== null && organizationId !== null && props.summary) {
@@ -76,7 +82,14 @@ export function CloudPlans(props: PlanPageProps) {
   const waiting = session !== null;
   return (
     <>
-      {session && organizationId && (
+      {memberWithoutSummary && (
+        <SettingsSubsection title={props.localization.t("settings.plan.currentLabel")}>
+          <p className="desktop-settings-note">
+            {props.localization.t("settings.plan.space.managedByOwner")}
+          </p>
+        </SettingsSubsection>
+      )}
+      {session && organizationId && !memberWithoutSummary && (
         <SettingsSubsection title={props.localization.t("settings.plan.currentLabel")}>
           <div className="desktop-settings-row desktop-plan-load-error" role="alert">
             <span>{props.localization.t("cloud.billing.loadFailed")}</span>
