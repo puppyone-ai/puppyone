@@ -272,7 +272,7 @@ impl HeaderCoachmarks {
                         let _ = weak.update(cx, |s, cx| {
                             if s.state.anchor != Some(bounds) {
                                 s.state.anchor = Some(bounds);
-                                cx.notify();
+                                crate::ui::layout::notify_after_draw(cx.entity_id(), cx);
                             }
                         });
                     },

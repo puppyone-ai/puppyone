@@ -1906,7 +1906,7 @@ impl Render for CsvEditor {
                         this.port.size = viewport;
                         this.port.origin = Some(bounds.origin);
                         this.clamp_scroll();
-                        cx.notify();
+                        crate::ui::layout::notify_after_draw(cx.entity_id(), cx);
                     }
                     let mut animating = this.advance_expand_scroll(cx);
                     if this.advance_grip_motion(cx.reduce_motion()) {

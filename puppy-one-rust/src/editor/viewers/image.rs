@@ -568,7 +568,7 @@ impl ImagePreview {
         self.scale_factor = scale;
         self.clamp_pan();
         self.maybe_redecode_for_zoom(cx);
-        cx.notify();
+        crate::ui::layout::notify_after_draw(cx.entity_id(), cx);
     }
 
     fn pane_entries(&self) -> PaneEntries {

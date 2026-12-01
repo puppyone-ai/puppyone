@@ -213,3 +213,55 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
         .when_some(backing, |d, bg| d.bg(bg))
         .child(inner)
 }
+
+/// The brand glyph on a list row's tile at `glyph` (the open marks' size:
+/// 14 on the Puppy Two sidebar's 18px tile, 7 in a quarter of it): every
+/// brand at one optical size, the dense ChatGPT knot a step under the open
+/// marks so it does not outweigh them.
+pub fn tile_glyph_at(
+    identity: LauncherIdentity,
+    glyph: f32,
+    dark: bool,
+    color: Rgba,
+) -> AnyElement {
+    match identity {
+        LauncherIdentity::Brand(AgentMark::Codex) => svg()
+            .path(CHATGPT_MARK)
+            .size(px(glyph * 11. / 12.))
+            .flex_shrink_0()
+            .text_color(color)
+            .into_any_element(),
+        LauncherIdentity::Brand(AgentMark::OpenCode) => div()
+            .size(px(glyph))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .rounded(px(glyph / 4.))
+            .bg(crate::theme::opencode_mark_surface())
+            .child(brand_image(AgentMark::OpenCode, dark, glyph * 1.3))
+            .into_any_element(),
+        LauncherIdentity::Brand(runtime) => {
+            // Each image's own padding, as `launcher_icon` scales it against
+            // Claude's.
+            let scale = match runtime {
+                AgentMark::Claude | AgentMark::Cursor => 1.,
+                AgentMark::Hermes => 0.98,
+                AgentMark::Pi => 1.52,
+                _ => 1.19,
+            };
+            brand_image(runtime, dark, glyph * scale)
+                .flex_shrink_0()
+                .opacity(0.85)
+                .into_any_element()
+        }
+        // The shell's glyph is a framed square: at the open marks' size it
+        // reads as large as they do.
+        LauncherIdentity::Shell => Icon::new("square-terminal")
+            .with_size(px(glyph))
+            .stroke(if glyph < 12. { 2. } else { 1.6 })
+            .color(color)
+            .into_any_element(),
+    }
+}

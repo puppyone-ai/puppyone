@@ -21,6 +21,8 @@ pub struct Appearance {
     pub pointer_cursors: bool,
     /// Code, terminal and editor-content fonts (`ui::fonts` resolves them).
     pub fonts: crate::typography::fonts::Selection,
+    /// Whether the active outer shell places the Agent stage on the main canvas.
+    pub agent_stage: bool,
     /// The pack's palette in this colour mode.
     pub palette: Theme,
 }
@@ -38,6 +40,7 @@ impl Appearance {
             scale,
             pointer_cursors,
             fonts: Default::default(),
+            agent_stage: false,
             palette: theme::pack_theme(pack, dark),
         }
     }
@@ -45,9 +48,17 @@ impl Appearance {
         self.fonts = fonts;
         self
     }
+    /// Adapts the palette for the Agent-first outer shell (`WorkspaceView::Agent`).
+    pub fn with_agent_stage(mut self, enabled: bool) -> Self {
+        self.agent_stage = enabled;
+        self.palette = theme::pack_theme(&self.pack, self.dark).with_agent_stage(enabled);
+        self
+    }
     /// The same appearance in another colour mode.
     pub fn with_dark(&self, dark: bool) -> Self {
-        Self::new(dark, &self.pack, self.scale, self.pointer_cursors).with_fonts(self.fonts.clone())
+        Self::new(dark, &self.pack, self.scale, self.pointer_cursors)
+            .with_fonts(self.fonts.clone())
+            .with_agent_stage(self.agent_stage)
     }
     /// Install as the active appearance. Returns whether anything changed;
     /// windows refresh on their next frame.
@@ -59,12 +70,14 @@ impl Appearance {
                 current.scale,
                 current.pointer_cursors,
                 &current.fonts,
+                current.agent_stage,
             ) != (
                 self.dark,
                 &self.pack,
                 self.scale,
                 self.pointer_cursors,
                 &self.fonts,
+                self.agent_stage,
             )
         });
         theme::set_scale(self.scale);

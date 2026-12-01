@@ -148,9 +148,9 @@ impl Keyboard {
                 .clone()
         });
         let previous = window.use_keyed_state(child_id(id, "keyboard-rows"), cx, |_, _| {
-            Vec::<FocusHandle>::new()
+            (false, Vec::<FocusHandle>::new())
         });
-        let previous_rows = previous.read(cx);
+        let (initialized, previous_rows) = previous.read(cx);
         let needs_focus = match &parent {
             // A submenu takes focus only when the keyboard moves into it.
             Some(parent) => parent.coordinator.update(cx, |s, _| {
@@ -159,7 +159,7 @@ impl Keyboard {
                 entered
             }),
             None => {
-                previous_rows.is_empty()
+                !*initialized
                     || (previous_rows.iter().any(|focus| focus.is_focused(window))
                         && !rows.iter().any(|row| row.focus.is_focused(window)))
             }
@@ -172,7 +172,7 @@ impl Keyboard {
                 .focus(window, cx);
         }
         previous.update(cx, |previous, _| {
-            *previous = rows.iter().map(|row| row.focus.clone()).collect()
+            *previous = (true, rows.iter().map(|row| row.focus.clone()).collect())
         });
         Self {
             rows,

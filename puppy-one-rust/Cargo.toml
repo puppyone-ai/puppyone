@@ -144,6 +144,9 @@ codegen-units = 1
 # Timed test waits must not invert the locks used by real worker wakeups.
 # See vendor/gpui-pre-scheduler/PUPPYONE_PATCH.md.
 gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
+# Chinese punctuation never starts a wrapped line, opening brackets never end
+# one; see vendor/gpui-pre/PUPPYONE_PATCH.md.
+gpui-pre = { path = "vendor/gpui-pre" }
 # The product code gutter (CodeMirror `.cm-lineNumbers` / `.cm-foldGutter`);
 # see vendor/gpui-base/PUPPYONE_PATCH.md.
 gpui-base = { path = "vendor/gpui-base" }

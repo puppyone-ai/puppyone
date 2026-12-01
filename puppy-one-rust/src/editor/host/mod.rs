@@ -1646,7 +1646,7 @@ impl Render for DocumentEditor {
                         // needs repositioning; hover reveal and pane drag read
                         // `self.bounds` live without a wasted Frame 2 repaint.
                         if this.chrome.open {
-                            cx.notify();
+                            crate::ui::layout::notify_after_draw(cx.entity_id(), cx);
                         }
                     });
                 }

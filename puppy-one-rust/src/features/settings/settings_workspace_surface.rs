@@ -663,7 +663,10 @@ impl Render for SettingsWorkspaceSurface {
                                         entity.update(cx, |s, cx| {
                                             if s.content_overflows != overflows {
                                                 s.content_overflows = overflows;
-                                                cx.notify();
+                                                crate::ui::layout::notify_after_draw(
+                                                    cx.entity_id(),
+                                                    cx,
+                                                );
                                             }
                                         });
                                     },

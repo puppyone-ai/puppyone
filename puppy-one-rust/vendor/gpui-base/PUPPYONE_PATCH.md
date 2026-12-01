@@ -1,6 +1,6 @@
 # gpui-base 0.8.0, patched for PuppyOne
 
-This is the crates.io release of `gpui-base` 0.8.0 with twelve additions, used
+This is the crates.io release of `gpui-base` 0.8.0 with fourteen additions, used
 through `[patch.crates-io]` in `puppy-one-rust/Cargo.toml`. Nothing else
 differs from the published source.
 
@@ -544,3 +544,53 @@ can skip parent dismissal in `src/ui/components/menu.rs` and
          self
      }
 ```
+
+## The patch: `TextSelectionHandle::set_hit_test_runs` visibility
+
+Rich text containers that project selection ranges themselves (such as the
+Agent transcript in `src/features/desktop_agent/ui/agent_rich_text.rs`) still
+need double- and triple-click word/line hit testing in `WindowSelectionState`.
+Exposing `TextSelectionHandle::set_hit_test_runs` as `pub` lets those
+containers supply laid-out `TextSelectionRun`s directly without invoking
+`update_runs`'s per-character projection walk.
+
+```diff
+--- registry/gpui-base-0.8.0/src/text_selection.rs
++++ vendor/gpui-base/src/text_selection.rs
+@@ -859,7 +859,7 @@
+     // Rich text renders its own selection; retain geometry only for word hit testing.
+-    pub(crate) fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
++    pub fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
+         *self.0.read(cx).runs.borrow_mut() = runs.to_vec();
+     }
+```
+
+## The patch: selection starts in selectable text only
+
+The window-level selection began on every left press, wherever it landed: a
+press outside every participant anchored at the nearest text (as a web page
+lets a drag from the margin select), and the move that followed selected
+whatever it crossed. In an app that press belongs to the chrome under it —
+Puppy Two's title bars, pane dividers, a pane's grip, the sidebar — so
+dragging a divider across a chat selected the chat. `begin_impl` now starts
+no selection when the press is inside no participant (and no anchor is being
+extended with shift); a participant that wants its margins selectable
+registers them, as the Agent transcript registers its whole viewport.
+
+```diff
+--- registry/gpui-base-0.8.0/src/text_selection.rs
++++ vendor/gpui-base/src/text_selection.rs
+@@ fn begin_impl
+         let endpoint = self.endpoint(position, window.as_deref(), cx);
++        if !endpoint.inside && previous_anchor.is_none() {
++            self.anchor = None;
++            self.cursor = None;
++            self.is_selecting = false;
++            self.publish_snapshots(cx);
++            return;
++        }
+```
+
+Verified by `a_drag_from_outside_the_text_selects_nothing` in
+`src/features/desktop_agent/ui/transcript/tests/selection.rs` (it fails on
+the unpatched crate).

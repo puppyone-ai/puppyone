@@ -26,6 +26,7 @@ embedded! {
     "icons" / "agent-glyph-search.svg",
     "icons" / "agent-glyph-write.svg",
     "icons" / "agent-glyph-write-base.svg",
+    "icons" / "archive.svg",
     "icons" / "arrow-down.svg",
     "icons" / "arrow-down-right.svg",
     "icons" / "arrow-left.svg",

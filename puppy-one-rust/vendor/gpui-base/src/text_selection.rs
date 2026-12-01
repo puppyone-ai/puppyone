@@ -859,7 +859,9 @@ impl TextSelectionHandle {
     }
 
     // Rich text renders its own selection; retain geometry only for word hit testing.
-    pub(crate) fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
+    // PuppyOne patch: made `pub` so rich transcript views can register hit-test runs
+    // without running `update_runs`'s per-character projection loop.
+    pub fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
         *self.0.read(cx).runs.borrow_mut() = runs.to_vec();
     }
 
@@ -2036,6 +2038,19 @@ impl WindowSelectionState {
             self.clear(cx);
         }
         let endpoint = self.endpoint(position, window.as_deref(), cx);
+        // PuppyOne patch: selection starts in selectable text only. A press
+        // outside every participant lands on the app's chrome (a title
+        // bar, a divider, a pane's grip, a sidebar), which owns that press;
+        // anchoring at the nearest text, as a web page does, made the drag
+        // that followed select whatever it crossed. Extending an anchor
+        // already set (shift-click) still reaches out.
+        if !endpoint.inside && previous_anchor.is_none() {
+            self.anchor = None;
+            self.cursor = None;
+            self.is_selecting = false;
+            self.publish_snapshots(cx);
+            return;
+        }
         let focus_participant = endpoint
             .inside
             .then(|| endpoint.participant.clone())

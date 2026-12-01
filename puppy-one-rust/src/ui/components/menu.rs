@@ -133,6 +133,8 @@ impl MenuVariant {
 /// One row of a [`Menu`].
 pub struct MenuItem {
     id: Option<ElementId>,
+    /// The row's test selector when `menu-item:{label}` is ambiguous.
+    selector: Option<SharedString>,
     label: SharedString,
     icon: Option<Icon>,
     glyph: Option<AnyElement>,
@@ -168,6 +170,7 @@ impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             id: None,
+            selector: None,
             label: label.into(),
             icon: None,
             glyph: None,
@@ -193,6 +196,11 @@ impl MenuItem {
     }
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+    /// Names the row for tests in place of `menu-item:{label}`.
+    pub fn selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.selector = Some(selector.into());
         self
     }
     /// States a fact rather than offering an action; it is not dimmed.
@@ -354,6 +362,7 @@ pub struct Menu {
     variant: MenuVariant,
     palette: Option<Theme>,
     elevation: Option<SurfaceElevation>,
+    leading: Option<AnyElement>,
     header: Option<AnyElement>,
     footer: Option<AnyElement>,
     scroll: Option<ScrollHandle>,
@@ -379,6 +388,7 @@ impl Menu {
             variant: MenuVariant::Default,
             palette: None,
             elevation: None,
+            leading: None,
             header: None,
             footer: None,
             scroll: None,
@@ -405,6 +415,12 @@ impl Menu {
     }
     pub fn elevation(mut self, elevation: SurfaceElevation) -> Self {
         self.elevation = Some(elevation);
+        self
+    }
+    /// A fixed column before the header, rows and footer (such as a rail of
+    /// choices the rows depend on), running the surface's full height.
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
         self
     }
     /// A fixed header band above the scrollable rows (such as a search input).
@@ -636,23 +652,38 @@ impl RenderOnce for Menu {
         if self.absorb_mouse_down {
             frame = frame.absorb_mouse_down();
         }
-        frame
-            .children(self.header)
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .flex_shrink(1.)
-                    .child(surface)
-                    .child(crate::ui::scrollbar::vertical(
-                        child_id(&id, "scrollbar"),
-                        &scroll,
-                    )),
-            )
-            .children(self.footer)
-            .refine_style(&self.style)
+        let rows = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .flex_shrink(1.)
+            .child(surface)
+            .child(crate::ui::scrollbar::vertical(
+                child_id(&id, "scrollbar"),
+                &scroll,
+            ));
+        match self.leading {
+            None => frame
+                .children(self.header)
+                .child(rows)
+                .children(self.footer),
+            // The leading column beside a column of header, rows and footer.
+            Some(leading) => frame.child(
+                div().flex().min_h_0().flex_shrink(1.).child(leading).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .children(self.header)
+                        .child(rows)
+                        .children(self.footer),
+                ),
+            ),
+        }
+        .refine_style(&self.style)
     }
 }
 /// `.desktop-menu-separator`: 1px with `margin: 4px 2px`.
@@ -757,7 +788,10 @@ fn row(
     let open_submenu = item.open_submenu;
     let action = item.on_click.clone();
     let dismiss = dismiss.filter(|_| !item.stay_open);
-    let selector = item.label.clone();
+    let selector = item
+        .selector
+        .clone()
+        .unwrap_or_else(|| format!("menu-item:{}", item.label).into());
     let stacked = item.stacked;
     let row = h_row()
         .id(element_id.clone())
@@ -776,7 +810,7 @@ fn row(
                 accesskit::Toggled::False
             })
         })
-        .debug_selector(move || format!("menu-item:{selector}"))
+        .debug_selector(move || selector.to_string())
         .group(group.clone())
         .relative()
         .w_full()
@@ -804,7 +838,9 @@ fn row(
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         })
         .when(held, |d| d.bg(hover_bg).text_color(hover_fg))
-        .focus(move |s| s.bg(hover_bg).text_color(hover_fg))
+        // Keyboard focus lights the row; a menu opened by pointer does not
+        // light its starting row (`:focus-visible`).
+        .focus_visible(move |s| s.bg(hover_bg).text_color(hover_fg))
         .children(
             item.icon
                 .map(|icon| {

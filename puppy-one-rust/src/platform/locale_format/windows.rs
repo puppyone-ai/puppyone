@@ -1,4 +1,5 @@
 //! Windows regional date/time formatting via `GetDateFormatEx` + `GetTimeFormatEx`.
+use super::Span;
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use windows::{
     Win32::{
@@ -8,9 +9,9 @@ use windows::{
     core::PCWSTR,
 };
 
-pub(super) fn format_month_day_time(unix_ms: i64) -> Option<String> {
+fn system_time(unix_ms: i64) -> Option<SYSTEMTIME> {
     let dt = Local.timestamp_millis_opt(unix_ms).single()?;
-    let st = SYSTEMTIME {
+    Some(SYSTEMTIME {
         wYear: dt.year().try_into().ok()?,
         wMonth: dt.month().try_into().ok()?,
         wDayOfWeek: dt.weekday().num_days_from_sunday().try_into().ok()?,
@@ -19,34 +20,57 @@ pub(super) fn format_month_day_time(unix_ms: i64) -> Option<String> {
         wMinute: dt.minute().try_into().ok()?,
         wSecond: dt.second().try_into().ok()?,
         wMilliseconds: 0,
-    };
+    })
+}
 
-    let mut date_buf = [0u16; 64];
-    let mut time_buf = [0u16; 64];
-    // SAFETY: `st` is valid and buffers are mutable fixed-size slices.
-    let date_len = unsafe {
+/// The locale's short date (`DATE_SHORTDATE`).
+fn short_date(st: &SYSTEMTIME) -> Option<String> {
+    let mut buf = [0u16; 64];
+    // SAFETY: `st` is valid and the buffer is a mutable fixed-size slice.
+    let len = unsafe {
         GetDateFormatEx(
             PCWSTR::null(),
             DATE_SHORTDATE,
-            Some(&st),
+            Some(st),
             PCWSTR::null(),
-            Some(&mut date_buf),
+            Some(&mut buf),
             PCWSTR::null(),
         )
     };
-    let time_len = unsafe {
+    (len > 1)
+        .then(|| String::from_utf16(&buf[..(len as usize - 1)]).ok())
+        .flatten()
+}
+
+/// The locale's time without seconds (`TIME_NOSECONDS`).
+fn short_time(st: &SYSTEMTIME) -> Option<String> {
+    let mut buf = [0u16; 64];
+    // SAFETY: `st` is valid and the buffer is a mutable fixed-size slice.
+    let len = unsafe {
         GetTimeFormatEx(
             PCWSTR::null(),
             TIME_NOSECONDS,
-            Some(&st),
+            Some(st),
             PCWSTR::null(),
-            Some(&mut time_buf),
+            Some(&mut buf),
         )
     };
-    if date_len <= 1 || time_len <= 1 {
-        return None;
+    (len > 1)
+        .then(|| String::from_utf16(&buf[..(len as usize - 1)]).ok())
+        .flatten()
+}
+
+pub(super) fn format_month_day_time(unix_ms: i64) -> Option<String> {
+    let st = system_time(unix_ms)?;
+    Some(format!("{} {}", short_date(&st)?, short_time(&st)?))
+}
+
+/// A list row's date in the person's locale ([`super::compact_date`]): the
+/// time today, otherwise the short date.
+pub(super) fn format_compact(unix_ms: i64, span: Span) -> Option<String> {
+    let st = system_time(unix_ms)?;
+    match span {
+        Span::Time => short_time(&st),
+        Span::MonthDay | Span::Date => short_date(&st),
     }
-    let date = String::from_utf16(&date_buf[..(date_len as usize - 1)]).ok()?;
-    let time = String::from_utf16(&time_buf[..(time_len as usize - 1)]).ok()?;
-    Some(format!("{date} {time}"))
 }

@@ -26,6 +26,8 @@ pub enum SegmentLayout {
 /// One option of a [`SegmentedControl`].
 pub struct Segment {
     label: SharedString,
+    /// The option's test selector.
+    selector: Option<SharedString>,
     leading: Option<AnyElement>,
     selected: bool,
     disabled: bool,
@@ -35,6 +37,7 @@ impl Segment {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            selector: None,
             leading: None,
             selected: false,
             disabled: false,
@@ -47,6 +50,11 @@ impl Segment {
     }
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+    /// Names the option for tests.
+    pub fn selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.selector = Some(selector.into());
         self
     }
     pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -133,8 +141,12 @@ impl RenderOnce for SegmentedControl {
                             | SegmentLayout::HugFirst(_) => 6.,
                             _ => 8.,
                         };
+                        let selector = segment.selector.clone();
                         Toggle::new(SharedString::from(format!("{id}-{index}")))
                             .accessibility_label(segment.label.clone())
+                            .when_some(selector, |b, selector| {
+                                b.debug_selector(move || selector.to_string())
+                            })
                             .pressed(active)
                             .disabled(disabled)
                             .flex()

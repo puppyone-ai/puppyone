@@ -444,6 +444,20 @@ impl Terminal {
             .try_send(Request::Input(bytes))
             .map_err(|e| e.to_string())
     }
+    /// A job other than the shell holds the PTY's foreground: a command is
+    /// running (what terminals ask about before they close).
+    pub fn foreground_job(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let (foreground, shell) = (
+                self.foreground.load(Ordering::Acquire),
+                self.pid.load(Ordering::Acquire),
+            );
+            foreground > 0 && shell > 0 && foreground != shell
+        }
+        #[cfg(not(unix))]
+        false
+    }
     pub fn resize(&self, rows: u16, cols: u16) {
         let _ = self.tx.try_send(Request::Resize(rows, cols));
     }

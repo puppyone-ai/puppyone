@@ -255,6 +255,12 @@ pub fn window_options(bounds: Bounds<Pixels>, focus: bool) -> WindowOptions {
             traffic_light_position,
         }),
         window_decorations,
+        // The window draws its own title bar, so it owns dragging it: AppKit
+        // would otherwise move the window from anywhere in the top 40px,
+        // under a pane's grip and buttons too. The window moves only from
+        // the title bar's empty space and names, which ask for the move
+        // themselves (`start_window_move`), as on Windows and Linux.
+        app_owns_titlebar_drag: true,
         window_background: WindowBackgroundAppearance::Opaque,
         window_min_size: Some(size(
             px(crate::theme::pane::WINDOW_MIN_WIDTH),
@@ -696,6 +702,14 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
     use std::ffi::OsString;
+
+    /// AppKit never moves the window from the title bar on its own: a drag
+    /// from a pane's grip picks the pane up instead of the window.
+    #[test]
+    fn the_window_owns_dragging_its_title_bar() {
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        assert!(window_options(bounds, true).app_owns_titlebar_drag);
+    }
 
     #[test]
     fn only_this_channels_open_link_is_a_return_link() {
