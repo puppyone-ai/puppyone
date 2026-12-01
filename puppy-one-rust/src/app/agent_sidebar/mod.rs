@@ -34,11 +34,14 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// A tile's edge and the cross that quarters it.
+/// A tile's edge.
 const HAIRLINE: f32 = 0.5;
-/// The marks' size on a row's tile, and in a quarter of it.
+/// The mark's size on a row's tile.
 const TILE_GLYPH: f32 = 14.;
-const GRID_GLYPH: f32 = 7.;
+/// How far each tile behind a card's top one peeks out above it, and how
+/// much narrower it is on each side.
+const STACK_STEP: f32 = 3.;
+const STACK_INSET: f32 = 2.;
 
 /// What a card's or a Space's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,38 +213,35 @@ impl AgentSidebar {
         }
     }
 
-    /// A card's mark: an 18px tile on the sidebar's own ground with a
-    /// hairline edge. One session's tile holds its Agent's mark; a card of
-    /// several is one tile cut in four by a hairline cross, its sessions'
-    /// marks in reading order (the first four) and the cells left over
-    /// empty. Every row's name starts at the same place, and the cross reads
-    /// as a card of panes.
+    /// A card's mark: its session's tile; for a card of several, a stack
+    /// of tiles, as cards on a desk: the session focused there last (else
+    /// the first) on top at full size, the edges of one or two more peeking
+    /// out above it. The mark stays legible and the stack says there are
+    /// more; every row's name starts at the same place.
     fn card_mark(s: &Sessions, card: &Card, t: &Theme, cx: &App) -> AnyElement {
-        let marks: Vec<Option<String>> = card
-            .chats
-            .iter()
-            .take(4)
-            .map(|c| s.icon_key(c, cx))
-            .collect();
-        if marks.len() < 2 {
-            return Self::row_mark(marks.into_iter().next().flatten().as_deref(), t)
-                .into_any_element();
+        let front = s.focused(card).or(card.chats.first());
+        let mark = Self::row_mark(front.and_then(|c| s.icon_key(c, cx)).as_deref(), t);
+        let behind = card.chats.len().saturating_sub(1).min(2);
+        if behind == 0 {
+            return mark.into_any_element();
         }
-        let mut cells = marks.into_iter().map(Some).chain(std::iter::repeat(None));
-        let hairline = HAIRLINE;
-        let mut row = || {
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .child(Self::grid_cell(cells.next().flatten(), t))
-                .child(div().w(px(hairline)).h_full().bg(t.border))
-                .child(Self::grid_cell(cells.next().flatten(), t))
-        };
-        Self::tile(t)
-            .flex_col()
-            .child(row())
-            .child(div().h(px(hairline)).w_full().bg(t.border))
-            .child(row())
+        // The farthest first, so each nearer tile covers the one behind.
+        let peeking = (1..=behind).rev().map(|depth| {
+            let depth = depth as f32;
+            // A step fainter the farther back, filled so its edge reads.
+            Self::tile(t)
+                .absolute()
+                .top(px(-STACK_STEP * depth))
+                .left(px(STACK_INSET * depth))
+                .w(px(metric::SIDEBAR_ICON_SLOT - 2. * STACK_INSET * depth))
+                .bg(theme::alpha(t.text, 0.22 - 0.08 * depth))
+        });
+        div()
+            .relative()
+            .size(px(metric::SIDEBAR_ICON_SLOT))
+            .flex_shrink_0()
+            .children(peeking)
+            .child(mark.absolute().top_0().left_0())
             .into_any_element()
     }
 
@@ -257,33 +257,6 @@ impl AgentSidebar {
             .bg(t.sidebar)
             .border(px(HAIRLINE))
             .border_color(t.border)
-    }
-
-    /// One quarter of a card's tile: its session's mark (`Some(None)` is a
-    /// new chat's), or nothing.
-    fn grid_cell(session: Option<Option<String>>, t: &Theme) -> Div {
-        let cell = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center();
-        match session {
-            Some(Some(key)) => cell.child(tile_glyph_at(
-                LauncherIdentity::brand(&key),
-                GRID_GLYPH,
-                t.dark,
-                t.muted,
-            )),
-            Some(None) => cell.child(
-                Icon::new("message-square")
-                    .with_size(px(GRID_GLYPH))
-                    .stroke(2.)
-                    .color(t.muted),
-            ),
-            None => cell,
-        }
     }
 
     /// A row's mark: its Agent's glyph filling the tile, so the marks read

@@ -916,6 +916,32 @@ impl WorkbenchLauncher {
         .detach();
     }
 
+    /// Keeps a chat prepared behind the first screen for the Agent it would
+    /// start, in the folder it would start in: its Agent starts while the
+    /// person writes, so sending only starts the turn.
+    pub(super) fn keep_chat_ready(
+        &mut self,
+        root: Option<PathBuf>,
+        can_chat: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hosted.is_open() || !can_chat || !self.chat_mode {
+            return;
+        }
+        let Some(root) = root
+            .or_else(|| self.shown.root.clone())
+            .filter(|r| r.is_dir())
+        else {
+            return;
+        };
+        let Some(installation) = self.active_installation().filter(|i| i.chat) else {
+            return;
+        };
+        let runtime_id = agent_chat_runtime_id(&installation);
+        self.chats.reserve(&root, &runtime_id, window, cx);
+    }
+
     /// Returns `(canonical_runtime_id, filtered_inspection)` for the active
     /// local Agent if an inspection has landed.
     fn active_inspection(&self, cx: &App) -> Option<(String, RuntimeInspection)> {

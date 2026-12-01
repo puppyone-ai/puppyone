@@ -49,3 +49,10 @@ pub fn agent_host(cx: &mut App) -> Result<AgentHostHandle, String> {
     cx.set_global(AgentHostGlobal(handle.clone()));
     Ok(handle)
 }
+
+/// Tests: `handle` serves this app's windows in place of the production
+/// host.
+#[cfg(test)]
+pub fn install_for_test(handle: AgentHostHandle, cx: &mut App) {
+    cx.set_global(AgentHostGlobal(handle));
+}

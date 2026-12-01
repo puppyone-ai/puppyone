@@ -29,7 +29,7 @@ use super::provider_notices::ProviderNoticesView;
 use super::transcript::{TranscriptEvent, TranscriptInput, TranscriptView};
 use crate::agent::contract::protocol::ApprovalDecision;
 use crate::features::desktop_agent::application::agent_controller_state::{
-    AgentControllerPhase, AgentControllerState, AgentSessionPreparation,
+    AgentControllerPhase, AgentControllerState, AgentSessionPreparation, ReplicaStatus,
 };
 use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
 use crate::features::desktop_agent::domain::agent_session_controls::AgentSessionControlId;
@@ -348,10 +348,16 @@ impl AgentChatTabPanel {
         self.apply_routing_preferences(cx);
         let state = self.state();
         let view = self.view_model(&state);
+        // A prepared session takes a prompt once its feed is live.
+        let settling = matches!(
+            state.replica_status,
+            ReplicaStatus::Stale | ReplicaStatus::Subscribing
+        );
         // If the launcher handed off staged attachments, resolve/stage them as
         // soon as initialization and routing preferences settle, then submit.
         if self.pending_seeded_submission.is_some()
             && !self.staging_seeded_submission
+            && !settling
             && state.initialized
             && !view.loading
             && routing::pending_preferences(&state, &view.runtime.runtime_models, &self.routing)
@@ -366,6 +372,7 @@ impl AgentChatTabPanel {
         // The seeded prompt is sent once, when the chat first settles, and
         // only if it can be sent then; otherwise it stays a draft.
         if self.controller.has_pending_initial_auto_submit()
+            && !settling
             && state.initialized
             && !view.loading
             && routing::pending_preferences(&state, &view.runtime.runtime_models, &self.routing)

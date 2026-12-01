@@ -10,6 +10,7 @@ use crate::features::desktop_agent::application::agent_client_port::{
     AgentClient as _, AgentClientPort,
 };
 use crate::features::desktop_agent::application::agent_controller_registry::AgentControllerRegistry;
+use crate::features::desktop_agent::application::agent_controller_state::AgentControllerPhase;
 use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
 use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
 use crate::features::desktop_agent::application::conversation_history_source::ConversationHistorySource;
@@ -114,6 +115,25 @@ impl SavedChat {
     }
 }
 
+/// A new chat prepared ahead of its first prompt: the first screen's
+/// `useAgentSessionPreparation`. Its panel starts the Agent and prepares an
+/// empty native session while the person writes, so sending only starts the
+/// turn. It follows the routing like any open chat.
+struct Reserve {
+    root: PathBuf,
+    runtime_id: String,
+    registry: Rc<AgentControllerRegistry>,
+    item: String,
+    panel: Entity<AgentChatTabPanel>,
+}
+
+/// A prepared chat nobody took: its native session is rolled back.
+fn discard(registry: Rc<AgentControllerRegistry>, item: String, cx: &mut App) {
+    cx.foreground_executor()
+        .spawn(async move { registry.discard(&item).await })
+        .detach();
+}
+
 /// The Agent chat contribution of one window's Workbench.
 pub struct AgentChats {
     window_id: u64,
@@ -129,6 +149,8 @@ pub struct AgentChats {
     preferences: Option<Entity<PreferencesStore>>,
     /// Every chat panel this window opened.
     panels: Vec<(PathBuf, WeakEntity<AgentChatTabPanel>)>,
+    /// The new chat prepared ahead, at most one.
+    reserve: Option<Reserve>,
 }
 
 impl AgentChats {
@@ -143,6 +165,7 @@ impl AgentChats {
             payments: false,
             preferences: None,
             panels: Vec::new(),
+            reserve: None,
         }
     }
 
@@ -215,6 +238,7 @@ impl AgentChats {
 
     /// The window's projects closed: their controllers are released.
     pub fn shutdown(&mut self) {
+        self.reserve = None;
         self.projects.clear();
         self.panels.clear();
     }
@@ -377,6 +401,10 @@ impl AgentChats {
         if submission.attachments.is_empty() {
             return self.prepare_seeded(root, runtime_id, &submission.text, window, cx);
         }
+        if let Some((panel, item)) = self.take_reserve(root, runtime_id, cx) {
+            panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
+            return Ok(item);
+        }
         let registry = self.project_agents(root, cx)?.registry.clone();
         let item = uuid::Uuid::new_v4().to_string();
         let controller = registry.get(&item).map_err(|error| error.message)?;
@@ -400,6 +428,23 @@ impl AgentChats {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<AgentChatItem, String> {
+        if session_id.is_none()
+            && let Some((panel, item)) = self.take_reserve(root, runtime_id, cx)
+        {
+            if let Some(prompt) = initial_prompt {
+                panel.update(cx, |p, cx| {
+                    p.set_seeded_submission(
+                        super::super::ui::panel::SeededSubmission {
+                            text: prompt.to_owned(),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    )
+                });
+            }
+            return Ok(item);
+        }
         let registry = self.project_agents(root, cx)?.registry.clone();
         let item = uuid::Uuid::new_v4().to_string();
         let controller = registry.get(&item).map_err(|error| error.message)?;
@@ -419,6 +464,76 @@ impl AgentChats {
             root.to_path_buf(),
             self.preferences.clone(),
         ))
+    }
+
+    /// Keeps a new chat for `runtime_id` in `root` prepared ahead of its
+    /// first prompt; one for another Agent or folder is released first.
+    pub fn reserve(&mut self, root: &Path, runtime_id: &str, window: &mut Window, cx: &mut App) {
+        if self
+            .reserve
+            .as_ref()
+            .is_some_and(|r| r.root == root && r.runtime_id == runtime_id)
+        {
+            return;
+        }
+        self.release_reserve(cx);
+        let Ok(registry) = self.project_agents(root, cx).map(|p| p.registry.clone()) else {
+            return;
+        };
+        let item = uuid::Uuid::new_v4().to_string();
+        let Ok(controller) = registry.get(&item) else {
+            return;
+        };
+        controller.begin_initialize_for_runtime(runtime_id);
+        let panel = self.panel_for(root, controller, window, cx);
+        self.reserve = Some(Reserve {
+            root: root.to_path_buf(),
+            runtime_id: runtime_id.to_owned(),
+            registry,
+            item,
+            panel,
+        });
+    }
+
+    /// The prepared chat for `runtime_id` in `root`, now the caller's; one
+    /// whose Agent failed or exited is released instead.
+    fn take_reserve(
+        &mut self,
+        root: &Path,
+        runtime_id: &str,
+        cx: &mut App,
+    ) -> Option<(Entity<AgentChatTabPanel>, AgentChatItem)> {
+        let Reserve {
+            root,
+            registry,
+            item,
+            panel,
+            ..
+        } = self
+            .reserve
+            .take_if(|r| r.root == root && r.runtime_id == runtime_id)?;
+        let phase = panel.read(cx).controller().get_snapshot().phase;
+        if matches!(
+            phase,
+            AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited
+        ) {
+            discard(registry, item, cx);
+            return None;
+        }
+        let chat = AgentChatItem::new(
+            panel.clone(),
+            Release::Session { registry, item },
+            root,
+            self.preferences.clone(),
+        );
+        Some((panel, chat))
+    }
+
+    /// The prepared chat is no longer wanted.
+    fn release_reserve(&mut self, cx: &mut App) {
+        if let Some(Reserve { registry, item, .. }) = self.reserve.take() {
+            discard(registry, item, cx);
+        }
     }
 
     /// Opens the History `target` in `root` for a launcher tab.
@@ -571,15 +686,114 @@ impl AgentChats {
 
     #[cfg(feature = "dev-capture")]
     fn capture_controller(&self, root: &Path, cx: &App) -> Option<AgentSessionController> {
+        let reserved = self.reserve.as_ref().map(|r| r.panel.entity_id());
         self.live_panels(Some(root))
-            .first()
+            .into_iter()
+            .find(|panel| Some(panel.entity_id()) != reserved)
             .map(|panel| panel.read(cx).controller().clone())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::OpenFailure;
+    use super::{AgentChats, OpenFailure};
+    use crate::agent::application::agent_requests::AgentRequests;
+    use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
+    use crate::agent::host::agent_host::{
+        AgentHostHandle, AgentHostServices, window_root_authorizer,
+    };
+    use crate::features::desktop_agent::application::agent_controller_state::AgentSessionPreparation;
+    use crate::features::desktop_agent::infrastructure::host::agent_host_global::install_for_test;
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext};
+    use std::rc::Rc;
+
+    fn start_host() -> AgentHostHandle {
+        AgentHostHandle::start(Box::new(|roots| {
+            let harness = create_service_harness(HarnessOptions::default());
+            Ok(AgentHostServices {
+                requests: AgentRequests {
+                    agent_service: Rc::new(harness.service.clone()),
+                    local_agent_inventory: None,
+                    authorize_workspace_root: window_root_authorizer(roots),
+                    resolve_workspace_resource: None,
+                    attachment_store: None,
+                    pick_workspace_paths: None,
+                },
+                service: harness.service,
+                attachment_store: None,
+            })
+        }))
+        .expect("host")
+    }
+
+    /// Lets the host thread answer until `done` holds.
+    fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(done(cx), "never settled");
+    }
+
+    /// A new chat kept ready prepares its session before any prompt; the
+    /// first prompt goes to it; a chat for another folder replaces it.
+    #[gpui::test]
+    fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let host = start_host();
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let one = std::fs::canonicalize(one.path()).unwrap();
+        let two = std::fs::canonicalize(two.path()).unwrap();
+        cx.update(|cx| install_for_test(host.clone(), cx));
+        let chats = cx.new(|_| {
+            let mut chats = AgentChats::new(9);
+            chats.set_roots(vec![one.clone(), two.clone()]);
+            chats
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let reserved = |cx: &mut VisualTestContext| {
+            chats.read_with(cx, |c, _| c.reserve.as_ref().map(|r| r.panel.clone()))
+        };
+        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
+        let panel = reserved(cx).expect("a chat kept ready");
+        settle(cx, |cx| {
+            panel.read_with(cx, |p, _| p.controller().get_snapshot().session_preparation)
+                == AgentSessionPreparation::Ready
+        });
+
+        // The same Agent and folder keep it; the first prompt goes to it.
+        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
+        assert_eq!(reserved(cx).map(|p| p.entity_id()), Some(panel.entity_id()));
+        cx.update(|window, cx| {
+            chats.update(cx, |c, cx| {
+                c.prepare_seeded(&one, "codex", "Hello", window, cx)
+                    .unwrap()
+            })
+        });
+        assert!(reserved(cx).is_none(), "taken by the first prompt");
+        settle(cx, |cx| {
+            panel.read_with(cx, |p, _| {
+                p.controller()
+                    .get_snapshot()
+                    .projection
+                    .messages
+                    .iter()
+                    .any(|m| m.text == "Hello")
+            })
+        });
+
+        // Another folder replaces the chat kept ready.
+        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
+        let first = reserved(cx).unwrap().entity_id();
+        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&two, "codex", window, cx)));
+        let second = reserved(cx).unwrap().entity_id();
+        assert_ne!(first, second);
+        cx.update(|_, cx| chats.update(cx, |c, _| c.shutdown()));
+        drop(host);
+    }
 
     #[test]
     fn open_failures_name_their_cause() {

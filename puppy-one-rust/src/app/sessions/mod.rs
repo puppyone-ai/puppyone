@@ -235,6 +235,12 @@ impl Sessions {
         self.shown.as_deref()
     }
 
+    /// Card `card`'s session focused there last, if it is still the card's.
+    pub fn focused<'a>(&self, card: &'a Card) -> Option<&'a Chat> {
+        let id = self.focus.get(&card.id)?;
+        card.chats.iter().find(|c| c.id == *id)
+    }
+
     /// How session `id` stands: `None` while it sleeps.
     pub fn state(&self, id: &str) -> Option<State> {
         self.live.get(id).map(|l| l.state)
