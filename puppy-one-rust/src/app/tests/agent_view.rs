@@ -890,14 +890,14 @@ fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) 
 }
 
 /// Switching between Puppy One's `Files` outer shell and Puppy Two's `Agent`
-/// outer shell via the UI view switcher swaps left/main/right outer shells and
-/// theme stage live while keeping all underlying kernel entities (workspace,
-/// open document, Explorer, Workbench, Sessions) alive with zero data loss.
+/// outer shell via Settings → Experimental Features (`agentView`) swaps
+/// left/main/right outer shells and theme stage live without putting any
+/// switcher in the Header, while keeping all underlying kernel entities alive.
 #[gpui::test]
 fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_kernels(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::settings::WorkspaceView;
+    use crate::features::settings::{Page, WorkspaceView};
     use crate::ui::appearance::ActiveAppearance as _;
 
     let (view, cx) = setup(cx);
@@ -927,7 +927,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     });
     draw(cx);
 
-    // 1. Default startup is Puppy One's Files outer shell.
+    // 1. Default startup is Puppy One's Files outer shell, with NO view switcher in Header.
     view.read_with(cx, |s, cx| {
         assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
         let t = cx.palette();
@@ -935,7 +935,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         assert!(!s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
     });
     assert!(cx.debug_bounds("agent-sidebar").is_none());
-    assert!(cx.debug_bounds("workspace-view-switcher").is_some());
+    assert!(cx.debug_bounds("workspace-view-switcher").is_none());
     assert!(cx.debug_bounds("header-changes").is_some());
 
     // Capture live entity IDs to prove kernels are shared and never recreated.
@@ -948,11 +948,16 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         )
     });
 
-    // 2. Click `Agents` in the view switcher -> swaps cleanly to Puppy Two's Agent outer shell.
-    let to_agent = cx
-        .debug_bounds("view-switch-agent")
-        .expect("Agents switcher pill is painted in Files shell");
-    cx.simulate_click(to_agent.center(), Modifiers::none());
+    // 2. Open Settings → Experimental Features and toggle `agentView` ON.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let switch_on = cx
+        .debug_bounds("experimental-switch-agentView")
+        .expect("Agent View switch renders inside Experimental Features");
+    cx.simulate_click(switch_on.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);
 
@@ -977,15 +982,24 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         "Agent view paints top-right Inspector toggle"
     );
     assert!(
+        cx.debug_bounds("workspace-view-switcher").is_none(),
+        "Agent view has no view switcher in Header"
+    );
+    assert!(
         cx.debug_bounds("header-changes").is_none(),
         "Agent view hides Files-shell header clutter"
     );
 
-    // 3. Click `Files` in the view switcher -> swaps cleanly back to Puppy One's Files outer shell.
-    let to_files = cx
-        .debug_bounds("view-switch-files")
-        .expect("Files switcher pill is painted in Agent shell");
-    cx.simulate_click(to_files.center(), Modifiers::none());
+    // 3. Re-open Settings → Experimental Features and toggle `agentView` OFF -> back to Files shell.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let switch_off = cx
+        .debug_bounds("experimental-switch-agentView")
+        .expect("Agent View switch stays reachable in Experimental Features");
+    cx.simulate_click(switch_off.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);
 
@@ -1001,5 +1015,6 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         assert_eq!(s.session.docs.entity_id(), docs_id);
     });
     assert!(cx.debug_bounds("agent-sidebar").is_none());
+    assert!(cx.debug_bounds("workspace-view-switcher").is_none());
     assert!(cx.debug_bounds("header-changes").is_some());
 }

@@ -1,7 +1,7 @@
 //! Native `ExperimentalSettingsView`: the groups, switches and choice segments
 //! backed by native consumers.
 use super::super::{
-    preference_types::{HomeSpaceLayout, Preferences},
+    preference_types::{HomeSpaceLayout, Preferences, WorkspaceView},
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
 use super::Page;
@@ -85,6 +85,20 @@ fn groups(
                     detail_key: Some("native.experimental.showHeader.detail"),
                     get: |p| !p.experimental.hidden_header,
                     set: |p, v| p.experimental.hidden_header = !v,
+                    choices: None,
+                },
+                Setting {
+                    key: "agentView",
+                    title_key: Some("puppytwo.experimental.agentView.title"),
+                    detail_key: Some("puppytwo.experimental.agentView.detail"),
+                    get: |p| p.workspace_view == WorkspaceView::Agent,
+                    set: |p, v| {
+                        p.workspace_view = if v {
+                            WorkspaceView::Agent
+                        } else {
+                            WorkspaceView::Files
+                        };
+                    },
                     choices: None,
                 },
             ],
@@ -190,12 +204,17 @@ impl SettingsWorkspaceSurface {
                     None => {
                         let prefs = self.preferences.clone();
                         let set = setting.set;
-                        Switch::new(SharedString::from(setting.key), label)
-                            .checked(value)
-                            .tooltip(detail)
-                            .on_change(move |on, _, cx| {
-                                prefs.update(cx, |p, cx| p.change(|p| set(p, on), cx))
-                            })
+                        let key = setting.key;
+                        div()
+                            .debug_selector(move || format!("experimental-switch-{key}"))
+                            .child(
+                                Switch::new(SharedString::from(key), label)
+                                    .checked(value)
+                                    .tooltip(detail)
+                                    .on_change(move |on, _, cx| {
+                                        prefs.update(cx, |p, cx| p.change(|p| set(p, on), cx))
+                                    }),
+                            )
                             .into_any_element()
                     }
                 };
@@ -234,24 +253,31 @@ mod tests {
                 "alwaysShowOnboardingCoachmarks",
                 "editorTabsInHeader",
                 "showHeader",
+                "agentView",
             ]
         );
         // Positive-phrased toggles default to OFF while keeping the clean
         // headerless / quiet-Home defaults underneath.
         let mut prefs = super::Preferences::default();
-        let show_header = groups(true, true)
+        let header = groups(true, true)
             .into_iter()
             .find(|(id, _)| *id == "header")
             .unwrap()
-            .1
-            .into_iter()
-            .find(|s| s.key == "showHeader")
-            .unwrap();
+            .1;
+        let show_header = header.iter().find(|s| s.key == "showHeader").unwrap();
         assert!(!(show_header.get)(&prefs));
         assert!(prefs.experimental.hide_home_view_controls);
         (show_header.set)(&mut prefs, true);
         assert!(!prefs.experimental.hidden_header);
         assert!((show_header.get)(&prefs));
+        let agent_view = header.iter().find(|s| s.key == "agentView").unwrap();
+        assert!(!(agent_view.get)(&prefs));
+        assert_eq!(prefs.workspace_view, super::WorkspaceView::Files);
+        (agent_view.set)(&mut prefs, true);
+        assert_eq!(prefs.workspace_view, super::WorkspaceView::Agent);
+        assert!((agent_view.get)(&prefs));
+        (agent_view.set)(&mut prefs, false);
+        assert_eq!(prefs.workspace_view, super::WorkspaceView::Files);
         assert_eq!(keys_in("markdown", true, true), ["markdownBlockDrag"]);
         assert_eq!(
             keys_in("imports", true, true),

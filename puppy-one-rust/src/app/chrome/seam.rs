@@ -220,11 +220,9 @@ impl WindowChrome {
     // -------------------------------------------------------- Agent outer shell
 
     /// Agent-shell left sidebar's top 40px bar without a Header: traffic-light
-    /// drag clearance, drag strip, compact Files/Agents view switcher, and New
-    /// thread (`+`) button.
+    /// drag clearance, drag strip, and New thread (`+`) button.
     pub(in crate::app) fn agent_sidebar_bar(&self, width: f32, rail: f32, cx: &App) -> AnyElement {
         let t = cx.palette();
-        let compact = width < 275.;
         h_flex()
             .h(px(theme::HEADER))
             .w(px(width))
@@ -232,7 +230,7 @@ impl WindowChrome {
             .overflow_hidden()
             .items_center()
             .pr(px(metric::TITLEBAR_CONTENT_END))
-            .gap(px(4.))
+            .gap(px(2.))
             .border_b_1()
             .border_color(t.sidebar_divider)
             .child(
@@ -245,7 +243,6 @@ impl WindowChrome {
                     .flex_1()
                     .min_w_0(),
             )
-            .child(self.view_switcher(compact, cx))
             .child(self.new_thread_button())
             .into_any_element()
     }
@@ -260,7 +257,7 @@ impl WindowChrome {
             .flex_shrink_0()
             .items_center()
             .pr(px(4.))
-            .gap(px(4.))
+            .gap(px(2.))
             .child(
                 title_bar::drag_area("header-drag-leading")
                     .w(px(title_bar::leading_inset(rail)))
@@ -268,7 +265,6 @@ impl WindowChrome {
             )
             .children(menu)
             .child(self.toggle_sidebar_button(false))
-            .child(self.view_switcher(false, cx))
             .when(shows_project, |d| {
                 d.child(self.project_context(self.rail, true, cx))
             })

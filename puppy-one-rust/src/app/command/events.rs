@@ -94,7 +94,7 @@ impl Shell {
         let (appearance, panes) = self.prefs.changed(window, cx);
         let desired_view = self.prefs.store.read(cx).state.workspace_view;
         if self.applied_view != desired_view {
-            self.apply_workspace_view(desired_view, false, window, cx);
+            self.apply_workspace_view(desired_view, true, window, cx);
         } else if appearance {
             self.gate_editors(window, cx);
         }
