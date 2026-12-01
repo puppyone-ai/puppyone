@@ -705,6 +705,9 @@ pub struct FileAccents {
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
+    /// Active outer shell places the Agent stage on the primary main canvas
+    /// (`WorkspaceView::Agent`) rather than inside the right auxiliary rail.
+    pub agent_stage: bool,
     // Surfaces.
     pub header: Rgba,
     pub sidebar: Rgba,
@@ -990,6 +993,7 @@ impl Theme {
         }
         Self {
             dark,
+            agent_stage: false,
             header,
             sidebar,
             canvas: c("canvas"),
@@ -1099,10 +1103,29 @@ impl Theme {
     pub fn true_color(r: u8, g: u8, b: u8) -> Rgba {
         rgb((r as u32) << 16 | (g as u32) << 8 | b as u32)
     }
-    /// Agent conversation surface. Chat lives only in the right sidebar, where
-    /// `.desktop-right-sidebar` sets `--po-surface-agent: var(--po-surface-auxiliary)`.
+    /// Adapts surfaces for the Agent-first outer shell (`WorkspaceView::Agent`):
+    /// Agent stage sits on `canvas`, light sidebar becomes a quieter tint of
+    /// `canvas`, light menus lift to `panel_raised`, and dividers soften.
+    pub fn with_agent_stage(mut self, enabled: bool) -> Self {
+        self.agent_stage = enabled;
+        if enabled {
+            if !self.dark {
+                self.sidebar = mix(self.sidebar, self.canvas, 0.4);
+                self.menu_bg = self.panel_raised;
+                self.sidebar_utility = mix(self.muted, self.sidebar, 0.8);
+            }
+            self.sidebar_divider = alpha(self.text, if self.dark { 0.04 } else { 0.045 });
+        }
+        self
+    }
+    /// Agent conversation surface: primary `canvas` in Agent View, or
+    /// `auxiliary` sidebar material in Files View.
     pub fn agent(&self) -> Rgba {
-        self.auxiliary()
+        if self.agent_stage {
+            self.canvas
+        } else {
+            self.auxiliary()
+        }
     }
     /// Right auxiliary workbench material (`--po-surface-auxiliary`).
     pub fn auxiliary(&self) -> Rgba {

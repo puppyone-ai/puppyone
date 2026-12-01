@@ -152,6 +152,9 @@ impl Shell {
                 d.set_root(root, cx);
                 d.set_cloud_project(hosted, cx);
             });
+            if !self.file_mode() && self.is_agent_view(cx) && self.files(cx).opened().is_some() {
+                self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+            }
         }
         if let Some((path, result)) = pumped.children {
             explorer.update(cx, |e, cx| e.children_loaded(&path, result, cx));
@@ -225,6 +228,11 @@ impl Shell {
         self.session.docs.update(cx, |d, _| d.file_window = true);
         self.session.project.update(cx, |p, _| p.file_window = true);
         self.panes.update(cx, |p, cx| p.configure_file_mode(cx));
+        self.sidebar
+            .read(cx)
+            .workbench
+            .clone()
+            .update(cx, |wb, cx| wb.set_top_chrome(None, cx));
         if file.is_html() {
             let root = file.root.clone();
             self.sidebar.update(cx, |s, cx| s.enter_file_mode(root, cx));
@@ -300,6 +308,9 @@ impl Shell {
             .update(cx, |h, cx| h.set_session(view.clone(), cx));
         self.chrome
             .update(cx, |c, cx| c.set_session(view.clone(), cx));
+        let hosted_id = view.hosted.clone();
+        self.sidebar
+            .update(cx, |s, cx| s.set_window_context(home, hosted_id, cx));
         let popover = self.chrome.read(cx).popover;
         let sandbox = (!home && !self.file_mode())
             .then(|| self.files(cx).workspace.as_ref()?.sandbox_target())
@@ -332,9 +343,17 @@ impl Shell {
         let rail = self.chrome.read(cx).rail_width();
         let screen_active = self.cloud.read(cx).screen_shown(cx);
         let panes = self.panes.read(cx);
+        let (frame, open) = if self.is_agent_view(cx) {
+            let mut frame = panes.open_plane(Side::End, w, h, rail);
+            frame.y += right_sidebar::INSPECTOR_HEADER_HEIGHT;
+            frame.h = (frame.h - right_sidebar::INSPECTOR_HEADER_HEIGHT).max(0.);
+            (frame, self.right_shows(Surface::Files, cx))
+        } else {
+            (panes.open_plane(Side::Start, w, h, rail), panes.explorer().open)
+        };
         let host = Host {
-            frame: panes.open_plane(Side::Start, w, h, rail),
-            open: panes.explorer().open,
+            frame,
+            open,
             opened: (!screen_active)
                 .then(|| {
                     self.files(cx)

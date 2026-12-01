@@ -4,7 +4,9 @@
 //! and editor switches, and the pane layout. Every other owner takes its
 //! own part (`observe_slice`).
 use super::{command::app_menus, panes::StoredPanes};
-use crate::features::settings::{Preferences, PreferencesStore, Slice, SubThemeIds, ThemeMode};
+use crate::features::settings::{
+    Preferences, PreferencesStore, Slice, SubThemeIds, ThemeMode, WorkspaceView,
+};
 use crate::localization::Locale;
 use gpui::*;
 
@@ -18,6 +20,7 @@ struct AppearanceInputs {
     fonts: crate::typography::fonts::Selection,
     pointer_cursors: bool,
     locale: String,
+    workspace_view: WorkspaceView,
 }
 impl AppearanceInputs {
     fn of(p: &Preferences) -> Self {
@@ -28,6 +31,7 @@ impl AppearanceInputs {
             fonts: p.fonts.clone(),
             pointer_cursors: p.pointer_cursors,
             locale: p.locale.clone(),
+            workspace_view: p.workspace_view,
         }
     }
 }
@@ -110,6 +114,7 @@ impl WindowPreferences {
         );
         crate::ui::appearance::Appearance::new(self.dark, &sub_theme, scale, p.pointer_cursors)
             .with_fonts(p.fonts.normalized())
+            .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
             .apply(Some(window), cx);
         let code = crate::localization::resolve_preference(
             &p.locale,

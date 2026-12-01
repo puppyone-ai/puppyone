@@ -16,10 +16,15 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(root) = workbench.read(cx).root().cloned() else {
+        let Some(tab) = tab.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
+        else {
             return;
         };
-        let Some(tab) = tab.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
+        let Some(root) = workbench
+            .read(cx)
+            .tab_root(tab)
+            .cloned()
+            .or_else(|| workbench.read(cx).root().cloned())
         else {
             return;
         };
@@ -109,7 +114,12 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(root) = workbench.read(cx).root().cloned() else {
+        let Some(root) = workbench
+            .read(cx)
+            .tab_root(tab)
+            .cloned()
+            .or_else(|| workbench.read(cx).root().cloned())
+        else {
             return;
         };
         let Some(permit) =
@@ -257,7 +267,12 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(root) = workbench.read(cx).root().cloned() else {
+        let Some(root) = workbench
+            .read(cx)
+            .tab_root(tab)
+            .cloned()
+            .or_else(|| workbench.read(cx).root().cloned())
+        else {
             return;
         };
         let Some(permit) =

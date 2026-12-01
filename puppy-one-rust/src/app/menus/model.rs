@@ -4,7 +4,7 @@ use crate::platform::os::Os;
 use crate::{
     app::command::{
         About, CheckForUpdates, CloseWindow, ManageExecutions, Minimize, NewWindow, OpenHelp,
-        OpenSettings, Quit, ToggleFullScreen, Zoom,
+        OpenSettings, Quit, ToggleFullScreen, ToggleWorkspaceView, Zoom,
     },
     app::menus::keymap::{HideApp, HideOtherApps, ShowAllApps},
     localization::t as tr,
@@ -74,7 +74,11 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
             Menu {
                 disabled: false,
                 name: "View".into(),
-                items: vec![MenuItem::action("Toggle Full Screen", ToggleFullScreen)],
+                items: vec![
+                    MenuItem::action(tr("puppytwo.view.switchToAgents"), ToggleWorkspaceView),
+                    MenuItem::separator(),
+                    MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+                ],
             },
             crate::features::sub_theme_catalog::theme_menu(|key| tr(key).into()),
             Menu {
@@ -108,7 +112,11 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
         Menu {
             disabled: false,
             name: "View".into(),
-            items: vec![MenuItem::action("Toggle Full Screen", ToggleFullScreen)],
+            items: vec![
+                MenuItem::action(tr("puppytwo.view.switchToAgents"), ToggleWorkspaceView),
+                MenuItem::separator(),
+                MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+            ],
         },
         crate::features::sub_theme_catalog::theme_menu(|key| tr(key).into()),
         Menu {

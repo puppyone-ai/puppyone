@@ -29,12 +29,13 @@ use super::{
     session::{DocumentSession, SessionView},
     window_cloud::WindowCloud,
 };
-use crate::features::settings::{PreferencesStore, observe_slice};
+use crate::features::settings::{PreferencesStore, WorkspaceView, observe_slice};
 use crate::theme;
-use crate::ui::components::IconButton;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::appearance::ActiveAppearance;
+use crate::ui::components::{Button, ButtonVariant, Icon, IconButton, ProductIcon};
 use crate::workspace::cloud::catalog::Item;
 use gpui::{prelude::*, *};
+use gpui_kit::{base::h_flex, component::Sizable as _};
 #[cfg(test)]
 pub(super) use project_menu::PROJECT_MIN_WIDTH;
 use std::path::PathBuf;
@@ -124,6 +125,14 @@ impl WindowChrome {
         })
         .detach();
         cx.observe(&coachmarks, |_, _, cx| cx.notify()).detach();
+        cx.observe(&owners.panes, |_, _, cx| cx.notify()).detach();
+        observe_slice(
+            &owners.preferences,
+            |store| store.state.workspace_view,
+            |_: &mut Self, _, cx| cx.notify(),
+            cx,
+        )
+        .detach();
         // The titlebar's update action follows the update service.
         if let Some(updates) = crate::features::updates::global(cx) {
             cx.observe(&updates, |_, _, cx| cx.notify()).detach();
@@ -233,9 +242,110 @@ impl WindowChrome {
         self.session.workspace || self.session.fixture || self.session.opening
     }
 
-    /// Sidebar expand button shown only while the Explorer is collapsed,
-    /// drawn from a read so both the normal Header and the headerless main
-    /// pane share it.
+    /// Active outer workspace shell (`Files` vs `Agent`).
+    pub(super) fn workspace_view(&self, cx: &App) -> WorkspaceView {
+        self.owners.preferences.read(cx).state.workspace_view
+    }
+
+    /// Compact segmented switcher between Puppy One's `Files` outer shell and
+    /// Puppy Two's `Agent` outer shell. When `compact` is true (e.g. narrow
+    /// headerless sidebar), labels collapse to icons with tooltips so the bar
+    /// never clips.
+    pub(super) fn view_switcher(&self, compact: bool, cx: &App) -> AnyElement {
+        use crate::localization::t as tr;
+        let t = cx.palette();
+        let ty = theme::ty().header;
+        let active = self.workspace_view(cx);
+        let pill = |id: &'static str,
+                    selector: &'static str,
+                    selected: bool,
+                    icon: AnyElement,
+                    label: &'static str,
+                    tip: &'static str,
+                    target: WorkspaceView| {
+            let fg = if selected { t.text } else { t.muted };
+            let bg = if selected {
+                t.selected
+            } else {
+                theme::fade(t.hover, 0.)
+            };
+            let hover_bg = if selected { t.selected } else { t.hover };
+            h_flex()
+                .id(id)
+                .debug_selector(move || selector.into())
+                .h(px(22.))
+                .px(px(if compact { 6. } else { 7. }))
+                .gap(px(4.))
+                .items_center()
+                .rounded(px(5.))
+                .bg(bg)
+                .text_size(px(ty.content))
+                .line_height(px(ty.line_height))
+                .text_color(fg)
+                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                .cursor(theme::navigation_cursor())
+                .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                .tooltip(crate::ui::components::tooltip(tr(tip)))
+                .on_click(
+                    self.listener(move |s, _, _, cx| s.command(Command::SetWorkspaceView(target), cx)),
+                )
+                .child(icon)
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .when(HEADER_TEXT_OPTICAL_Y != 0., |d| {
+                                d.relative().top(px(HEADER_TEXT_OPTICAL_Y))
+                            })
+                            .child(tr(label)),
+                    )
+                })
+        };
+
+        let files_selected = active == WorkspaceView::Files;
+        let agent_selected = active == WorkspaceView::Agent;
+        h_flex()
+            .id("workspace-view-switcher")
+            .debug_selector(|| "workspace-view-switcher".into())
+            .h(px(26.))
+            .p(px(2.))
+            .gap(px(2.))
+            .flex_shrink_0()
+            .items_center()
+            .rounded(px(7.))
+            .bg(theme::alpha(t.hover, 0.55))
+            .border_1()
+            .border_color(theme::alpha(t.border, 0.55))
+            .child(pill(
+                "view-switch-files",
+                "view-switch-files",
+                files_selected,
+                Icon::product(ProductIcon::Folder)
+                    .with_size(px(12.5))
+                    .stroke(1.65)
+                    .color(if files_selected { t.text } else { t.muted })
+                    .into_any_element(),
+                "puppytwo.view.files",
+                "puppytwo.view.switchToFiles",
+                WorkspaceView::Files,
+            ))
+            .child(pill(
+                "view-switch-agent",
+                "view-switch-agent",
+                agent_selected,
+                Icon::new("agent-entry")
+                    .with_size(px(12.5))
+                    .stroke(1.7)
+                    .color(if agent_selected { t.text } else { t.muted })
+                    .into_any_element(),
+                "puppytwo.view.agents",
+                "puppytwo.view.switchToAgents",
+                WorkspaceView::Agent,
+            ))
+            .into_any_element()
+    }
+
+    /// Sidebar expand button shown only while the Explorer is collapsed
+    /// (Files shell).
     pub(super) fn expand_explorer(&self) -> AnyElement {
         use crate::localization::t as tr;
         IconButton::new("expand-explorer", "panel-left")
@@ -244,6 +354,53 @@ impl WindowChrome {
             .w(px(theme::control()))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleExplorer, cx)))
+            .into_any_element()
+    }
+
+    /// Agent-shell leading button that toggles the left Agent sidebar.
+    pub(super) fn toggle_sidebar_button(&self, open: bool) -> AnyElement {
+        use crate::localization::t as tr;
+        let label = tr(if open {
+            "puppytwo.sidebar.collapse"
+        } else {
+            "puppytwo.sidebar.expand"
+        });
+        IconButton::new("expand-explorer", "panel-left")
+            .debug_selector(|| "expand-explorer".into())
+            .label(label)
+            .w(px(theme::control()))
+            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+            .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleExplorer, cx)))
+            .into_any_element()
+    }
+
+    /// Agent-shell trailing button that toggles the right Inspector Drawer,
+    /// mirroring [`Self::toggle_sidebar_button`] on the opposite screen edge.
+    pub(super) fn toggle_right_sidebar_button(&self, open: bool) -> AnyElement {
+        use crate::localization::t as tr;
+        let label = tr(if open {
+            "puppytwo.inspector.collapse"
+        } else {
+            "puppytwo.inspector.expand"
+        });
+        IconButton::new("toggle-right-sidebar", "panel-right")
+            .debug_selector(|| "toggle-right-sidebar".into())
+            .label(label)
+            .w(px(theme::control()))
+            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+            .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)))
+            .into_any_element()
+    }
+
+    /// Agent-shell New thread button in the left Agent sidebar header.
+    pub(super) fn new_thread_button(&self) -> AnyElement {
+        use crate::localization::t as tr;
+        IconButton::new("agent-sidebar-new-thread", "plus")
+            .debug_selector(|| "agent-sidebar-new-thread".into())
+            .label(tr("puppytwo.sidebar.new"))
+            .w(px(theme::control()))
+            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+            .on_click(self.listener(|s, _, _, cx| s.command(Command::NewThread, cx)))
             .into_any_element()
     }
 
@@ -295,8 +452,18 @@ impl WindowChrome {
             );
         }
         if opening {
+            actions.push(self.view_switcher(false, cx));
             actions.extend(self.sign_in_button(cx));
             return actions;
+        }
+        actions.push(self.view_switcher(false, cx));
+        let has_more_tools = session.device.is_some()
+            || hosted
+            || o.cloud.read(cx).computer_control(cx).is_some()
+            || changes
+            || agent;
+        if has_more_tools {
+            actions.push(header::action_divider(cx));
         }
         let sidebar = o.sidebar.read(cx);
         // `DeviceFolderHeaderActions`: what that computer allows here, and
@@ -414,10 +581,23 @@ impl WindowChrome {
                     ));
                 }
             }
+            bar = bar.action(self.view_switcher(false, cx));
             if let Some(email) = account::email(cx) {
                 return bar.action(self.account(&email, cx));
             }
             return self.sign_in(bar, cx);
+        }
+        if self.workspace_view(cx) == WorkspaceView::Agent {
+            let mut bar = header::TitleBar::new();
+            let panes = o.panes.read(cx);
+            let left_open = panes.explorer().open;
+            let right_open = panes.right().open;
+            bar = bar.leading(self.toggle_sidebar_button(left_open));
+            bar = bar.leading(self.view_switcher(false, cx));
+            if self.shows_project() {
+                bar = bar.leading(self.project_context(self.rail, false, cx));
+            }
+            return bar.action(self.toggle_right_sidebar_button(right_open));
         }
         let mut bar = header::TitleBar::new();
         if !o.panes.read(cx).explorer().open {

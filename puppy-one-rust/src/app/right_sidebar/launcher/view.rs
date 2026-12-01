@@ -6,7 +6,7 @@ use super::*;
 use crate::features::desktop_agent::{
     AgentTheme, create_agent_chat_history_target, format_history_date,
 };
-use crate::localization::{Arg, bidi_isolate, t as tr, tf};
+use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
 use crate::ui::appearance::ActiveAppearance;
@@ -15,10 +15,13 @@ use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
-/// Responsive L1 stage width inside the right sidebar (16px horizontal gutter).
-fn content_width(container: f32) -> f32 {
-    (container - 32.).clamp(220., 380.)
-}
+/// Horizontal gutter around the centered L1 launcher stage: the chat's.
+const STAGE_GUTTER: f32 = crate::features::desktop_agent::CHAT_GUTTER;
+
+/// The first screen's prompt column: the conversation column
+/// ([`crate::features::desktop_agent::CHAT_COLUMN_MAX`]), so the composer
+/// keeps its width once the conversation starts.
+pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::desktop_agent::CHAT_COLUMN_MAX;
 
 /// Discovery feedback appears only after 200ms (`useDelayedDiscoveryFeedback`).
 const FEEDBACK_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
@@ -163,7 +166,7 @@ impl WorkbenchLauncher {
     }
 
     /// Recent sessions list shown beneath the hero composer when history is
-    /// permitted and cached sessions exist.
+    /// permitted and cached sessions exist (Files view right sidebar).
     fn render_recent_sessions(
         &self,
         slot: LauncherSlot,
@@ -355,18 +358,19 @@ impl WorkbenchLauncher {
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });
 
+        let _ = stage_width;
         Some(
             div()
                 .flex_shrink_0()
                 .w_full()
-                .px(px(16.))
                 .pb(px(10.))
                 .flex()
                 .justify_center()
                 .child(
                     h_flex()
-                        .w(px(stage_width))
-                        .max_w_full()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
                         .items_center()
                         .justify_between()
                         .pt(px(8.))
@@ -496,23 +500,91 @@ impl WorkbenchLauncher {
                 )
         });
 
-        let stage_width = content_width(width);
-        let controls_row =
-            self.render_parameter_controls(slot, stage_width, cloud, chats, window, cx);
-        let a = AgentTheme::new(&t);
-        let recent = self.recent_sessions(cx);
-        let has_recent = !recent.is_empty();
-        let recent_section = self.render_recent_sessions(slot, group, tab, &recent, cx);
-        let footer = self.render_footer(
+        // Where the chat works: this computer, and a folder only if picked.
+        let place_row = self.place_row(
             slot,
             group,
             tab,
-            stage_width,
-            cloud,
-            terminals,
-            has_recent,
+            context.root.as_deref(),
+            context.global,
             cx,
         );
+        let a = AgentTheme::new(&t);
+        // "Switch to terminal": the chosen Agent's own CLI in a terminal tab
+        // instead of a chat, for a local Agent that has one.
+        let terminal_switch: Option<AnyElement> = active
+            .as_ref()
+            .filter(|i| !cloud && terminals && !i.bundled())
+            .cloned()
+            .map(|target| {
+                let (rest, hover) = (a.text_subtle, a.text);
+                h_flex()
+                    .flex_shrink_0()
+                    .child(
+                        gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
+                            .debug_selector(|| "launcher-switch-terminal".into())
+                            .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
+                            .h(px(24.))
+                            .px(px(6.))
+                            .gap(px(6.))
+                            .rounded(px(theme::metric::CONTROL_RADIUS))
+                            .text_size(px(m.ui.caption))
+                            .line_height(px(m.right.caption_line_height))
+                            .text_color(rest)
+                            .cursor(theme::clickable_cursor())
+                            .hover(move |s| s.text_color(hover))
+                            .on_click(cx.listener(move |s, _, window, cx| {
+                                s.set_picker_open(slot, false, cx);
+                                s.chat_mode = false;
+                                s.launch(group, tab, Some(target.clone()), window, cx);
+                            }))
+                            .child(
+                                Icon::new("square-terminal")
+                                    .with_size(px(13.))
+                                    .stroke(1.75)
+                                    .color(rest),
+                            )
+                            .child(tr("puppytwo.launcher.switchToTerminal")),
+                    )
+                    .into_any_element()
+            });
+        // Place on the left, the terminal switch on the right; a narrow pane
+        // wraps the switch onto its own line.
+        let controls_row = (place_row.is_some() || terminal_switch.is_some()).then(|| {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .mt(px(8.))
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .gap_x(px(8.))
+                .children(place_row)
+                .children(terminal_switch)
+        });
+        let stage_width = (width - 2. * STAGE_GUTTER).clamp(0., HERO_COLUMN_MAX);
+        // Agent view (`context.global == true`) lists threads in the left Agent
+        // sidebar and keeps a minimal stage; Files view keeps the recent-chats
+        // list and bottom Terminal / History / Scan dock inside the right sidebar.
+        let (recent_section, footer) = if context.global {
+            (None, None)
+        } else {
+            let recent = self.recent_sessions(cx);
+            let has_recent = !recent.is_empty();
+            (
+                self.render_recent_sessions(slot, group, tab, &recent, cx),
+                self.render_footer(
+                    slot,
+                    group,
+                    tab,
+                    stage_width,
+                    cloud,
+                    terminals,
+                    has_recent,
+                    cx,
+                ),
+            )
+        };
 
         // Polite screen-reader availability region (visually silent).
         let availability = div()
@@ -524,91 +596,38 @@ impl WorkbenchLauncher {
             .size(px(1.))
             .overflow_hidden();
 
-        // Editorial single-line left-aligned heading: quiet subtle framing verb
-        // paired with a soft, non-glaring matte project name on the same rail
-        // as the composer card and recent list.
-        let project_name = (!cloud)
-            .then(|| {
-                self.shown
-                    .root
-                    .as_ref()
-                    .and_then(|root| root.file_name().map(|n| n.to_string_lossy().into_owned()))
-                    .filter(|name| !name.is_empty())
-            })
-            .flatten();
-        let heading_label = project_name
-            .as_deref()
-            .map(|name| {
-                tf(
-                    "native.launcher.greetingInProject",
-                    &[("project", Arg::Text(bidi_isolate(name)))],
-                )
-            })
-            .unwrap_or_else(|| tr("native.launcher.greeting").to_string());
-        let quiet_ink = a.text_subtle;
-        let project_ink = theme::mix(a.text, a.text_muted, 0.28);
+        // The page's title above the prompt asks what to start and says
+        // where the Agent works: on this computer or in the cloud. It is
+        // also where focus returns when no Agent can take the prompt.
+        let title = tr(if cloud {
+            "puppytwo.launcher.titleCloud"
+        } else {
+            "puppytwo.launcher.titleLocal"
+        });
         let heading_focus = self.heading_focus(slot, cx);
-        let mut header = h_flex()
+        // The type table's title, one step down on a narrow stage.
+        let heading_size = if stage_width >= 440. {
+            theme::ty().ui.title
+        } else {
+            theme::ty().ui.body_large
+        };
+        let heading = div()
             .id(("launcher-heading", key_id))
             .debug_selector(|| "launcher-heading".into())
             .test_support()
             .track_focus(&heading_focus)
             .role(Role::Heading)
-            .aria_label(heading_label.clone())
+            .aria_label(title)
             .w_full()
             .min_w_0()
-            .items_baseline()
             .px(px(2.))
-            .mb(px(12.))
-            .text_size(px(15.))
-            .line_height(px(22.));
-        if let Some(name) = project_name {
-            let template = tr("native.launcher.greetingInProject");
-            if let Some((before, after)) = template.split_once("{project}") {
-                if !before.is_empty() {
-                    header = header.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(quiet_ink)
-                            .child(before.to_owned()),
-                    );
-                }
-                header = header.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(project_ink)
-                        .child(bidi_isolate(&name)),
-                );
-                if !after.is_empty() {
-                    header = header.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(quiet_ink)
-                            .child(after.to_owned()),
-                    );
-                }
-            } else {
-                header = header.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(project_ink)
-                        .child(heading_label),
-                );
-            }
-        } else {
-            header = header.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(project_ink)
-                    .child(heading_label),
-            );
-        }
+            .mb(px(14.))
+            .text_size(px(heading_size))
+            .line_height(px((heading_size * 1.4).round()))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::mix(a.text, a.text_muted, 0.28))
+            .truncate()
+            .child(title);
 
         // Quiet drop/attachment status notice (e.g. cross-workspace refusal).
         let notice_row = self.notice(slot).map(|message| {
@@ -632,10 +651,11 @@ impl WorkbenchLauncher {
         let scroll = self.page_scroll(slot, cx);
         div()
             .id(("launcher", key_id))
+            .debug_selector(|| "launcher-page".into())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .bg(t.auxiliary())
+            .bg(t.agent())
             .text_color(t.terminal_fg)
             .on_drop(cx.listener(move |s, drag: &ResourceDrag, w, cx| {
                 s.drop_resources(slot, group, tab, drag, w, cx);
@@ -651,44 +671,45 @@ impl WorkbenchLauncher {
                         v_flex()
                             .flex_1()
                             .w_full()
-                            .px(px(16.))
+                            .px(px(STAGE_GUTTER))
                             .items_center()
-                            // Optical upper-middle balance: avoids an empty
-                            // abyss at the top while shrinking cleanly in short
-                            // vertical split panes.
-                            .child(div().flex_1().min_h(px(28.)).max_h(px(124.)))
+                            // The prompt sits at the page's vertical centre:
+                            // two equal halves around it. Notices and setup
+                            // hang in the lower half, so they never move it.
+                            .child(div().flex_1().min_h(px(STAGE_GUTTER)))
                             .child(
                                 v_flex()
+                                    .debug_selector(|| "launcher-stage".into())
                                     .relative()
-                                    .w(px(stage_width))
-                                    .max_w_full()
-                                    .child(header)
+                                    .w_full()
+                                    .min_w_0()
+                                    .max_w(px(HERO_COLUMN_MAX))
+                                    .child(heading)
                                     .child(hero_card)
+                                    .child(availability),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_h(px(STAGE_GUTTER))
+                                    .w_full()
+                                    .min_w_0()
+                                    .max_w(px(HERO_COLUMN_MAX))
                                     .children(controls_row)
                                     .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
                                     .children(error_row.map(|e| div().mt(px(10.)).child(e)))
                                     .children(discovery_row.map(|d| div().mt(px(10.)).child(d)))
                                     .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
                                     .children(recent_section)
-                                    .child(availability),
-                            )
-                            .child(div().flex_1().min_h(px(24.))),
-                    )
-                    .children(footer),
+                                    .when_some(footer, |d, footer| {
+                                        d.child(div().flex_1().min_h(px(12.))).child(footer)
+                                    }),
+                            ),
+                    ),
             )
             .child(crate::ui::scrollbar::vertical(
                 ("launcher-scrollbar", key_id),
                 &scroll,
             ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn content_width_scales_cleanly_within_sidebar() {
-        assert_eq!(super::content_width(200.), 220.);
-        assert_eq!(super::content_width(340.), 308.);
-        assert_eq!(super::content_width(500.), 380.);
     }
 }

@@ -1,0 +1,1005 @@
+//! Puppy Two Agent-first View integration tests: the left sidebar (This Mac,
+//! its Spaces and loose chats), always-live main Agent canvas, and on-demand
+//! right Inspector Drawer (Files / Preview / Changes).
+use super::*;
+use core::prelude::v1::test;
+
+/// Starts a Shell window and switches it into Puppy Two's Agent outer shell so
+/// all Agent-view integration tests exercise the unified Agent shell directly.
+fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (view, cx) = setup(cx);
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.run_until_parked();
+    draw(cx);
+    (view, cx)
+}
+
+#[gpui::test]
+fn agent_view_mounts_agent_sidebar_main_workbench_and_closed_inspector(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# Hello Puppy Two\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    view.update(cx, |s, cx| {
+        assert!(
+            s.panes.read(cx).explorer().open,
+            "left Agent sidebar is open by default"
+        );
+        assert!(
+            !s.panes.read(cx).right().open,
+            "right Inspector Drawer starts closed by default"
+        );
+        let wb = s.sidebar.read(cx).workbench.read(cx);
+        assert!(
+            wb.content_visible(),
+            "main-canvas Agent workbench stays live even while the right drawer is closed"
+        );
+        assert!(
+            !wb.global_tabs(cx).is_empty(),
+            "main-canvas Agent workbench opens an initial thread tab"
+        );
+    });
+    assert!(
+        cx.debug_bounds("agent-sidebar").is_some(),
+        "left Agent sidebar is painted"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-machine").is_some(),
+        "the sidebar is headed by this computer"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-0").is_none(),
+        "the first new chat is not listed until its first message goes out"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-new-thread").is_some(),
+        "Create New button is painted in left Agent sidebar"
+    );
+    assert!(
+        cx.debug_bounds("header-files").is_none(),
+        "minimal Header has no Files clutter"
+    );
+    assert!(
+        cx.debug_bounds("header-changes").is_none(),
+        "minimal Header has no Changes clutter"
+    );
+    assert!(
+        cx.debug_bounds("header-sign-in").is_none(),
+        "minimal Header has no Sign in clutter"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-home").is_none(),
+        "minimal left sidebar has no bottom All projects / Settings footer"
+    );
+    assert!(
+        cx.debug_bounds("launcher-shell").is_none(),
+        "minimal main canvas has no bottom Terminal / Chat history / Scan footer"
+    );
+}
+
+#[gpui::test]
+fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("hello.md");
+    std::fs::write(&note, "# Hello\n\nAgent-first drive.\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    // Toggle Files drawer open and closed.
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    view.update(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+    });
+    assert!(cx.debug_bounds("inspector-drawer-header").is_some());
+
+    command(&view, cx, Command::ToggleFiles);
+    view.update(cx, |s, cx| {
+        assert!(!s.panes.read(cx).right().open);
+    });
+
+    // Opening a file via Explorer slides out the right drawer on Preview.
+    view.update_in(cx, |s, w, cx| {
+        s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.update(cx, |s, cx| {
+        assert!(
+            s.right_shows(Surface::Preview, cx),
+            "opening a file automatically slides out the right Preview inspector"
+        );
+    });
+
+    // Switching to Changes and closing via Changes toggle.
+    command(&view, cx, Command::Changes);
+    view.update(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Git, cx));
+    });
+    command(&view, cx, Command::Changes);
+    view.update(cx, |s, cx| {
+        assert!(!s.panes.read(cx).right().open);
+    });
+
+    // Opening a file referenced by an Agent slides out Preview again.
+    view.update_in(cx, |s, w, cx| {
+        s.sidebar_event(
+            &right_sidebar::SidebarEvent::OpenAgentFile {
+                root: dir.path().to_path_buf(),
+                path: "hello.md".into(),
+            },
+            w,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    view.update(cx, |s, cx| {
+        assert!(
+            s.right_shows(Surface::Preview, cx),
+            "clicking a file in an Agent transcript reveals it in the right Preview inspector"
+        );
+    });
+}
+
+#[gpui::test]
+fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# Hello\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    // The window starts on one new chat working in the home folder, not in
+    // the project that opened.
+    let home = crate::platform::paths::home_dir();
+    let tabs = view.read_with(cx, |s, cx| {
+        s.sidebar.read(cx).workbench.read(cx).global_tabs(cx)
+    });
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert!(tabs[0].launcher && tabs[0].root == home, "{tabs:?}");
+    // Not sent yet, the new chat is the composer only: no row.
+    let rows = view.read_with(cx, |s, cx| s.sessions.read(cx).rows_for_test());
+    assert_eq!(rows, vec![]);
+    let unsent = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| s.sessions.read(cx).unsent_for_test())
+    };
+    assert_eq!(unsent(&view, cx), 1);
+
+    // A tab the sidebar did not open joins the card shown, as a pane beside
+    // the new chat; the global tabs never show a tab strip, only name bars.
+    let group = tabs[0].group.expect("the new chat shows");
+    view.update(cx, |s, cx| {
+        let wb = s.sidebar.read(cx).workbench.clone();
+        wb.update(cx, |wb, cx| {
+            wb.new_launcher_tab(group, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let tabs_now = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.read(cx).global_tabs(cx));
+    assert_eq!(tabs_now.len(), 2, "{tabs_now:?}");
+    assert!(tabs_now.iter().all(|t| t.group.is_some()), "both show: {tabs_now:?}");
+    let rows = view.read_with(cx, |s, cx| s.sessions.read(cx).rows_for_test());
+    assert_eq!(rows, vec![]);
+    assert_eq!(unsent(&view, cx), 2);
+    for tab in &tabs_now {
+        let group = tab.group.unwrap();
+        let header: &'static str = Box::leak(format!("workbench-header-{group}").into_boxed_str());
+        let bar: &'static str = Box::leak(format!("workbench-pane-bar-{group}").into_boxed_str());
+        assert!(cx.debug_bounds(header).is_none(), "no tab strip");
+        assert!(cx.debug_bounds(bar).is_some(), "each pane has its name bar");
+    }
+
+    // A saved chat sleeps until clicked; showing it reopens it in a tab and
+    // the untouched new chats left behind go.
+    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let saved = sidebar.update(cx, |s, cx| {
+        let id = s.add_saved_chat_for_test("Weekly report", None);
+        cx.notify();
+        id
+    });
+    draw(cx);
+    assert!(!sidebar.read_with(cx, |s, _| s.is_open_for_test(&saved)));
+    let row = cx.debug_bounds("agent-sidebar-row-0").expect("the saved chat's row");
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(sidebar.read_with(cx, |s, _| s.is_open_for_test(&saved)));
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows, vec![(None, "Weekly report".into(), false)], "{rows:?}");
+    assert_eq!(unsent(&view, cx), 0);
+    let tabs_left = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.read(cx).global_tabs(cx));
+    assert_eq!(tabs_left.len(), 1, "{tabs_left:?}");
+}
+
+/// A new chat stays off the list until it starts; then it is listed first,
+/// above chats saved while it waited.
+#[gpui::test]
+fn a_new_chat_is_listed_once_it_starts(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::platform::terminal::Terminal;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    assert_eq!(sidebar.read_with(cx, |s, _| s.rows_for_test()), vec![]);
+    assert_eq!(sidebar.read_with(cx, |s, _| s.unsent_for_test()), 1);
+
+    // A chat saved meanwhile is listed; the new chat still is not.
+    sidebar.update(cx, |s, cx| {
+        s.add_saved_chat_for_test("Weekly report", None);
+        cx.notify();
+    });
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(
+        rows,
+        vec![(None, "Weekly report".into(), false)],
+        "{rows:?}"
+    );
+
+    // The new chat starts (its Agent in a terminal): it is listed, first.
+    let tab = view.read_with(cx, |s, cx| {
+        s.sidebar.read(cx).workbench.read(cx).global_tabs(cx)[0].clone()
+    });
+    assert!(tab.launcher, "{tab:?}");
+    view.update_in(cx, |s, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, true, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        let wb = s.sidebar.read(cx).workbench.clone();
+        wb.update(cx, |wb, cx| {
+            wb.place(tab.group.unwrap(), Some(tab.tab), std::rc::Rc::new(item), cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(!rows[0].2 && rows[0].1 != "Weekly report", "{rows:?}");
+    assert_eq!(rows[1].1, "Weekly report", "{rows:?}");
+    assert_eq!(sidebar.read_with(cx, |s, _| s.unsent_for_test()), 0);
+}
+
+#[gpui::test]
+fn chats_file_into_spaces_come_out_and_archive_by_choice(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    // New chat twice: the one not sent yet is shown again, not doubled, and
+    // neither is listed.
+    command(&view, cx, Command::NewThread);
+    command(&view, cx, Command::NewThread);
+    cx.run_until_parked();
+    let (listed, unsent) = view.read_with(cx, |s, cx| {
+        let sidebar = s.sessions.read(cx);
+        (sidebar.rows_for_test().len(), sidebar.unsent_for_test())
+    });
+    assert_eq!((listed, unsent), (0, 1));
+
+    // Two saved chats that sleep; one goes into a Space and comes back out.
+    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let (work, report) = sidebar.update(cx, |s, cx| {
+        let work = s.add_space_for_test("Work");
+        s.add_saved_chat_for_test("Weekly report", None);
+        let report = s.add_saved_chat_for_test("Fix login", Some(PathBuf::from("/tmp")));
+        cx.notify();
+        (work, report)
+    });
+    sidebar.update(cx, |s, cx| s.move_for_test(&report, Some(work.clone()), cx));
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(
+        rows[0],
+        (Some("Work".into()), "Fix login".into(), false),
+        "{rows:?}"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-heading-chats").is_some(),
+        "with a Space, the loose chats have their heading"
+    );
+    sidebar.update(cx, |s, cx| s.move_for_test(&report, None, cx));
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert!(rows.iter().all(|(space, _, _)| space.is_none()), "{rows:?}");
+
+    // Archiving a sleeping chat files it away; restoring reopens it in a tab.
+    sidebar.update(cx, |s, cx| s.archive_for_test(&report, cx));
+    assert_eq!(sidebar.read_with(cx, |s, _| s.archived_len_for_test()), 1);
+    assert!(
+        sidebar
+            .read_with(cx, |s, _| s.card_for_test("Fix login"))
+            .is_none()
+    );
+    sidebar.update_in(cx, |s, w, cx| s.restore_for_test(0, w, cx));
+    cx.run_until_parked();
+    assert_eq!(sidebar.read_with(cx, |s, _| s.archived_len_for_test()), 0);
+    assert!(sidebar.read_with(cx, |s, _| s.is_open_for_test(&report)));
+
+    // An archived Space takes its chats along.
+    let weekly = sidebar
+        .read_with(cx, |s, _| s.card_for_test("Weekly report"))
+        .unwrap();
+    sidebar.update(cx, |s, cx| {
+        s.move_for_test(&weekly, Some(work.clone()), cx);
+        s.archive_space_for_test(&work, cx);
+    });
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert!(
+        rows.iter().all(|(_, title, _)| title != "Weekly report"),
+        "{rows:?}"
+    );
+    assert_eq!(sidebar.read_with(cx, |s, _| s.archived_len_for_test()), 1);
+}
+
+/// Resizing the Shell window must update the main-canvas launcher composer
+/// width and centering on the exact same draw frame (zero lag / zero drift).
+#[gpui::test]
+fn main_canvas_launcher_composer_tracks_window_resize_in_one_frame(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("README.md"), "# Puppy Two\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    for window_w in [1280f32, 900., 780., 1040., 720., 1360.] {
+        cx.update(|w, cx| {
+            w.resize(size(px(window_w), px(800.)));
+            w.bounds_changed(cx);
+            w.draw(cx).clear(cx);
+        });
+        let editor = view.read_with(cx, |s, _| s.frame.layout.editor);
+        let stage = cx
+            .debug_bounds("launcher-stage")
+            .expect("launcher stage painted");
+        let expected_w =
+            (editor.w - 48.).clamp(0., crate::app::right_sidebar::launcher::HERO_COLUMN_MAX);
+        assert!(
+            (f32::from(stage.size.width) - expected_w).abs() < 1.0,
+            "at window width {window_w} (editor.w = {}), launcher stage width {} drifted from {expected_w}",
+            editor.w,
+            f32::from(stage.size.width),
+        );
+        let stage_center = f32::from(stage.center().x);
+        let editor_center = editor.x + editor.w * 0.5;
+        assert!(
+            (stage_center - editor_center).abs() < 1.0,
+            "at window width {window_w}, launcher stage center {stage_center} drifted from editor center {editor_center}",
+        );
+    }
+}
+
+#[gpui::test]
+fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# Hello\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    let right_open =
+        |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).right().open);
+    let header = px(crate::theme::HEADER);
+    let expected_right = px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END);
+
+    // Default headerless mode: right sidebar starts closed, with a top-right
+    // panel-right toggle button pinned flush with the trailing titlebar inset.
+    assert!(!right_open(cx));
+    let closed_toggle = cx
+        .debug_bounds("toggle-right-sidebar")
+        .expect("closed right sidebar shows top-right expand toggle");
+    assert!(
+        closed_toggle.bottom() <= header,
+        "toggle sits inside the top 40px bar: {closed_toggle:?}"
+    );
+    assert!(
+        (closed_toggle.right() - expected_right).abs() <= px(1.0),
+        "toggle hugs the right edge: got {:?}, expected {expected_right:?}",
+        closed_toggle.right()
+    );
+
+    // Clicking near the right edge of the button must expand the right sidebar
+    // rather than being intercepted by the collapsed edge resize lane.
+    let near_right_edge = point(closed_toggle.right() - px(2.), closed_toggle.center().y);
+    cx.simulate_click(near_right_edge, Modifiers::none());
+    draw(cx);
+    assert!(right_open(cx), "clicking toggle-right-sidebar expands right sidebar");
+    assert!(cx.debug_bounds("inspector-drawer-header").is_some());
+
+    // Open in headerless mode: the collapse toggle sits at the exact same
+    // top-right pixel coordinates so a second click collapses without moving
+    // the pointer.
+    let open_toggle = cx
+        .debug_bounds("toggle-right-sidebar")
+        .expect("open right sidebar keeps collapse toggle in inspector header");
+    assert!(
+        (open_toggle.origin.x - closed_toggle.origin.x).abs() <= px(1.0)
+            && (open_toggle.origin.y - closed_toggle.origin.y).abs() <= px(1.0),
+        "toggle stays pinned across open/close: closed={closed_toggle:?}, open={open_toggle:?}"
+    );
+
+    cx.simulate_click(open_toggle.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        !right_open(cx),
+        "clicking toggle-right-sidebar while open collapses right sidebar"
+    );
+    assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+
+    // Normal Header mode (`hidden_header == false`): the Header itself holds
+    // the top-right toggle (mirroring the left panel-left button) and toggles
+    // cleanly without duplicating a second toggle inside the drawer header.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.experimental.hidden_header = false, cx)
+        });
+    });
+    draw(cx);
+    let header_toggle = cx
+        .debug_bounds("toggle-right-sidebar")
+        .expect("normal Header mode renders top-right toggle");
+    assert!(header_toggle.bottom() <= header);
+    assert!((header_toggle.right() - expected_right).abs() <= px(1.0));
+
+    cx.simulate_click(header_toggle.center(), Modifiers::none());
+    draw(cx);
+    assert!(right_open(cx));
+    let drawer_header = cx
+        .debug_bounds("inspector-drawer-header")
+        .expect("inspector header painted below Header");
+    assert!(
+        drawer_header.origin.y >= header,
+        "inspector header sits below the full-width Header: {drawer_header:?}"
+    );
+    let header_toggle_open = cx
+        .debug_bounds("toggle-right-sidebar")
+        .expect("Header keeps the single top-right toggle while open");
+    assert!(
+        header_toggle_open.bottom() <= header,
+        "toggle stays in the Header without duplicating in the drawer header: {header_toggle_open:?}"
+    );
+
+    cx.simulate_click(header_toggle_open.center(), Modifiers::none());
+    draw(cx);
+    assert!(!right_open(cx));
+}
+
+#[gpui::test]
+fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
+    cx: &mut TestAppContext,
+) {
+    use crate::ui::appearance::ActiveAppearance as _;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("guide.md");
+    std::fs::write(&note, "# Guide\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    // Embedded Preview editor sits under inspector-drawer-header, so it must
+    // not stack an extra floating-header chrome inset on top of it.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
+    });
+
+    // Files surface uses the auxiliary sidebar ground.
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let t = cx.palette();
+        assert!(s.right_shows(Surface::Files, cx));
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.auxiliary());
+    });
+
+    // Preview surface uses canvas so the header blends seamlessly with the
+    // Preview editor instead of painting a contrasting sidebar-coloured bar.
+    view.update_in(cx, |s, w, cx| {
+        s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let t = cx.palette();
+        assert!(s.right_shows(Surface::Preview, cx));
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+    });
+
+    // Changes surface uses the auxiliary sidebar ground matching SourceControl.
+    command(&view, cx, Command::Changes);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let t = cx.palette();
+        assert!(s.right_shows(Surface::Git, cx));
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.auxiliary());
+    });
+}
+
+/// Cards team up: one dropped on a pane's edge brings its chat in there,
+/// panes rearrange on any edge (beside or above and below one another), and
+/// a pane taken out gets a card of its own again (its chat keeps running,
+/// unseen).
+#[gpui::test]
+fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
+    use crate::features::workbench::{Axis, Edge, PaneTree, WorkbenchEvent};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let (fix, weekly) = sidebar.update(cx, |s, cx| {
+        let weekly = s.add_saved_chat_for_test("Weekly report", None);
+        let fix = s.add_saved_chat_for_test("Fix login", None);
+        cx.notify();
+        (fix, weekly)
+    });
+    sidebar.update_in(cx, |s, w, cx| s.show_for_test(&fix, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(sidebar.read_with(cx, |s, _| s.shown_for_test()), Some(fix.clone()));
+    let fix_tab = sidebar.read_with(cx, |s, _| s.tabs_for_test(&fix))[0];
+
+    // Weekly report's card dropped on the right edge of Fix login's pane.
+    workbench.update(cx, |_, cx| {
+        cx.emit(WorkbenchEvent::CardDropped {
+            card: weekly.clone(),
+            target: fix_tab,
+            edge: Edge::Right,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
+    assert_eq!(
+        cards,
+        vec![(None, vec!["Fix login".to_owned(), "Weekly report".to_owned()])],
+        "{cards:?}"
+    );
+    let tabs = sidebar.read_with(cx, |s, _| s.tabs_for_test(&fix));
+    assert_eq!(tabs.len(), 2);
+    let shown = |cx: &mut VisualTestContext| {
+        workbench.read_with(cx, |w, cx| {
+            w.global_tabs(cx)
+                .into_iter()
+                .filter(|t| t.group.is_some())
+                .map(|t| t.tab)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shown(cx).len(), 2, "both chats show side by side");
+
+    // Weekly report's pane moves to the left of Fix login's.
+    workbench.update(cx, |_, cx| {
+        cx.emit(WorkbenchEvent::PaneDropped {
+            tab: tabs[1],
+            target: tabs[0],
+            edge: Edge::Left,
+        })
+    });
+    cx.run_until_parked();
+    let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
+    assert_eq!(cards[0].1, ["Weekly report", "Fix login"], "{cards:?}");
+
+    // Fix login's pane goes under Weekly report's: one above the other.
+    workbench.update(cx, |_, cx| {
+        cx.emit(WorkbenchEvent::PaneDropped {
+            tab: tabs[0],
+            target: tabs[1],
+            edge: Edge::Bottom,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let panes = workbench.read_with(cx, |w, _| w.shown_panes());
+    assert!(
+        panes.as_ref().is_some_and(|p| p.same(&PaneTree::Split {
+            axis: Axis::Vertical,
+            ratio: 0.5,
+            first: Box::new(PaneTree::Pane(tabs[1])),
+            second: Box::new(PaneTree::Pane(tabs[0])),
+        })),
+        "{panes:?}"
+    );
+    let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
+    assert_eq!(cards[0].1, ["Weekly report", "Fix login"], "{cards:?}");
+
+    // Taken out, Weekly report is a card of its own right after the one it
+    // left, which shows Fix login alone; its tab keeps running unseen.
+    workbench.update(cx, |_, cx| cx.emit(WorkbenchEvent::TakeOut(tabs[1])));
+    cx.run_until_parked();
+    draw(cx);
+    let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
+    assert_eq!(
+        cards,
+        vec![
+            (None, vec!["Fix login".to_owned()]),
+            (None, vec!["Weekly report".to_owned()]),
+        ],
+        "{cards:?}"
+    );
+    assert_eq!(shown(cx), vec![tabs[0]]);
+    let all = workbench.read_with(cx, |w, cx| w.global_tabs(cx).len());
+    assert_eq!(all, 2, "the chat taken out keeps its tab");
+}
+
+/// A terminal is a process: its pane's close button ends it (a shell at its
+/// prompt is idle, so nothing is asked) and it leaves its card for good.
+#[gpui::test]
+fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::features::workbench::WorkbenchEvent;
+    use crate::platform::terminal::Terminal;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let tab = workbench.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        workbench.update(cx, |wb, cx| {
+            wb.place(tab.group.unwrap(), Some(tab.tab), std::rc::Rc::new(item), cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows.len(), 1, "the terminal is listed: {rows:?}");
+    // Hovered, a terminal's name bar offers to close it.
+    let group = tab.group.unwrap();
+    let name: &'static str =
+        Box::leak(format!("workbench-pane-name-{group}").into_boxed_str());
+    let close: &'static str =
+        Box::leak(format!("workbench-pane-close-{group}").into_boxed_str());
+    let at = cx.debug_bounds(name).expect("the pane's name bar").center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds(close).is_some(), "a terminal pane offers to close");
+
+    workbench.update(cx, |_, cx| cx.emit(WorkbenchEvent::CloseTerminal(tab.tab)));
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows, vec![], "the closed terminal left its card");
+    let tabs = workbench.read_with(cx, |w, cx| w.global_tabs(cx));
+    assert!(tabs.iter().all(|t| t.tab != tab.tab), "{tabs:?}");
+}
+
+
+/// When a tab goes, its session's kind says what that means: a chat that
+/// ran sleeps (still listed, reopened when its card shows again), while a
+/// terminal goes with its tab.
+#[gpui::test]
+fn a_closed_chat_tab_sleeps_and_its_card_reopens_it(cx: &mut TestAppContext) {
+    use crate::app::sessions::{ChatState, State};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
+    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_chat_for_test("Weekly report", None);
+        cx.notify();
+        id
+    });
+    assert_eq!(sessions.read_with(cx, |s, _| s.states_for_test(&card)), vec![None]);
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(sessions.read_with(cx, |s, _| s.is_open_for_test(&card)));
+    let state = sessions.read_with(cx, |s, _| s.states_for_test(&card))[0];
+    assert!(matches!(state, Some(State::Chat(ChatState::Idle | ChatState::Failed))), "{state:?}");
+
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sessions.read_with(cx, |s, _| s.rows_for_test());
+    assert!(rows.iter().any(|r| r.1 == "Weekly report"), "it sleeps, still listed: {rows:?}");
+    assert!(!sessions.read_with(cx, |s, _| s.is_open_for_test(&card)));
+    assert_eq!(sessions.read_with(cx, |s, _| s.states_for_test(&card)), vec![None]);
+
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    assert!(sessions.read_with(cx, |s, _| s.is_open_for_test(&card)), "shown, it reopens");
+}
+
+/// Only the grip on a pane's mark picks the pane up: the mark turns into it
+/// on hover. A press on the pane's name, the window's title bar, never
+/// does, so moving the window never moves a pane.
+#[gpui::test]
+fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
+    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_chat_for_test("Weekly report", None);
+        cx.notify();
+        id
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let group = workbench
+        .read_with(cx, |w, cx| w.global_tabs(cx))
+        .into_iter()
+        .find(|t| t.tab == tab)
+        .and_then(|t| t.group)
+        .expect("the chat shows");
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("workbench-pane-{name}-{group}").into_boxed_str())
+    };
+    let drag = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            at + point(px(60.), px(40.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        let dragging = cx.update(|_, cx| cx.has_active_drag());
+        cx.simulate_mouse_up(
+            at + point(px(60.), px(40.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        draw(cx);
+        dragging
+    };
+    let moves = || crate::features::workbench::WINDOW_MOVES.with(|n| n.get());
+    let before = moves();
+    let name = cx
+        .debug_bounds(selector("name"))
+        .expect("the pane's name")
+        .center();
+    assert!(
+        !drag(cx, name),
+        "the name is the window's title bar, not a handle"
+    );
+    assert_eq!(moves(), before + 1, "a press on the name moves the window");
+    let grip = cx
+        .debug_bounds(selector("grip"))
+        .expect("the pane's grip")
+        .center();
+    assert!(drag(cx, grip), "the grip picks the pane up");
+}
+
+/// A divider the user lets go of keeps its place: the card's layout takes
+/// the new sizes, and they show again when the card comes back.
+#[gpui::test]
+fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) {
+    use crate::features::workbench::{Axis, Edge, PaneTree, WorkbenchEvent};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
+    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let (fix, weekly, other) = sessions.update(cx, |s, cx| {
+        let other = s.add_saved_chat_for_test("Other", None);
+        let weekly = s.add_saved_chat_for_test("Weekly report", None);
+        let fix = s.add_saved_chat_for_test("Fix login", None);
+        cx.notify();
+        (fix, weekly, other)
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&fix, w, cx));
+    cx.run_until_parked();
+    let fix_tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&fix))[0];
+    workbench.update(cx, |_, cx| {
+        cx.emit(WorkbenchEvent::CardDropped {
+            card: weekly.clone(),
+            target: fix_tab,
+            edge: Edge::Right,
+        })
+    });
+    cx.run_until_parked();
+    let tabs = sessions.read_with(cx, |s, _| s.tabs_for_test(&fix));
+    // The user drags the divider to 70% and lets go.
+    let dragged = PaneTree::Split {
+        axis: Axis::Horizontal,
+        ratio: 0.7,
+        first: Box::new(PaneTree::Pane(tabs[0])),
+        second: Box::new(PaneTree::Pane(tabs[1])),
+    };
+    workbench.update(cx, |w, cx| {
+        w.show_panes(Some(&dragged), Some(tabs[0]), cx);
+        cx.emit(WorkbenchEvent::GlobalPanesResized);
+    });
+    cx.run_until_parked();
+    // Away to another card and back: the sizes are the card's.
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&other, w, cx));
+    cx.run_until_parked();
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&fix, w, cx));
+    cx.run_until_parked();
+    let panes = workbench.read_with(cx, |w, _| w.shown_panes());
+    assert!(
+        panes.as_ref().is_some_and(|p| p.same(&dragged)),
+        "{panes:?}"
+    );
+}
+
+/// Switching between Puppy One's `Files` outer shell and Puppy Two's `Agent`
+/// outer shell via the UI view switcher swaps left/main/right outer shells and
+/// theme stage live while keeping all underlying kernel entities (workspace,
+/// open document, Explorer, Workbench, Sessions) alive with zero data loss.
+#[gpui::test]
+fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_kernels(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::WorkspaceView;
+    use crate::ui::appearance::ActiveAppearance as _;
+
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("README.md");
+    std::fs::write(&note, "# Unified PuppyOne\n").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    settle_cloud(&view, cx, "workspace opened", &|s, cx| {
+        s.workspace_root(cx).is_some()
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFile("README.md".into())));
+        s.receive(w, cx);
+    });
+    settle_cloud(&view, cx, "document opened", &|s, cx| {
+        s.files(cx).opened().is_some()
+    });
+    draw(cx);
+
+    // 1. Default startup is Puppy One's Files outer shell.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
+        let t = cx.palette();
+        assert_eq!(t.agent(), t.auxiliary());
+        assert!(!s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+    });
+    assert!(cx.debug_bounds("agent-sidebar").is_none());
+    assert!(cx.debug_bounds("workspace-view-switcher").is_some());
+    assert!(cx.debug_bounds("header-changes").is_some());
+
+    // Capture live entity IDs to prove kernels are shared and never recreated.
+    let (wb_id, explorer_id, editor_id, docs_id) = view.read_with(cx, |s, cx| {
+        (
+            s.sidebar.read(cx).workbench.entity_id(),
+            s.explorer.view.entity_id(),
+            s.editor.entity_id(),
+            s.session.docs.entity_id(),
+        )
+    });
+
+    // 2. Click `Agents` in the view switcher -> swaps cleanly to Puppy Two's Agent outer shell.
+    let to_agent = cx
+        .debug_bounds("view-switch-agent")
+        .expect("Agents switcher pill is painted in Files shell");
+    cx.simulate_click(to_agent.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_view(cx), WorkspaceView::Agent);
+        let t = cx.palette();
+        assert_eq!(t.agent(), t.canvas);
+        assert!(s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+        assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
+        assert!(s.files(cx).opened().is_some(), "open document survives switch");
+        assert_eq!(s.sidebar.read(cx).workbench.entity_id(), wb_id);
+        assert_eq!(s.explorer.view.entity_id(), explorer_id);
+        assert_eq!(s.editor.entity_id(), editor_id);
+        assert_eq!(s.session.docs.entity_id(), docs_id);
+    });
+    assert!(
+        cx.debug_bounds("agent-sidebar").is_some(),
+        "Agent view swaps left outer shell to AgentSidebarColumn"
+    );
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar").is_some(),
+        "Agent view paints top-right Inspector toggle"
+    );
+    assert!(
+        cx.debug_bounds("header-changes").is_none(),
+        "Agent view hides Files-shell header clutter"
+    );
+
+    // 3. Click `Files` in the view switcher -> swaps cleanly back to Puppy One's Files outer shell.
+    let to_files = cx
+        .debug_bounds("view-switch-files")
+        .expect("Files switcher pill is painted in Agent shell");
+    cx.simulate_click(to_files.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
+        let t = cx.palette();
+        assert_eq!(t.agent(), t.auxiliary());
+        assert!(!s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+        assert!(s.files(cx).opened().is_some(), "open document survives round-trip");
+        assert_eq!(s.sidebar.read(cx).workbench.entity_id(), wb_id);
+        assert_eq!(s.explorer.view.entity_id(), explorer_id);
+        assert_eq!(s.editor.entity_id(), editor_id);
+        assert_eq!(s.session.docs.entity_id(), docs_id);
+    });
+    assert!(cx.debug_bounds("agent-sidebar").is_none());
+    assert!(cx.debug_bounds("header-changes").is_some());
+}

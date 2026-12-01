@@ -1,0 +1,1031 @@
+//! Puppy Two's left sidebar, laid out like a terminal's session list: the
+//! machine (This Mac) heads its Spaces — groups the user makes, names and
+//! fills — and its loose cards. A card is a workspace: clicked, it shows its
+//! sessions side by side on the right, each under a name bar. Cards are
+//! dragged to rearrange them, filed into a Space or taken out of it, dropped
+//! on the panes to bring their sessions in, and archived instead of closed;
+//! a pane's name bar is dragged to rearrange the card's sessions, onto
+//! another card to move it there, or onto the sidebar to give it a card of
+//! its own. The folder a chat works in is the chat's own fact, never what
+//! groups it.
+//!
+//! The sidebar only draws: what it lists and how each session stands come
+//! from the [`Sessions`] store, and what the user does here goes to the
+//! store as a command. Menus and names being edited are its own.
+use super::fill;
+use super::sessions::{Archived, Card, Machine, Mark, Place, Sessions, Space};
+use crate::{
+    features::workbench::{CardDrag, Id, PaneDrag},
+    localization::{Arg, t as tr, tf},
+    theme::{self, Theme, metric},
+    ui::{
+        agent_brand_mark::{LauncherIdentity, tile_glyph_at},
+        appearance::ActiveAppearance,
+        components::{
+            AnchoredMenu, Icon, Menu, MenuItem, MenuVariant, ProductIcon, RowActionButton,
+            RowVariant, SidebarRow, Spinner,
+        },
+        form_input::{InputEvent, TextInput},
+    },
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{
+    base::{Selectable as _, h_flex, v_flex},
+    component::Sizable as _,
+};
+
+/// A tile's edge and the cross that quarters it.
+const HAIRLINE: f32 = 0.5;
+/// The marks' size on a row's tile, and in a quarter of it.
+const TILE_GLYPH: f32 = 14.;
+const GRID_GLYPH: f32 = 7.;
+
+/// What a card's or a Space's menu acts on.
+#[derive(Clone, Debug, PartialEq)]
+enum MenuTarget {
+    Card(String),
+    Space(String),
+}
+struct SidebarMenu {
+    target: MenuTarget,
+    at: Point<Pixels>,
+}
+
+/// The name being edited in place.
+#[derive(Clone, Debug, PartialEq)]
+enum Naming {
+    Space(String),
+    Card(String),
+}
+
+pub(super) struct AgentSidebar {
+    sessions: Entity<Sessions>,
+    menu: Option<SidebarMenu>,
+    renaming: Option<(Naming, Entity<TextInput>)>,
+    archived_open: bool,
+    scroll: ScrollHandle,
+}
+
+impl AgentSidebar {
+    pub fn new(sessions: Entity<Sessions>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&sessions, |_, _, cx| cx.notify()).detach();
+        Self {
+            sessions,
+            menu: None,
+            renaming: None,
+            archived_open: false,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    // ------------------------------------------------------------ commands
+
+    fn show_card(
+        &mut self,
+        id: &str,
+        focus: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.sessions
+            .update(cx, |s, cx| s.show_card(id, focus, window, cx));
+    }
+
+    fn new_chat(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.sessions
+            .update(cx, |s, cx| s.new_chat(space, window, cx));
+    }
+
+    fn drop_pane(
+        &mut self,
+        tab: Id,
+        card: Option<&str>,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sessions
+            .update(cx, |s, cx| s.drop_pane(tab, card, place, window, cx));
+    }
+
+    fn move_card(&mut self, id: &str, place: Place, before: Option<&str>, cx: &mut Context<Self>) {
+        self.sessions
+            .update(cx, |s, cx| s.move_card(id, place, before, cx));
+    }
+
+    fn close_terminal(&mut self, chat: &str, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.sessions.update(cx, |s, cx| s.close_terminal(chat, cx));
+    }
+
+    fn archive_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.sessions.update(cx, |s, cx| s.archive_card(id, cx));
+    }
+
+    fn archive_space(&mut self, space: &str, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.sessions.update(cx, |s, cx| s.archive_space(space, cx));
+    }
+
+    fn restore(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.sessions
+            .update(cx, |s, cx| s.restore(index, window, cx));
+    }
+
+    /// A new Space (card `with` filed into it), its name open for editing.
+    fn new_space(&mut self, with: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let space = self.sessions.update(cx, |s, cx| {
+            s.new_space(tr("puppytwo.sidebar.newSpace").into(), with, cx)
+        });
+        self.begin_rename(Naming::Space(space), window, cx);
+    }
+
+    fn begin_rename(&mut self, naming: Naming, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let library = self.sessions.read(cx).library();
+        let name = match &naming {
+            Naming::Space(id) => library.space(id).map(|s| s.name.clone()),
+            Naming::Card(id) => library
+                .card(id)
+                .map(|c| c.title().unwrap_or_default().to_owned()),
+        };
+        let Some(name) = name else {
+            return;
+        };
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("", false, 80, window, cx);
+            input.submit_on_enter = true;
+            input.set_text(name, cx);
+            input
+        });
+        cx.subscribe(&input, |s, _, event, cx| {
+            if matches!(event, InputEvent::Submit) {
+                s.commit_rename(cx);
+            }
+        })
+        .detach();
+        let focus = input.read(cx).focus_handle(cx);
+        cx.on_blur(&focus, window, |s, _, cx| s.commit_rename(cx))
+            .detach();
+        focus.focus(window, cx);
+        self.renaming = Some((naming, input));
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some((naming, input)) = self.renaming.take() else {
+            return;
+        };
+        let name = input.read(cx).text().to_owned();
+        self.sessions.update(cx, |s, cx| match naming {
+            Naming::Space(id) => s.rename_space(&id, &name, cx),
+            Naming::Card(id) => s.rename_card(&id, &name, cx),
+        });
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, target: MenuTarget, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let same = self.menu.as_ref().is_some_and(|m| m.target == target);
+        self.menu = (!same).then_some(SidebarMenu { target, at });
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    fn status_mark(mark: Mark, id: &str, t: &Theme) -> AnyElement {
+        match mark {
+            Mark::Waiting => dot(7., t.accent).into_any_element(),
+            Mark::Failed => dot(7., t.danger).into_any_element(),
+            Mark::Unread => dot(6., t.text).into_any_element(),
+            Mark::Running => Spinner::new(
+                SharedString::from(format!("agent-sidebar-running-{id}")),
+                theme::alpha(t.muted, 0.35),
+                t.text,
+            )
+            .into_any_element(),
+        }
+    }
+
+    /// A card's mark: an 18px tile on the sidebar's own ground with a
+    /// hairline edge. One session's tile holds its Agent's mark; a card of
+    /// several is one tile cut in four by a hairline cross, its sessions'
+    /// marks in reading order (the first four) and the cells left over
+    /// empty. Every row's name starts at the same place, and the cross reads
+    /// as a card of panes.
+    fn card_mark(s: &Sessions, card: &Card, t: &Theme, cx: &App) -> AnyElement {
+        let marks: Vec<Option<String>> = card
+            .chats
+            .iter()
+            .take(4)
+            .map(|c| s.icon_key(c, cx))
+            .collect();
+        if marks.len() < 2 {
+            return Self::row_mark(marks.into_iter().next().flatten().as_deref(), t)
+                .into_any_element();
+        }
+        let mut cells = marks.into_iter().map(Some).chain(std::iter::repeat(None));
+        let hairline = HAIRLINE;
+        let mut row = || {
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .child(Self::grid_cell(cells.next().flatten(), t))
+                .child(div().w(px(hairline)).h_full().bg(t.border))
+                .child(Self::grid_cell(cells.next().flatten(), t))
+        };
+        Self::tile(t)
+            .flex_col()
+            .child(row())
+            .child(div().h(px(hairline)).w_full().bg(t.border))
+            .child(row())
+            .into_any_element()
+    }
+
+    /// The tile under a row's mark: the sidebar's own ground, a hairline
+    /// edge.
+    fn tile(t: &Theme) -> Div {
+        div()
+            .size(px(metric::SIDEBAR_ICON_SLOT))
+            .flex_shrink_0()
+            .flex()
+            .overflow_hidden()
+            .rounded(px(5.))
+            .bg(t.sidebar)
+            .border(px(HAIRLINE))
+            .border_color(t.border)
+    }
+
+    /// One quarter of a card's tile: its session's mark (`Some(None)` is a
+    /// new chat's), or nothing.
+    fn grid_cell(session: Option<Option<String>>, t: &Theme) -> Div {
+        let cell = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center();
+        match session {
+            Some(Some(key)) => cell.child(tile_glyph_at(
+                LauncherIdentity::brand(&key),
+                GRID_GLYPH,
+                t.dark,
+                t.muted,
+            )),
+            Some(None) => cell.child(
+                Icon::new("message-square")
+                    .with_size(px(GRID_GLYPH))
+                    .stroke(2.)
+                    .color(t.muted),
+            ),
+            None => cell,
+        }
+    }
+
+    /// A row's mark: its Agent's glyph filling the tile, so the marks read
+    /// as one quiet set and the names lead.
+    fn row_mark(key: Option<&str>, t: &Theme) -> Div {
+        let glyph = match key {
+            Some(key) => tile_glyph_at(LauncherIdentity::brand(key), TILE_GLYPH, t.dark, t.muted),
+            None => Icon::new("message-square")
+                .with_size(px(TILE_GLYPH))
+                .stroke(1.7)
+                .color(t.muted)
+                .into_any_element(),
+        };
+        Self::tile(t).items_center().justify_center().child(glyph)
+    }
+
+    fn render_row(
+        &self,
+        s: &Sessions,
+        card: &Card,
+        place: &Place,
+        index: usize,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = card.id.clone();
+        let draft = card.is_draft();
+        let title: SharedString = card
+            .title()
+            .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
+            .into();
+        let shown = s.shown() == Some(id.as_str());
+        let menu_open = self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.target == MenuTarget::Card(id.clone()));
+        let renaming = self
+            .renaming
+            .as_ref()
+            .filter(|(n, _)| *n == Naming::Card(id.clone()))
+            .map(|(_, input)| input.clone());
+        let selector = format!("agent-sidebar-row-{index}");
+        let drag = CardDrag {
+            card: id.clone(),
+            title: title.clone(),
+            icon: card.chats.first().and_then(|c| s.icon_key(c, cx)),
+            grab: Point::default(),
+        };
+        let (click, menu_id, right_id, drop_id, pane_id) =
+            (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+        let (drop_place, pane_place) = (place.clone(), place.clone());
+        let mut row = SidebarRow::new(SharedString::from(format!("agent-sidebar-card-{id}")))
+            .debug_selector(move || selector.clone())
+            .variant(RowVariant::Nav)
+            .selected(shown)
+            .open(menu_open)
+            .leading(Self::card_mark(s, card, t, cx))
+            .when(draft, |r| r.text_color(t.subtle))
+            .on_click(cx.listener(move |s, _, window, cx| s.show_card(&click, None, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_menu(MenuTarget::Card(right_id.clone()), e.position, cx);
+                }),
+            )
+            .on_drag(drag, |drag, grab, _, cx| {
+                cx.new(|_| CardDrag {
+                    grab,
+                    ..drag.clone()
+                })
+            })
+            .drag_over::<CardDrag>({
+                let hover = t.hover;
+                move |style, _, _, _| style.bg(hover)
+            })
+            .drag_over::<PaneDrag>({
+                let hover = theme::alpha(t.accent, 0.16);
+                move |style, _, _, _| style.bg(hover)
+            })
+            .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
+                s.move_card(&drag.card, drop_place.clone(), Some(&drop_id), cx);
+            }))
+            .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
+                s.drop_pane(drag.tab, Some(&pane_id), pane_place.clone(), window, cx);
+            }));
+        row = match renaming {
+            Some(input) => row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(input),
+            ),
+            None => row.label(title),
+        };
+        // The status sits after the name, in the row's flow: the name
+        // truncates before it, and the hover actions push it aside.
+        if let Some(mark) = s.card_mark(card) {
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::status_mark(mark, &id, t)),
+            );
+        }
+        if !draft {
+            row = row.action(
+                RowActionButton::more(SharedString::from(format!("agent-sidebar-more-{id}")))
+                    .label(tr("puppytwo.sidebar.more"))
+                    .open(menu_open)
+                    .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.open_menu(MenuTarget::Card(menu_id.clone()), e.position(), cx);
+                    })),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// The machine's head: its mark and name; hovering offers a new Space.
+    fn render_machine(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        h_flex()
+            .id("agent-sidebar-machine")
+            .debug_selector(|| "agent-sidebar-machine".into())
+            .group("agent-sidebar-machine")
+            .h(px(theme::control()))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+            .pr(px(2.))
+            .gap(px(8.))
+            .items_center()
+            .text_size(px(theme::ty().left.content))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.sidebar_text)
+            .child(
+                div()
+                    .size(px(metric::SIDEBAR_ICON_SLOT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::product(ProductIcon::Local)
+                            .with_size(px(16.))
+                            .stroke(1.7)
+                            .color(t.muted),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(super::right_sidebar::launcher::this_machine_label()),
+            )
+            .child(
+                div()
+                    .invisible()
+                    .group_hover("agent-sidebar-machine", |s| s.visible())
+                    .child(
+                        RowActionButton::new(
+                            "agent-sidebar-new-space",
+                            Icon::new("plus").small().stroke(1.8),
+                        )
+                        .label(tr("puppytwo.sidebar.newSpace"))
+                        .on_click(cx.listener(|s, _, window, cx| {
+                            cx.stop_propagation();
+                            s.new_space(None, window, cx);
+                        })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A quiet heading (a Space's name, or "Chats"): a card dropped on it
+    /// goes first in its place; a pane dropped on it becomes a card there.
+    fn render_heading(
+        &self,
+        key: &str,
+        name: SharedString,
+        place: Place,
+        actions: Vec<AnyElement>,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!("agent-sidebar-heading-{key}"));
+        let renaming = place
+            .space
+            .as_ref()
+            .and_then(|s| {
+                self.renaming
+                    .as_ref()
+                    .filter(|(n, _)| *n == Naming::Space(s.clone()))
+            })
+            .map(|(_, input)| input.clone());
+        let label: AnyElement = match renaming {
+            Some(input) => div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(theme::ty().left.content))
+                .text_color(t.text)
+                .child(input)
+                .into_any_element(),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(name)
+                .into_any_element(),
+        };
+        let selector = format!("agent-sidebar-heading-{key}");
+        let pane_place = place.clone();
+        h_flex()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .group(group.clone())
+            .mt(px(10.))
+            .h(px(26.))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+            .pr(px(2.))
+            .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .text_size(px(theme::ty().left.meta))
+            .text_color(t.subtle)
+            .drag_over::<CardDrag>({
+                let hover = t.hover;
+                move |style, _, _, _| style.bg(hover)
+            })
+            .drag_over::<PaneDrag>({
+                let hover = t.hover;
+                move |style, _, _, _| style.bg(hover)
+            })
+            .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
+                s.move_card(&drag.card, place.clone(), None, cx);
+            }))
+            .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
+                s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
+            }))
+            .child(label)
+            .child(
+                h_flex()
+                    .gap(px(metric::TREE_ROW_ACTION_GAP))
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .children(actions),
+            )
+            .into_any_element()
+    }
+
+    fn render_space(
+        &self,
+        s: &Sessions,
+        space: &Space,
+        index: &mut usize,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let place = Place {
+            machine: space.machine,
+            space: Some(space.id.clone()),
+        };
+        let (new_in, menu_for) = (space.id.clone(), space.id.clone());
+        let actions = vec![
+            RowActionButton::new(
+                SharedString::from(format!("agent-sidebar-space-new-{}", space.id)),
+                Icon::new("plus").small().stroke(1.8),
+            )
+            .label(tr("puppytwo.sidebar.newChatHere"))
+            .on_click(cx.listener(move |s, _, window, cx| {
+                cx.stop_propagation();
+                s.new_chat(Some(new_in.clone()), window, cx);
+            }))
+            .into_any_element(),
+            RowActionButton::more(SharedString::from(format!(
+                "agent-sidebar-space-more-{}",
+                space.id
+            )))
+            .label(tr("puppytwo.sidebar.more"))
+            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                s.open_menu(MenuTarget::Space(menu_for.clone()), e.position(), cx);
+            }))
+            .into_any_element(),
+        ];
+        let right_click = space.id.clone();
+        let heading = div()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_menu(MenuTarget::Space(right_click.clone()), e.position, cx);
+                }),
+            )
+            .child(self.render_heading(
+                &space.id,
+                space.name.clone().into(),
+                place.clone(),
+                actions,
+                t,
+                cx,
+            ));
+        let cards = s.listed_rows(&place);
+        let mut block = v_flex().w_full().child(heading);
+        if cards.is_empty() {
+            let (drop_place, pane_place) = (place.clone(), place.clone());
+            block = block.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-space-empty-{}",
+                        space.id
+                    )))
+                    .h(px(28.))
+                    .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT
+                        + metric::SIDEBAR_ICON_SLOT
+                        + 8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(theme::alpha(t.subtle, 0.8))
+                    .drag_over::<CardDrag>({
+                        let hover = t.hover;
+                        move |style, _, _, _| style.bg(hover)
+                    })
+                    .drag_over::<PaneDrag>({
+                        let hover = t.hover;
+                        move |style, _, _, _| style.bg(hover)
+                    })
+                    .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
+                        s.move_card(&drag.card, drop_place.clone(), None, cx);
+                    }))
+                    .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
+                        s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
+                    }))
+                    .child(tr("puppytwo.sidebar.dropHere")),
+            );
+        }
+        for card in &cards {
+            block = block.child(self.render_row(s, card, &place, *index, t, cx));
+            *index += 1;
+        }
+        block.into_any_element()
+    }
+
+    fn render_archived(&self, s: &Sessions, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        if s.library().archived.is_empty() {
+            return None;
+        }
+        let open = self.archived_open;
+        let toggle = SidebarRow::new("agent-sidebar-archived")
+            .debug_selector(|| "agent-sidebar-archived".into())
+            .variant(RowVariant::Launcher)
+            .open(open)
+            .icon(Icon::new("archive").small().stroke(1.7))
+            .label(tr("puppytwo.sidebar.archived"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(theme::ty().left.meta))
+                    .child(s.library().archived.len().to_string()),
+            )
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.archived_open = !s.archived_open;
+                cx.notify();
+            }));
+        let mut list = v_flex().w_full();
+        if open {
+            for (index, entry) in s.library().archived.iter().enumerate() {
+                let (mark, title, detail) = match entry {
+                    Archived::Card { card } => (
+                        Self::card_mark(s, card, t, cx),
+                        card.title().unwrap_or_default().to_owned(),
+                        (card.chats.len() > 1).then(|| {
+                            tf(
+                                "puppytwo.sidebar.cardChats",
+                                &[("count", Arg::Number(card.chats.len() as i64))],
+                            )
+                        }),
+                    ),
+                    Archived::Space { space, cards, .. } => (
+                        Icon::new("layers")
+                            .small()
+                            .stroke(1.7)
+                            .color(t.muted)
+                            .into_any_element(),
+                        space.name.clone(),
+                        Some(tf(
+                            "puppytwo.sidebar.spaceChats",
+                            &[(
+                                "count",
+                                Arg::Number(
+                                    cards.iter().map(|c| c.chats.len()).sum::<usize>() as i64
+                                ),
+                            )],
+                        )),
+                    ),
+                };
+                list = list.child(
+                    SidebarRow::new(SharedString::from(format!(
+                        "agent-sidebar-archived-{index}"
+                    )))
+                    .debug_selector(move || format!("agent-sidebar-archived-{index}"))
+                    .variant(RowVariant::Nav)
+                    .dimmed(true)
+                    .leading(mark)
+                    .label(title)
+                    .children(detail.map(|d| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(theme::ty().left.meta))
+                            .text_color(t.subtle)
+                            .child(d)
+                    }))
+                    .action(
+                        RowActionButton::new(
+                            SharedString::from(format!("agent-sidebar-restore-{index}")),
+                            Icon::new("rotate-ccw").small().stroke(1.8),
+                        )
+                        .label(tr("puppytwo.sidebar.restore"))
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            cx.stop_propagation();
+                            s.restore(index, window, cx);
+                        })),
+                    )
+                    .on_click(cx.listener(move |s, _, window, cx| s.restore(index, window, cx))),
+                );
+            }
+        }
+        Some(
+            v_flex()
+                .w_full()
+                .flex_shrink_0()
+                .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+                .py(px(6.))
+                .border_t_1()
+                .border_color(t.sidebar_divider)
+                .child(list)
+                .child(toggle)
+                .into_any_element(),
+        )
+    }
+
+    fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
+        let open = self.menu.as_ref()?;
+        let this = cx.weak_entity();
+        let act = |f: fn(&mut Self, &mut Window, &mut Context<Self>, &str), arg: String| {
+            let this = this.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |s, cx| f(s, window, cx, &arg));
+            }
+        };
+        let mut menu = Menu::new("agent-sidebar-menu")
+            .variant(MenuVariant::SidebarAction)
+            .w(px(204.));
+        match &open.target {
+            MenuTarget::Card(id) => {
+                let card = s.library().card(id)?;
+                let running = s.card_busy(card);
+                let others: Vec<(String, String)> = s
+                    .library()
+                    .spaces_of(card.machine)
+                    .filter(|s| Some(&s.id) != card.space.as_ref())
+                    .map(|s| (s.id.clone(), s.name.clone()))
+                    .collect();
+                menu = menu.item(
+                    MenuItem::new(tr("puppytwo.sidebar.renameCard"))
+                        .icon("pencil")
+                        .on_click(act(
+                            |s, window, cx, id| {
+                                s.begin_rename(Naming::Card(id.to_owned()), window, cx)
+                            },
+                            id.clone(),
+                        )),
+                );
+                let (weak, row) = (this.clone(), id.clone());
+                menu = menu.item(
+                    MenuItem::new(tr("puppytwo.sidebar.moveTo"))
+                        .icon("folder-input")
+                        .submenu(move |_, _| {
+                            let mut sub = Menu::new("agent-sidebar-move-to")
+                                .variant(MenuVariant::SidebarAction)
+                                .w(px(204.));
+                            for (space, name) in &others {
+                                let (weak, row, space) = (weak.clone(), row.clone(), space.clone());
+                                sub =
+                                    sub.item(MenuItem::new(name.clone()).icon("layers").on_click(
+                                        move |_, cx| {
+                                            let _ = weak.update(cx, |s, cx| {
+                                                s.menu = None;
+                                                let place = Place {
+                                                    machine: Machine::Local,
+                                                    space: Some(space.clone()),
+                                                };
+                                                s.move_card(&row, place, None, cx);
+                                            });
+                                        },
+                                    ));
+                            }
+                            let (weak, row) = (weak.clone(), row.clone());
+                            sub.item(
+                                MenuItem::new(tr("puppytwo.sidebar.moveToNewSpace"))
+                                    .icon("plus")
+                                    .on_click(move |window, cx| {
+                                        let _ = weak.update(cx, |s, cx| {
+                                            s.new_space(Some(row.clone()), window, cx)
+                                        });
+                                    }),
+                            )
+                        }),
+                );
+                if card.space.is_some() {
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.sidebar.moveOut"))
+                            .icon("arrow-left")
+                            .on_click(act(
+                                |s, _, cx, id| {
+                                    s.menu = None;
+                                    s.move_card(id, Place::loose(Machine::Local), None, cx);
+                                },
+                                id.clone(),
+                            )),
+                    );
+                }
+                // A card that is one terminal closes it; others archive.
+                let terminal = (card.chats.len() == 1 && card.chats[0].is_terminal())
+                    .then(|| card.chats[0].id.clone());
+                let last = match terminal {
+                    Some(chat) => MenuItem::new(tr("puppytwo.pane.closeTerminal"))
+                        .icon("x")
+                        .on_click(act(|s, _, cx, chat| s.close_terminal(chat, cx), chat)),
+                    None => {
+                        let mut archive = MenuItem::new(tr("puppytwo.sidebar.archive"))
+                            .icon("archive")
+                            .disabled(running)
+                            .on_click(act(|s, _, cx, id| s.archive_card(id, cx), id.clone()));
+                        if running {
+                            archive = archive.detail(tr("puppytwo.sidebar.stillRunning"));
+                        }
+                        archive
+                    }
+                };
+                menu = menu.separator().item(last);
+            }
+            MenuTarget::Space(space) => {
+                let running = s
+                    .library()
+                    .cards
+                    .iter()
+                    .filter(|c| c.space.as_ref() == Some(space))
+                    .any(|c| s.card_busy(c));
+                menu = menu
+                    .item(
+                        MenuItem::new(tr("puppytwo.sidebar.newChatHere"))
+                            .icon("plus")
+                            .on_click(act(
+                                |s, window, cx, space| {
+                                    s.menu = None;
+                                    s.new_chat(Some(space.to_owned()), window, cx)
+                                },
+                                space.clone(),
+                            )),
+                    )
+                    .item(
+                        MenuItem::new(tr("puppytwo.sidebar.rename"))
+                            .icon("pencil")
+                            .on_click(act(
+                                |s, window, cx, space| {
+                                    s.begin_rename(Naming::Space(space.to_owned()), window, cx)
+                                },
+                                space.clone(),
+                            )),
+                    );
+                let mut archive = MenuItem::new(tr("puppytwo.sidebar.archiveSpace"))
+                    .icon("archive")
+                    .disabled(running)
+                    .on_click(act(
+                        |s, _, cx, space| s.archive_space(space, cx),
+                        space.clone(),
+                    ));
+                if running {
+                    archive = archive.detail(tr("puppytwo.sidebar.stillRunning"));
+                }
+                menu = menu.separator().item(archive);
+            }
+        }
+        let (escape, dismiss) = (this.clone(), this.clone());
+        let menu = menu
+            .keyboard_navigation()
+            .on_escape(move |_, cx| {
+                let _ = escape.update(cx, |s, cx| {
+                    s.menu = None;
+                    cx.notify();
+                });
+            })
+            .on_dismiss(move |_, cx| {
+                let _ = dismiss.update(cx, |s, cx| {
+                    s.menu = None;
+                    cx.notify();
+                });
+            });
+        Some(
+            AnchoredMenu::new("agent-sidebar-menu-anchor", open.at, menu)
+                .on_dismiss(move |_, cx| {
+                    let _ = this.update(cx, |s, cx| {
+                        s.menu = None;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for AgentSidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cx: &Context<Self> = cx;
+        let s = self.sessions.read(cx);
+        let t = cx.palette();
+        let machine = Machine::Local;
+        let mut list = v_flex()
+            .w_full()
+            .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
+            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+            .pt(px(8.))
+            .pb(px(12.))
+            .child(self.render_machine(&t, cx));
+        // Cards are numbered in the order they show, for captures and tests.
+        let mut index = 0;
+        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        for space in &spaces {
+            list = list.child(self.render_space(s, space, &mut index, &t, cx));
+        }
+        let loose = Place::loose(machine);
+        let cards = s.listed_rows(&loose);
+        if !spaces.is_empty() {
+            list = list.child(self.render_heading(
+                "chats",
+                tr("puppytwo.sidebar.chats").into(),
+                loose.clone(),
+                Vec::new(),
+                &t,
+                cx,
+            ));
+        }
+        for card in &cards {
+            list = list.child(self.render_row(s, card, &loose, index, &t, cx));
+            index += 1;
+        }
+        // The space below the cards takes a pane as a card of its own.
+        let pane_place = loose.clone();
+        let rest = div()
+            .id("agent-sidebar-rest")
+            .flex_1()
+            .min_h(px(24.))
+            .drag_over::<PaneDrag>({
+                let hover = theme::alpha(t.hover, 0.6);
+                move |style, _, _, _| style.bg(hover)
+            })
+            .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
+                s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
+            }));
+        let archived = self.render_archived(s, &t, cx);
+        let menu = self.render_menu(s, cx);
+        v_flex()
+            .id("agent-sidebar")
+            .debug_selector(|| "agent-sidebar".into())
+            .relative()
+            .size_full()
+            .bg(t.sidebar)
+            .text_color(t.sidebar_text)
+            .child(
+                div()
+                    .id("agent-sidebar-scroll-frame")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        v_flex()
+                            .id("agent-sidebar-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(list)
+                            .child(rest),
+                    )
+                    .child(crate::ui::scrollbar::vertical(
+                        "agent-sidebar-scrollbar",
+                        &self.scroll,
+                    )),
+            )
+            .children(archived)
+            .children(menu)
+    }
+}
+
+fn dot(size: f32, color: Rgba) -> Div {
+    div().size(px(size)).rounded_full().bg(color)
+}
+
+/// Column wrapper placing [`AgentSidebar`] in the start pane (with optional
+/// headerless top drag strip).
+#[derive(IntoElement)]
+pub(in crate::app) struct AgentSidebarColumn {
+    header: Option<AnyElement>,
+    sidebar: Entity<AgentSidebar>,
+}
+impl AgentSidebarColumn {
+    pub fn new(sidebar: Entity<AgentSidebar>) -> Self {
+        Self {
+            header: None,
+            sidebar,
+        }
+    }
+    pub fn header(mut self, header: Option<AnyElement>) -> Self {
+        self.header = header;
+        self
+    }
+}
+impl RenderOnce for AgentSidebarColumn {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let has_header = self.header.is_some();
+        v_flex()
+            .size_full()
+            .bg(cx.palette().sidebar)
+            .when_some(self.header, |d, header| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .occlude()
+                        .cursor(CursorStyle::Arrow)
+                        .child(header),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!has_header, |d| d.size_full())
+                    .child(self.sidebar.cached(fill())),
+            )
+    }
+}

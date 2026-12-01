@@ -1,0 +1,209 @@
+//! Distinct outer layout shells (`WorkspaceView::Files` vs `WorkspaceView::Agent`)
+//! over shared Puppy One kernels (`Explorer`, `EditorArea`, `Workbench`,
+//! `Sessions`, `SourceControl`, `WindowCloud`).
+//!
+//! Each outer shell is a standalone stateless renderer taking explicit kernel
+//! entity handles so `Shell` stays a lean composition root and switching views
+//! never recreates or interrupts underlying kernels.
+use super::{
+    agent_sidebar::{AgentSidebar, AgentSidebarColumn},
+    at, chrome, editor_area, explorer, fill, panes, right_sidebar, sidebar, window_cloud,
+};
+use crate::geometry::Rect;
+use gpui::{prelude::*, *};
+use std::{cell::Cell, rc::Rc};
+
+/// Per-frame layout parameters shared by both outer shell renderers.
+pub(super) struct ViewFrame<'a> {
+    pub home: bool,
+    pub opening: bool,
+    pub headerless: bool,
+    pub rail: f32,
+    pub plane: Option<Rect>,
+    pub layout: panes::Layout,
+    pub panes: &'a panes::PaneFrames,
+}
+
+/// Shared handles needed to render the Files outer shell.
+pub(super) struct FilesShellHandles<'a> {
+    pub chrome: &'a Entity<chrome::WindowChrome>,
+    pub panes: &'a Entity<panes::PaneLayout>,
+    pub explorer: &'a Entity<explorer::Explorer>,
+    pub editor: &'a Entity<editor_area::EditorArea>,
+    pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
+    pub cloud: &'a Entity<window_cloud::WindowCloud>,
+    pub footer: sidebar::SidebarFooter,
+}
+
+/// Shared handles needed to render the Agent outer shell.
+pub(super) struct AgentShellHandles<'a> {
+    pub chrome: &'a Entity<chrome::WindowChrome>,
+    pub panes: &'a Entity<panes::PaneLayout>,
+    pub agent_sidebar: &'a Entity<AgentSidebar>,
+    pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
+    pub cloud: &'a Entity<window_cloud::WindowCloud>,
+    pub workbench_top_state: &'a Rc<Cell<(bool, bool, bool, f32)>>,
+}
+
+/// Installs or clears the Row-1 top-chrome provider on `Workbench`.
+/// Active only in `WorkspaceView::Agent` (never in `Files` view or File Mode).
+pub(super) fn install_workbench_top_chrome(
+    workbench: &Entity<crate::features::workbench::Workbench>,
+    chrome: &Entity<chrome::WindowChrome>,
+    top_state: &Rc<Cell<(bool, bool, bool, f32)>>,
+    enabled: bool,
+    cx: &mut App,
+) {
+    if !enabled {
+        workbench.update(cx, |wb, cx| wb.set_top_chrome(None, cx));
+        return;
+    }
+    let top_state = top_state.clone();
+    let chrome_weak = chrome.downgrade();
+    workbench.update(cx, |wb, cx| {
+        wb.set_top_chrome(
+            Some(Rc::new(move |window, cx| {
+                let (window_top, leading, captions, rail) = top_state.get();
+                if !window_top {
+                    return crate::features::workbench::WindowTopChrome::default();
+                }
+                let leading_el = leading
+                    .then(|| {
+                        chrome_weak
+                            .read_with(cx, |c, cx| c.agent_main_leading(rail, cx))
+                            .ok()
+                    })
+                    .flatten();
+                let trailing_el = captions
+                    .then(|| {
+                        chrome_weak
+                            .read_with(cx, |c, cx| c.agent_main_trailing(window, cx))
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten();
+                crate::features::workbench::WindowTopChrome {
+                    window_top: true,
+                    leading: leading_el,
+                    trailing: trailing_el,
+                }
+            })),
+            cx,
+        );
+    });
+}
+
+/// Puppy One's Files-first outer shell:
+/// - Start: `ExplorerColumn` (`Explorer` + `SidebarFooter`)
+/// - Main: `EditorArea` (or `CloudScreen`) with floating scrim bar
+/// - End: `RightSidebar` in Files shell (`Agent` workbench / `Git` / `CloudHistory`)
+pub(super) fn render_files_view(
+    handles: FilesShellHandles<'_>,
+    frame: ViewFrame<'_>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let bar = frame.headerless.then(|| {
+        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, frame.rail)
+    });
+    let mut stack = panes::PaneStack::new();
+    if let Some(plane) = frame.plane {
+        let column = sidebar::ExplorerColumn::new(handles.explorer.clone())
+            .header(bar.map(|b| b.files_sidebar_bar(plane, cx)))
+            .footer(handles.footer);
+        stack = stack.start(plane, column);
+    }
+    if !frame.home && frame.panes.end.is_some() {
+        let end = chrome::seam::end_column(
+            bar,
+            handles.sidebar,
+            frame.opening,
+            frame.headerless,
+            window,
+            cx,
+        );
+        stack = stack.end(frame.layout.auxiliary, end);
+    }
+    let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
+    let main = if screen_shown {
+        handles.cloud.read(cx).screen.clone().into_any_element()
+    } else {
+        handles.editor.clone().into_any_element()
+    };
+    let main = if let Some(b) = bar {
+        let front = (!screen_shown).then(|| handles.editor.read(cx).front.clone());
+        b.files_main_pane(frame.plane.is_none(), main, front, window, cx)
+    } else {
+        main
+    };
+    let main = at(frame.layout.editor)
+        .when(frame.home, |d| d.invisible())
+        .child(main);
+    stack.main(main).into_any_element()
+}
+
+/// Puppy Two's Agent-first outer shell:
+/// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
+/// - Main: global `Workbench` (cards & split panes, or `CloudScreen`)
+/// - End: `RightSidebar` in Inspector Drawer shell (`Files` / `Preview` / `Changes`)
+///
+/// Returns `(element, workbench_has_header)`.
+pub(super) fn render_agent_view(
+    handles: AgentShellHandles<'_>,
+    frame: ViewFrame<'_>,
+    window: &mut Window,
+    cx: &App,
+) -> (AnyElement, bool) {
+    let bar = frame.headerless.then(|| {
+        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, frame.rail)
+    });
+    let mut stack = panes::PaneStack::new();
+    if let Some(plane) = frame.plane {
+        let column = AgentSidebarColumn::new(handles.agent_sidebar.clone())
+            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
+        stack = stack.start(plane, column);
+    }
+    if !frame.home && frame.panes.end.is_some() {
+        let end = chrome::seam::end_column(
+            bar,
+            handles.sidebar,
+            frame.opening,
+            frame.headerless,
+            window,
+            cx,
+        );
+        stack = stack.end(frame.layout.auxiliary, end);
+    }
+    let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
+    let workbench = handles.sidebar.read(cx).workbench.clone();
+    let workbench_has_header = !screen_shown && workbench.read(cx).has_top_header();
+    let next_top_state = (
+        frame.headerless && !screen_shown,
+        frame.plane.is_none(),
+        frame.panes.end.is_none(),
+        frame.rail,
+    );
+    let top_changed = handles.workbench_top_state.replace(next_top_state) != next_top_state;
+    let main = if screen_shown {
+        handles.cloud.read(cx).screen.clone().into_any_element()
+    } else if top_changed && workbench_has_header {
+        div().size_full().child(workbench).into_any_element()
+    } else {
+        workbench.cached(fill()).into_any_element()
+    };
+    let main = if let Some(b) = bar {
+        b.agent_main_pane(
+            frame.plane.is_none(),
+            main,
+            workbench_has_header,
+            window,
+            cx,
+        )
+    } else {
+        main
+    };
+    let main = at(frame.layout.editor)
+        .when(frame.home, |d| d.invisible())
+        .child(main);
+    (stack.main(main).into_any_element(), workbench_has_header)
+}

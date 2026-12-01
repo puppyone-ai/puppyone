@@ -5,6 +5,7 @@ use crate::documents::Phase;
 use gpui::EntityInputHandler;
 
 mod across_windows;
+mod agent_view;
 mod appearance_settings;
 mod autosave;
 mod brand_assets;

@@ -121,8 +121,16 @@ impl WorkbenchLauncher {
             return;
         };
         if !same_root(drag_root, &shown_root) {
-            self.set_notice(slot, tr("agent.reference.workspaceMismatch"), cx);
-            return;
+            // A new chat without a folder takes the folder of the first file
+            // dropped on it; one that has a folder keeps it.
+            let adopted = tab.is_some_and(|tab| {
+                same_root(&crate::platform::paths::home_dir(), &shown_root)
+                    && self.set_draft_folder(slot, group, tab, drag_root.to_path_buf(), window, cx)
+            });
+            if !adopted {
+                self.set_notice(slot, tr("agent.reference.workspaceMismatch"), cx);
+                return;
+            }
         }
         if let Some(paths) = drag.local_paths() {
             self.add_workspace_paths(slot, group, tab, paths, window, cx);
@@ -368,35 +376,6 @@ impl WorkbenchLauncher {
             if let Ok(Ok(Some(paths))) = prompt.await {
                 let _ = this.update_in(cx, |s, window, cx| {
                     s.add_external_paths(slot, group, tab, paths, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Opens the OS file/folder picker for "Add from workspace", validating
-    /// that chosen entries belong to the shown workspace root.
-    pub(super) fn pick_workspace_files(
-        &mut self,
-        slot: LauncherSlot,
-        group: Id,
-        tab: Option<Id>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.hosted.is_open() {
-            return;
-        }
-        let prompt = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: true,
-            prompt: Some(tr("agent.reference.addFromWorkspace").into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = prompt.await {
-                let _ = this.update_in(cx, |s, window, cx| {
-                    s.add_workspace_paths(slot, group, tab, paths, window, cx);
                 });
             }
         })

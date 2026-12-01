@@ -16,10 +16,15 @@ mod composer;
 mod history;
 #[cfg(feature = "dev-capture")]
 mod lab;
+mod place;
+mod provider_popover;
 mod state;
 #[cfg(test)]
 mod tests;
 mod view;
+pub(crate) use place::this_machine_label;
+#[cfg(test)]
+pub(crate) use view::HERO_COLUMN_MAX;
 
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::RuntimeInspection;
@@ -114,12 +119,9 @@ pub(crate) struct WorkbenchLauncher {
     /// Per-tab launcher page state (composer input, popover, focus, scroll,
     /// launch error): strictly isolated per tab and dropped when closed.
     pages: HashMap<LauncherSlot, LauncherPageState>,
-    /// Passive history watcher for the shown local project (only when the user
-    /// already granted `chatHistoryDiscoveryEnabled`).
-    recent_watch: Option<(PathBuf, Box<dyn FnOnce()>)>,
-    /// Test-only deterministic recent sessions fixture for overlap/occlusion tests.
-    #[cfg(test)]
-    recent_override: Option<Vec<crate::agent::contract::dto::SessionMetadata>>,
+    /// Passive history watchers keyed by local project root (only active when
+    /// the user already granted `chatHistoryDiscoveryEnabled`).
+    recent_watches: HashMap<PathBuf, Box<dyn FnOnce()>>,
     /// Test-only runtime inspections keyed by canonical runtime id.
     #[cfg(test)]
     inspection_override: HashMap<String, RuntimeInspection>,
@@ -176,9 +178,7 @@ impl WorkbenchLauncher {
             inspecting: HashSet::new(),
             inspection_generation: 0,
             pages: HashMap::new(),
-            recent_watch: None,
-            #[cfg(test)]
-            recent_override: None,
+            recent_watches: HashMap::new(),
             #[cfg(test)]
             inspection_override: HashMap::new(),
         }
@@ -306,8 +306,29 @@ impl WorkbenchLauncher {
 
     /// A local folder's workbench: this machine's Agents and terminals.
     pub fn show_local(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let was_hosted = self.hosted.is_open();
         self.hosted.close();
-        self.show(root, cx);
+        let is_global = self
+            .workbench
+            .upgrade()
+            .is_some_and(|w| w.read(cx).is_global_tabs());
+        if !was_hosted && self.shown.root.as_ref() == Some(&root) {
+            if let Some(workbench) = self.workbench.upgrade()
+                && (workbench.read(cx).root() != Some(&root) || is_global)
+            {
+                let roots = workbench.update(cx, |w, cx| {
+                    w.show(root, cx);
+                    w.open_roots()
+                });
+                if self.shown.roots != roots {
+                    self.shown.roots = roots.clone();
+                    self.chats.set_roots(roots);
+                }
+            }
+            self.ensure_recent_watch(cx);
+            return;
+        }
+        self.show_with_mode(root, false, cx);
     }
 
     /// The hosted Project's Agent (`useCloudAgentWorkspace`).
@@ -324,7 +345,7 @@ impl WorkbenchLauncher {
                 wake.notify();
             }),
         );
-        self.show(root, cx);
+        self.show_with_mode(root, true, cx);
     }
     /// A hosted Agent conversation a link names (`?session=`): shown in a
     /// tab of its own once the Cloud confirms it is this person's. Unknown,
@@ -387,23 +408,41 @@ impl WorkbenchLauncher {
         }
         cx.notify();
     }
+    #[cfg(test)]
     fn show(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.shown.root.as_ref() != Some(&root) {
+        self.show_with_mode(root, false, cx);
+    }
+
+    fn show_with_mode(&mut self, root: PathBuf, isolated: bool, cx: &mut Context<Self>) {
+        let is_global = !isolated
+            && self
+                .workbench
+                .upgrade()
+                .is_some_and(|w| w.read(cx).is_global_tabs());
+        if !is_global && self.shown.root.as_ref() != Some(&root) {
             self.pages.clear();
             self.setup_slot = None;
         }
-        self.shown.root = Some(root.clone());
         if let Some(workbench) = self.workbench.upgrade() {
-            let roots = workbench.update(cx, |w, cx| {
-                w.show(root, cx);
-                w.open_roots()
+            let (active_root, roots) = workbench.update(cx, |w, cx| {
+                if isolated {
+                    w.show_isolated(root.clone(), cx);
+                } else {
+                    w.show(root.clone(), cx);
+                }
+                (w.root().cloned(), w.open_roots())
             });
+            self.shown.root = active_root.or(Some(root));
             if self.shown.roots != roots {
                 self.shown.roots = roots.clone();
                 self.chats.set_roots(roots);
             }
+        } else {
+            self.shown.root = Some(root);
         }
-        self.close_all_pickers(cx);
+        if !is_global {
+            self.close_all_pickers(cx);
+        }
         self.ensure_recent_watch(cx);
         self.sync_placeholders(cx);
         self.ensure_active_inspection(cx);
@@ -445,11 +484,89 @@ impl WorkbenchLauncher {
             if let Some(pickers) = self.pages.get(&slot).and_then(|p| p.pickers.clone()) {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
+            self.ensure_active_inspection(cx);
+        } else if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
+            search.update(cx, |s, cx| s.clear(cx));
         }
         self.page_mut(slot, cx).picker_open = open;
         if changed {
             cx.notify();
         }
+    }
+
+    /// Lazily initializes `slot`'s model filter in the session menu.
+    fn ensure_model_search(
+        &mut self,
+        slot: LauncherSlot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        if let Some(existing) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
+            return existing;
+        }
+        let search = cx.new(|cx| {
+            let mut input = TextInput::new(
+                crate::localization::t("puppytwo.picker.searchModels"),
+                false,
+                120,
+                window,
+                cx,
+            );
+            input.appearance = false;
+            input
+        });
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        self.page_mut(slot, cx).model_search = Some(search.clone());
+        search
+    }
+
+    /// Whether a background model/capability inspection for the active local
+    /// provider is currently in flight.
+    fn is_inspecting_active(&self) -> bool {
+        if self.hosted.is_open() {
+            return false;
+        }
+        let Some(root) = self.shown.root.as_ref() else {
+            return false;
+        };
+        let Some(installation) = self.active_installation() else {
+            return false;
+        };
+        let runtime_id = agent_chat_runtime_id(&installation);
+        self.inspecting.contains(&(root.clone(), runtime_id))
+    }
+
+    /// Switches the active provider live while keeping the session menu open
+    /// so its models and reasoning switch to the new provider at once.
+    fn select_agent_live(&mut self, slot: LauncherSlot, id: String, cx: &mut Context<Self>) {
+        if !self.hosted.is_open() {
+            let store_loaded = self
+                .preferences
+                .as_ref()
+                .is_none_or(|store| store.read(cx).loaded);
+            let runtime_id = self.selection.select_explicit(&id, store_loaded);
+            if store_loaded && let Some(store) = self.preferences.clone() {
+                store.update(cx, |store, cx| {
+                    store.change(
+                        |p| p.agent_routing = p.agent_routing.select_runtime(Some(&runtime_id)),
+                        cx,
+                    )
+                });
+            }
+            self.routing = self.routing.select_runtime(Some(&runtime_id));
+            self.chats.set_preferences(
+                self.hidden_agents.clone(),
+                self.routing.clone(),
+                self.payments,
+                cx,
+            );
+        }
+        if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
+            search.update(cx, |s, cx| s.clear(cx));
+        }
+        self.sync_placeholders(cx);
+        self.ensure_active_inspection(cx);
+        cx.notify();
     }
 
     fn close_all_pickers(&mut self, cx: &mut Context<Self>) {
@@ -575,48 +692,52 @@ impl WorkbenchLauncher {
     // --------------------------------------------------------- recent history
 
     /// Starts passively watching local conversation history for the shown
-    /// project ONLY if the user has already granted history discovery permission.
+    /// project, ONLY if the user has already granted history discovery
+    /// permission.
     fn ensure_recent_watch(&mut self, cx: &mut Context<Self>) {
-        if self.hosted.is_open() || !self.history_discovery(cx) {
-            if let Some((_, unwatch)) = self.recent_watch.take() {
+        if !self.history_discovery(cx) {
+            for (_, unwatch) in self.recent_watches.drain() {
                 unwatch();
             }
             return;
         }
-        let Some(root) = self.shown.root.clone() else {
-            return;
-        };
-        if !root.is_dir() {
-            return;
-        }
-        if self
-            .recent_watch
-            .as_ref()
-            .is_some_and(|(watched, _)| watched == &root)
+        let mut desired: HashSet<PathBuf> = HashSet::new();
+        if !self.hosted.is_open()
+            && let Some(root) = self.shown.root.as_ref()
+            && root.is_dir()
         {
-            return;
+            desired.insert(root.clone());
         }
-        if let Some((_, unwatch)) = self.recent_watch.take() {
-            unwatch();
+        let stale: Vec<PathBuf> = self
+            .recent_watches
+            .keys()
+            .filter(|root| !desired.contains(*root))
+            .cloned()
+            .collect();
+        for root in stale {
+            if let Some(unwatch) = self.recent_watches.remove(&root) {
+                unwatch();
+            }
         }
-        if let Some(unwatch) = self
-            .chats
-            .watch_recent_history(&root, self.wake.clone(), cx)
-        {
-            self.recent_watch = Some((root, unwatch));
+        for root in desired {
+            if self.recent_watches.contains_key(&root) {
+                continue;
+            }
+            if let Some(unwatch) = self
+                .chats
+                .watch_recent_history(&root, self.wake.clone(), cx)
+            {
+                self.recent_watches.insert(root, unwatch);
+            }
         }
     }
 
     /// Cached recent sessions for the current project (max 3), never starting
-    /// discovery without explicit permission.
+    /// discovery without explicit permission (Files view right sidebar).
     pub(super) fn recent_sessions(
         &self,
         cx: &App,
     ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        #[cfg(test)]
-        if let Some(sessions) = &self.recent_override {
-            return sessions.clone();
-        }
         if self.hosted.is_open() {
             return self
                 .hosted
@@ -630,6 +751,61 @@ impl WorkbenchLauncher {
         };
         self.chats
             .cached_recent_sessions(root, &self.shown.open_chats, 3)
+    }
+
+    /// Whether the launcher at `(group, tab)` has no typed draft, no staged
+    /// attachments, and is not showing the History browser.
+    pub(crate) fn is_untouched_blank_launcher(&self, group: Id, tab: Id, cx: &App) -> bool {
+        if self.history.contains_key(&tab) {
+            return false;
+        }
+        let slot = LauncherSlot::of(group, Some(tab));
+        let Some(page) = self.pages.get(&slot) else {
+            return true;
+        };
+        if page.has_attachments() {
+            return false;
+        }
+        page.input
+            .as_ref()
+            .is_none_or(|input| input.read(cx).current_text(cx).trim().is_empty())
+    }
+
+    /// Opens the cross-runtime chat history browser from Puppy Two's left sidebar.
+    #[allow(dead_code)]
+    pub(crate) fn open_history_from_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let Some((group, existing)) = workbench.update(cx, |wb, cx| wb.prepare_launch_slot(cx))
+        else {
+            return;
+        };
+        self.open_history(group, existing, window, cx);
+    }
+
+    /// Launches a local terminal tab from Puppy Two's left sidebar.
+    #[allow(dead_code)]
+    pub(crate) fn open_terminal_from_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hosted.is_open() {
+            return;
+        }
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let Some((group, existing)) = workbench.update(cx, |wb, cx| wb.prepare_launch_slot(cx))
+        else {
+            return;
+        };
+        self.launch(group, existing, None, window, cx);
     }
 
     // --------------------------------------------------- selection & composer
@@ -649,6 +825,7 @@ impl WorkbenchLauncher {
     /// Selects `id` as the active Agent for the L1 composer, persists the
     /// choice to `PreferencesStore.agent_routing`, updates all placeholders,
     /// and returns keyboard focus to `slot`'s prompt input.
+    #[allow(dead_code)]
     fn select_agent(
         &mut self,
         slot: LauncherSlot,
@@ -788,6 +965,7 @@ impl WorkbenchLauncher {
     /// Gets or creates `slot`'s `SessionPickers` entity (anchored downward for
     /// Act 1's upper-middle layout). Never mutates an existing picker entity
     /// during render.
+    #[allow(dead_code)]
     fn ensure_page_pickers(
         &mut self,
         slot: LauncherSlot,
@@ -881,16 +1059,8 @@ impl WorkbenchLauncher {
         let initial_placeholder = launcher_placeholder(self.active_installation().as_ref());
         let input = cx.new(|cx| {
             let mut input = TextInput::new(initial_placeholder, true, 64_000, window, cx);
-            let size = crate::theme::ty().left.content;
-            input.prompt_text = Some((size, size * 1.5));
-            input.placeholder_color =
-                Some(|t| crate::features::desktop_agent::AgentTheme::new(t).composer_placeholder);
-            input.min_height = size * 1.5 * 2.;
-            input.appearance = false;
-            input.submit_on_enter = true;
-            input.paste_files = true;
+            crate::features::desktop_agent::session_menu::configure_prompt(&mut input, cx);
             input.token_renderer = Some(attachments::launcher_token_renderer());
-            input.set_rows(2, 6, cx);
             input
         });
         cx.subscribe_in(
@@ -1149,7 +1319,10 @@ impl WorkbenchLauncher {
         };
         let (root, roots, can_chat) = {
             let w = workbench.read(cx);
-            let Some(root) = w.root().cloned() else {
+            let Some(root) = tab
+                .and_then(|t| w.tab_root(t).cloned())
+                .or_else(|| w.root().cloned())
+            else {
                 return;
             };
             if let Some(tab) = tab
@@ -1157,7 +1330,7 @@ impl WorkbenchLauncher {
             {
                 return;
             }
-            (root, w.open_roots(), w.can_create(ItemKind::Chat))
+            (root.clone(), w.open_roots(), w.can_create_for(&root, ItemKind::Chat))
         };
         if !can_chat {
             return;
@@ -1238,9 +1411,12 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let (root, can_chat, can_terminal) = {
+        let (root, roots, can_chat, can_terminal) = {
             let w = workbench.read(cx);
-            let Some(root) = w.root().cloned() else {
+            let Some(root) = tab
+                .and_then(|t| w.tab_root(t).cloned())
+                .or_else(|| w.root().cloned())
+            else {
                 return;
             };
             // Preparation belongs to the exact launcher; a stale click
@@ -1251,11 +1427,16 @@ impl WorkbenchLauncher {
                 return;
             }
             (
-                root,
-                w.can_create(ItemKind::Chat),
-                w.can_create(ItemKind::Terminal),
+                root.clone(),
+                w.open_roots(),
+                w.can_create_for(&root, ItemKind::Chat),
+                w.can_create_for(&root, ItemKind::Terminal),
             )
         };
+        if self.shown.roots != roots {
+            self.shown.roots = roots.clone();
+            self.chats.set_roots(roots);
+        }
         let slot = LauncherSlot::of(group, tab);
         // Cloud: the hosted Agent only, no session lease of this machine.
         if self.hosted.is_open() {
@@ -1390,6 +1571,9 @@ impl WorkbenchHost for Entity<WorkbenchLauncher> {
             .contains_key(&tab)
             .then(|| crate::localization::t("agent.history.title").into())
     }
+    fn draft_icon_key(&self, cx: &App) -> Option<String> {
+        self.read(cx).draft_icon_key().map(str::to_owned)
+    }
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement> {
         self.read(cx).history.contains_key(&tab).then(|| {
             Icon::new("history")
@@ -1411,11 +1595,16 @@ impl WorkbenchHost for Entity<WorkbenchLauncher> {
     }
     fn changed(&self, view: WorkbenchView, cx: &mut App) {
         self.update(cx, |l, cx| {
+            let root_changed = l.shown.root != view.root;
             if l.shown.roots != view.roots {
                 l.chats.set_roots(view.roots.clone());
             }
             l.shown = view;
             l.sync_history(cx);
+            if root_changed {
+                l.ensure_recent_watch(cx);
+                l.ensure_active_inspection(cx);
+            }
         });
     }
     fn tab_removed(&self, tab: Id, cx: &mut App) {
@@ -1426,7 +1615,7 @@ impl WorkbenchHost for Entity<WorkbenchLauncher> {
     }
     fn shutdown(&self, cx: &mut App) {
         self.update(cx, |l, _| {
-            if let Some((_, unwatch)) = l.recent_watch.take() {
+            for (_, unwatch) in l.recent_watches.drain() {
                 unwatch();
             }
             l.chats.shutdown();

@@ -37,6 +37,53 @@ impl Shell {
         });
         true
     }
+    /// Applies an outer workspace shell transition (`Files` ↔ `Agent`) cleanly
+    /// across theme, right sidebar, workbench, session store, and editor gates.
+    pub(in crate::app) fn apply_workspace_view(
+        &mut self,
+        view: WorkspaceView,
+        user_triggered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() {
+            return;
+        }
+        self.applied_view = view;
+        let is_agent = view == WorkspaceView::Agent;
+        if user_triggered && is_agent {
+            self.session.project.update(cx, |p, cx| {
+                if p.home {
+                    p.home = false;
+                    cx.notify();
+                }
+            });
+        }
+        let workspace = self.files(cx).workspace.clone();
+        self.sidebar
+            .update(cx, |s, cx| s.set_workspace_view(view, workspace.as_deref(), cx));
+        let workbench = self.sidebar.read(cx).workbench.clone();
+        views::install_workbench_top_chrome(
+            &workbench,
+            &self.chrome,
+            &self.workbench_top_state,
+            is_agent,
+            cx,
+        );
+        if is_agent {
+            self.sessions
+                .update(cx, |s, cx| s.ensure_started(window, cx));
+        } else {
+            self.workbench_has_header = false;
+        }
+        let _ = self.prefs.changed(window, cx);
+        self.gate_editors(window, cx);
+        self.push_explorer_host(window, cx);
+        self.sync_session_view(cx);
+        self.constrain_window(window, cx);
+        self.chrome.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
     /// The preferences changed: the appearance (the whole window renders
     /// again) and the pane layout, when they did.
     pub(in crate::app) fn preferences_changed(
@@ -45,7 +92,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (appearance, panes) = self.prefs.changed(window, cx);
-        if appearance {
+        let desired_view = self.prefs.store.read(cx).state.workspace_view;
+        if self.applied_view != desired_view {
+            self.apply_workspace_view(desired_view, false, window, cx);
+        } else if appearance {
             self.gate_editors(window, cx);
         }
         if let Some(stored) = panes
@@ -505,7 +555,10 @@ impl Shell {
                     self.cloud.update(cx, |c, cx| c.close_screen(cx));
                     self.session
                         .docs
-                        .update(cx, |d, _| d.begin(Intent::OpenFile(path)))
+                        .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                    if self.is_agent_view(cx) {
+                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                    }
                 }
             }
         }
@@ -536,6 +589,54 @@ impl Shell {
             }
         });
     }
+    /// Quietly syncs the window's file workspace (Explorer / Git / right drawer)
+    /// to local `root` in the background without blocking the live Agent canvas
+    /// or replacing global Agent sessions.
+    fn sync_local_workspace_silently(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() {
+            return;
+        }
+        if self.workspace_root(cx).as_deref() == Some(root.as_path()) {
+            self.session.project.update(cx, |p, cx| {
+                if p.home {
+                    p.home = false;
+                    cx.notify();
+                }
+            });
+            return;
+        }
+        let accepted = self
+            .session
+            .project
+            .update(cx, |p, cx| p.open_project_silently(root, cx));
+        if accepted {
+            self.receive(window, cx);
+        }
+    }
+    /// What the Agent-view session store tells the window.
+    pub(in crate::app) fn sessions_event(
+        &mut self,
+        event: &sessions::SessionsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use sessions::SessionsEvent;
+        match event {
+            SessionsEvent::Activated { folder } => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                if let Some(folder) = folder.clone() {
+                    self.sync_local_workspace_silently(folder, window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
     /// What the right sidebar's surfaces ask of the window.
     pub(in crate::app) fn sidebar_event(
         &mut self,
@@ -551,9 +652,12 @@ impl Shell {
                 self.session
                     .docs
                     .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                }
             }
             // `handleAgentOpenFile`: a path inside the chat's project opens
-            // in the editor.
+            // in the editor (or the Inspector Preview tab in Agent view).
             SidebarEvent::OpenAgentFile { root, path } => {
                 use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
                 if let Some(path) = resolve(&root.to_string_lossy(), path) {
@@ -562,6 +666,10 @@ impl Shell {
                     self.session
                         .docs
                         .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                    if self.is_agent_view(cx) {
+                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                        self.receive(window, cx);
+                    }
                 }
                 return cx.notify();
             }
@@ -585,6 +693,12 @@ impl Shell {
             // page, which asks for the organization before it uploads.
             SidebarEvent::BackUpToCloud => {
                 return self.cloud.update(cx, |c, cx| c.put_in_cloud(window, cx));
+            }
+            SidebarEvent::ActiveProjectChanged(root) => {
+                if self.is_agent_view(cx) && *root != crate::platform::paths::home_dir() {
+                    self.sync_local_workspace_silently(root.clone(), window, cx);
+                }
+                return cx.notify();
             }
         }
         self.receive(window, cx);
@@ -962,6 +1076,9 @@ impl Shell {
                 self.session
                     .docs
                     .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                }
                 self.receive(window, cx);
                 cx.notify();
             }
@@ -1075,7 +1192,10 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.session
                     .docs
-                    .update(cx, |d, _| d.begin(Intent::OpenFile(path)))
+                    .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                }
             }
             ExplorerEvent::Create { entry, parent } => {
                 self.start_create(*entry, parent.clone(), window, cx)
@@ -1135,6 +1255,13 @@ impl Shell {
         self.push_explorer_host(window, cx);
         self.sync_window_title(window, cx);
         self.chrome.update(cx, |_, cx| cx.notify());
+        if self.workbench_has_header && self.is_agent_view(cx) {
+            self.sidebar
+                .read(cx)
+                .workbench
+                .clone()
+                .update(cx, |_, cx| cx.notify());
+        }
         if let Some(file) = &self.file {
             file.update(cx, |_, cx| cx.notify());
         }
@@ -1144,6 +1271,13 @@ impl Shell {
     pub(in crate::app) fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
         self.chrome.update(cx, |_, cx| cx.notify());
+        if self.workbench_has_header && self.is_agent_view(cx) {
+            self.sidebar
+                .read(cx)
+                .workbench
+                .clone()
+                .update(cx, |_, cx| cx.notify());
+        }
         if let Some(file) = &self.file {
             file.update(cx, |_, cx| cx.notify());
         }

@@ -72,6 +72,10 @@ pub(super) struct WindowProject {
     pub reconnecting: bool,
     /// The visual fixture project shows (captures and tests start on it).
     pub fixture: bool,
+    /// Local folder switch triggered from Puppy Two's Agent sidebar: the Agent
+    /// workbench switches immediately while the file workspace reloads quietly
+    /// in the background without a blocking full-window preparation overlay.
+    pub silent_local_switch: Option<PathBuf>,
 }
 
 /// What the picker found, later, and what the notices ask.
@@ -215,6 +219,15 @@ impl ProjectLifecycle {
             || files.preparing_root().is_some()
             || files.preparing_device().is_some()
     }
+    /// A local project switch from the Agent sidebar is reloading files in the
+    /// background without blocking the live Agent canvas.
+    pub fn silent_opening(&self, cx: &App) -> bool {
+        let files = self.files(cx);
+        self.record.silent_local_switch.is_some()
+            && files.cloud_opening().is_none()
+            && files.preparing_device().is_none()
+            && files.preparing_root().is_some()
+    }
     /// `RestoringWorkspaceScreen`: while the launch reopens the last Project
     /// the window shows a quiet loading mark, never the Homepage.
     pub fn restoring(&self, cx: &App) -> bool {
@@ -241,6 +254,7 @@ impl ProjectLifecycle {
         });
         if pumped.failure.is_some() {
             self.record.restoring_open = false;
+            self.record.silent_local_switch = None;
         }
         if self.record.restoring_open && self.files(cx).workspace.is_some() {
             self.record.restoring_open = false;
@@ -255,6 +269,7 @@ impl ProjectLifecycle {
         if let Some(nodes) = self.docs.update(cx, |d, _| d.tree_update.take()) {
             let ws = self.files(cx).workspace.clone().unwrap();
             self.record.name = ws.name().to_owned();
+            self.record.silent_local_switch = None;
             // A quiet reopen rebinds what shows; nothing was entered.
             if !reopened {
                 self.record.entries += 1;
@@ -392,6 +407,15 @@ impl ProjectLifecycle {
     /// Switch to a remembered project (`onSelectProject`): the one shown
     /// leaves the Homepage; another starts opening.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
+        self.record.silent_local_switch = None;
+        self.open_project_inner(path, false, cx)
+    }
+    /// Switches the underlying file workspace to local `path` without covering
+    /// the live Agent workbench with a full-window preparation screen.
+    pub fn open_project_silently(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
+        self.open_project_inner(path, true, cx)
+    }
+    fn open_project_inner(&mut self, path: PathBuf, silent: bool, cx: &mut Context<Self>) -> bool {
         self.awaiting_session = None;
         self.record.pending_agent_session = None;
         let files = self.files(cx);
@@ -401,7 +425,10 @@ impl ProjectLifecycle {
             .is_some_and(|ws| ws.local_root() == Some(path.as_path()))
         {
             self.home = false;
+            self.record.silent_local_switch = None;
         } else if !self.picking && !files.navigation_blocked() {
+            self.home = false;
+            self.record.silent_local_switch = silent.then(|| path.clone());
             // `ProjectNavigation.select`: a newer choice replaces the one
             // still opening.
             self.docs
@@ -453,6 +480,7 @@ impl ProjectLifecycle {
         }
         self.record.cloud = Some(project.clone());
         self.record.device = None;
+        self.record.silent_local_switch = None;
         self.record.authority = account;
         let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
         else {

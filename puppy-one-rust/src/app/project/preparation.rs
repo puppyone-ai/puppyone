@@ -85,8 +85,9 @@ impl ProjectLifecycle {
         editor: Rect,
         cx: &App,
     ) -> Option<AnyElement> {
-        // A file window waits in its document (`PageLoading`).
-        if !self.opening(cx) || self.file_window {
+        // A file window waits in its document (`PageLoading`); a silent local
+        // switch from the Agent sidebar keeps the live Agent canvas visible.
+        if !self.opening(cx) || self.file_window || self.silent_opening(cx) {
             return None;
         }
         let t = cx.palette();

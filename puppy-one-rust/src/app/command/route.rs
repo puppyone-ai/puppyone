@@ -37,6 +37,11 @@ impl Shell {
                 Command::Home
                     | Command::ToggleExplorer
                     | Command::ToggleRightSidebar
+                    | Command::ToggleFiles
+                    | Command::TogglePreview
+                    | Command::NewThread
+                    | Command::SetWorkspaceView(_)
+                    | Command::ToggleWorkspaceView
                     | Command::Changes
                     | Command::CloudHistory
                     | Command::OpenFolder
@@ -240,10 +245,66 @@ impl Shell {
                 self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
             }
             Command::ToggleRightSidebar => {
-                self.sidebar.update(cx, |s, cx| {
-                    s.toggle_agent(cx);
-                    s.focus_active(window, cx);
-                });
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.toggle_agent(cx));
+                    self.gate_editors(window, cx);
+                    self.push_explorer_host(window, cx);
+                } else {
+                    self.sidebar.update(cx, |s, cx| {
+                        s.toggle_agent(cx);
+                        s.focus_active(window, cx);
+                    });
+                }
+            }
+            Command::ToggleFiles => {
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.toggle_files(cx));
+                    self.gate_editors(window, cx);
+                    self.push_explorer_host(window, cx);
+                } else {
+                    self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
+                }
+            }
+            Command::TogglePreview => {
+                if self.is_agent_view(cx) {
+                    self.sidebar.update(cx, |s, cx| s.toggle_preview(cx));
+                    self.gate_editors(window, cx);
+                    self.push_explorer_host(window, cx);
+                }
+            }
+            Command::NewThread => {
+                if !self.is_agent_view(cx) {
+                    let next = crate::features::settings::WorkspaceView::Agent;
+                    self.prefs
+                        .store
+                        .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                    self.apply_workspace_view(next, true, window, cx);
+                }
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                self.sessions
+                    .update(cx, |s, cx| s.new_chat(None, window, cx));
+            }
+            Command::SetWorkspaceView(next) => {
+                self.set_popover(None, cx);
+                self.prefs
+                    .store
+                    .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                self.apply_workspace_view(next, true, window, cx);
+            }
+            Command::ToggleWorkspaceView => {
+                let next = match self.workspace_view(cx) {
+                    crate::features::settings::WorkspaceView::Files => {
+                        crate::features::settings::WorkspaceView::Agent
+                    }
+                    crate::features::settings::WorkspaceView::Agent => {
+                        crate::features::settings::WorkspaceView::Files
+                    }
+                };
+                self.set_popover(None, cx);
+                self.prefs
+                    .store
+                    .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                self.apply_workspace_view(next, true, window, cx);
             }
             Command::Settings => self.show_settings(None, None, false, window, cx),
             Command::Feedback => {

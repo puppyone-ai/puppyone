@@ -41,6 +41,16 @@ pub enum Command {
     CloseProjectFailure,
     ToggleExplorer,
     ToggleRightSidebar,
+    /// Toggle Files panel in Agent view Inspector Drawer (or Explorer in Files view).
+    ToggleFiles,
+    /// Toggle Preview panel in Agent view Inspector Drawer.
+    TogglePreview,
+    /// Create a fresh Agent thread in Agent view (⌘T).
+    NewThread,
+    /// Switch outer workspace shell explicitly (`Files` vs `Agent`).
+    SetWorkspaceView(crate::features::settings::WorkspaceView),
+    /// Toggle between `Files` and `Agent` outer workspace shells (⌘⇧A).
+    ToggleWorkspaceView,
     Settings,
     Feedback,
     // The Header opens its menus directly; capture scenarios and tests
@@ -128,6 +138,10 @@ macro_rules! shell_actions {
 shell_actions! {
     ToggleExplorer => ToggleExplorer,
     ToggleRightSidebar => ToggleRightSidebar,
+    ToggleFiles => ToggleFiles,
+    TogglePreview => TogglePreview,
+    NewThread => NewThread,
+    ToggleWorkspaceView => ToggleWorkspaceView,
     OpenSettings => Settings,
     OpenFolder => OpenFolder,
     Save => Save,

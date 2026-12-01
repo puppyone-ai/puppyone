@@ -184,8 +184,21 @@ fn the_right_sidebar_keeps_and_restores_its_surface(cx: &mut TestAppContext) {
             )
         });
         let panes = cx.new(|cx| panes::PaneLayout::new(false, w, cx));
-        let sidebar = cx
-            .new(|cx| right_sidebar::RightSidebar::new(Surface::Agent, preferences, panes, w, cx));
+        let explorer = s.explorer.view.clone();
+        let editor = s.editor.clone();
+        let docs = s.session.docs.clone();
+        let sidebar = cx.new(|cx| {
+            right_sidebar::RightSidebar::new(
+                Surface::Agent,
+                preferences,
+                panes,
+                explorer,
+                editor,
+                docs,
+                w,
+                cx,
+            )
+        });
         sidebar.update(cx, |b, cx| {
             assert!(b.is(Surface::Git));
             assert!(b.source_control.read(cx).history_open());

@@ -1,0 +1,210 @@
+//! JSON persistence & v1/conversation import for the Agent View's [`Library`].
+//! Isolated here so view and store modules never manipulate untyped JSON.
+use super::library::{Card, Chat, Library, Machine, VERSION, legacy};
+use crate::features::workbench::RetainedItem;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// Reads a saved library value (migrating v1 one-chat-per-row entries into
+/// cards).
+pub(super) fn read_library(saved: Value) -> Option<Library> {
+    let version = saved.get("version").and_then(|v| v.as_u64())?;
+    let library = match version {
+        1 => serde_json::from_value::<legacy::Library>(saved)
+            .ok()?
+            .into_cards(),
+        v if v == u64::from(VERSION) => serde_json::from_value::<Library>(saved).ok()?,
+        _ => return None,
+    };
+    Some(library.normalized())
+}
+
+/// Serializes `library` for storage, dropping unsent drafts and empty cards.
+pub(super) fn to_saved(library: &Library) -> Option<Value> {
+    let mut saved = library.clone();
+    saved.version = VERSION;
+    for card in &mut saved.cards {
+        card.retain(|c| !c.is_draft());
+    }
+    saved.cards.retain(|c| !c.chats.is_empty());
+    serde_json::to_value(saved).ok()
+}
+
+/// Imports earlier conversations from raw JSON bytes of
+/// `agent-runtime/conversations.json`.
+pub(super) fn import_conversations_bytes(bytes: &[u8], home: &Path) -> Option<Vec<Card>> {
+    let records: Value = serde_json::from_slice(bytes).ok()?;
+    Some(import_conversations(&records, home))
+}
+
+/// The app's own conversations before the sidebar kept a library
+/// (`agent-runtime/conversations.json`), newest first, one loose card each:
+/// each chat keeps its folder (none when it worked in `home`). Archived ones
+/// stay out.
+pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
+    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    let mut found: Vec<(&str, Card)> = records
+        .get("records")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("origin").and_then(|o| o.as_str()) == Some("puppyone"))
+        .filter(|r| r.get("archivedAt").is_none_or(|a| a.is_null()))
+        .filter_map(|r| {
+            let text = |key: &str| r.get(key).and_then(|v| v.as_str());
+            let (session, runtime_id) = (text("sessionId")?, text("runtimeId")?);
+            let runtime = Runtime::from_icon_key(
+                crate::features::local_agents::local_agent_id_for_agent_chat_runtime(runtime_id),
+            )
+            .unwrap_or(Runtime::PuppyOne);
+            let folder = text("workspaceRoot")
+                .map(PathBuf::from)
+                .filter(|root| root != home);
+            let mut title = text("title").unwrap_or_default().trim().to_owned();
+            let stand_in = title
+                .strip_suffix(" session")
+                .map(|name| name.strip_prefix("New ").unwrap_or(name).to_owned());
+            if (title.is_empty() || stand_in.is_some())
+                && let Some(at) = text("updatedAt").and_then(crate::clock::date_parse)
+            {
+                let agent = stand_in.unwrap_or_else(|| {
+                    r.get("runtime")
+                        .and_then(|r| r.get("displayName"))
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("Agent")
+                        .to_owned()
+                });
+                title = format!(
+                    "{agent} · {}",
+                    crate::platform::locale_format::month_day_time(at)
+                );
+            }
+            let mut chat = Chat::draft(folder);
+            chat.title = title.clone();
+            chat.saved = Some(RetainedItem::Chat {
+                runtime,
+                thread: Some(session.to_owned()),
+                title,
+                runtime_id: Some(runtime_id.to_owned()),
+            });
+            Some((
+                text("updatedAt").unwrap_or_default(),
+                Card::of(Machine::Local, None, chat),
+            ))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(a.0));
+    found.into_iter().map(|(_, c)| c).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::app::sessions::{arrangement::Arrangement, library::Place};
+
+    fn chat(title: &str) -> Chat {
+        let mut c = Chat::draft(None);
+        c.title = title.into();
+        c.saved = Some(RetainedItem::Chat {
+            runtime: Runtime::Codex,
+            thread: Some(format!("thread-{title}")),
+            title: title.into(),
+            runtime_id: Some("codex".into()),
+        });
+        c
+    }
+
+    fn card(title: &str) -> Card {
+        Card::of(Machine::Local, None, chat(title))
+    }
+
+    fn titles(library: &Library, place: &Place) -> Vec<String> {
+        library
+            .cards
+            .iter()
+            .filter(|c| c.place() == *place)
+            .filter_map(|c| c.title().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn cards_saved_without_a_layout_read_as_columns() {
+        let mut l = Library::default();
+        let a = card("a");
+        let ia = a.id.clone();
+        l.insert_first(a);
+        assert!(l.add_chat(&ia, chat("b"), None));
+        let mut saved = to_saved(&l).unwrap();
+        saved["cards"][0].as_object_mut().unwrap().remove("layout");
+        let back = read_library(saved).unwrap();
+        let card = back.card(&ia).unwrap();
+        let ids: Vec<&str> = card.chats.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(card.layout(), Arrangement::columns(ids).unwrap());
+        let names: Vec<&str> = card.chats.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn earlier_conversations_come_in_newest_first_with_their_folders() {
+        let home = PathBuf::from("/Users/me");
+        let records = serde_json::json!({ "version": 2, "records": [
+            { "sessionId": "a", "workspaceRoot": "/Users/me/project", "runtimeId": "codex",
+              "title": "Fix login", "origin": "puppyone", "updatedAt": "2026-11-29T10:00:00Z" },
+            { "sessionId": "b", "workspaceRoot": "/Users/me", "runtimeId": "claude",
+              "title": "Weekly report", "origin": "puppyone", "updatedAt": "2026-11-30T10:00:00Z" },
+            { "sessionId": "c", "workspaceRoot": "/Users/me", "runtimeId": "codex",
+              "title": "From the terminal", "origin": "external", "updatedAt": "2026-11-30T11:00:00Z" },
+            { "sessionId": "d", "workspaceRoot": "/Users/me", "runtimeId": "codex",
+              "title": "Gone", "origin": "puppyone", "updatedAt": "2026-11-30T12:00:00Z",
+              "archivedAt": "2026-11-30T12:30:00Z" }
+        ]});
+        let cards = import_conversations(&records, &home);
+        let names: Vec<&str> = cards.iter().map(|c| c.title().unwrap()).collect();
+        assert_eq!(names, ["Weekly report", "Fix login"]);
+        assert_eq!(cards[0].chats[0].folder, None);
+        assert_eq!(
+            cards[1].chats[0].folder.as_deref(),
+            Some(Path::new("/Users/me/project"))
+        );
+        assert!(matches!(
+            &cards[0].chats[0].saved,
+            Some(RetainedItem::Chat { runtime: Runtime::Claude, thread: Some(t), .. }) if t == "b"
+        ));
+        let stand_in = serde_json::json!({ "records": [
+            { "sessionId": "e", "workspaceRoot": "/Users/me", "runtimeId": "codex",
+              "runtime": { "displayName": "Codex" }, "title": "Codex session",
+              "origin": "puppyone", "updatedAt": "2026-11-30T10:00:00Z" }
+        ]});
+        let named = import_conversations(&stand_in, &home);
+        assert!(named[0].title().unwrap().starts_with("Codex · "));
+    }
+
+    #[test]
+    fn saved_library_leaves_new_chats_out_and_reads_version_one() {
+        let mut l = Library::default();
+        let a = card("a");
+        let ia = a.id.clone();
+        l.insert_first(a);
+        assert!(l.add_chat(&ia, Chat::draft(None), None));
+        l.insert_first(Card::of(Machine::Local, None, Chat::draft(None)));
+        let mut b = card("b");
+        b.space = Some("gone".into());
+        l.cards.push(b);
+        let back = read_library(to_saved(&l).unwrap()).unwrap();
+        let loose = Place::loose(Machine::Local);
+        assert_eq!(titles(&back, &loose), ["a", "b"]);
+        assert_eq!(back.card(&ia).unwrap().chats.len(), 1);
+        assert!(read_library(serde_json::json!({ "version": 9 })).is_none());
+
+        let v1 = serde_json::json!({ "version": 1, "spaces": [], "archived": [], "elements": [
+            { "id": "e1", "machine": "local", "space": null, "folder": "/tmp", "title": "Old",
+              "chat": { "Chat": { "runtime": "Codex", "thread": "t1", "title": "Old", "runtime_id": "codex" } } }
+        ]});
+        let migrated = read_library(v1).unwrap();
+        let card = migrated.card("e1").unwrap();
+        assert_eq!(card.title(), Some("Old"));
+        assert_eq!(card.chats[0].folder.as_deref(), Some(Path::new("/tmp")));
+        assert!(!card.chats[0].is_draft());
+    }
+}

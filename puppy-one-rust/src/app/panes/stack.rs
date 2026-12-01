@@ -161,6 +161,11 @@ pub(in crate::app) fn edges(
         let lane = theme::pane::COLLAPSED_EDGE_HIT;
         let focus = state.focus(Side::End).clone();
         let (on_drag, on_key) = (panes.downgrade(), panes.downgrade());
+        // Start the collapsed pull-out lane below the 40px top bar so it never
+        // intercepts clicks on the top-right sidebar toggle button in
+        // headerless mode.
+        let edge_top = editor.y.max(theme::HEADER);
+        let edge_h = (editor.bottom() - edge_top).max(0.);
         edges.push(
             ResizeHandle::new("right-collapsed-edge", Axis::Horizontal)
                 .stroke_at(lane - 1.)
@@ -184,9 +189,9 @@ pub(in crate::app) fn edges(
                 })
                 .absolute()
                 .left(px(w - lane))
-                .top(px(editor.y))
+                .top(px(edge_top))
                 .w(px(lane))
-                .h(px(editor.h))
+                .h(px(edge_h))
                 .into_any_element(),
         );
     }

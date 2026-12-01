@@ -27,6 +27,19 @@ impl ThemeMode {
         }
     }
 }
+/// Top-level outer shell of a project window:
+/// - `Files` (default): Puppy One's classic document/workspace shell
+///   (Explorer left, Editor/CloudScreen center, Agent/Changes right).
+/// - `Agent`: Agent-first outer shell (Sessions/Cards left, multi-pane
+///   Agent Workbench center, Files/Preview/Changes Inspector Drawer right).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceView {
+    #[default]
+    Files,
+    Agent,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GitSidebarLayout {
@@ -390,6 +403,9 @@ pub struct Preferences {
     /// `puppyone.desktop.explorer-pins.v1:<project>`: each project's pinned
     /// files, by its folder path (or its Cloud storage).
     pub explorer_pins: std::collections::BTreeMap<String, ExplorerPins>,
+    /// Active outer workspace shell (`files` or `agent`).
+    #[serde(default)]
+    pub workspace_view: WorkspaceView,
 }
 /// A file pinned above a project's tree: enough to open it again without
 /// the tree loaded.
@@ -498,6 +514,7 @@ impl Default for Preferences {
             first_run_sign_in_completed: false,
             copied_template_checked: false,
             explorer_pins: Default::default(),
+            workspace_view: WorkspaceView::Files,
         }
     }
 }

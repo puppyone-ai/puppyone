@@ -143,6 +143,9 @@ pub(in crate::app) struct Explorer {
     shown_tree: u64,
     /// The disclosure motion of the visible rows.
     motion: motion::TreeMotion,
+    /// Mounted below a dedicated pane header (`inspector-drawer-header`), so
+    /// headerless mode does not need extra floating-titlebar top clearance.
+    embedded_under_header: bool,
     #[cfg(test)]
     pub painted_rows: usize,
     /// Times the Explorer rendered (it is a cached view in the shell).
@@ -197,6 +200,7 @@ impl Explorer {
             menu: None,
             shown_tree,
             motion: motion::TreeMotion::default(),
+            embedded_under_header: false,
             #[cfg(test)]
             painted_rows: 0,
             #[cfg(test)]
@@ -214,6 +218,12 @@ impl Explorer {
     pub fn set_host(&mut self, host: Host, cx: &mut Context<Self>) {
         if self.host != host {
             self.host = host;
+            cx.notify();
+        }
+    }
+    pub fn set_embedded_under_header(&mut self, embedded: bool, cx: &mut Context<Self>) {
+        if self.embedded_under_header != embedded {
+            self.embedded_under_header = embedded;
             cx.notify();
         }
     }
@@ -358,7 +368,8 @@ impl Render for Explorer {
         let pins = session.pins(cx);
         let pinned = !pins.files.is_empty();
         let folded = pinned && pins.files_collapsed;
-        let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
+        let hidden_header =
+            !self.embedded_under_header && self.preferences.read(cx).state.experimental.hidden_header;
         let show_status = (loading || empty) && operation_error.is_none() && !folded;
         // Under pins or the empty/loading note, the tree starts below the top bar already.
         let top_fade = !pinned && !show_status && hidden_header;

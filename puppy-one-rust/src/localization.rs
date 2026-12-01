@@ -56,17 +56,176 @@ fn native() -> &'static Value {
             LAUNCHER_L1_MESSAGES,
             CLOUD_HEADER_TOOLS_MESSAGES,
             CLOUD_AUTH_ERROR_MESSAGES,
+            PUPPY_TWO_AGENT_VIEW_MESSAGES,
         ] {
             let extra: Value = serde_json::from_str(raw).expect("native extension catalogs");
-            for (locale, messages) in extra.as_object().unwrap() {
-                if let Some(target) = data["catalogs"][locale].as_object_mut() {
-                    target.extend(messages.as_object().unwrap().clone());
+            let extra_obj = extra.as_object().unwrap();
+            let en_fallback = extra_obj.get("en").and_then(Value::as_object);
+            if let Some(catalogs) = data["catalogs"].as_object_mut() {
+                for (locale, catalog) in catalogs.iter_mut() {
+                    if let Some(target) = catalog.as_object_mut()
+                        && let Some(messages) = extra_obj
+                            .get(locale)
+                            .and_then(Value::as_object)
+                            .or(en_fallback)
+                    {
+                        target.extend(messages.clone());
+                    }
                 }
             }
         }
         data
     })
 }
+
+/// Localized copy for the Agent-first outer shell (left sessions sidebar,
+/// right inspector drawer, and workspace view switcher).
+const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
+  "en": {
+    "puppytwo.brand.name": "PuppyOne",
+    "puppytwo.view.files": "Files",
+    "puppytwo.view.agents": "Agents",
+    "puppytwo.view.switchToAgents": "Switch to Agent view",
+    "puppytwo.view.switchToFiles": "Switch to Files view",
+    "puppytwo.launcher.titleLocal": "What do you want to start on this computer?",
+    "puppytwo.launcher.titleCloud": "What do you want to start in the cloud?",
+    "puppytwo.launcher.switchToTerminal": "Switch to terminal",
+    "puppytwo.sidebar.new": "New",
+    "puppytwo.sidebar.createNew": "Create New",
+    "puppytwo.sidebar.newThread": "New thread",
+    "puppytwo.sidebar.threads": "Threads",
+    "puppytwo.sidebar.recent": "Recent",
+    "puppytwo.sidebar.projects": "Projects",
+    "puppytwo.sidebar.noThreads": "Start a conversation with your agents",
+    "puppytwo.sidebar.noProjects": "No projects yet",
+    "puppytwo.sidebar.allProjects": "All projects",
+    "puppytwo.sidebar.openFolder": "Open folder…",
+    "puppytwo.sidebar.collapse": "Hide sidebar",
+    "puppytwo.sidebar.expand": "Show sidebar",
+    "puppytwo.inspector.files": "Files",
+    "puppytwo.inspector.preview": "Preview",
+    "puppytwo.inspector.changes": "Changes",
+    "puppytwo.inspector.history": "History",
+    "puppytwo.inspector.close": "Close inspector",
+    "puppytwo.inspector.expand": "Show right sidebar",
+    "puppytwo.inspector.collapse": "Hide right sidebar",
+    "puppytwo.inspector.showFiles": "Show files",
+    "puppytwo.inspector.hideFiles": "Hide files",
+    "puppytwo.inspector.showPreview": "Show preview",
+    "puppytwo.inspector.hidePreview": "Hide preview",
+    "puppytwo.inspector.noOpenFile": "Select a file from Files or an Agent message to preview or edit it here.",
+    "puppytwo.inspector.browseFiles": "Browse files",
+    "puppytwo.picker.searchModels": "Search models…",
+    "puppytwo.picker.reasoning": "Reasoning",
+    "puppytwo.picker.mode": "Mode",
+    "puppytwo.picker.showMore": "Show more",
+    "puppytwo.picker.loadingModels": "Loading models…",
+    "puppytwo.picker.noMatchingModels": "No matching models",
+    "puppytwo.picker.defaultModel": "Default",
+    "puppytwo.machine.thisMac": "This Mac",
+    "puppytwo.machine.thisComputer": "This computer",
+    "puppytwo.place.noFolder": "No folder",
+    "puppytwo.place.noFolderDetail": "Works in your home folder",
+    "puppytwo.place.chooseFolder": "Choose folder…",
+    "puppytwo.place.folder": "Folder",
+    "puppytwo.sidebar.newChat": "New chat",
+    "puppytwo.sidebar.newChatHere": "New chat here",
+    "puppytwo.sidebar.newSpace": "New space",
+    "puppytwo.sidebar.chats": "Chats",
+    "puppytwo.sidebar.moveTo": "Move to",
+    "puppytwo.sidebar.moveToNewSpace": "New space…",
+    "puppytwo.sidebar.moveOut": "Move out of space",
+    "puppytwo.sidebar.rename": "Rename",
+    "puppytwo.sidebar.archive": "Archive",
+    "puppytwo.sidebar.archiveSpace": "Archive space",
+    "puppytwo.sidebar.stillRunning": "Still running",
+    "puppytwo.sidebar.archived": "Archived",
+    "puppytwo.sidebar.restore": "Restore",
+    "puppytwo.sidebar.dropHere": "Drag chats here",
+    "puppytwo.sidebar.spaceChats": "{count, plural, one {# chat} other {# chats}}",
+    "puppytwo.sidebar.more": "More",
+    "puppytwo.sidebar.renameCard": "Rename",
+    "puppytwo.sidebar.cardChats": "{count, plural, one {# chat} other {# chats}}",
+    "puppytwo.pane.newBeside": "New chat beside",
+    "puppytwo.pane.takeOut": "Take out to its own card",
+    "puppytwo.pane.closeTerminal": "Close terminal",
+    "puppytwo.pane.dragToMove": "Drag to move",
+    "puppytwo.pane.restartTerminal": "Start again",
+    "puppytwo.terminal.restartHint": "Press Enter to start it again."
+  },
+  "zh-Hans": {
+    "puppytwo.brand.name": "PuppyOne",
+    "puppytwo.view.files": "文件",
+    "puppytwo.view.agents": "Agent",
+    "puppytwo.view.switchToAgents": "切换到 Agent 视图",
+    "puppytwo.view.switchToFiles": "切换到文件视图",
+    "puppytwo.launcher.titleLocal": "想在这台电脑上开始做什么？",
+    "puppytwo.launcher.titleCloud": "想在云端开始做什么？",
+    "puppytwo.launcher.switchToTerminal": "切换到终端",
+    "puppytwo.sidebar.new": "New",
+    "puppytwo.sidebar.createNew": "Create New",
+    "puppytwo.sidebar.newThread": "新对话",
+    "puppytwo.sidebar.threads": "Threads",
+    "puppytwo.sidebar.recent": "最近会话",
+    "puppytwo.sidebar.projects": "项目",
+    "puppytwo.sidebar.noThreads": "向 Agent 发送消息以开始新会话",
+    "puppytwo.sidebar.noProjects": "暂无项目",
+    "puppytwo.sidebar.allProjects": "全部项目",
+    "puppytwo.sidebar.openFolder": "打开文件夹…",
+    "puppytwo.sidebar.collapse": "收起侧边栏",
+    "puppytwo.sidebar.expand": "展开侧边栏",
+    "puppytwo.inspector.files": "文件",
+    "puppytwo.inspector.preview": "预览",
+    "puppytwo.inspector.changes": "变更",
+    "puppytwo.inspector.history": "历史",
+    "puppytwo.inspector.close": "关闭检查器",
+    "puppytwo.inspector.expand": "展开右侧边栏",
+    "puppytwo.inspector.collapse": "收起右侧边栏",
+    "puppytwo.inspector.showFiles": "显示文件",
+    "puppytwo.inspector.hideFiles": "隐藏文件",
+    "puppytwo.inspector.showPreview": "显示预览",
+    "puppytwo.inspector.hidePreview": "隐藏预览",
+    "puppytwo.inspector.noOpenFile": "从「文件」或 Agent 消息中点击任意文件，即可在此处预览和编辑。",
+    "puppytwo.inspector.browseFiles": "浏览文件",
+    "puppytwo.picker.searchModels": "搜索模型…",
+    "puppytwo.picker.reasoning": "推理强度",
+    "puppytwo.picker.mode": "模式",
+    "puppytwo.picker.showMore": "显示更多",
+    "puppytwo.picker.loadingModels": "正在加载模型…",
+    "puppytwo.picker.noMatchingModels": "未找到匹配的模型",
+    "puppytwo.picker.defaultModel": "默认",
+    "puppytwo.machine.thisMac": "这台 Mac",
+    "puppytwo.machine.thisComputer": "这台电脑",
+    "puppytwo.place.noFolder": "不选文件夹",
+    "puppytwo.place.noFolderDetail": "在你的主目录里干活",
+    "puppytwo.place.chooseFolder": "选择文件夹…",
+    "puppytwo.place.folder": "文件夹",
+    "puppytwo.sidebar.newChat": "新对话",
+    "puppytwo.sidebar.newChatHere": "在这里新建对话",
+    "puppytwo.sidebar.newSpace": "新建 Space",
+    "puppytwo.sidebar.chats": "对话",
+    "puppytwo.sidebar.moveTo": "放进",
+    "puppytwo.sidebar.moveToNewSpace": "新建 Space…",
+    "puppytwo.sidebar.moveOut": "移出 Space",
+    "puppytwo.sidebar.rename": "重命名",
+    "puppytwo.sidebar.archive": "归档",
+    "puppytwo.sidebar.archiveSpace": "归档 Space",
+    "puppytwo.sidebar.stillRunning": "还在运行",
+    "puppytwo.sidebar.archived": "已归档",
+    "puppytwo.sidebar.restore": "恢复",
+    "puppytwo.sidebar.dropHere": "把对话拖到这里",
+    "puppytwo.sidebar.spaceChats": "{count} 个对话",
+    "puppytwo.sidebar.more": "更多",
+    "puppytwo.sidebar.renameCard": "重命名",
+    "puppytwo.sidebar.cardChats": "{count} 个对话",
+    "puppytwo.pane.newBeside": "在旁边新建对话",
+    "puppytwo.pane.takeOut": "单独拿出来",
+    "puppytwo.pane.closeTerminal": "关闭终端",
+    "puppytwo.pane.dragToMove": "拖动来移动",
+    "puppytwo.pane.restartTerminal": "重新开始",
+    "puppytwo.terminal.restartHint": "按回车重新开始。"
+  }
+}"#;
 
 /// Localized Cloud authentication errors, including platform-specific guidance
 /// when OS secure credential storage is unavailable or locked (#121).

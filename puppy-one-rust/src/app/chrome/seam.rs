@@ -1,15 +1,18 @@
 //! Without the Header (experimental): the window has no Header strip at all
 //! (`layout.header.h == 0`). Every pane and its resize edge runs from the
-//! window's top (`y = 0`) to its bottom, and each pane holds its own top
+//! window's top (`y = 0`) to its bottom, and each outer shell holds its own top
 //! controls:
-//! - Explorer column: leading controls (`collapse-explorer`, place, project)
-//!   and sidebar window-drag area.
-//! - Main pane: leading controls when the Explorer is collapsed, optional
-//!   editor tabs, window-drag area, project actions, and trailing caption
-//!   buttons when no right sidebar is open — over the document with a top
-//!   scroll-edge fade.
-//! - Right sidebar: its surface runs straight from `y = 0` on macOS, or sits
-//!   below a 40px drag + caption strip on Windows / Linux CSD.
+//!
+//! - **Files outer shell (`WorkspaceView::Files`)**:
+//!   - Explorer column (`files_sidebar_bar`): leading place/project switcher + drag space.
+//!   - Main pane (`files_main_pane` / `files_main_bar`): floating transparent bar over the
+//!     document with scroll-edge scrim, view switcher, project actions, and trailing captions.
+//! - **Agent outer shell (`WorkspaceView::Agent`)**:
+//!   - Agent sidebar column (`agent_sidebar_bar`): leading traffic-light drag inset,
+//!     compact view switcher, and New thread (`+`) button.
+//!   - Main canvas (`agent_main_pane` / `agent_main_leading` / `agent_main_trailing`):
+//!     Row-1 pane bar owned by `Workbench` (or `agent_main_bar` for CloudScreen / fallback)
+//!     with top-right `panel-right` toggle aligned flush with the Inspector Drawer header.
 use super::{
     WindowChrome,
     window_frame::{app_menu, title_bar, window_controls},
@@ -27,16 +30,17 @@ use crate::{
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 
-/// Whether the headerless main pane's floating top bar displays the active
+/// Whether the headerless Files main pane's floating top bar displays the active
 /// document's name (kept wired for quick re-enabling).
 const SHOW_DOCUMENT_TITLE: bool = false;
 
 impl WindowChrome {
-    /// The Explorer column's top 40px bar when the window has no Header:
-    /// native leading inset, optional in-window app menu, compact place /
-    /// project switchers, and remaining drag space. No collapse toggle while
-    /// open; sized to the Explorer's visible `width`.
-    pub(in crate::app) fn sidebar_bar(&self, width: f32, rail: f32, cx: &App) -> AnyElement {
+    // -------------------------------------------------------- Files outer shell
+
+    /// Files-shell Explorer column's top 40px bar without a Header: native
+    /// leading inset, optional in-window app menu, compact place / project
+    /// switchers, and remaining drag space.
+    pub(in crate::app) fn files_sidebar_bar(&self, width: f32, rail: f32, cx: &App) -> AnyElement {
         let menu = (rail == 0.).then(|| app_menu::render(cx)).flatten();
         h_flex()
             .h(px(theme::HEADER))
@@ -59,10 +63,6 @@ impl WindowChrome {
             .into_any_element()
     }
 
-    /// Active document's name in the headerless editor top bar, matching
-    /// `FileWindow::file_title`'s quiet theme style. Hidden while opening a
-    /// project, showing the Cloud Computer screen, or showing header editor
-    /// tabs.
     #[allow(dead_code)]
     fn document_title(&self, left_pad: f32, cx: &App) -> Option<AnyElement> {
         if self.session.opening || self.owners.cloud.read(cx).screen_shown(cx) {
@@ -129,12 +129,8 @@ impl WindowChrome {
         )
     }
 
-    /// The main pane's top 40px bar when the window has no Header: leading
-    /// controls while the Explorer is collapsed (`leading`), active document
-    /// name (or optional editor tabs), window-drag space, project actions, and
-    /// trailing window caption buttons while the right sidebar is closed
-    /// (`captions`).
-    pub(in crate::app) fn main_bar(
+    /// Files-shell main pane's top 40px bar without a Header.
+    pub(in crate::app) fn files_main_bar(
         &self,
         leading: bool,
         captions: bool,
@@ -208,6 +204,7 @@ impl WindowChrome {
             .child(
                 h_flex()
                     .h_full()
+                    .items_center()
                     .gap(px(2.))
                     .pr(px(if has_trailing_controls {
                         metric::TITLEBAR_CAPTION_ACTIONS_GAP
@@ -215,6 +212,137 @@ impl WindowChrome {
                         metric::TITLEBAR_CONTENT_END
                     }))
                     .children(actions),
+            )
+            .children(trailing_controls)
+            .into_any_element()
+    }
+
+    // -------------------------------------------------------- Agent outer shell
+
+    /// Agent-shell left sidebar's top 40px bar without a Header: traffic-light
+    /// drag clearance, drag strip, compact Files/Agents view switcher, and New
+    /// thread (`+`) button.
+    pub(in crate::app) fn agent_sidebar_bar(&self, width: f32, rail: f32, cx: &App) -> AnyElement {
+        let t = cx.palette();
+        let compact = width < 275.;
+        h_flex()
+            .h(px(theme::HEADER))
+            .w(px(width))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .items_center()
+            .pr(px(metric::TITLEBAR_CONTENT_END))
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(t.sidebar_divider)
+            .child(
+                title_bar::drag_area("header-drag-sidebar-leading")
+                    .w(px(title_bar::leading_inset(rail)))
+                    .flex_shrink_0(),
+            )
+            .child(
+                title_bar::drag_area("header-drag-sidebar")
+                    .flex_1()
+                    .min_w_0(),
+            )
+            .child(self.view_switcher(compact, cx))
+            .child(self.new_thread_button())
+            .into_any_element()
+    }
+
+    /// Agent-shell leading window controls placed at the start of Row 1 when
+    /// the left Agent sidebar is collapsed.
+    pub(in crate::app) fn agent_main_leading(&self, rail: f32, cx: &App) -> AnyElement {
+        let menu = (rail == 0.).then(|| app_menu::render(cx)).flatten();
+        let shows_project = self.shows_project();
+        h_flex()
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .pr(px(4.))
+            .gap(px(4.))
+            .child(
+                title_bar::drag_area("header-drag-leading")
+                    .w(px(title_bar::leading_inset(rail)))
+                    .flex_shrink_0(),
+            )
+            .children(menu)
+            .child(self.toggle_sidebar_button(false))
+            .child(self.view_switcher(false, cx))
+            .when(shows_project, |d| {
+                d.child(self.project_context(self.rail, true, cx))
+            })
+            .into_any_element()
+    }
+
+    /// Agent-shell trailing controls placed at the end of Row 1 when the right
+    /// Inspector Drawer is closed: the `panel-right` expand button and optional
+    /// client-rendered window caption controls.
+    pub(in crate::app) fn agent_main_trailing(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let trailing_controls = window_controls::render(window, cx);
+        let has_trailing_controls = trailing_controls.is_some();
+        Some(
+            h_flex()
+                .h_full()
+                .flex_shrink_0()
+                .items_center()
+                .child(
+                    h_flex()
+                        .h_full()
+                        .items_center()
+                        .gap(px(2.))
+                        .pr(px(if has_trailing_controls {
+                            metric::TITLEBAR_CAPTION_ACTIONS_GAP
+                        } else {
+                            metric::TITLEBAR_CONTENT_END
+                        }))
+                        .child(self.toggle_right_sidebar_button(false)),
+                )
+                .children(trailing_controls)
+                .into_any_element(),
+        )
+    }
+
+    /// Agent-shell fallback top 40px bar when the main canvas does not own Row
+    /// 1 (e.g. Cloud Computer screen or an empty single-tab canvas).
+    pub(in crate::app) fn agent_main_bar(
+        &self,
+        leading: bool,
+        captions: bool,
+        rail: f32,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let trailing_controls = captions
+            .then(|| window_controls::render(window, cx))
+            .flatten();
+        let has_trailing_controls = trailing_controls.is_some();
+        h_flex()
+            .h(px(theme::HEADER))
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .when(leading, |d| d.child(self.agent_main_leading(rail, cx)))
+            .child(
+                title_bar::drag_area("header-drag")
+                    .flex_1()
+                    .min_w(px(metric::TITLEBAR_DRAG_MIN_WIDTH)),
+            )
+            .child(
+                h_flex()
+                    .h_full()
+                    .items_center()
+                    .gap(px(2.))
+                    .pr(px(if has_trailing_controls {
+                        metric::TITLEBAR_CAPTION_ACTIONS_GAP
+                    } else {
+                        metric::TITLEBAR_CONTENT_END
+                    }))
+                    .when(captions, |d| d.child(self.toggle_right_sidebar_button(false))),
             )
             .children(trailing_controls)
             .into_any_element()
@@ -247,23 +375,30 @@ impl<'a> PaneChrome<'a> {
         }
     }
 
-    /// The Explorer column's top bar: sized to the visible frame width while
-    /// open so narrowing drags shrink the place live, and held at the plane
-    /// width while sliding closed.
-    pub(in crate::app) fn sidebar_bar(self, plane: Rect, cx: &App) -> AnyElement {
-        let visible = if self.panes.read(cx).explorer().open {
+    fn visible_start_width(self, plane: Rect, cx: &App) -> f32 {
+        if self.panes.read(cx).explorer().open {
             self.start.map_or(plane.w, |r| r.w)
         } else {
             plane.w
-        };
-        self.chrome.read(cx).sidebar_bar(visible, self.rail, cx)
+        }
     }
 
-    /// The main pane without a Header: `content` runs full-height from
+    /// Files-shell left Explorer column top bar.
+    pub(in crate::app) fn files_sidebar_bar(self, plane: Rect, cx: &App) -> AnyElement {
+        let visible = self.visible_start_width(plane, cx);
+        self.chrome.read(cx).files_sidebar_bar(visible, self.rail, cx)
+    }
+
+    /// Agent-shell left Agent sidebar column top bar.
+    pub(in crate::app) fn agent_sidebar_bar(self, plane: Rect, cx: &App) -> AnyElement {
+        let visible = self.visible_start_width(plane, cx);
+        self.chrome.read(cx).agent_sidebar_bar(visible, self.rail, cx)
+    }
+
+    /// Files-shell main pane without a Header: `content` runs full-height from
     /// `y = 0` so documents scroll seamlessly underneath a bottom-transparent
-    /// gradient scrim and floating transparent 40px top bar. (Cloud Computer
-    /// screen sits below 40px since its own toolbar occupies the top edge.)
-    pub(in crate::app) fn main_pane(
+    /// gradient scrim and floating transparent 40px top bar.
+    pub(in crate::app) fn files_main_pane(
         self,
         leading: bool,
         content: AnyElement,
@@ -293,7 +428,52 @@ impl<'a> PaneChrome<'a> {
                     .h(px(theme::HEADER))
                     .occlude()
                     .cursor(CursorStyle::Arrow)
-                    .child(self.chrome.read(cx).main_bar(
+                    .child(self.chrome.read(cx).files_main_bar(
+                        leading,
+                        !self.end_open,
+                        self.rail,
+                        window,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Agent-shell main pane without a Header: when `owns_top_bar` is true
+    /// (the Agent Workbench renders its own Row-1 pane bar), `content` runs
+    /// straight from `y = 0`. Otherwise (Cloud Computer screen or single-tab
+    /// fallback), `content` sits below `agent_main_bar`.
+    pub(in crate::app) fn agent_main_pane(
+        self,
+        leading: bool,
+        content: AnyElement,
+        owns_top_bar: bool,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        if owns_top_bar {
+            return div()
+                .relative()
+                .size_full()
+                .bg(cx.palette().agent())
+                .child(content)
+                .into_any_element();
+        }
+        div()
+            .relative()
+            .size_full()
+            .bg(cx.palette().canvas)
+            .child(div().size_full().pt(px(theme::HEADER)).child(content))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(theme::HEADER))
+                    .occlude()
+                    .cursor(CursorStyle::Arrow)
+                    .child(self.chrome.read(cx).agent_main_bar(
                         leading,
                         !self.end_open,
                         self.rail,
@@ -305,11 +485,11 @@ impl<'a> PaneChrome<'a> {
     }
 
     /// The right sidebar pane without a Header: straight from `y = 0` on
-    /// macOS, or below a 40px drag + window-caption bar on Windows / Linux CSD
-    /// so caption controls never overlap sidebar actions.
+    /// macOS, or below a 40px drag + window-caption bar on Windows / Linux CSD.
     pub(in crate::app) fn end_pane(
         self,
         content: AnyElement,
+        surface_bg: Rgba,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
@@ -318,7 +498,7 @@ impl<'a> PaneChrome<'a> {
         };
         v_flex()
             .size_full()
-            .bg(cx.palette().auxiliary())
+            .bg(surface_bg)
             .child(
                 h_flex()
                     .h(px(theme::HEADER))
@@ -333,8 +513,7 @@ impl<'a> PaneChrome<'a> {
 }
 
 /// The right sidebar's column. While a project opens its Agent and Git are
-/// not bound to it yet, so the column waits in its place like the
-/// Explorer's, in its own ground, instead of showing tabs from before.
+/// not bound to it yet, so the column waits in its place in its own ground.
 pub(in crate::app) fn end_column(
     bar: Option<PaneChrome>,
     sidebar: &Entity<RightSidebar>,
@@ -343,13 +522,16 @@ pub(in crate::app) fn end_column(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let content = if opening {
-        waiting_end(headerless, cx)
+    let (content, surface_bg) = if opening {
+        (waiting_end(headerless, cx), cx.palette().auxiliary())
     } else {
-        sidebar.clone().into_any_element()
+        (
+            sidebar.clone().into_any_element(),
+            sidebar.read(cx).surface_bg(cx),
+        )
     };
     match bar {
-        Some(bar) => bar.end_pane(content, window, cx),
+        Some(bar) => bar.end_pane(content, surface_bg, window, cx),
         None => content,
     }
 }
@@ -387,10 +569,7 @@ pub(in crate::app) fn editor_body(editor: Rect, headerless: bool) -> Rect {
     )
 }
 
-/// Smooth top-to-bottom floating header scrim over the document: completely
-/// transparent at the bottom (`y = 64px`), easing upward into `canvas` toward
-/// the top edge so scrolled text melts softly behind the floating controls.
-/// Skipped over pinned table headers (e.g. CSV), which already own `y = 40`.
+/// Smooth top-to-bottom floating header scrim over the document (Files shell).
 fn header_scrim(front: Entity<DocumentEditor>, cx: &App) -> impl IntoElement {
     let canvas_ground = cx.palette().canvas;
     let height = scroll_edge::FLOATING_HEADER_SCRIM;

@@ -24,10 +24,15 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        if scenario == "launcher" || scenario.starts_with("history-") {
+        if scenario == "launcher" || scenario == "launcher-menu" || scenario.starts_with("history-")
+        {
             let id = workbench.update(cx, |w, cx| w.lab_launcher(cx));
             if scenario.starts_with("history-") {
                 self.lab_history(id, scenario == "history-list", window, cx);
+            }
+            // `launcher-menu`: the hero composer's session menu, open.
+            if scenario == "launcher-menu" {
+                self.set_picker_open(LauncherSlot::Tab(id), true, cx);
             }
             cx.notify();
             return;

@@ -13,7 +13,7 @@ use crate::features::settings::{AgentRoutePatch, AgentRoutePreference, AgentRout
 use crate::features::workbench::Id;
 use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
-use gpui::{Entity, FocusHandle, ImageFormat, ScrollHandle, SharedString};
+use gpui::{Entity, FocusHandle, ImageFormat, Pixels, Point, ScrollHandle, SharedString};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -318,6 +318,7 @@ pub(super) fn resolve_runtime_controls(
             selected_model,
             selected_effort,
             selected_mode,
+            locked_provider: None,
         },
     )
 }
@@ -381,6 +382,7 @@ pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
+    pub model_search: Option<Entity<TextInput>>,
     pub row_focus: HashMap<&'static str, FocusHandle>,
     pub heading_focus: FocusHandle,
     pub launch_error: Option<String>,
@@ -388,6 +390,8 @@ pub(super) struct LauncherPageState {
     pub attachments: Vec<StagedAttachment>,
     pub next_attachment_id: u64,
     pub scroll: ScrollHandle,
+    /// Where the folder menu under the prompt opened, while it is open.
+    pub place_menu: Option<Point<Pixels>>,
 }
 
 impl LauncherPageState {
@@ -396,6 +400,7 @@ impl LauncherPageState {
             input: None,
             pickers: None,
             picker_open: false,
+            model_search: None,
             row_focus: HashMap::new(),
             heading_focus,
             launch_error: None,
@@ -403,6 +408,7 @@ impl LauncherPageState {
             attachments: Vec::new(),
             next_attachment_id: 1,
             scroll: ScrollHandle::new(),
+            place_menu: None,
         }
     }
 

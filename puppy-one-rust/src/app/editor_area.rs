@@ -80,6 +80,9 @@ pub(super) struct EditorArea {
     pub(super) weak: WeakEntity<Self>,
     /// A file window: one document, no workspace around it.
     pub(super) file_mode: bool,
+    /// Mounted inside a pane that already has its own top header bar
+    /// (`inspector-drawer-header`), so headerless mode needs no extra top inset.
+    embedded_under_header: bool,
     pub(super) gate: EditorGate,
     /// Context for the empty-project start view (`editor_start.rs`).
     pub(super) start: StartContext,
@@ -191,6 +194,7 @@ impl EditorArea {
             owner,
             weak: cx.weak_entity(),
             file_mode: false,
+            embedded_under_header: false,
             gate: EditorGate::default(),
             start: StartContext::default(),
             front,
@@ -211,6 +215,13 @@ impl EditorArea {
     pub fn set_file_mode(&mut self, file_mode: bool) {
         self.file_mode = file_mode;
     }
+    pub fn set_embedded_under_header(&mut self, embedded: bool, cx: &mut Context<Self>) {
+        if self.embedded_under_header != embedded {
+            self.embedded_under_header = embedded;
+            self.sync_chrome_inset(cx);
+            cx.notify();
+        }
+    }
     pub fn set_start_context(&mut self, start: StartContext, cx: &mut Context<Self>) {
         if self.start != start {
             self.start = start;
@@ -220,7 +231,10 @@ impl EditorArea {
     /// Floating header height over top-row documents when the project window
     /// runs without a Header.
     pub(super) fn chrome_inset(&self, cx: &App) -> f32 {
-        if !self.file_mode && self.preferences.read(cx).state.experimental.hidden_header {
+        if !self.file_mode
+            && !self.embedded_under_header
+            && self.preferences.read(cx).state.experimental.hidden_header
+        {
             crate::theme::HEADER
         } else {
             0.

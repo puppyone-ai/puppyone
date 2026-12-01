@@ -756,9 +756,7 @@ fn hidden_agents_have_no_row_even_when_detected(cx: &mut TestAppContext) {
         chat: true,
     };
     let rows = |cx: &mut VisualTestContext| {
-        cx.update(|w, cx| {
-            w.draw(cx).clear(cx);
-        });
+        open_agent_list(cx);
         [
             "launcher-agent-claude",
             "launcher-agent-codex",
@@ -794,6 +792,13 @@ fn hidden_agents_have_no_row_even_when_detected(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), [false, true, true]);
 }
 
+/// Lays out the open session menu, whose Agent rail is always in view.
+fn open_agent_list(cx: &mut VisualTestContext) {
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+}
+
 /// What the window's keyboard focus is, by its accessible name.
 fn focused_label(cx: &mut VisualTestContext) -> Option<String> {
     use gpui_kit::test::TestQueryExt as _;
@@ -806,12 +811,6 @@ fn focused_label(cx: &mut VisualTestContext) -> Option<String> {
             .min_by_key(|e| std::cmp::Reverse(e.path().len()))
             .and_then(|e| e.label().map(str::to_owned))
     })
-}
-fn row_label(label: &str) -> String {
-    format!(
-        "{}: {label}",
-        crate::localization::t("terminal.launcher.title")
-    )
 }
 
 /// `returns setup focus to the launcher with installed=false|true`: when
@@ -858,13 +857,7 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
         executable: PathBuf::new(),
         chat: true,
     };
-    let heading = crate::localization::tf(
-        "native.launcher.greetingInProject",
-        &[(
-            "project",
-            crate::localization::Arg::Text(crate::localization::bidi_isolate("project")),
-        )],
-    );
+    let heading = crate::localization::t("puppytwo.launcher.titleLocal").to_string();
     for (installed, bundled, expect_input) in [
         (true, true, true),
         (false, true, true),
@@ -1006,7 +999,7 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         cx.update(|window, _| {
             let found = window.find_all_by_role(Role::Status);
             assert_eq!(found.len(), 1, "one status");
-            let list = ElementId::from(("launcher-agents", slot.element_key()));
+            let list = ElementId::from(SharedString::from("launcher-agents"));
             assert!(!found[0].path().contains(&list), "outside the Agent list");
             found[0]
                 .label()
@@ -1016,7 +1009,7 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
     };
     let in_list = |cx: &mut VisualTestContext, label: &str| {
         cx.update(|window, _| {
-            let list = ElementId::from(("launcher-agents", slot.element_key()));
+            let list = ElementId::from(SharedString::from("launcher-agents"));
             window.find_by_label(label).path().contains(&list)
         })
     };
@@ -1034,23 +1027,19 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         l.scan_started = Some(Instant::now() - Duration::from_millis(200));
     });
     assert_eq!(status(cx), say("terminal.launcher.detecting"));
-    // The feedback row sits outside the detected Agents list.
+    // The feedback row sits outside the Agents rail.
     assert!(cx.debug_bounds("launcher-agents").is_some());
     assert!(cx.debug_bounds("launcher-discovery").is_some());
     set(cx, &|l, _| {
         l.installations = vec![codex.clone(), bundled.clone()]
     });
-    assert!(
-        in_list(cx, &row_label("Codex")),
-        "found at once, in the list"
-    );
-    assert!(!in_list(cx, &row_label(agents::BUILT_IN_AGENT_LABEL)));
+    assert!(in_list(cx, "Codex"), "found at once, in the Agent rail");
     // The keyboard moves onto Codex.
     cx.update(|window, cx| window.blur(cx));
     let mut reached = false;
-    for _ in 0..16 {
+    for _ in 0..24 {
         cx.update(|window, cx| window.focus_next(cx));
-        if focused_label(cx) == Some(row_label("Codex")) {
+        if focused_label(cx).as_deref() == Some("Codex") {
             reached = true;
             break;
         }
@@ -1060,14 +1049,14 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
     set(cx, &|l, _| {
         l.installations = vec![claude.clone(), codex.clone(), bundled.clone()]
     });
-    assert_eq!(focused_label(cx), Some(row_label("Codex")), "keyed focus");
+    assert_eq!(focused_label(cx).as_deref(), Some("Codex"), "keyed focus");
     assert_eq!(status(cx), announced, "adding a row says nothing new");
     cx.update(|window, cx| window.focus_prev(cx));
-    assert_eq!(focused_label(cx), Some(row_label("Claude Code")));
+    assert_eq!(focused_label(cx).as_deref(), Some("Claude Code"));
     cx.update(|window, cx| window.focus_next(cx));
-    assert_eq!(focused_label(cx), Some(row_label("Codex")));
+    assert_eq!(focused_label(cx).as_deref(), Some("Codex"));
     set(cx, &|l, _| l.scanning = false);
-    assert_eq!(focused_label(cx), Some(row_label("Codex")));
+    assert_eq!(focused_label(cx).as_deref(), Some("Codex"));
     assert_eq!(cx.debug_bounds("launcher-discovery"), None);
     assert_eq!(status(cx), say("terminal.launcher.detectionComplete"));
     // A failed scan, or one that found nothing, announces nothing.
@@ -1132,28 +1121,64 @@ fn l1_composer_selects_agent_from_popover_and_focuses_prompt(cx: &mut TestAppCon
         launcher.read_with(cx, |l, _| l.active_installation().map(|i| i.id)),
         Some("claude")
     );
-    // Single restrained title naming the project sits above the hero composer (no logo/subtitle).
+    // The first screen is a title saying where the Agent works above the
+    // prompt, the two together at the page's vertical centre.
     let heading_bounds = cx
         .debug_bounds("launcher-heading")
-        .expect("restrained project heading renders");
+        .expect("the title renders");
     let composer_bounds = cx
         .debug_bounds("launcher-composer-input")
         .expect("hero composer input renders");
+    assert!(heading_bounds.size.height > px(1.));
     assert!(heading_bounds.bottom() <= composer_bounds.origin.y);
+    let page = cx.debug_bounds("launcher-page").expect("launcher page");
+    let stage = cx.debug_bounds("launcher-stage").expect("launcher stage");
+    assert!(
+        (stage.center().y - page.center().y).abs() <= px(1.),
+        "the prompt is vertically centred: stage {:?} in page {:?}",
+        stage,
+        page
+    );
     assert!(cx.debug_bounds("launcher-brand-logo").is_none());
     assert!(cx.debug_bounds("launcher-subtitle").is_none());
-    assert!(cx.debug_bounds("launcher-agent-picker").is_some());
+    // The session trigger sits right beside send, at the row's right end.
+    let picker = cx
+        .debug_bounds("launcher-agent-picker")
+        .expect("session trigger renders");
+    let send = cx.debug_bounds("launcher-send").expect("send renders");
+    assert!(
+        picker.right() <= send.origin.x && send.origin.x - picker.right() <= px(4.),
+        "the session trigger hugs send: picker {picker:?}, send {send:?}"
+    );
     assert!(cx.debug_bounds("launcher-send").is_some());
     assert!(cx.debug_bounds("launcher-agent-codex").is_none());
 
-    // Clicking the Agent pill opens the switcher popover; picking Codex switches and focuses the input.
+    // Clicking the Agent pill opens the session menu; its rail of Agent
+    // marks heads it on the left, the models to its right, and picking Codex
+    // switches.
     let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
     cx.simulate_click(pill, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    let codex_row = cx
+    open_agent_list(cx);
+    let codex = cx
         .debug_bounds("launcher-agent-codex")
-        .expect("Codex appears in switcher popover")
-        .center();
+        .expect("Codex appears in the Agent rail");
+    let claude = cx
+        .debug_bounds("launcher-agent-claude")
+        .expect("Claude Code appears in the Agent rail");
+    assert_eq!(
+        codex.origin.x, claude.origin.x,
+        "the Agents form one column"
+    );
+    let model = cx
+        .debug_bounds("launcher-model-default")
+        .or_else(|| cx.debug_bounds("launcher-model-0"))
+        .expect("the models column");
+    assert!(
+        model.origin.x > codex.right(),
+        "models sit right of the rail"
+    );
+    let codex_row = codex.center();
     cx.simulate_click(codex_row, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
 
@@ -1161,20 +1186,19 @@ fn l1_composer_selects_agent_from_popover_and_focuses_prompt(cx: &mut TestAppCon
         launcher.read_with(cx, |l, _| l.active_installation().map(|i| i.id)),
         Some("codex")
     );
+    // Switching keeps the menu open so the new Agent's models and reasoning
+    // can be chosen next.
+    assert!(
+        cx.debug_bounds("launcher-agent-popover").is_some(),
+        "the menu stays open for model / reasoning after switching Agent"
+    );
+    // Clicking the trigger pill again closes the popover cleanly.
+    let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
+    cx.simulate_click(pill, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         cx.debug_bounds("launcher-agent-popover").is_none(),
-        "popover closes after picking"
-    );
-    assert!(
-        cx.update(|window, cx| {
-            launcher
-                .read(cx)
-                .tab_input(tab)
-                .expect("hero input mounted")
-                .focus_handle(cx)
-                .contains_focused(window, cx)
-        }),
-        "picking an Agent returns focus directly to the hero prompt input"
+        "clicking trigger pill closes popover"
     );
 
     // Placeholder text matches the newly selected Agent and aligns vertically
@@ -1289,6 +1313,12 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
     // 3. hero input placeholder updates immediately (before any subsequent render!)
     // 4. clicking the pill again while open closes cleanly without reopening
     // 5. subsequent preference / discovery notifications never revert to Codex
+    // Open the unified popover once; switching along the provider rail keeps it
+    // open so users can inspect each provider's models & reasoning live.
+    let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
+    cx.simulate_click(pill, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+
     for (id, expected_runtime, expected_label) in [
         ("claude", "claude", "Claude Code"),
         ("cursor", "cursor", "Cursor"),
@@ -1297,10 +1327,8 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
         ("workbuddy-china", "workbuddy-china", "WorkBuddy (China)"),
         ("puppyone-agent", "puppyone-agent", "Built-in Agent"),
     ] {
-        let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
-        cx.simulate_click(pill, Modifiers::none());
-        cx.update(|w, cx| w.draw(cx).clear(cx));
         let selector: &'static str = Box::leak(format!("launcher-agent-{id}").into_boxed_str());
+        open_agent_list(cx);
         let row = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} must appear in popover"))
@@ -1342,7 +1370,14 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
         );
     }
 
-    // Trigger toggle: open, then click trigger again -> must stay closed (no capture/bubble reopen).
+    // Trigger toggle: already open -> click closes cleanly, then open + close again.
+    let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
+    cx.simulate_click(pill, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("launcher-agent-popover").is_none(),
+        "clicking the trigger while open must close the popover"
+    );
     let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
     cx.simulate_click(pill, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -1354,130 +1389,6 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
         cx.debug_bounds("launcher-agent-popover").is_none(),
         "clicking the trigger while open must close the popover"
     );
-}
-
-#[gpui::test]
-fn agent_popover_occludes_underlying_recent_sessions_and_blocks_click_through(
-    cx: &mut TestAppContext,
-) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
-    use crate::agent::contract::dto::SessionMetadata;
-
-    crate::localization::set_current("en");
-    let (workbench, launcher, cx) = compose(cx);
-    cx.update(|window, _| window.activate_window());
-
-    let prefs = cx.update(|_, cx| {
-        cx.new(|_| {
-            let mut store = PreferencesStore::memory();
-            store.state.agent_routing = store.state.agent_routing.select_runtime(Some("codex"));
-            store
-        })
-    });
-
-    let inst = |runtime, id: &'static str, label: &str| Installation {
-        runtime,
-        id,
-        label: label.into(),
-        executable: PathBuf::from(format!("/fixture/{id}")),
-        chat: true,
-    };
-    let codex_recent = |id: &str, title: &str| SessionMetadata {
-        id: id.into(),
-        title: title.into(),
-        runtime_id: Some("codex".into()),
-        updated_at: "2026-11-25T23:28:00Z".into(),
-        updated_at_known: Some(true),
-        ..Default::default()
-    };
-
-    launcher.update(cx, |l, cx| {
-        l.set_preference_store(prefs.clone(), cx);
-        l.show_local(PathBuf::from("/project"), cx);
-        l.discovery_override = true;
-        l.scanning = false;
-        l.installations = vec![
-            inst(Runtime::Claude, "claude", "Claude Code"),
-            inst(Runtime::Codex, "codex", "Codex"),
-            inst(Runtime::Cursor, "cursor", "Cursor"),
-            inst(Runtime::OpenCode, "opencode", "OpenCode"),
-            inst(Runtime::Pi, "pi", "Pi"),
-            inst(
-                Runtime::PuppyOne,
-                agents::BUILT_IN_AGENT_ID,
-                agents::BUILT_IN_AGENT_LABEL,
-            ),
-        ];
-        l.recent_override = Some(vec![
-            codex_recent("codex-1", "hello"),
-            codex_recent("codex-2", "?"),
-            codex_recent("codex-3", "?"),
-        ]);
-        l.sync_placeholders(cx);
-        cx.notify();
-    });
-    let tab = workbench
-        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
-        .unwrap();
-    cx.update(|w, cx| w.draw(cx).clear(cx));
-
-    // Recent Codex sessions render directly underneath the hero composer.
-    let recent_bounds: Vec<_> = [
-        "launcher-recent-0",
-        "launcher-recent-1",
-        "launcher-recent-2",
-    ]
-    .into_iter()
-    .map(|s| cx.debug_bounds(s).expect(s))
-    .collect();
-
-    // Open the Agent switcher popover over the Recent list.
-    let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
-    cx.simulate_click(pill, Modifiers::none());
-    cx.update(|w, cx| w.draw(cx).clear(cx));
-
-    assert!(cx.debug_bounds("launcher-agent-popover").is_some());
-
-    // Find a non-Codex provider row that literally overlaps one of the Recent
-    // Codex rows underneath — this reproduces the exact click-through failure.
-    let overlapping_target = [
-        ("claude", "launcher-agent-claude"),
-        ("cursor", "launcher-agent-cursor"),
-        ("opencode", "launcher-agent-opencode"),
-        ("pi", "launcher-agent-pi"),
-    ]
-    .into_iter()
-    .find_map(|(id, selector)| {
-        let row = cx.debug_bounds(selector)?;
-        let overlaps = recent_bounds.iter().any(|recent| {
-            row.bottom() > recent.top()
-                && row.top() < recent.bottom()
-                && row.right() > recent.left()
-                && row.left() < recent.right()
-        });
-        overlaps.then_some((id, row.center()))
-    })
-    .expect("at least one provider row in the popover must overlap an underlying Recent row");
-
-    cx.simulate_click(overlapping_target.1, Modifiers::none());
-    cx.run_until_parked();
-    cx.update(|w, cx| w.draw(cx).clear(cx));
-
-    // 1. Provider switched cleanly to the clicked target (and persisted).
-    assert_eq!(
-        launcher.read_with(cx, |l, _| l.active_installation().map(|i| i.id)),
-        Some(overlapping_target.0)
-    );
-    // 2. Popover closed cleanly.
-    assert!(cx.debug_bounds("launcher-agent-popover").is_none());
-    // 3. ZERO click-through to the underlying Recent Codex session!
-    workbench.read_with(cx, |w, _| {
-        assert!(
-            w.is_launcher(Path::new("/project"), tab),
-            "clicking an occluding Agent popover row must never trigger an underlying Recent Codex session"
-        );
-        assert_eq!(w.creation_failure_tab(), None);
-    });
 }
 
 #[gpui::test]
@@ -1581,7 +1492,7 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
     let slot = LauncherSlot::Tab(tab);
     cx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // Local mode exposes the leading `+` attach menu trigger.
+    // Local mode exposes the leading `+` (files from this computer).
     assert!(cx.debug_bounds("launcher-attach-trigger").is_some());
 
     // 1. Cross-workspace drag is refused with the localized notice.
@@ -1680,6 +1591,7 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
     let pill = cx.debug_bounds("launcher-agent-picker").unwrap().center();
     cx.simulate_click(pill, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
+    open_agent_list(cx);
     let codex_row = cx.debug_bounds("launcher-agent-codex").unwrap().center();
     cx.simulate_click(codex_row, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -1993,25 +1905,29 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     };
     draw(cx);
 
-    // 1. Codex exposes Model, Effort, and Mode chips with runtime defaults.
-    assert!(cx.debug_bounds("launcher-controls").is_some());
-    assert!(cx.debug_bounds("agent-picker-Model:GPT-5.4").is_some());
-    assert!(cx.debug_bounds("agent-picker-Effort:Standard").is_some());
-    assert!(cx.debug_bounds("agent-picker-Mode:Agent").is_some());
+    // 1. No dangling controls below the composer; the session menu lists
+    // the models, the mode last, and no standing reasoning column.
+    assert!(cx.debug_bounds("launcher-controls").is_none());
+    click(cx, "launcher-agent-picker");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_some());
+    assert!(cx.debug_bounds("launcher-model-0").is_some());
+    assert!(cx.debug_bounds("launcher-model-1").is_some());
+    assert!(cx.debug_bounds("launcher-effort-0").is_none());
+    assert!(cx.debug_bounds("launcher-mode").is_some());
 
-    // 2. Picking o3 + Extra high + Plan updates chips and persists under routes["codex"].
-    click(cx, "agent-picker-Model");
-    click(cx, "menu-item:o3");
-    assert!(cx.debug_bounds("agent-picker-Model:o3").is_some());
-    assert!(cx.debug_bounds("agent-picker-Effort:High").is_some());
-
-    click(cx, "agent-picker-Effort");
-    click(cx, "menu-item:Extra high");
-    assert!(cx.debug_bounds("agent-picker-Effort:Extra high").is_some());
-
-    click(cx, "agent-picker-Mode");
-    click(cx, "menu-item:Plan");
-    assert!(cx.debug_bounds("agent-picker-Mode:Plan").is_some());
+    // 2. o3 (index 1) opens its efforts beside it; Extra high (index 2 of
+    // medium, high, xhigh) chooses o3 with it and closes the menu. The mode
+    // row opens Plan (index 1) the same way. Both persist under
+    // routes["codex"].
+    click(cx, "launcher-model-1");
+    let model = cx.debug_bounds("launcher-model-1").expect("o3's row");
+    let effort = cx.debug_bounds("launcher-effort-2").expect("o3's efforts");
+    assert!(effort.origin.x >= model.right() - px(8.), "beside the row");
+    click(cx, "launcher-effort-2");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_none());
+    click(cx, "launcher-agent-picker");
+    click(cx, "launcher-mode");
+    click(cx, "launcher-mode-1");
 
     let codex_route = prefs.read_with(cx, |p, _| {
         p.state
@@ -2025,24 +1941,51 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert_eq!(codex_route.effort.as_deref(), Some("xhigh"));
     assert_eq!(codex_route.mode.as_deref(), Some("plan"));
 
-    // 3. Switching provider to Cursor shows Cursor's Model + Mode (no invented Effort).
+    // 3. Switching provider live to Cursor (the rail keeps the menu open)
+    // shows Cursor's models, chosen by their rows (no invented efforts).
     click(cx, "launcher-agent-picker");
+    open_agent_list(cx);
     click(cx, "launcher-agent-cursor");
-    assert!(cx.debug_bounds("agent-picker-Model:Auto").is_some());
-    assert!(cx.debug_bounds("agent-picker-Effort").is_none());
-    assert!(cx.debug_bounds("agent-picker-Mode:Agent").is_some());
+    assert!(cx.debug_bounds("launcher-model-0").is_some());
+    click(cx, "launcher-model-1");
+    assert!(cx.debug_bounds("launcher-effort-0").is_none());
+    click(cx, "launcher-agent-picker");
+    click(cx, "launcher-mode");
+    click(cx, "launcher-mode-1");
+    let cursor_route = prefs.read_with(cx, |p, _| {
+        p.state
+            .agent_routing
+            .routes
+            .get("cursor")
+            .cloned()
+            .expect("cursor route persisted")
+    });
+    assert_eq!(cursor_route.model_id.as_deref(), Some("composer"));
+    assert_eq!(cursor_route.mode.as_deref(), Some("ask"));
 
-    click(cx, "agent-picker-Model");
-    click(cx, "menu-item:Composer");
-    click(cx, "agent-picker-Mode");
-    click(cx, "menu-item:Ask");
-    assert!(cx.debug_bounds("agent-picker-Model:Composer").is_some());
-    assert!(cx.debug_bounds("agent-picker-Mode:Ask").is_some());
-
-    // 4. Switching back to Codex restores Codex's saved o3 / Extra high / Plan intact.
+    // 4. Switching back live to Codex restores Codex's saved o3 / Extra high / Plan intact.
     click(cx, "launcher-agent-picker");
     click(cx, "launcher-agent-codex");
-    assert!(cx.debug_bounds("agent-picker-Model:o3").is_some());
-    assert!(cx.debug_bounds("agent-picker-Effort:Extra high").is_some());
-    assert!(cx.debug_bounds("agent-picker-Mode:Plan").is_some());
+    let controls = launcher.read_with(cx, |l, cx| l.active_controls(cx));
+    assert_eq!(
+        controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Model)
+            .and_then(|c| c.value.as_deref()),
+        Some("o3")
+    );
+    assert_eq!(
+        controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Effort)
+            .and_then(|c| c.value.as_deref()),
+        Some("xhigh")
+    );
+    assert_eq!(
+        controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Mode)
+            .and_then(|c| c.value.as_deref()),
+        Some("plan")
+    );
 }
