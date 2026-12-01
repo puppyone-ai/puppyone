@@ -49,13 +49,22 @@ pub fn present_agent_chat_workbench_item(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" — ");
+    let stand_in = presentation.title.trim().is_empty()
+        || presentation.title == tr("agent.header.newChat")
+        || presentation.runtime_label.as_deref() == Some(presentation.title.as_str())
+        || crate::agent::contract::display_state::is_placeholder_session_title(
+            &presentation.title,
+            presentation.runtime_label.as_deref().unwrap_or(agent_label),
+        );
     ItemSnapshot {
+        own_title: !stand_in,
         title: presentation.title.clone(),
         accessible_label,
         detail: Some(detail),
         icon_key: presentation.runtime_icon_key.clone(),
         status,
         running: presentation.running,
+        waiting: presentation.waiting,
         resource_id: presentation.session_id.clone(),
     }
 }
@@ -157,6 +166,8 @@ impl WorkbenchItem for AgentChatItem {
                     icon_key: None,
                     status: ItemStatus::Idle,
                     running: false,
+                    waiting: false,
+                    own_title: false,
                     resource_id: None,
                 }
             }
@@ -292,6 +303,7 @@ mod tests {
             session_id: Some("session-1".into()),
             status_code: status.into(),
             running,
+            waiting: false,
         }
     }
 

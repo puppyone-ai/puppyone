@@ -59,14 +59,18 @@ pub fn dots(id: impl Into<SharedString>, color: Rgba) -> crate::ui::loading::Loa
         .color(color)
 }
 
-/// `AgentRunFeedback`: meta label (and dots while busy) at the content inset.
+/// `AgentRunFeedback`: turn summary / run status label (and dots while busy)
+/// at the content inset, a footnote under the answer in the divider's
+/// meta size rather than body copy.
 pub fn run_feedback(label: SharedString, busy: Option<SharedString>, a: &AgentTheme) -> Div {
+    let size = theme::ty().left.meta;
+    let line_height = theme::ty().right.meta_line_height;
     h_flex()
-        .min_h(px(theme::ty().right.meta_line_height))
+        .min_h(px(line_height))
         .gap(px(7.))
         .px(px(10.))
-        .text_size(px(theme::ty().left.meta))
-        .line_height(px(theme::ty().right.meta_line_height))
+        .text_size(px(size))
+        .line_height(px(line_height))
         .text_color(a.text_subtle)
         .whitespace_nowrap()
         .child(div().min_w_0().truncate().child(label.clone()))

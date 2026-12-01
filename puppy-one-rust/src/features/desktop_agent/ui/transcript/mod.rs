@@ -1,10 +1,13 @@
 //! `ui/transcript`: the conversation view (`AgentTranscript`), its rows,
-//! steps and live tail, the transcript's vertical rhythm and viewport
-//! anchors.
+//! messages, steps, live tail, incremental list reconciliation, vertical rhythm,
+//! and keyboard bindings.
 mod activity;
+mod assistant_message;
+mod fade;
 mod live_tail;
 mod parts;
 mod stream;
+mod sync;
 #[cfg(test)]
 mod tests;
 pub mod transcript_layout;
@@ -13,6 +16,30 @@ pub mod transcript_rows;
 /// position, so only the tests use them.
 #[cfg(test)]
 pub mod transcript_viewport;
+mod user_message;
 mod view;
 
+use gpui::{App, KeyBinding};
+
 pub use view::{TranscriptEvent, TranscriptInput, TranscriptView};
+
+/// Binds keyboard shortcuts scoped to the `"AgentTranscript"` key context.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(
+            "secondary-c",
+            crate::ui::input::Copy,
+            Some("AgentTranscript"),
+        ),
+        KeyBinding::new(
+            "secondary-a",
+            crate::ui::input::SelectAll,
+            Some("AgentTranscript"),
+        ),
+        KeyBinding::new(
+            "escape",
+            gpui_kit::base::input::Escape,
+            Some("AgentTranscript"),
+        ),
+    ]);
+}

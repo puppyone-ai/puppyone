@@ -5,13 +5,15 @@ use std::rc::Weak;
 /// A preparation owns one contribution kind and one launcher until it settles.
 /// Dropping an abandoned future releases admission without leaving a live lock.
 pub struct CreationPermit {
-    root: PathBuf,
+    store_key: PathBuf,
+    project_root: PathBuf,
     tab: Id,
     kind: ItemKind,
     identity: Rc<()>,
 }
 struct Pending {
     kind: ItemKind,
+    project_root: PathBuf,
     identity: Weak<()>,
 }
 #[derive(Default)]
@@ -21,6 +23,11 @@ impl Preparations {
         self.0
             .values()
             .any(|p| p.kind == kind && p.identity.strong_count() > 0)
+    }
+    pub(super) fn has_kind_for(&self, root: &std::path::Path, kind: ItemKind) -> bool {
+        self.0.values().any(|p| {
+            p.kind == kind && p.project_root == root && p.identity.strong_count() > 0
+        })
     }
     pub(super) fn has_tab(&self, tab: Id) -> bool {
         self.0
@@ -32,7 +39,9 @@ impl Preparations {
     }
     fn owns(&self, permit: &CreationPermit) -> bool {
         self.0.get(&permit.tab).is_some_and(|p| {
-            p.kind == permit.kind && p.identity.ptr_eq(&Rc::downgrade(&permit.identity))
+            p.kind == permit.kind
+                && p.project_root == permit.project_root
+                && p.identity.ptr_eq(&Rc::downgrade(&permit.identity))
         })
     }
 }
@@ -47,8 +56,10 @@ impl Workbench {
         tab: Id,
         cx: &mut Context<Self>,
     ) -> Option<CreationPermit> {
-        let root = self.root.clone()?;
-        if !self.can_create(kind) || !self.launcher_available(&root, tab) {
+        let store_key = self.root.clone()?;
+        let project_root = self.tab_root(tab).cloned()?;
+        if !self.can_create_for(&project_root, kind) || !self.launcher_available(&project_root, tab)
+        {
             return None;
         }
         let identity = Rc::new(());
@@ -60,13 +71,15 @@ impl Workbench {
             tab,
             Pending {
                 kind,
+                project_root: project_root.clone(),
                 identity: Rc::downgrade(&identity),
             },
         );
         self.clear_creation_failure(cx);
         cx.notify();
         Some(CreationPermit {
-            root,
+            store_key,
+            project_root,
             tab,
             kind,
             identity,
@@ -74,19 +87,16 @@ impl Workbench {
     }
     /// Recheck after the asynchronous preparation, before transferring ownership.
     pub fn creation_is_current(&self, permit: &CreationPermit) -> bool {
-        self.is_launcher(&permit.root, permit.tab)
-            && self.project().is_some_and(|p| {
+        self.is_launcher(&permit.project_root, permit.tab)
+            && self.projects.get(&permit.store_key).is_some_and(|p| {
                 p.preparing.owns(permit)
-                    && p.content
-                        .values()
-                        .filter(|c| c.kind() == Some(permit.kind))
-                        .count()
+                    && self.item_count_for(p, &permit.project_root, permit.kind)
                         < permit.kind.maximum_items()
             })
     }
     /// A failed or stale preparation releases only its own reservation.
     pub fn cancel_creation(&mut self, permit: CreationPermit, cx: &mut Context<Self>) {
-        if let Some(p) = self.projects.get_mut(&permit.root)
+        if let Some(p) = self.projects.get_mut(&permit.store_key)
             && p.preparing.owns(&permit)
         {
             p.preparing.remove(permit.tab);

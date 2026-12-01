@@ -20,7 +20,8 @@ use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
-    SessionRef, apply_inspection, apply_provider_session, persisted_record_from_session,
+    SessionRef, apply_inspection, apply_provider_session, is_placeholder_session_title,
+    persisted_record_from_session, session_title_from_prompt,
 };
 use crate::agent::runtime::agent_runtime_port::{
     AdapterOptions, AgentRuntimeAdapter, assert_agent_runtime_inspection,
@@ -440,6 +441,18 @@ impl AgentSessionRuntime {
         }
         if event_type == "turn.started" {
             let pending_prompt = session.pending_prompt();
+            // A conversation still on its default title is named by the
+            // prompt that starts its turn.
+            if let Some(title) = pending_prompt
+                .as_deref()
+                .and_then(session_title_from_prompt)
+            {
+                let display_name = session.runtime_display_name();
+                let mut state = session.state_mut();
+                if is_placeholder_session_title(&state.title, &display_name) {
+                    state.title = title;
+                }
+            }
             let pending_references = session.pending_reference_displays();
             if pending_prompt.as_deref().is_some_and(|p| !p.is_empty())
                 || pending_references.as_array().is_some_and(|r| !r.is_empty())

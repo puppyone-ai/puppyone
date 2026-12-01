@@ -51,6 +51,7 @@ pub fn bind_keys(cx: &mut App) {
         SubmitPrompt,
         Some("AgentChatPanel"),
     )]);
+    super::transcript::bind_keys(cx);
 }
 
 /// `AgentChatTabPresentation`: what the Workbench item shows for this tab.
@@ -62,6 +63,8 @@ pub struct AgentChatTabPresentation {
     pub session_id: Option<String>,
     pub status_code: String,
     pub running: bool,
+    /// An approval or a question waits for the user.
+    pub waiting: bool,
 }
 
 /// Events for the hosting Workbench item.
@@ -397,6 +400,9 @@ impl AgentChatTabPanel {
             session_id: view.presentation.session_id.clone(),
             status_code: view.presentation.status_code.clone(),
             running: view.presentation.running,
+            waiting: state.control.as_ref().is_some_and(|c| {
+                !c.interaction.approvals.is_empty() || !c.interaction.questions.is_empty()
+            }),
         };
         if self.last_presentation.as_ref() != Some(&presentation) {
             self.last_presentation = Some(presentation.clone());
@@ -513,7 +519,6 @@ impl AgentChatTabPanel {
             ComposerEvent::Stop => drop(self.controller.stop()),
             ComposerEvent::Paste(pasted) => self.paste_files(pasted, cx),
             ComposerEvent::PickFiles => self.pick_external_files(window, cx),
-            ComposerEvent::PickWorkspace => drop(self.controller.pick_workspace_references()),
             ComposerEvent::Command(name) => self
                 .controller
                 .set_draft_document(&format!("/{name} "), &[]),

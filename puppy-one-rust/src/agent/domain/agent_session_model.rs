@@ -186,6 +186,10 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
     }))
 }
 
+pub use crate::agent::contract::display_state::{
+    is_placeholder_session_title, session_title_from_prompt,
+};
+
 impl AgentSession {
     pub fn state(&self) -> Ref<'_, SessionState> {
         self.state.borrow()

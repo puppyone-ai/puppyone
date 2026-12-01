@@ -1414,3 +1414,44 @@ fn bootstrap_session_reuses_initialized_persistent_query_for_first_turn() {
         missing_fixture.adapter.dispose().await.unwrap();
     });
 }
+
+#[test]
+fn models_a_relay_serves_from_another_provider_are_that_providers() {
+    use super::claude_native_values::{normalize_models, normalize_providers};
+    let models = normalize_models(Some(&json!([
+        { "value": "default", "displayName": "Default" },
+        { "value": "claude-opus-5-5", "displayName": "Claude Opus 5.5" },
+        { "value": "AGY-Claude-Opus-5.5-High", "displayName": "AGY-Claude-Opus-5.5-High" },
+        { "value": "AGY-Claude-Sonnet-5.5" },
+    ])));
+    let served: Vec<_> = models
+        .iter()
+        .map(|m| {
+            (
+                m["providerId"].as_str().unwrap(),
+                m["displayName"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        served,
+        [
+            ("anthropic", "Default"),
+            ("anthropic", "Claude Opus 5.5"),
+            ("antigravity", "Claude Opus 5.5 High"),
+            ("antigravity", "Claude Sonnet 5.5"),
+        ]
+    );
+    assert_eq!(models[2]["model"], "AGY-Claude-Opus-5.5-High");
+    let providers = normalize_providers(&models);
+    assert_eq!(
+        providers
+            .iter()
+            .map(|p| (
+                p["displayName"].as_str().unwrap(),
+                p["modelCount"].as_u64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("Anthropic", 2), ("Antigravity", 2)]
+    );
+}

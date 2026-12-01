@@ -42,6 +42,8 @@ impl WorkbenchItem for CloudAgentItem {
                     icon_key: None,
                     status: ItemStatus::Idle,
                     running: false,
+                    waiting: false,
+                    own_title: false,
                     resource_id: None,
                 }
             }

@@ -1,4 +1,7 @@
 //! TS history-status acceptance through the real virtualized transcript.
+mod selection;
+mod streaming;
+
 use super::*;
 use crate::agent::contract::{display_state::create_empty_agent_display, dto::AgentProjection};
 use crate::agent::domain::agent_session_actor::{ActorOptions, SessionActor};
@@ -916,5 +919,153 @@ fn long_user_message_wraps_within_narrow_sidebar_width(cx: &mut TestAppContext) 
     assert!(
         bubble2.size.height > px(56.),
         "mention user message must wrap across multiple lines: {bubble2:?}"
+    );
+}
+
+#[gpui::test]
+fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summary(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    let viewport_width = 1100.;
+    cx.simulate_resize(size(px(viewport_width), px(720.)));
+    let col_max = super::super::CHAT_COLUMN_MAX;
+    let col_left = (viewport_width - col_max) / 2.;
+    let col_right = col_left + col_max;
+
+    // 1. Short plain prompt: hugs content on the right edge of the 680px column.
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    actor
+        .dispatch(json!({"type": "command.received", "command": {
+            "commandId": "short-1", "operationId": "op-s1", "kind": "start", "status": "dispatching",
+            "userMessageId": "client-s1", "intentFingerprint": "fp-s1",
+            "intent": {
+                "prompt": "你好",
+                "promptMentions": [],
+                "referenceDisplays": [],
+                "model": null, "effort": null, "mode": null
+            }}}))
+        .unwrap();
+    present(&view, &actor, cx);
+    draw(cx);
+    let id = user_part_ids(&actor)[0].clone();
+    let sel = leak(format!("agent-user-message:{id}"));
+    let short_bubble = cx.debug_bounds(sel).expect("short user message bubble");
+    assert!(
+        short_bubble.size.width < px(200.),
+        "short user message should hug content instead of spanning the column: {short_bubble:?}"
+    );
+    assert!(
+        short_bubble.origin.x > px(viewport_width / 2.),
+        "short user message must sit on the right side: {short_bubble:?}"
+    );
+    assert!(
+        (f32::from(short_bubble.right()) - col_right).abs() <= 2.,
+        "short user message right edge must align with centered 680px column ({col_right}): {short_bubble:?}"
+    );
+
+    // 2. Long plain prompt: wraps inside the 82% right-aligned cap.
+    let actor_long = SessionActor::new(ActorOptions::default()).unwrap();
+    actor_long
+        .dispatch(json!({"type": "command.received", "command": {
+            "commandId": "long-1", "operationId": "op-l1", "kind": "start", "status": "dispatching",
+            "userMessageId": "client-l1", "intentFingerprint": "fp-l1",
+            "intent": {
+                "prompt": "请帮我把整个对话界面的宽度稍微收窄一点，然后把用户发送的消息气泡改成靠右排布，最后再把下面 Worked for 多少秒的字体放大到跟消息正文差不多大。",
+                "promptMentions": [],
+                "referenceDisplays": [],
+                "model": null, "effort": null, "mode": null
+            }}}))
+        .unwrap();
+    present(&view, &actor_long, cx);
+    draw(cx);
+    let id_long = user_part_ids(&actor_long)[0].clone();
+    let sel_long = leak(format!("agent-user-message:{id_long}"));
+    let long_bubble = cx.debug_bounds(sel_long).expect("long user message bubble");
+    assert!(
+        long_bubble.size.width <= px(col_max * 0.82 + 2.),
+        "long user message must stay within 82% of the 680px column: {long_bubble:?}"
+    );
+    assert!(
+        long_bubble.origin.x > px(col_left + 100.),
+        "long user message must stay indented from the left edge: {long_bubble:?}"
+    );
+    assert!(
+        (f32::from(long_bubble.right()) - col_right).abs() <= 2.,
+        "long user message right edge must align with centered 680px column ({col_right}): {long_bubble:?}"
+    );
+    // Taller than the one-line bubble by most of a line, at any text size.
+    assert!(
+        long_bubble.size.height > short_bubble.size.height * 1.4,
+        "long user message must wrap across multiple lines: {long_bubble:?}"
+    );
+
+    // 3. Short prompt with @mention: stays compact and right-aligned.
+    let actor_mention = SessionActor::new(ActorOptions::default()).unwrap();
+    let prompt = "Check @README.md";
+    let start = prompt.find("@README.md").unwrap();
+    let end = start + "@README.md".len();
+    actor_mention
+        .dispatch(json!({"type": "command.received", "command": {
+            "commandId": "m-1", "operationId": "op-m1", "kind": "start", "status": "dispatching",
+            "userMessageId": "client-m1", "intentFingerprint": "fp-m1",
+            "intent": {
+                "prompt": prompt,
+                "promptMentions": [{"referenceId": "file-1", "start": start, "end": end}],
+                "referenceDisplays": [
+                    {"id": "file-1", "kind": "workspace-file", "displayName": "README.md", "relativePath": "README.md"}
+                ],
+                "model": null, "effort": null, "mode": null
+            }}}))
+        .unwrap();
+    present(&view, &actor_mention, cx);
+    draw(cx);
+    let id_m = user_part_ids(&actor_mention)[0].clone();
+    let sel_m = leak(format!("agent-user-message:{id_m}"));
+    let mention_bubble = cx.debug_bounds(sel_m).expect("mention user message bubble");
+    assert!(
+        mention_bubble.origin.x > px(viewport_width / 2.),
+        "short mention prompt must sit on the right side: {mention_bubble:?}"
+    );
+    assert!(
+        (f32::from(mention_bubble.right()) - col_right).abs() <= 2.,
+        "short mention prompt right edge must align with centered 680px column ({col_right}): {mention_bubble:?}"
+    );
+
+    // 4. Turn summary ("Worked for ...") is a meta-sized footnote aligned on the column.
+    let actor_summary = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "timed", "payload": {"restored": true}}),
+        json!({"type": "assistant.completed", "turnId": "timed", "itemId": "ans", "payload": {"text": "All done."}}),
+        json!({"type": "turn.completed", "turnId": "timed", "payload": {"restored": true, "durationMs": 62_000}}),
+    ] {
+        actor_summary
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "session".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor_summary, cx);
+    draw(cx);
+    let summary = cx
+        .debug_bounds("agent-turn-summary:Worked for 1m 2s")
+        .expect("turn summary row");
+    let expected_h = crate::theme::ty().right.meta_line_height;
+    assert!(
+        (f32::from(summary.size.height) - expected_h).abs() <= 0.5,
+        "Worked for summary must take one meta line ({expected_h}): {summary:?}"
+    );
+    assert!(
+        (f32::from(summary.origin.x) - col_left).abs() <= 2.,
+        "Worked for summary must align with centered 680px column left ({col_left}): {summary:?}"
+    );
+    assert!(
+        f32::from(summary.size.width) <= col_max + 2.,
+        "Worked for summary must stay within centered 680px column: {summary:?}"
     );
 }

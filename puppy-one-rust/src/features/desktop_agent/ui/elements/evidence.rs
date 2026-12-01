@@ -11,13 +11,19 @@ use crate::features::desktop_agent::domain::agent_tool_evidence::{
 use crate::localization::{Arg, format_number, t, tf};
 use crate::theme::{self};
 use crate::ui::components::Icon;
+use crate::ui::rich_text::{DocumentSelection, RichText};
 use gpui_kit::base::{h_flex, v_flex};
 
 const EVIDENCE_ELBOW: f32 = 14.;
 const EVIDENCE_GAP: f32 = 6.;
 
 /// `AgentToolTextEvidence`: bounded monospace text (head … marker … tail).
-fn text_evidence(id: &str, text: &str, a: &AgentTheme) -> AnyElement {
+fn text_evidence(
+    id: &str,
+    text: &str,
+    selection: Option<(DocumentSelection, usize, Rgba)>,
+    a: &AgentTheme,
+) -> AnyElement {
     let preview = create_agent_tool_evidence_preview(text, AGENT_TOOL_EVIDENCE_LIMITS);
     let visible = if preview.truncated {
         let marker = tf(
@@ -46,6 +52,39 @@ fn text_evidence(id: &str, text: &str, a: &AgentTheme) -> AnyElement {
         preview.head
     };
     let full = text.to_string();
+    let size = mono_size();
+    let line_height = size * 1.5;
+    let body: AnyElement = match selection {
+        Some((sel, row_index, sel_color)) if !visible.is_empty() => {
+            let font = Font {
+                family: theme::mono().into(),
+                fallbacks: Some(crate::ui::fonts::fallbacks(
+                    crate::typography::fonts::Category::Monospace,
+                )),
+                ..Font::default()
+            };
+            RichText::plain(
+                SharedString::from(format!("{id}-text-body")),
+                visible,
+                font,
+                size,
+                line_height,
+                a.text_muted,
+                WhiteSpace::Nowrap,
+            )
+            .with_host(sel, row_index)
+            .selection_color(sel_color.into())
+            .into_any_element()
+        }
+        _ => div()
+            .font_family(theme::mono())
+            .text_size(px(size))
+            .line_height(px(line_height))
+            .text_color(a.text_muted)
+            .whitespace_nowrap()
+            .child(visible)
+            .into_any_element(),
+    };
     div()
         .relative()
         .min_w_0()
@@ -55,12 +94,7 @@ fn text_evidence(id: &str, text: &str, a: &AgentTheme) -> AnyElement {
                 .id(SharedString::from(format!("{id}-text")))
                 .max_h(px(260.))
                 .overflow_scroll()
-                .font_family(theme::mono())
-                .text_size(px(mono_size()))
-                .line_height(px(mono_size() * 1.5))
-                .text_color(a.text_muted)
-                .whitespace_nowrap()
-                .child(visible),
+                .child(body),
         )
         .when(preview.truncated, |d| {
             // `.desktop-agent-tool-copy`: the full output stays copyable.
@@ -232,6 +266,7 @@ pub fn evidence_tree(
     id: &str,
     nodes: &[EvidenceNode],
     open_file: Option<OpenFile>,
+    selection: Option<(DocumentSelection, usize, Rgba)>,
     a: &AgentTheme,
 ) -> AnyElement {
     let count = nodes.len();
@@ -245,7 +280,7 @@ pub fn evidence_tree(
         .children(nodes.iter().enumerate().map(|(index, node)| {
             let node_id = format!("{id}-{index}");
             let content = match &node.content {
-                EvidenceContent::Text(text) => text_evidence(&node_id, text, a),
+                EvidenceContent::Text(text) => text_evidence(&node_id, text, selection.clone(), a),
                 EvidenceContent::FilePath(path) => {
                     let row = div()
                         .id(SharedString::from(format!("{node_id}-path")))

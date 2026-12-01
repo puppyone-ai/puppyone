@@ -29,6 +29,63 @@ pub struct Layout {
     pub active_group: Id,
     next: Id,
 }
+/// Panes as a tree of splits, each pane one tab: how Puppy Two lays out a
+/// card's sessions. `Horizontal` splits put `first` on the left, `Vertical`
+/// ones on top; `ratio` is `first`'s share.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaneTree {
+    Pane(Id),
+    Split {
+        axis: Axis,
+        ratio: f32,
+        first: Box<PaneTree>,
+        second: Box<PaneTree>,
+    },
+}
+impl PaneTree {
+    /// The tree with only the panes `keep` keeps, a split left with one
+    /// side becoming that side.
+    pub fn keep(&self, keep: &impl Fn(Id) -> bool) -> Option<Self> {
+        match self {
+            Self::Pane(tab) => keep(*tab).then_some(Self::Pane(*tab)),
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => match (first.keep(keep), second.keep(keep)) {
+                (Some(a), Some(b)) => Some(Self::Split {
+                    axis: *axis,
+                    ratio: *ratio,
+                    first: Box::new(a),
+                    second: Box::new(b),
+                }),
+                (a, b) => a.or(b),
+            },
+        }
+    }
+    /// The same panes split the same ways, ratios within rounding.
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Pane(a), Self::Pane(b)) => a == b,
+            (
+                Self::Split {
+                    axis: a,
+                    ratio: ra,
+                    first: fa,
+                    second: sa,
+                },
+                Self::Split {
+                    axis: b,
+                    ratio: rb,
+                    first: fb,
+                    second: sb,
+                },
+            ) => a == b && (ra - rb).abs() < 1e-3 && fa.same(fb) && sa.same(sb),
+            _ => false,
+        }
+    }
+}
 impl Default for Layout {
     fn default() -> Self {
         Self {
@@ -147,6 +204,107 @@ impl Layout {
         let id = self.next;
         self.next += 1;
         id
+    }
+    /// `tree`'s panes, each tab in a group of its own, split as `tree`
+    /// splits them; `active` (else the first) is in the active group. Group
+    /// and split ids start at `next`, past every tab id in use. No tree is
+    /// one empty group.
+    pub fn from_tree(tree: Option<&PaneTree>, active: Option<Id>, next: Id) -> Self {
+        let mut layout = Self {
+            tree: Node::Group(0),
+            groups: BTreeMap::new(),
+            active_group: 0,
+            next,
+        };
+        fn build(layout: &mut Layout, tree: &PaneTree, active: Option<Id>) -> Node {
+            match tree {
+                PaneTree::Pane(tab) => {
+                    let group = layout.id();
+                    layout.groups.insert(
+                        group,
+                        Group {
+                            tabs: vec![*tab],
+                            active: Some(*tab),
+                        },
+                    );
+                    if active == Some(*tab) || layout.groups.len() == 1 {
+                        layout.active_group = group;
+                    }
+                    Node::Group(group)
+                }
+                PaneTree::Split {
+                    axis,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    let id = layout.id();
+                    let first = build(layout, first, active);
+                    let second = build(layout, second, active);
+                    Node::Split {
+                        id,
+                        axis: *axis,
+                        ratio: ratio.clamp(0.1, 0.9),
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    }
+                }
+            }
+        }
+        match tree {
+            Some(tree) => layout.tree = build(&mut layout, tree, active),
+            None => {
+                let group = layout.id();
+                layout.groups.insert(group, Group::default());
+                layout.tree = Node::Group(group);
+                layout.active_group = group;
+            }
+        }
+        layout
+    }
+    /// The layout as panes, each group as the tab it shows; `None` when a
+    /// group shows none.
+    pub fn pane_tree(&self) -> Option<PaneTree> {
+        fn visit(node: &Node, layout: &Layout) -> Option<PaneTree> {
+            Some(match node {
+                Node::Group(id) => PaneTree::Pane(layout.groups.get(id)?.active?),
+                Node::Split {
+                    axis,
+                    ratio,
+                    first,
+                    second,
+                    ..
+                } => PaneTree::Split {
+                    axis: *axis,
+                    ratio: *ratio,
+                    first: Box::new(visit(first, layout)?),
+                    second: Box::new(visit(second, layout)?),
+                },
+            })
+        }
+        visit(&self.tree, self)
+    }
+    /// Every tab, in the tree's order (left to right, top to bottom).
+    #[cfg(test)]
+    pub fn order(&self) -> Vec<Id> {
+        fn visit(node: &Node, layout: &Layout, out: &mut Vec<Id>) {
+            match node {
+                Node::Group(id) => {
+                    out.extend(layout.groups.get(id).into_iter().flat_map(|g| &g.tabs));
+                }
+                Node::Split { first, second, .. } => {
+                    visit(first, layout, out);
+                    visit(second, layout, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        visit(&self.tree, self, &mut out);
+        out
+    }
+    /// The next id this layout hands out.
+    pub fn next_id(&self) -> Id {
+        self.next
     }
     pub fn add(&mut self, group: Id) -> Id {
         let id = self.id();
@@ -377,6 +535,37 @@ pub const DIVIDER: f32 = 1.;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pane_tree_lays_out_and_reads_back() {
+        // 7 on the left; on the right, 3 above 9.
+        let tree = PaneTree::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.4,
+            first: Box::new(PaneTree::Pane(7)),
+            second: Box::new(PaneTree::Split {
+                axis: Axis::Vertical,
+                ratio: 0.5,
+                first: Box::new(PaneTree::Pane(3)),
+                second: Box::new(PaneTree::Pane(9)),
+            }),
+        };
+        let l = Layout::from_tree(Some(&tree), Some(3), 10);
+        assert!(l.valid());
+        assert_eq!(l.order(), [7, 3, 9]);
+        assert_eq!(l.groups[&l.active_group].tabs, [3]);
+        assert!(l.pane_tree().unwrap().same(&tree));
+        assert!(l.next_id() > 10);
+        // Without 3, 9 takes the right side alone.
+        let kept = tree.keep(&|tab| tab != 3).unwrap();
+        assert!(kept.same(&PaneTree::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.4,
+            first: Box::new(PaneTree::Pane(7)),
+            second: Box::new(PaneTree::Pane(9)),
+        }));
+        let empty = Layout::from_tree(None, None, 4);
+        assert!(empty.valid() && empty.order().is_empty());
+    }
     #[test]
     fn split_bounds_keep_both_sides_at_their_minimum() {
         let mut l = Layout::default();

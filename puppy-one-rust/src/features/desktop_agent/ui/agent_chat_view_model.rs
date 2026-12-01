@@ -6,6 +6,9 @@ use crate::agent::contract::dto::{
     Approval, Capability, DraftReference, Model, PromptMention, Question,
     ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness, SlashCommand,
 };
+use crate::agent::contract::display_state::{
+    is_placeholder_session_title, session_title_from_prompt,
+};
 use crate::features::desktop_agent::application::agent_controller_state::{
     AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryStage, AgentSessionPreparation,
     AgentSubmissionStage, ReplicaStatus,
@@ -457,17 +460,35 @@ fn derive_presentation(
     if degraded {
         status_code = "needs-attention".into();
     }
-    let title = state
+    // A session still on its default title ("Codex session") is named by
+    // its first prompt, as the session record will be once it persists.
+    let session_title = state
         .session
         .as_ref()
-        .and_then(|s| non_empty(Some(s.title.as_str())))
-        .unwrap_or_else(|| {
-            if runtime.agent_runtime_selected {
-                runtime.runtime_label.clone()
-            } else {
-                t("agent.header.newChat").to_string()
-            }
-        });
+        .and_then(|s| non_empty(Some(s.title.as_str())));
+    let prompt_title = || {
+        state
+            .projection
+            .messages
+            .iter()
+            .find(|m| m.role == "user")
+            .map(|m| m.text.as_str())
+            .or(state.pending_prompt.as_deref())
+            .and_then(session_title_from_prompt)
+    };
+    let title = match session_title {
+        Some(title) if is_placeholder_session_title(&title, &runtime.runtime_label) => {
+            Some(prompt_title().unwrap_or(title))
+        }
+        title => title,
+    }
+    .unwrap_or_else(|| {
+        if runtime.agent_runtime_selected {
+            runtime.runtime_label.clone()
+        } else {
+            t("agent.header.newChat").to_string()
+        }
+    });
     AgentChatPresentation {
         title,
         runtime_label: runtime
@@ -521,6 +542,7 @@ fn derive_composer_configuration(
             selected_model: state.selected_model.as_deref(),
             selected_effort: state.selected_effort.as_deref(),
             selected_mode: state.selected_mode.as_deref(),
+            locked_provider: state.locked_provider(),
         },
     );
     let session_controls = if state.capability(Capability::ModelConnections) {

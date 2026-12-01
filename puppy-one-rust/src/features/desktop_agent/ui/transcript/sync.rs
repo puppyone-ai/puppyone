@@ -1,0 +1,242 @@
+//! Incremental timeline reconciliation, jump-free `ListState` updates,
+//! allocation-free row signature hashing, and offscreen row text lookup.
+use super::super::agent_history_presentation::agent_history_notice;
+use super::super::agent_markdown;
+use super::super::agent_tool_group_presentation::{AgentTranscriptRow, group_agent_tool_rows};
+use super::live_tail::live_tail;
+use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
+use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
+use super::view::TranscriptView;
+use crate::agent::contract::dto::Part;
+use gpui::SharedString;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+impl TranscriptView {
+    /// Rebuilds the timeline and re-measures only rows whose content changed.
+    /// Returns whether any row or live-tail state changed.
+    pub(super) fn refresh(&mut self) -> bool {
+        let input = &self.input;
+        let timeline = build_agent_timeline(
+            &input.projection,
+            STANDARD_CONTROL_SIZE,
+            input.pending.as_ref(),
+        );
+        let rows = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
+        let layout_rows: Vec<_> = rows.iter().map(|row| row.row.clone()).collect();
+        let layout =
+            build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
+        self.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
+        let tail = live_tail(input);
+        let history_notice = agent_history_notice(&input.projection);
+        self.parts = timeline.parts;
+        self.rows = rows;
+        if !self.seeded {
+            self.seeded = true;
+            let shown = self
+                .rows
+                .iter()
+                .flat_map(|row| row.part_ids.iter().cloned());
+            self.seen_parts.extend(shown);
+        }
+        let mut next: Vec<(String, blake3::Hash)> = self
+            .rows
+            .iter()
+            .map(|row| (row.row.id.clone(), self.row_signature(row)))
+            .collect();
+        if tail.connection.is_some() || tail.working.is_some() {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(format!("{:?}", tail.connection).as_bytes());
+            if let Some((label, summary)) = &tail.working {
+                hasher.update(label.as_bytes());
+                hasher.update(
+                    summary
+                        .as_ref()
+                        .map(|s| s.1.as_str())
+                        .unwrap_or_default()
+                        .as_bytes(),
+                );
+            }
+            hasher.update(&[u8::from(self.run_summary_open)]);
+            next.push(("live-tail".into(), hasher.finalize()));
+        }
+        if let Some(first) = next.first_mut()
+            && let Some(notice) = history_notice
+        {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(first.1.as_bytes());
+            hasher.update(&[1, u8::from(self.history_notice_open)]);
+            hasher.update(notice.kind.as_bytes());
+            hasher.update(notice.message_key.as_bytes());
+            for reason in notice.reason_keys {
+                hasher.update(reason.as_bytes());
+            }
+            first.1 = hasher.finalize();
+        }
+        let previous = std::mem::take(&mut self.row_signatures);
+        let changed = next != previous;
+        let added = next.len().saturating_sub(previous.len());
+        if changed {
+            // Preserve cached row heights and scroll position whenever rows
+            // share a leading ID prefix (including when trailing `live-tail`
+            // appears or disappears mid-turn).
+            let common_prefix = previous
+                .iter()
+                .zip(next.iter())
+                .take_while(|(a, b)| a.0 == b.0)
+                .count();
+            if common_prefix == 0 && !previous.is_empty() && !next.is_empty() {
+                self.list.reset(next.len());
+                self.language_latch.clear();
+            } else {
+                for index in 0..common_prefix {
+                    if previous[index].1 != next[index].1 {
+                        self.list.remeasure_items(index..index + 1);
+                    }
+                }
+                if common_prefix < previous.len() || common_prefix < next.len() {
+                    self.list
+                        .splice(common_prefix..previous.len(), next.len() - common_prefix);
+                }
+            }
+            self.sync_selection_row_source();
+        }
+        if !self.following() && (added > 0 || changed) {
+            self.unread = (self.unread + added.max(1)).min(99);
+        }
+        self.row_signatures = next;
+        if self.following() && changed {
+            self.unread = 0;
+            self.list.scroll_to_end();
+        }
+        changed
+    }
+
+    fn sync_selection_row_source(&self) {
+        let rows = Arc::new(self.rows.clone());
+        let parts = Arc::new(self.parts.clone());
+        let count = rows.len();
+        self.selection.set_row_source(count, move |index| {
+            let row = rows.get(index)?;
+            let part = parts.get(row.part_ids.first()?)?;
+            match part.kind.as_str() {
+                "user" => (!part.text.is_empty()).then(|| part.text.clone()),
+                "assistant" => {
+                    let plain = agent_markdown::plain_text(&part.text);
+                    (!plain.is_empty()).then_some(plain)
+                }
+                _ => None,
+            }
+        });
+    }
+
+    fn row_signature(&self, row: &AgentTranscriptRow) -> blake3::Hash {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(row.row.id.as_bytes());
+        hasher.update(row.row.kind.as_bytes());
+        for id in &row.part_ids {
+            hasher.update(id.as_bytes());
+            if let Some(part) = self.parts.get(id) {
+                hash_part(&mut hasher, part);
+            }
+            if self.full_answers.contains(id) {
+                hasher.update(b"full");
+            }
+        }
+        hasher.update(
+            self.group_selected
+                .get(&row.row.id)
+                .map_or("", String::as_str)
+                .as_bytes(),
+        );
+        for key in self
+            .open_folds
+            .iter()
+            .filter(|k| k.starts_with(&row.row.id))
+        {
+            hasher.update(key.as_bytes());
+        }
+        for key in self.expanded.iter().filter(|k| k.starts_with(&row.row.id)) {
+            hasher.update(key.as_bytes());
+        }
+        hasher.finalize()
+    }
+
+    /// Re-measure one row after its disclosure state or streaming frame changed,
+    /// preserving the list's scroll offset inside the row.
+    pub(super) fn splice_row(&mut self, row_id: &str) {
+        if let Some(index) = self.rows.iter().position(|r| r.row.id == row_id) {
+            self.list.remeasure_items(index..index + 1);
+            let signature = self.row_signature(&self.rows[index]);
+            if let Some(entry) = self.row_signatures.get_mut(index) {
+                entry.1 = signature;
+            }
+        }
+    }
+
+    /// Resolves and latches a CJK content language for an assistant part from
+    /// its full received text so streaming never oscillates font fallbacks.
+    pub(super) fn resolved_language(&mut self, part_id: &str, full_text: &str) -> SharedString {
+        if let Some(latched) = self.language_latch.get(part_id) {
+            return latched.clone();
+        }
+        let detected = agent_markdown::language(full_text);
+        if matches!(detected.as_ref(), "zh-Hans" | "zh-Hant" | "ja" | "ko") {
+            self.language_latch
+                .insert(part_id.to_owned(), detected.clone());
+        }
+        detected
+    }
+}
+
+fn hash_part(hasher: &mut blake3::Hasher, part: &Part) {
+    hasher.update(part.id.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(part.kind.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(&part.sequence.to_le_bytes());
+    hasher.update(&part.updated_sequence.unwrap_or(-1).to_le_bytes());
+    hasher.update(&[
+        u8::from(part.streaming),
+        part.truncated.map_or(2, u8::from),
+    ]);
+    hasher.update(part.status.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(part.text.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(part.output.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(part.label.as_bytes());
+    hasher.update(&[0]);
+    if let Some(v) = &part.label_code {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
+    if let Some(v) = &part.event_type {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
+    if let Some(v) = &part.delivery_status {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
+    if let Some(v) = &part.terminal_state {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
+    if let Some(v) = &part.completion_quality {
+        hasher.update(v.as_bytes());
+    }
+    if let Some(ms) = part.duration_ms {
+        hasher.update(&ms.to_le_bytes());
+    }
+    if let Some(refs) = &part.references {
+        hasher.update(format!("{refs:?}").as_bytes());
+    }
+    if let Some(mentions) = &part.prompt_mentions {
+        hasher.update(format!("{mentions:?}").as_bytes());
+    }
+    if part.detail.view() != crate::agent::contract::dto::RecordRef::empty() {
+        hasher.update(format!("{:?}", part.detail).as_bytes());
+    }
+}

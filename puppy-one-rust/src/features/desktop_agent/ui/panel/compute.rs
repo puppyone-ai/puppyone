@@ -304,6 +304,9 @@ impl AgentChatTabPanel {
                                 description: (!managed).then(|| model.description.clone()),
                                 keywords: (!managed)
                                     .then(|| format!("{} {}", model.id, model.model)),
+                                // The compute summary above names the source.
+                                provider: None,
+                                efforts: Vec::new(),
                             }
                         })
                         .collect(),

@@ -51,6 +51,11 @@ pub struct TerminalView {
     shell: String,
     /// `terminal.dropFailed` after a refused drop, until dismissed.
     drop_failed: bool,
+    /// Starts the session again once it exited (the same launcher in the
+    /// same folder), with the view's wake; `None` for one that cannot.
+    relaunch: Option<Rc<dyn Fn(Wake) -> Terminal>>,
+    wake: Option<Wake>,
+    agent: bool,
 }
 impl TerminalView {
     /// `launcher`: `shell`, or the local Agent id whose CLI `executable` is.
@@ -63,26 +68,34 @@ impl TerminalView {
         let agent = launcher != "shell";
         let colors = queries::default_colors(&cx.palette());
         let owner = crate::features::agent_presence::owner(window);
-        Self::start(
-            move |wake| {
-                Terminal::spawn_shell_prepared(root, launcher, wake, owner, move || {
-                    let agent = if launcher == "shell" {
-                        None
-                    } else {
-                        Some(
-                            crate::agent::host::resolve_terminal_launch_now(launcher)
-                                .map_err(|error| error.message)?
-                                .into_shell_agent(),
-                        )
-                    };
-                    crate::platform::terminal::shell::ShellHost::system(agent.as_ref())
-                        .map(|host| host.with_colors(colors))
-                })
-            },
-            agent,
-            window,
-            cx,
-        )
+        let begin: Rc<dyn Fn(Wake) -> Terminal> = Rc::new(move |wake| {
+            Terminal::spawn_shell_prepared(root.clone(), launcher, wake, owner.clone(), move || {
+                let agent = if launcher == "shell" {
+                    None
+                } else {
+                    Some(
+                        crate::agent::host::resolve_terminal_launch_now(launcher)
+                            .map_err(|error| error.message)?
+                            .into_shell_agent(),
+                    )
+                };
+                crate::platform::terminal::shell::ShellHost::system(agent.as_ref())
+                    .map(|host| host.with_colors(colors))
+            })
+        });
+        Self::start_relaunchable(begin, agent, window, cx)
+    }
+    /// A session `begin` starts, and starts again once it ended.
+    pub fn start_relaunchable(
+        begin: Rc<dyn Fn(Wake) -> Terminal>,
+        agent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let relaunch = begin.clone();
+        let mut view = Self::start(move |wake| begin(wake), agent, window, cx);
+        view.relaunch = Some(relaunch);
+        view
     }
     /// A session `begin` starts with the view's wake: a local PTY, or one
     /// bridged to a process elsewhere (another computer's folder).
@@ -170,6 +183,11 @@ impl TerminalView {
                                     );
                                     s.parser.process(b"\r\n");
                                     s.parser.process(&system_line(&text));
+                                    if s.relaunch.is_some() {
+                                        s.parser.process(&system_line(crate::localization::t(
+                                            "puppytwo.terminal.restartHint",
+                                        )));
+                                    }
                                     s.running = false;
                                 }
                             }
@@ -183,8 +201,9 @@ impl TerminalView {
             }
         })
         .detach();
-        let terminal = begin(wake);
+        let terminal = begin(wake.clone());
         let mut view = Self::assemble(terminal, agent, true, cx);
+        view.wake = Some(wake);
         if agent {
             view.startup = startup::Startup::agent();
         }
@@ -242,7 +261,40 @@ impl TerminalView {
             // Agent CLIs run inside the same login shell host.
             shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
             drop_failed: false,
+            relaunch: None,
+            wake: None,
+            agent,
         }
+    }
+    /// Whether the session ended and can start again.
+    pub fn can_restart(&self) -> bool {
+        !self.running && self.relaunch.is_some() && self.wake.is_some()
+    }
+    /// An ended session starts again in place: the same launcher in the
+    /// same folder, below what the screen already shows.
+    pub fn restart(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_restart() {
+            return false;
+        }
+        let (Some(relaunch), Some(wake)) = (self.relaunch.clone(), self.wake.clone()) else {
+            return false;
+        };
+        self.terminal = relaunch(wake);
+        // The new process starts at the size the screen already has.
+        let (rows, cols) = self.parser.screen().size();
+        self.terminal.resize(rows, cols);
+        self.running = true;
+        self.failure = None;
+        self.startup = if self.agent {
+            startup::Startup::agent()
+        } else {
+            startup::Startup::default()
+        };
+        self.startup_timer = None;
+        self.activity.reset();
+        self.parser.process(b"\r\n");
+        cx.notify();
+        true
     }
     fn begin_startup(&mut self, cx: &mut Context<Self>) {
         if let Some(timeout) = self.startup.begin() {
@@ -411,6 +463,11 @@ impl TerminalView {
             (false, true) => SessionStatus::Error,
             (false, false) => SessionStatus::Exited,
         }
+    }
+    /// Work is going on: a command holds the shell's foreground, or an
+    /// Agent CLI is busy. A shell waiting at its prompt is not busy.
+    pub fn busy(&self) -> bool {
+        self.running && (self.terminal.foreground_job() || self.agent_active())
     }
     /// `TerminalSessionHeaderStatus`: an Agent CLI that is running and busy.
     pub fn agent_active(&self) -> bool {

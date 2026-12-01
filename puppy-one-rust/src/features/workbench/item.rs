@@ -55,6 +55,11 @@ pub struct ItemSnapshot {
     pub icon_key: Option<String>,
     pub status: ItemStatus,
     pub running: bool,
+    /// The item waits for the user: an approval or a question.
+    pub waiting: bool,
+    /// `title` is the item's own (a chat's, once it has one), not a stand-in
+    /// such as its Agent's name while it loads.
+    pub own_title: bool,
     /// The feature-owned native resource (an Agent session), never part of
     /// the topology.
     pub resource_id: Option<String>,
@@ -113,6 +118,15 @@ pub trait WorkbenchItem {
     }
     /// Focus the item's primary input (e.g. a chat composer) when revealed.
     fn focus(&self, _window: &mut Window, _cx: &mut App) {}
+    /// Whether the item's process ended (a terminal's) and can start again.
+    fn restartable(&self, _cx: &App) -> bool {
+        false
+    }
+    /// A [`restartable`](Self::restartable) item starts its process again in
+    /// place. Returns whether it did.
+    fn restart(&self, _cx: &mut App) -> bool {
+        false
+    }
     /// `onPresentationChange` and the item's host requests: the Workbench
     /// redraws when the item changes.
     fn watch(&self, cx: &mut Context<Workbench>) -> Subscription;

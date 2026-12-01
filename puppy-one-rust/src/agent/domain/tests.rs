@@ -1041,3 +1041,33 @@ fn active_turn_checkpoint_retains_the_exact_native_user_message() {
     assert_eq!(restored.messages[0]["itemId"], "user-followup");
     assert_eq!(restored.messages[0]["text"], "FOLLOWUP_SENTINEL");
 }
+
+/// A conversation on its default title is named by its first prompt.
+#[test]
+fn a_default_session_title_gives_way_to_the_first_prompt() {
+    use super::agent_session_model::{is_placeholder_session_title, session_title_from_prompt};
+    assert!(is_placeholder_session_title("Codex session", "Codex"));
+    assert!(is_placeholder_session_title(
+        "New Claude Code session",
+        "Claude Code"
+    ));
+    assert!(is_placeholder_session_title("Agent session", "Codex"));
+    assert!(is_placeholder_session_title("  ", "Codex"));
+    assert!(!is_placeholder_session_title(
+        "Fix the login session",
+        "Codex"
+    ));
+    assert!(!is_placeholder_session_title("你好兄弟", "Codex"));
+    assert_eq!(
+        session_title_from_prompt("\n  你好兄弟我靠  \nsecond line").as_deref(),
+        Some("你好兄弟我靠")
+    );
+    assert_eq!(
+        session_title_from_prompt("fix   the\tbuild").as_deref(),
+        Some("fix the build")
+    );
+    assert_eq!(session_title_from_prompt(" \n "), None);
+    let long = session_title_from_prompt(&"a".repeat(100)).unwrap();
+    assert_eq!(long.chars().count(), 80);
+    assert!(long.ends_with('…'));
+}

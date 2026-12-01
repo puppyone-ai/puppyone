@@ -208,6 +208,7 @@ fn hosted_presentation(chat: &CloudAgentState, history: &CloudHistory) -> AgentC
         session_id: chat.session_id.clone(),
         status_code: status.into(),
         running: chat.submitting || running,
+        waiting: false,
     }
 }
 
@@ -395,19 +396,25 @@ impl CloudAgentConversation {
     /// `desktop-agent-dock-region`: the pending approval, the provider's
     /// notices and the composer, which stays while the conversation loads.
     fn render_dock(&self, view: &AgentChatViewModel, cx: &App) -> Div {
-        let mut dock = v_flex()
+        let mut column = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
+            .mx_auto()
+            .gap(px(8.));
+        if view.approval.is_some() || view.question.is_some() {
+            column = column.child(self.docks.clone());
+        }
+        if !self.notices.read(cx).is_empty() {
+            column = column.child(self.notices.clone());
+        }
+        v_flex()
+            .w_full()
             .flex_shrink_0()
             .pt(px(8.))
             .px(px(8.))
             .pb(px(10.))
-            .gap(px(8.));
-        if view.approval.is_some() || view.question.is_some() {
-            dock = dock.child(self.docks.clone());
-        }
-        if !self.notices.read(cx).is_empty() {
-            dock = dock.child(self.notices.clone());
-        }
-        dock.child(self.composer.clone())
+            .child(column.child(self.composer.clone()))
     }
 
     /// `CloudAgentStatus`.
@@ -415,7 +422,12 @@ impl CloudAgentConversation {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let mut status = v_flex().flex_shrink_0().gap(px(8.)).px(px(12.)).pt(px(10.));
+        let mut status = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
+            .mx_auto()
+            .gap(px(8.));
         if chat.reconnecting {
             status = status.child(
                 div()
@@ -498,7 +510,13 @@ impl CloudAgentConversation {
                     })),
             );
         }
-        status.into_any_element()
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(12.))
+            .pt(px(10.))
+            .child(status)
+            .into_any_element()
     }
 }
 

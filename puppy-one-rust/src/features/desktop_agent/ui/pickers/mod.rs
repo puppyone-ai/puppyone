@@ -1,6 +1,8 @@
 //! `AgentSessionControlPicker`: the model, effort and mode pickers of the
 //! composer toolbar and of `BuiltInAgentCompute`. One picker is open at a
 //! time; a choice leaves as [`PickerEvent::Select`].
+pub mod session_menu;
+mod unified;
 use super::agent_theme::AgentTheme;
 use super::elements::effort_label;
 use crate::features::desktop_agent::domain::agent_session_controls::{
@@ -44,7 +46,8 @@ pub struct SessionPickers {
 impl SessionPickers {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
-            let mut input = TextInput::new("", false, 200, window, cx);
+            let mut input =
+                TextInput::new(t("puppytwo.picker.searchModels"), false, 200, window, cx);
             input.appearance = false;
             input
         });

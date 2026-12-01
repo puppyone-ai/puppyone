@@ -18,9 +18,15 @@ pub struct LauncherContext {
     /// The launcher tab; `None` when the empty workbench shows the launcher
     /// without a tab.
     pub tab: Option<Id>,
+    /// The project root bound to this launcher tab (in global-tabs mode, tabs
+    /// from different local projects can coexist side-by-side).
+    pub root: Option<PathBuf>,
     pub width: f32,
     pub can_chat: bool,
     pub can_terminal: bool,
+    /// The tab belongs to the window's global tabs (Puppy Two's sidebar
+    /// rows), whose new chats pick their own folder.
+    pub global: bool,
 }
 
 /// What the workbench shows after a change. The host hears it once the
@@ -47,6 +53,10 @@ pub trait WorkbenchHost {
     /// launcher (History), and its mark in `color`.
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String>;
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement>;
+    /// The product mark of the Agent a new chat's prompt starts on.
+    fn draft_icon_key(&self, _cx: &App) -> Option<String> {
+        None
+    }
     /// The item a saved tab of `root` reopens as (`restore*`).
     fn reopen(
         &self,

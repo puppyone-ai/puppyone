@@ -72,16 +72,107 @@ impl Workbench {
         &mut self,
         group: Id,
         width: f32,
+        window_top: bool,
+        leading: Option<AnyElement>,
+        trailing: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = cx.palette();
         let root = self.root.clone().unwrap();
         let focus = self
             .header_focus
+            .entry((root, group))
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let rail_slot: AnyElement = if leading.is_none() && trailing.is_none() {
+            self.render_header_rail(group, width, window_top, cx)
+        } else {
+            let entity = cx.entity();
+            crate::ui::layout::with_bounds(
+                ("workbench-header-rail", group),
+                move |bounds, _, cx| {
+                    let rail_width = f32::from(bounds.size.width);
+                    entity.update(cx, |s, cx| {
+                        s.render_header_rail(group, rail_width, window_top, cx)
+                    })
+                },
+            )
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .into_any_element()
+        };
+        div()
+            .id(("workbench-header", group))
+            .debug_selector(move || format!("workbench-header-{group}"))
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                // `moveEdgeFromKeyboard`: Alt+Shift+Arrow splits the active tab
+                // to that edge of its group when the split fits.
+                let m = e.keystroke.modifiers;
+                if m.alt && m.shift && !m.control && !m.platform {
+                    let edge = match e.keystroke.key.as_str() {
+                        "left" => Some(drag::Edge::Left),
+                        "right" => Some(drag::Edge::Right),
+                        "up" => Some(drag::Edge::Top),
+                        "down" => Some(drag::Edge::Bottom),
+                        _ => None,
+                    };
+                    if let Some(edge) = edge {
+                        s.move_active_to_edge(group, edge, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if ["left", "right", "home", "end"].contains(&e.keystroke.key.as_str()) {
+                    if let Some(p) = s.project_mut() {
+                        p.layout.navigate(group, &e.keystroke.key);
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .h(px(metrics::HEADER_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .bg(t.agent())
+            .border_b_1()
+            .border_color(if window_top {
+                t.sidebar_divider
+            } else {
+                theme::alpha(t.divider, 0.6)
+            })
+            .text_color(t.muted)
+            .children(leading)
+            .child(rail_slot)
+            .children(trailing)
+    }
+
+    fn render_header_rail(
+        &mut self,
+        group: Id,
+        width: f32,
+        window_top: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = cx.palette();
+        let Some(root) = self.root.clone() else {
+            return div().flex_1().h_full().into_any_element();
+        };
+        let Some(g) = self
+            .project()
+            .and_then(|p| p.layout.groups.get(&group))
+            .cloned()
+        else {
+            return div().flex_1().h_full().into_any_element();
+        };
+        let focus = self
+            .header_focus
             .entry((root.clone(), group))
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let g = self.project().unwrap().layout.groups[&group].clone();
         let key = (root.clone(), group);
         let preferred = self.header_windows.get(&key).cloned().unwrap_or_default();
         let available = metrics::available_width(width);
@@ -225,6 +316,24 @@ impl Workbench {
             );
             let active = g.active == Some(tab);
             let compact = !active && layout.mode != Mode::Full;
+            let project_tooltip: Option<SharedString> = if self.is_showing_global() {
+                let unique_projects: std::collections::HashSet<&std::path::Path> = project
+                    .tab_roots
+                    .values()
+                    .map(PathBuf::as_path)
+                    .collect();
+                (unique_projects.len() > 1)
+                    .then(|| {
+                        self.tab_root(tab)
+                            .and_then(|r| r.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .filter(|n| !n.is_empty())
+                            .map(|proj| SharedString::from(format!("{label} · {proj}")))
+                    })
+                    .flatten()
+            } else {
+                None
+            };
             let fg = if active { t.text } else { t.muted };
             let status = self.tab_status(tab, content, fg, cx);
             let group_name = SharedString::from(format!("workbench-tab-{tab}"));
@@ -257,9 +366,10 @@ impl Workbench {
                 .when(!active, |d| {
                     d.group_hover(group_name.clone(), |s| s.bg(t.hover).text_color(t.text))
                 })
-                .when(compact, |d| {
-                    d.tooltip(crate::ui::components::tooltip(accessible.clone()))
-                })
+                .when_some(
+                    project_tooltip.or_else(|| compact.then(|| accessible.clone())),
+                    |d, tip| d.tooltip(crate::ui::components::tooltip(tip)),
+                )
                 .child(if compact {
                     div()
                         .w(px(metrics::COMPACT))
@@ -492,44 +602,78 @@ impl Workbench {
                 s.dragging = None;
                 cx.notify();
             }));
+        let show_close_group =
+            g.tabs.is_empty() && self.project().is_some_and(|p| p.layout.groups.len() > 1);
+        let controls_end = if show_close_group {
+            create_start + metrics::CREATE_CONTROL + metrics::GAP + metrics::CREATE_CONTROL
+        } else {
+            create_start + metrics::CREATE_CONTROL
+        };
+        let drag_left = metrics::HEADER_PADDING_INLINE + controls_end;
+        let drag_width = (width - drag_left).max(0.);
         div()
-            .id(("workbench-header", group))
-            .track_focus(&focus)
-            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
-                // `moveEdgeFromKeyboard`: Alt+Shift+Arrow splits the active tab
-                // to that edge of its group when the split fits.
-                let m = e.keystroke.modifiers;
-                if m.alt && m.shift && !m.control && !m.platform {
-                    let edge = match e.keystroke.key.as_str() {
-                        "left" => Some(drag::Edge::Left),
-                        "right" => Some(drag::Edge::Right),
-                        "up" => Some(drag::Edge::Top),
-                        "down" => Some(drag::Edge::Bottom),
-                        _ => None,
-                    };
-                    if let Some(edge) = edge {
-                        s.move_active_to_edge(group, edge, cx);
-                        cx.stop_propagation();
-                        return;
-                    }
-                }
-                if ["left", "right", "home", "end"].contains(&e.keystroke.key.as_str()) {
-                    if let Some(p) = s.project_mut() {
-                        p.layout.navigate(group, &e.keystroke.key);
-                    }
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
-            .h(px(metrics::HEADER_HEIGHT))
+            .relative()
+            .size_full()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
-            .flex_shrink_0()
             .px(px(metrics::HEADER_PADDING_INLINE))
-            .bg(t.auxiliary())
-            .text_color(t.muted)
             .child(rail)
+            .when(window_top && self.dragging.is_none() && drag_width > 0., |d| {
+                d.child(
+                    window_drag_area(("workbench-header-drag", group))
+                        .debug_selector(move || format!("workbench-header-drag-{group}"))
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(drag_left))
+                        .w(px(drag_width)),
+                )
+            })
+            .into_any_element()
     }
+}
+
+/// Native window drag region for empty space in a Row-1 Workbench header
+/// (matches `app::chrome::window_frame::title_bar::drag_area`).
+pub(super) fn window_drag_area(id: impl Into<ElementId>) -> Stateful<Div> {
+    let conventions = crate::platform::conventions::Conventions::current();
+    div()
+        .id(id)
+        .window_control_area(WindowControlArea::Drag)
+        .cursor(CursorStyle::Arrow)
+        .h_full()
+        .when(!conventions.native_nonclient_window_controls, |d| {
+            d.on_mouse_down(MouseButton::Left, |e, window, _| {
+                if e.click_count == 2 {
+                    window.zoom_window();
+                } else {
+                    start_window_move(window);
+                }
+            })
+            .on_mouse_down(MouseButton::Right, |e, window, _| {
+                window.show_window_menu(e.position);
+            })
+        })
+}
+
+/// The window follows the pointer. The test platform has no window to
+/// move: tests count the requests instead.
+fn start_window_move(window: &mut Window) {
+    #[cfg(test)]
+    {
+        let _ = window;
+        WINDOW_MOVES.with(|n| n.set(n.get() + 1));
+    }
+    #[cfg(not(test))]
+    window.start_window_move();
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Window moves asked for by a press on window drag space (tests).
+    pub static WINDOW_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `.desktop-terminal-chat-tab-status > i`: 5px accent dot, 1px surface ring,
@@ -548,7 +692,7 @@ fn running_dot(tab: Id, t: Theme) -> AnyElement {
                 .size(px(5.))
                 .rounded_full()
                 .border_1()
-                .border_color(t.auxiliary())
+                .border_color(t.agent())
                 .bg(t.accent)
                 .with_animation(
                     ElementId::NamedInteger("tab-running".into(), tab),

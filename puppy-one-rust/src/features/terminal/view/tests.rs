@@ -292,3 +292,48 @@ fn a_drop_into_an_unfocused_terminal_types_its_own_paths_and_focuses_it(cx: &mut
         .join("folder/file name.md");
     assert_eq!(typed, [format!("'{}'", file.display()).into_bytes()]);
 }
+
+/// An ended session starts again in place: a new process in the same view,
+/// below what the screen already shows, the way to restart it named there.
+#[gpui::test]
+fn an_ended_session_starts_again_in_place(cx: &mut TestAppContext) {
+    let bridges = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (view, cx) = cx.add_window_view({
+        let bridges = bridges.clone();
+        move |window, cx| {
+            TerminalView::start_relaunchable(
+                Rc::new(move |wake| {
+                    let (terminal, far) = Terminal::bridged(wake);
+                    bridges.borrow_mut().push(far);
+                    terminal
+                }),
+                false,
+                window,
+                cx,
+            )
+        }
+    });
+    let started = Event::Started {
+        input_shell: "/bin/zsh".into(),
+    };
+    bridges.borrow()[0].outlet.send(started);
+    bridges.borrow()[0].outlet.send(Event::Exit(0));
+    cx.run_until_parked();
+    view.read_with(cx, |s, _| {
+        assert!(!s.running);
+        assert!(s.can_restart());
+        assert_eq!(s.status(), SessionStatus::Exited);
+        assert!(
+            s.screen_text()
+                .contains(crate::localization::t("puppytwo.terminal.restartHint")),
+            "{}",
+            s.screen_text()
+        );
+    });
+    assert!(view.update(cx, |s, cx| s.restart(cx)));
+    assert_eq!(bridges.borrow().len(), 2, "a new process");
+    view.read_with(cx, |s, _| {
+        assert!(s.running && !s.can_restart());
+        assert_ne!(s.status(), SessionStatus::Exited);
+    });
+}

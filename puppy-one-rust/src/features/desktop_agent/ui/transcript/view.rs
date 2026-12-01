@@ -1,17 +1,14 @@
 //! `ui/AgentTranscript.tsx` with `TranscriptRow`: the conversation's
 //! virtualized rows, its follow-the-latest scroll and unread count, and the
 //! disclosure state of its steps. Its container hands it every change as a
-//! [`TranscriptInput`]; it re-measures only the rows that changed, and while
-//! an answer streams it alone redraws.
+//! [`TranscriptInput`]; incremental row reconciliation lives in `sync.rs`.
 use super::super::agent_chat_view_model::AgentChatViewModel;
 use super::super::agent_history_presentation::agent_history_notice;
 use super::super::agent_theme::AgentTheme;
-use super::super::agent_tool_group_presentation::{AgentTranscriptRow, group_agent_tool_rows};
+use super::super::agent_tool_group_presentation::AgentTranscriptRow;
+use super::fade::transcript_top_fade;
 use super::live_tail::live_tail;
-use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
-use super::transcript_rows::{
-    PendingTranscriptSubmission, STANDARD_CONTROL_SIZE, build_agent_timeline,
-};
+use super::transcript_rows::PendingTranscriptSubmission;
 use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::features::desktop_agent::application::agent_controller_state::{
     AgentControllerState, AgentSubmissionStage,
@@ -20,18 +17,21 @@ use crate::localization::{Arg, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
+use crate::ui::rich_text::DocumentSelection;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// `--agent-content-max`, transcript padding and outer bleed gutter (`INSET` 6
-/// + `CONTENT_INSET` 10 puts every row's text & icons on one 16pt left line).
-pub(super) const CONTENT_MAX: f32 = 900.;
-pub(super) const PAD_TOP: f32 = 12.;
-pub(super) const PAD_BOTTOM: f32 = 24.;
-pub(super) const INSET: f32 = 6.;
+/// `--agent-content-max`, transcript padding and the outer gutter (`INSET`,
+/// the chat's [`super::super::CHAT_GUTTER`], which the composer's dock
+/// shares, + `CONTENT_INSET` puts every row's text & icons on one left line).
+/// Together `CONTENT_MAX + 2 * CONTENT_INSET` matches [`super::super::CHAT_COLUMN_MAX`].
 pub(super) const CONTENT_INSET: f32 = 10.;
+pub(super) const CONTENT_MAX: f32 = super::super::CHAT_COLUMN_MAX - 2. * CONTENT_INSET;
+pub(super) const PAD_TOP: f32 = 24.;
+pub(super) const PAD_BOTTOM: f32 = 24.;
+pub(super) const INSET: f32 = super::super::CHAT_GUTTER;
 
 /// What the transcript shows of its conversation: the projection, the
 /// submission still on its way, and what the live tail says.
@@ -44,6 +44,7 @@ pub struct TranscriptInput {
     pub working: bool,
     pub startup_loading: bool,
 }
+
 impl TranscriptInput {
     /// The transcript's part of a chat's state and view model.
     pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
@@ -82,6 +83,8 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 pub struct TranscriptView {
     pub(super) input: TranscriptInput,
     pub(super) list: ListState,
+    pub(super) focus: FocusHandle,
+    pub(super) selection: DocumentSelection,
     pub(super) rows: Vec<AgentTranscriptRow>,
     pub(super) parts: HashMap<String, Arc<Part>>,
     pub(super) row_signatures: Vec<(String, blake3::Hash)>,
@@ -90,7 +93,7 @@ pub struct TranscriptView {
     /// What arrived while the view did not follow the latest row (the
     /// list's tail mode: any scroll toward the start releases it, reaching
     /// the bottom or Jump to latest takes it up again).
-    unread: usize,
+    pub(super) unread: usize,
     pub(super) width: f32,
     /// Standalone shell disclosures (`rowId:partId`).
     pub(super) expanded: HashSet<String>,
@@ -105,10 +108,13 @@ pub struct TranscriptView {
     /// and the frame driver that catches it up.
     pub(super) stream_text: HashMap<String, String>,
     pub(super) stream_frames: Option<Task<()>>,
+    /// Latched CJK script language per assistant part ID so a streaming answer
+    /// does not oscillate font fallback stacks mid-stream.
+    pub(super) language_latch: HashMap<String, SharedString>,
     /// `seenPartIdsRef`: parts already shown, or there when the
     /// conversation first showed; only others enter with motion.
     pub(super) seen_parts: HashSet<String>,
-    seeded: bool,
+    pub(super) seeded: bool,
     /// Rows fading in (`.desktop-agent-virtual-row.is-new`), by row id.
     pub(super) entering: HashMap<String, crate::ui::motion::Timeline>,
     /// `prefers-reduced-motion: reduce`: rows enter without motion.
@@ -128,9 +134,13 @@ impl TranscriptView {
                 cx.notify();
             });
         });
+        let focus = cx.focus_handle();
+        let selection = DocumentSelection::new(cx.weak_entity(), focus.clone(), cx);
         Self {
             input: TranscriptInput::default(),
             list,
+            focus,
+            selection,
             rows: Vec::new(),
             parts: HashMap::new(),
             row_signatures: Vec::new(),
@@ -145,28 +155,40 @@ impl TranscriptView {
             history_notice_open: false,
             stream_text: HashMap::new(),
             stream_frames: None,
+            language_latch: HashMap::new(),
             seen_parts: HashSet::new(),
             seeded: false,
             entering: HashMap::new(),
             reduce_motion: crate::platform::accessibility::reduce_motion(),
         }
     }
+
     /// The conversation changed.
     pub fn set_input(&mut self, input: TranscriptInput, cx: &mut Context<Self>) {
+        let prev_startup = self.input.startup_loading;
+        let prev_history = agent_history_notice(&self.input.projection);
         self.input = input;
-        self.refresh();
+        let changed = self.refresh();
         self.sync_stream_presentation(cx);
-        cx.notify();
+        let empty_changed = self.row_signatures.is_empty()
+            && (prev_startup != self.input.startup_loading
+                || prev_history != agent_history_notice(&self.input.projection));
+        if changed || empty_changed {
+            cx.notify();
+        }
     }
+
     /// A submission follows the latest row again.
     pub fn follow_latest(&mut self) {
         self.unread = 0;
         self.list.set_follow_mode(FollowMode::Tail);
     }
+
     /// Whether the view follows the latest row.
     pub(super) fn following(&self) -> bool {
         self.list.is_following_tail()
     }
+
     /// Dev captures: the first tool group opens its command step; `false`
     /// until the conversation shows one.
     #[cfg(feature = "dev-capture")]
@@ -191,138 +213,28 @@ impl TranscriptView {
         }
         true
     }
-    /// Rebuild the timeline and re-measure only rows whose content changed.
-    pub(super) fn refresh(&mut self) {
-        let input = &self.input;
-        let timeline = build_agent_timeline(
-            &input.projection,
-            STANDARD_CONTROL_SIZE,
-            input.pending.as_ref(),
-        );
-        let rows = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
-        let layout_rows: Vec<_> = rows.iter().map(|row| row.row.clone()).collect();
-        let layout =
-            build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
-        self.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
-        let tail = live_tail(input);
-        let history_notice = agent_history_notice(&input.projection);
-        self.parts = timeline.parts;
-        self.rows = rows;
-        if !self.seeded {
-            self.seeded = true;
-            let shown = self
-                .rows
-                .iter()
-                .flat_map(|row| row.part_ids.iter().cloned());
-            self.seen_parts.extend(shown);
+
+    fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.selection.selected_text(cx);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return;
         }
-        let mut next: Vec<(String, blake3::Hash)> = self
-            .rows
-            .iter()
-            .map(|row| (row.row.id.clone(), self.row_signature(row)))
-            .collect();
-        if tail.connection.is_some() || tail.working.is_some() {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(format!("{:?}", tail.connection).as_bytes());
-            if let Some((label, summary)) = &tail.working {
-                hasher.update(label.as_bytes());
-                hasher.update(
-                    summary
-                        .as_ref()
-                        .map(|s| s.1.as_str())
-                        .unwrap_or_default()
-                        .as_bytes(),
-                );
-            }
-            hasher.update(&[u8::from(self.run_summary_open)]);
-            next.push(("live-tail".into(), hasher.finalize()));
-        }
-        if let Some(first) = next.first_mut()
-            && let Some(notice) = history_notice
-        {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(first.1.as_bytes());
-            hasher.update(&[1, u8::from(self.history_notice_open)]);
-            hasher.update(notice.kind.as_bytes());
-            hasher.update(notice.message_key.as_bytes());
-            for reason in notice.reason_keys {
-                hasher.update(reason.as_bytes());
-            }
-            first.1 = hasher.finalize();
-        }
-        let previous = std::mem::take(&mut self.row_signatures);
-        let added = next.len().saturating_sub(previous.len());
-        if next.len() < previous.len()
-            || next.first().map(|x| &x.0) != previous.first().map(|x| &x.0)
-        {
-            self.list.reset(next.len());
+        let fallback = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if !fallback.trim().is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(fallback));
         } else {
-            for (index, signature) in next.iter().enumerate().take(previous.len()) {
-                if previous.get(index) != Some(signature) {
-                    self.list.splice(index..index + 1, 1);
-                }
-            }
-            if next.len() > previous.len() {
-                self.list
-                    .splice(previous.len()..previous.len(), next.len() - previous.len());
-            }
-        }
-        if !self.following() && (added > 0 || next != previous) {
-            self.unread = (self.unread + added.max(1)).min(99);
-        }
-        self.row_signatures = next;
-        if self.following() {
-            self.unread = 0;
-            self.list.scroll_to(ListOffset {
-                item_ix: self.row_signatures.len(),
-                offset_in_item: px(0.),
-            });
+            cx.propagate();
         }
     }
 
-    fn row_signature(
-        &self,
-        row: &super::super::agent_tool_group_presentation::AgentTranscriptRow,
-    ) -> blake3::Hash {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(row.row.id.as_bytes());
-        hasher.update(row.row.kind.as_bytes());
-        for id in &row.part_ids {
-            if let Some(part) = self.parts.get(id) {
-                hasher.update(format!("{part:?}").as_bytes());
-            }
-            if self.full_answers.contains(id) {
-                hasher.update(b"full");
-            }
+    fn select_all_transcript(&mut self, cx: &mut Context<Self>) {
+        if self.rows.is_empty() {
+            cx.propagate();
+            return;
         }
-        hasher.update(
-            self.group_selected
-                .get(&row.row.id)
-                .map_or("", String::as_str)
-                .as_bytes(),
-        );
-        for key in self
-            .open_folds
-            .iter()
-            .filter(|k| k.starts_with(&row.row.id))
-        {
-            hasher.update(key.as_bytes());
-        }
-        for key in self.expanded.iter().filter(|k| k.starts_with(&row.row.id)) {
-            hasher.update(key.as_bytes());
-        }
-        hasher.finalize()
-    }
-
-    /// Re-measure one row after its disclosure state changed.
-    pub(super) fn splice_row(&mut self, row_id: &str) {
-        if let Some(index) = self.rows.iter().position(|r| r.row.id == row_id) {
-            self.list.splice(index..index + 1, 1);
-            let signature = self.row_signature(&self.rows[index]);
-            if let Some(entry) = self.row_signatures.get_mut(index) {
-                entry.1 = signature;
-            }
-        }
+        self.selection.select_all(cx);
+        cx.notify();
     }
 }
 
@@ -333,7 +245,31 @@ impl Render for TranscriptView {
         let a = AgentTheme::new(&palette);
         let tail = live_tail(&self.input);
         let has_live_tail = tail.connection.is_some() || tail.working.is_some();
-        let mut region = div().relative().size_full();
+        let mut region = div()
+            .key_context("AgentTranscript")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|s, _: &crate::ui::input::Copy, window, cx| {
+                s.copy_selection(window, cx);
+            }))
+            .on_action(cx.listener(|s, _: &gpui_kit::base::input::Copy, window, cx| {
+                s.copy_selection(window, cx);
+            }))
+            .on_action(cx.listener(|s, _: &crate::ui::input::SelectAll, _, cx| {
+                s.select_all_transcript(cx);
+            }))
+            .on_action(cx.listener(|s, _: &gpui_kit::base::input::SelectAll, _, cx| {
+                s.select_all_transcript(cx);
+            }))
+            .on_action(cx.listener(|s, _: &gpui_kit::base::input::Escape, window, cx| {
+                if s.selection.has_selection(cx) {
+                    s.selection.clear(window, cx);
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .relative()
+            .size_full();
         if self.row_signatures.is_empty() {
             if let Some(notice) = self.render_history_notice(&self.input.projection, &a, cx) {
                 // Native history can be partial or unverified even when no
@@ -356,29 +292,28 @@ impl Render for TranscriptView {
         } else {
             let weak = cx.weak_entity();
             let entity = cx.entity();
+            let list_state = self.list.clone();
+            let selection = self.selection.clone();
             region = region
                 .child(
-                    list(self.list.clone(), move |index, window, cx| {
-                        weak.update(cx, |s, cx| s.render_row(index, window, cx))
-                            .unwrap_or_else(|_| div().into_any_element())
+                    crate::ui::layout::with_bounds("agent-transcript-list", move |bounds, _, cx| {
+                        // Sync current-frame width BEFORE `list::prepaint` measures items:
+                        // GPUI's `list` automatically invalidates cached row heights on width
+                        // changes and calls `render_row` in the same frame, so Markdown tables
+                        // and wrapped rows never lag by a frame or need a post-prepaint reset.
+                        let width = f32::from(bounds.size.width);
+                        entity.update(cx, |s, _| s.width = width);
+                        let raw_scroll_y = list_state.scroll_px_offset_for_scrollbar().y;
+                        let list_el = list(list_state, move |index, window, cx| {
+                            weak.update(cx, |s, cx| s.render_row(index, window, cx))
+                                .unwrap_or_else(|_| div().into_any_element())
+                        })
+                        .size_full()
+                        .into_any_element();
+                        selection
+                            .host("agent-transcript-selection", raw_scroll_y, list_el)
+                            .into_any_element()
                     })
-                    .size_full(),
-                )
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            entity.update(cx, |s, cx| {
-                                let width = f32::from(bounds.size.width);
-                                if (s.width - width).abs() > 0.5 {
-                                    s.width = width;
-                                    s.list.reset(s.row_signatures.len());
-                                    cx.notify();
-                                }
-                            });
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
                     .size_full(),
                 )
                 .child(transcript_top_fade(&self.list, a.canvas))
@@ -426,77 +361,5 @@ impl Render for TranscriptView {
             }
         }
         region.into_any_element()
-    }
-}
-
-/// `.desktop-agent-transcript-wrap::before` (`agentTranscriptFadeGeometry`):
-/// once the transcript scrolls, its top edge fades into the canvas. Read at
-/// paint time so the fade follows every scroll frame.
-fn transcript_top_fade(transcript: &ListState, canvas_color: Rgba) -> impl IntoElement {
-    let transcript = transcript.clone();
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let offset = transcript.scroll_px_offset_for_scrollbar();
-            let max = transcript.max_offset_for_scrollbar();
-            let fade = top_fade(f32::from(offset.y), f32::from(max.y));
-            if fade <= 0. {
-                return;
-            }
-            // linear-gradient(to bottom, canvas 0%, canvas/78% 46%, transparent
-            // 100%) at height 18px x fade and opacity fade. GPUI gradients have
-            // two stops, so the curve is two quads joined on a device-pixel row.
-            let scale = window.scale_factor();
-            let top = f32::from(bounds.top());
-            let bottom = top + theme::metric::SIDEBAR_NAVIGATION_FADE_SIZE * fade;
-            let mid = ((top + (bottom - top) * 0.46) * scale).round() / scale;
-            let left = bounds.origin.x;
-            let width = (bounds.size.width - px(TRANSCRIPT_FADE_SCROLLBAR_INSET)).max(px(0.));
-            let band = |from: f32, to: f32, y0: f32, y1: f32| {
-                fill(
-                    Bounds::new(point(left, px(y0)), size(width, px(y1 - y0))),
-                    linear_gradient(
-                        180.,
-                        linear_color_stop(theme::alpha(canvas_color, from * fade), 0.),
-                        linear_color_stop(theme::alpha(canvas_color, to * fade), 1.),
-                    ),
-                )
-            };
-            window.paint_quad(band(1., 0.78, top, mid));
-            window.paint_quad(band(0.78, 0., mid, bottom));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .right_0()
-    .h(px(theme::metric::SIDEBAR_NAVIGATION_FADE_SIZE))
-}
-
-/// `--desktop-sidebar-navigation-fade-scrollbar-inset`: the scrollbar's 12px
-/// and 8px of air stay clear of the fade.
-const TRANSCRIPT_FADE_SCROLLBAR_INSET: f32 = 20.;
-
-/// `useTranscriptViewport.updateEdges`' `topFade`: the scrolled distance over
-/// 24px, zero unless the transcript overflows by more than 1px. `offset_y` is
-/// GPUI's (non-positive) scroll offset, `max_y` the maximum scroll distance.
-pub(super) fn top_fade(offset_y: f32, max_y: f32) -> f32 {
-    if max_y <= 1. {
-        return 0.;
-    }
-    (-offset_y).clamp(0., max_y).min(24.) / 24.
-}
-
-#[cfg(test)]
-mod tests {
-    use super::top_fade;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn the_top_fade_follows_the_first_24px_of_scroll() {
-        assert_eq!(top_fade(0., 400.), 0.);
-        assert_eq!(top_fade(-12., 400.), 0.5);
-        assert_eq!(top_fade(-300., 400.), 1.);
-        assert_eq!(top_fade(-12., 1.), 0.);
     }
 }

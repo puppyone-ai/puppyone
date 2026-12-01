@@ -4,7 +4,7 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 /// What a project's saved workbench keeps of a tab.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RetainedItem {
     Launcher,
     Chat {

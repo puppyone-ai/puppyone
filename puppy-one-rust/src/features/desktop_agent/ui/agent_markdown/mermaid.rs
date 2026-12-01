@@ -1,4 +1,5 @@
 //! A `mermaid` fence drawn as a diagram.
+use super::code::code_block;
 use super::*;
 
 /// `AgentMarkdownMermaidBlock`: the diagram in a captioned figure, drawn by

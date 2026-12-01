@@ -156,14 +156,19 @@ impl AgentChats {
         self.authorize_roots();
     }
 
+    fn is_authorized_root(&self, root: &Path) -> bool {
+        self.roots.iter().any(|open| open == root)
+    }
+
     fn authorize_roots(&self) {
         let Some(agent) = &self.window else {
             return;
         };
+        let mut seen = std::collections::HashSet::new();
         let roots = self
             .roots
             .iter()
-            .filter(|root| root.is_absolute())
+            .filter(|root| root.is_absolute() && seen.insert((*root).clone()))
             .map(|root| root.to_string_lossy().into_owned());
         agent.handle.authorize_roots(agent.window, roots);
     }
@@ -256,7 +261,7 @@ impl AgentChats {
     /// `projectAgentControllers(project)` for `root`.
     fn project_agents(&mut self, root: &Path, cx: &mut App) -> Result<&ProjectAgents, String> {
         if !self.projects.contains_key(root) {
-            if !self.roots.iter().any(|open| open == root) {
+            if !self.is_authorized_root(root) {
                 return Err("This project is closing.".into());
             }
             let agent = self.agent_window(cx)?;
@@ -484,7 +489,8 @@ impl AgentChats {
         Ok(cx.new(|cx| HistoryBrowser::new(source, discovery, window, cx)))
     }
 
-    /// Cached recent sessions for `root` (never starts discovery on its own).
+    /// Cached recent sessions for `root` (at most `limit`, excluding already
+    /// open chat ids), without triggering unpermitted history discovery.
     pub fn cached_recent_sessions(
         &self,
         root: &Path,

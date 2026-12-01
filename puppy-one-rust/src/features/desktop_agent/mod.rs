@@ -39,6 +39,7 @@ pub use domain::agent_session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection,
     derive_agent_session_controls,
 };
+pub use ui::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 pub use ui::agent_chat_view_model::AgentChatViewModel;
 pub use ui::agent_theme::AgentTheme;
 pub use ui::composer::{ComposerEvent, ComposerInput, ComposerView, can_submit, mime_for};
@@ -49,6 +50,7 @@ pub use ui::panel::{
     AgentChatTabPresentation, SeededAttachment, SeededPromptSegment, SeededSubmission,
     SubmitPrompt, default_chat_view_model, filter_launcher_inspection,
 };
+pub use ui::pickers::session_menu;
 pub use ui::pickers::{PickerEvent, SessionPickers};
 pub use ui::provider_notices::ProviderNoticesView;
 pub use ui::transcript::{TranscriptEvent, TranscriptInput, TranscriptView};

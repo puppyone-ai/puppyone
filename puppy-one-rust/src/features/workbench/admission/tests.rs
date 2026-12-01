@@ -29,6 +29,8 @@ impl WorkbenchItem for Item {
             icon_key: None,
             status: ItemStatus::Idle,
             running: false,
+            waiting: false,
+            own_title: true,
             resource_id: Some("opaque-resource".into()),
         }
     }

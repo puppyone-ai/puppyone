@@ -1233,6 +1233,16 @@ impl Inner {
         let entry = model
             .filter(|m| !m.is_empty())
             .and_then(|model| find_model(state.inspection.as_ref(), Some(model)));
+        // A conversation under way keeps its provider: another's model is
+        // not a choice.
+        if let Some(locked) = state.locked_provider()
+            && entry
+                .as_ref()
+                .and_then(agent_provider_id_for_model)
+                .is_some_and(|p| p != locked)
+        {
+            return;
+        }
         let selected_model = entry.as_ref().map(|e| e.model.clone());
         if self.requires_new_model_connection_session(model) {
             return;

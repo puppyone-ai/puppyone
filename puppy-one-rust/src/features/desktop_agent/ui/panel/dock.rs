@@ -27,19 +27,18 @@ impl AgentChatTabPanel {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let mut dock = v_flex()
-            .debug_selector(|| "agent-dock".into())
-            .flex_shrink_0()
-            .pt(px(8.))
-            .px(px(8.))
-            .pb(px(10.))
+        let mut column = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(super::super::CHAT_COLUMN_MAX))
+            .mx_auto()
             .gap(px(8.));
         if view.model_connections {
             let compute = self.compute_view(
                 &view.runtime.runtime_models,
                 state.selected_model.as_deref(),
             );
-            dock = dock.child(self.render_compute(
+            column = column.child(self.render_compute(
                 &compute,
                 state.selected_model.as_deref(),
                 view.compute_disabled,
@@ -47,7 +46,7 @@ impl AgentChatTabPanel {
             ));
         }
         if view.read_only {
-            dock = dock.child(
+            column = column.child(
                 div()
                     .px(px(8.))
                     .text_size(px(m.right.caption))
@@ -56,7 +55,7 @@ impl AgentChatTabPanel {
             );
         }
         if let Some(model) = self.pending_connection_model.clone() {
-            dock = dock.child(
+            column = column.child(
                 v_flex()
                     .gap(px(8.))
                     .px(px(12.))
@@ -111,10 +110,10 @@ impl AgentChatTabPanel {
             );
         }
         if view.approval.is_some() || view.question.is_some() {
-            dock = dock.child(self.docks.clone());
+            column = column.child(self.docks.clone());
         }
         if let Some(recovery) = view.degraded_recovery.clone() {
-            dock = dock.child(self.render_recovery_surface(
+            column = column.child(self.render_recovery_surface(
                 &recovery.turn_id,
                 &recovery.recovery,
                 view,
@@ -122,9 +121,17 @@ impl AgentChatTabPanel {
             ));
         }
         if !self.notices.read(cx).is_empty() {
-            dock = dock.child(self.notices.clone());
+            column = column.child(self.notices.clone());
         }
-        dock.child(self.composer.clone()).into_any_element()
+        v_flex()
+            .debug_selector(|| "agent-dock".into())
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(8.))
+            .px(px(super::super::CHAT_GUTTER))
+            .pb(px(20.))
+            .child(column.child(self.composer.clone()))
+            .into_any_element()
     }
 
     /// `AgentRecoverySurface`.

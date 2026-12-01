@@ -129,7 +129,10 @@ impl WorkbenchItem for TerminalItem {
                 SessionStatus::Error => ItemStatus::Error,
                 _ => ItemStatus::Exited,
             },
-            running: terminal.running,
+            // Busy, not merely alive: a shell at its prompt is idle.
+            running: terminal.busy(),
+            waiting: false,
+            own_title: true,
             resource_id: None,
         }
     }
@@ -173,8 +176,10 @@ impl WorkbenchItem for TerminalItem {
         }
     }
 
+    /// A shell at its prompt closes at once; a running command (or a busy
+    /// Agent CLI) is asked about first.
     fn close_decision(&self, cx: &App) -> CloseDecision {
-        if self.view.read(cx).running {
+        if self.view.read(cx).busy() {
             CloseDecision::Confirm
         } else {
             CloseDecision::Close
@@ -188,6 +193,15 @@ impl WorkbenchItem for TerminalItem {
             action: tr("terminal.closeDialog.confirm"),
             blocked: false,
         }
+    }
+
+    fn restartable(&self, cx: &App) -> bool {
+        self.view.read(cx).can_restart()
+    }
+
+    /// An ended session starts again in its folder.
+    fn restart(&self, cx: &mut App) -> bool {
+        self.view.update(cx, |view, cx| view.restart(cx))
     }
 
     fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {

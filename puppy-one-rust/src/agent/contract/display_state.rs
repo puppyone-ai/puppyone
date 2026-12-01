@@ -34,6 +34,30 @@ pub const DISPLAY_VALUE_KEYS: &[&str] = &[
 
 const APPENDABLE: &[&str] = &["text", "output", "label"];
 
+/// The title a session carries until it has one of its own: the record's
+/// `"<Agent> session"` default or a runtime's `"New <Agent> session"`.
+pub fn is_placeholder_session_title(title: &str, display_name: &str) -> bool {
+    let title = title.trim();
+    title.is_empty()
+        || title.strip_suffix(" session").is_some_and(|name| {
+            let name = name.strip_prefix("New ").unwrap_or(name);
+            name == display_name || name == "Agent"
+        })
+}
+
+/// A conversation named by its prompt: the first non-empty line with
+/// whitespace collapsed, at most 80 characters.
+pub fn session_title_from_prompt(prompt: &str) -> Option<String> {
+    const MAX: usize = 80;
+    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX {
+        return Some(line);
+    }
+    let head: String = line.chars().take(MAX - 1).collect();
+    Some(format!("{}…", head.trim_end()))
+}
+
 /// The identity field of a display collection.
 pub fn collection_identity(key: &str) -> Option<&'static str> {
     DISPLAY_COLLECTION_KEYS

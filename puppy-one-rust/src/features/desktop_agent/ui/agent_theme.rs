@@ -28,8 +28,6 @@ pub struct AgentTheme {
     pub tool_glyph: Rgba,
     pub tool_subject: Rgba,
     pub evidence_rail: Rgba,
-    pub inline_code_surface: Rgba,
-    pub inline_code_border: Rgba,
     pub code_surface: Rgba,
     /// `--agent-code-header-surface`: 30% of the control surface.
     pub code_header_surface: Rgba,
@@ -57,7 +55,7 @@ pub struct AgentTheme {
 
 impl AgentTheme {
     pub fn new(t: &Theme) -> Self {
-        let canvas = t.auxiliary();
+        let canvas = t.agent();
         let text = t.text;
         let text_muted = t.sidebar_text;
         let border_subtle = t.divider;
@@ -71,16 +69,12 @@ impl AgentTheme {
             border_subtle,
             control_surface,
             code_header_surface: crate::theme::alpha(control_surface, 0.3),
-            // Composer lifts cleanly above the sidebar via surface contrast and
-            // a crisp 1px border (no heavy drop shadow or outer focus halo);
-            // sent prompts stay quiet and borderless.
-            composer_surface: if t.dark {
-                mix(text, t.panel_raised, 0.04)
-            } else {
-                t.panel_raised
-            },
-            composer_border: alpha(text, if t.dark { 0.13 } else { 0.15 }),
-            composer_border_focus: alpha(text, if t.dark { 0.24 } else { 0.28 }),
+            // The composer is a product card: the raised panel inside the
+            // ordinary border, the strong border while focused. Sent prompts
+            // stay quiet and borderless.
+            composer_surface: t.panel_raised,
+            composer_border: t.border,
+            composer_border_focus: t.border_strong,
             composer_placeholder: mix(text_muted, t.subtle, 0.52),
             user_message_surface: alpha(text, if t.dark { 0.04 } else { 0.045 }),
             row_hover: alpha(t.hover, 0.86),
@@ -92,8 +86,6 @@ impl AgentTheme {
             tool_glyph: t.subtle,
             tool_subject: t.subtle,
             evidence_rail: t.border_strong,
-            inline_code_surface: mix(text, canvas, 0.08),
-            inline_code_border: mix(text, canvas, 0.14),
             code_surface: mix(control_surface, canvas, 0.88),
             table_header_surface: mix(control_surface, canvas, 0.76),
             table_alternate_surface: alpha(control_surface, 0.28),

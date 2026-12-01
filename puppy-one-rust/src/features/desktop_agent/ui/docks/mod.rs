@@ -83,7 +83,7 @@ impl DocksView {
             .id("agent-interaction-dock")
             .relative()
             .w_full()
-            .max_w(px(900.))
+            .max_w(px(super::CHAT_COLUMN_MAX))
             .mx_auto()
             .max_h(px(360.))
             .overflow_y_scroll()
@@ -112,7 +112,11 @@ impl Render for DocksView {
             .question
             .as_ref()
             .map(|question| self.render_question_dock(question, data.questions, window, cx));
-        v_flex().gap(px(8.)).children(approval).children(question)
+        v_flex()
+            .w_full()
+            .gap(px(8.))
+            .children(approval)
+            .children(question)
     }
 }
 #[cfg(test)]

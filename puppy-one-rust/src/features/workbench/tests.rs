@@ -414,6 +414,8 @@ impl WorkbenchItem for Probe {
             icon_key: None,
             status: ItemStatus::Idle,
             running: false,
+            waiting: false,
+            own_title: true,
             resource_id: None,
         }
     }
@@ -786,6 +788,8 @@ impl WorkbenchItem for Releasing {
             icon_key: None,
             status: ItemStatus::Running,
             running: self.running.get(),
+            waiting: false,
+            own_title: true,
             resource_id: None,
         }
     }

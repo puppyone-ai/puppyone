@@ -49,7 +49,6 @@ fn describe(event: &ComposerEvent) -> String {
         ComposerEvent::Stop => "stop".into(),
         ComposerEvent::Paste(_) => "paste".into(),
         ComposerEvent::PickFiles => "pick files".into(),
-        ComposerEvent::PickWorkspace => "pick workspace".into(),
         ComposerEvent::Command(name) => format!("command {name}"),
     }
 }
@@ -198,6 +197,8 @@ fn the_composer_offers_only_the_sessions_model_and_works_without_one(cx: &mut Te
             label: "GPT-5".into(),
             description: None,
             keywords: None,
+            provider: None,
+            efforts: Vec::new(),
         }],
     };
     composer.update_in(cx, |c, window, cx| {
@@ -212,7 +213,7 @@ fn the_composer_offers_only_the_sessions_model_and_works_without_one(cx: &mut Te
         )
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("agent-picker-Model:GPT-5").is_some());
+    assert!(cx.debug_bounds("agent-unified-picker:GPT-5").is_some());
     assert!(cx.debug_bounds("agent-picker-Effort").is_none());
     assert!(cx.debug_bounds("agent-picker-Mode").is_none());
 
@@ -228,7 +229,7 @@ fn the_composer_offers_only_the_sessions_model_and_works_without_one(cx: &mut Te
         )
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("agent-picker-Model").is_none());
+    assert!(cx.debug_bounds("agent-unified-picker:GPT-5").is_none());
     let action = cx
         .debug_bounds("agent-composer-action")
         .expect("the action stays");
@@ -496,6 +497,8 @@ fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut T
             label: label.into(),
             description: None,
             keywords: None,
+            provider: None,
+            efforts: Vec::new(),
         }],
     };
     composer.update_in(cx, |c, window, cx| {
@@ -517,115 +520,78 @@ fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut T
     let action = cx
         .debug_bounds("agent-composer-action")
         .expect("circular send action");
-    let model = cx
-        .debug_bounds("agent-picker-Model")
-        .expect("model chip below capsule");
-    let effort = cx
-        .debug_bounds("agent-picker-Effort")
-        .expect("effort chip below capsule");
+    let unified = cx
+        .debug_bounds("agent-unified-picker:GPT-5")
+        .expect("unified model/effort pill sits inside composer toolbar");
     assert_eq!(action.size.width, action.size.height, "circular action");
     assert!(
-        model.origin.y > action.bottom(),
-        "model chip should sit below the floating capsule: model={model:?} action={action:?}"
+        unified.right() < action.origin.x,
+        "unified picker sits inline left of send action inside the composer: unified={unified:?} action={action:?}"
     );
     assert!(
-        effort.origin.y > action.bottom() && effort.origin.x > model.right(),
-        "effort chip should sit beside model below capsule: effort={effort:?} model={model:?}"
+        cx.debug_bounds("agent-picker-Effort").is_none(),
+        "no dangling effort chip below the composer"
     );
 }
 
+/// The conversation's composer is the first screen's card: the prompt, two
+/// rows tall at rest, over `[+] … [send]`, whatever the draft holds, and
+/// typing keeps focus.
 #[gpui::test]
-fn capsule_morphs_to_full_width_multiline_and_preserves_focus(cx: &mut TestAppContext) {
+fn the_composer_is_one_card_with_two_rows_at_rest(cx: &mut TestAppContext) {
     crate::localization::set_current("en");
     let (composer, _log, cx) = setup(cx);
     draw(cx);
-    let single_input = cx
-        .debug_bounds("agent-composer-input")
-        .expect("single-line input");
-    let single_action = cx
-        .debug_bounds("agent-composer-action")
-        .expect("single-line action");
+    let line = crate::theme::ty().left.content * 1.5;
+    let layout = |cx: &mut VisualTestContext| {
+        let input = cx.debug_bounds("agent-composer-input").expect("input");
+        let action = cx.debug_bounds("agent-composer-action").expect("action");
+        assert!(
+            action.origin.y >= input.bottom(),
+            "send sits under the prompt: input={input:?} action={action:?}"
+        );
+        input
+    };
+    let empty = layout(cx);
     assert!(
-        single_input.right() <= single_action.origin.x,
-        "single-line input sits inline left of action: input={single_input:?} action={single_action:?}"
+        f32::from(empty.size.height) >= 2. * line,
+        "two rows at rest: {empty:?}"
     );
-
-    // Pressing Shift+Enter expands into M1 2-row full-width layout while preserving focus.
     cx.simulate_input("first");
     cx.simulate_keystrokes("shift-enter");
-    draw(cx);
     cx.simulate_input("second");
     draw(cx);
     assert_eq!(text(&composer, cx), "first\nsecond");
-
-    let multi_input = cx
-        .debug_bounds("agent-composer-input")
-        .expect("multiline input");
-    let multi_action = cx
-        .debug_bounds("agent-composer-action")
-        .expect("multiline action");
-    assert!(
-        multi_input.size.width > single_input.size.width + px(40.),
-        "multiline input expands to full width: single={single_input:?} multi={multi_input:?}"
-    );
-    assert!(
-        multi_action.origin.y >= multi_input.bottom(),
-        "action sits below the multiline text block: input={multi_input:?} action={multi_action:?}"
-    );
-
-    // Deleting everything in the editor collapses back to the compact single-line capsule.
-    cx.simulate_keystrokes("secondary-a backspace");
-    draw(cx);
-    assert_eq!(text(&composer, cx), "");
-    let collapsed_input = cx
-        .debug_bounds("agent-composer-input")
-        .expect("collapsed input");
-    let collapsed_action = cx
-        .debug_bounds("agent-composer-action")
-        .expect("collapsed action");
-    assert!(
-        collapsed_input.right() <= collapsed_action.origin.x,
-        "empty editor returns to single-line pill: input={collapsed_input:?} action={collapsed_action:?}"
-    );
-
-    // Controlled draft with a long wrapping paragraph (no newline) expands via soft-wrap,
-    // and clearing the controlled draft (as on submit) collapses back to a single-line pill.
-    let long_line = "fjksdjfkljaskldfjaskldjfklsajdf".repeat(8);
-    composer.update_in(cx, |c, window, cx| {
-        c.set_input(
-            ComposerInput {
-                draft: long_line,
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    });
-    draw(cx);
-    draw(cx);
-    let wrapped_input = cx
-        .debug_bounds("agent-composer-input")
-        .expect("soft-wrapped input");
-    let wrapped_action = cx
-        .debug_bounds("agent-composer-action")
-        .expect("soft-wrapped action");
-    assert!(
-        wrapped_action.origin.y >= wrapped_input.bottom(),
-        "soft-wrapped text expands to 2-row M1 layout: input={wrapped_input:?} action={wrapped_action:?}"
-    );
-
+    let typed = layout(cx);
+    assert_eq!(typed.size.width, empty.size.width);
     composer.update_in(cx, |c, window, cx| {
         c.set_input(ComposerInput::default(), window, cx)
     });
     draw(cx);
-    let reset_input = cx
+    assert_eq!(layout(cx), empty);
+}
+
+#[gpui::test]
+fn composer_respects_shared_chat_column_max_width(cx: &mut TestAppContext) {
+    crate::localization::set_current("en");
+    let (_composer, _log, cx) = setup(cx);
+    cx.simulate_resize(size(px(1100.), px(400.)));
+    draw(cx);
+    let input = cx
         .debug_bounds("agent-composer-input")
-        .expect("reset input");
-    let reset_action = cx
+        .expect("composer input");
+    let action = cx
         .debug_bounds("agent-composer-action")
-        .expect("reset action");
+        .expect("composer action");
+    let col_max = super::super::CHAT_COLUMN_MAX;
+    let col_left = (1100. - col_max) / 2.;
+    let col_right = col_left + col_max;
     assert!(
-        reset_input.right() <= reset_action.origin.x,
-        "cleared controlled draft collapses back to single-line pill: input={reset_input:?} action={reset_action:?}"
+        f32::from(input.origin.x) >= col_left,
+        "composer input sits inside centered {col_max}px column: {input:?}"
+    );
+    assert!(
+        f32::from(action.right()) <= col_right + 1.,
+        "composer action stays inside centered {col_max}px column: {action:?}"
     );
 }

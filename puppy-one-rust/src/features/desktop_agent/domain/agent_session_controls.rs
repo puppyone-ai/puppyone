@@ -17,6 +17,12 @@ pub struct AgentSessionControlOption {
     pub label: String,
     pub description: Option<String>,
     pub keywords: Option<String>,
+    /// The provider serving a model (who it is billed to), named only when
+    /// the Agent's models come from more than one: the same model through
+    /// two providers is two choices.
+    pub provider: Option<String>,
+    /// A model option's reasoning efforts (its `variants`); empty otherwise.
+    pub efforts: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +38,9 @@ pub struct AgentSessionControlSelection<'a> {
     pub selected_model: Option<&'a str>,
     pub selected_effort: Option<&'a str>,
     pub selected_mode: Option<&'a str>,
+    /// The provider a conversation under way stays on: only its models are
+    /// offered.
+    pub locked_provider: Option<&'a str>,
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -49,21 +58,53 @@ pub fn derive_agent_session_controls(
     let models = &inspection.models;
     let mut controls = Vec::new();
     if inspection.capability(Capability::ModelSelection) && !models.is_empty() {
+        // Agent → provider → model: an Agent whose models come from several
+        // providers lists them provider by provider, in the order they come.
+        let mut providers: Vec<&str> = Vec::new();
+        for id in models.iter().filter_map(|m| m.provider_id.as_deref()) {
+            if !providers.contains(&id) {
+                providers.push(id);
+            }
+        }
+        let grouped = providers.len() > 1;
+        let locked = selection.locked_provider.filter(|p| providers.contains(p));
+        let rank = |model: &crate::agent::contract::dto::Model| {
+            model
+                .provider_id
+                .as_deref()
+                .and_then(|id| providers.iter().position(|p| *p == id))
+                .unwrap_or(providers.len())
+        };
+        let mut ordered: Vec<_> = models
+            .iter()
+            .filter(|m| locked.is_none_or(|p| m.provider_id.as_deref() == Some(p)))
+            .collect();
+        if grouped {
+            ordered.sort_by_key(|m| rank(m));
+        }
         controls.push(AgentSessionControl {
             id: AgentSessionControlId::Model,
             value: selection.selected_model.map(str::to_string),
-            options: models
-                .iter()
-                .map(|model| AgentSessionControlOption {
-                    value: model.model.clone(),
-                    label: model.display_name.clone(),
-                    description: non_empty(&model.description),
-                    keywords: Some(format!(
-                        "{} {} {}",
-                        model.id,
-                        model.model,
-                        model.variants.as_deref().unwrap_or_default().join(" ")
-                    )),
+            options: ordered
+                .into_iter()
+                .map(|model| {
+                    let provider = grouped
+                        .then(|| provider_name(inspection, model.provider_id.as_deref()))
+                        .flatten();
+                    AgentSessionControlOption {
+                        value: model.model.clone(),
+                        label: model.display_name.clone(),
+                        description: non_empty(&model.description),
+                        keywords: Some(format!(
+                            "{} {} {} {}",
+                            model.id,
+                            model.model,
+                            model.variants.as_deref().unwrap_or_default().join(" "),
+                            provider.as_deref().unwrap_or_default(),
+                        )),
+                        provider,
+                        efforts: model.variants.clone().unwrap_or_default(),
+                    }
                 })
                 .collect(),
         });
@@ -101,9 +142,37 @@ pub fn derive_agent_session_controls(
                     label: mode.display_name.clone(),
                     description: non_empty(&mode.description),
                     keywords: Some(format!("{} {}", mode.id, mode.display_name)),
+                    provider: None,
+                    efforts: Vec::new(),
                 })
                 .collect(),
         });
     }
     controls
+}
+
+/// A provider's name as its Agent reports it, else its id made readable
+/// (`google-antigravity` → `Google Antigravity`).
+fn provider_name(inspection: &RuntimeInspection, id: Option<&str>) -> Option<String> {
+    let id = id.filter(|id| !id.is_empty())?;
+    let reported = inspection
+        .providers
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.display_name.trim())
+        .filter(|name| !name.is_empty() && *name != id);
+    Some(reported.map(str::to_owned).unwrap_or_else(|| {
+        id.split(['-', '_'])
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }))
 }

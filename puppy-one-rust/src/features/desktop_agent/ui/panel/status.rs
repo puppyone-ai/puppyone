@@ -58,7 +58,12 @@ impl AgentChatTabPanel {
                     AgentDisplayRecoveryStage::Degraded | AgentDisplayRecoveryStage::ActionRequired
                 )
             });
-        let mut region = v_flex().flex_shrink_0().px(px(12.)).pt(px(10.)).gap(px(6.));
+        let mut region = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(super::super::CHAT_COLUMN_MAX))
+            .mx_auto()
+            .gap(px(6.));
         let card = |heading: String,
                     description: String,
                     details: Option<AnyElement>,
@@ -346,6 +351,12 @@ impl AgentChatTabPanel {
                 actions,
             ));
         }
-        region.into_any_element()
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(12.))
+            .pt(px(10.))
+            .child(region)
+            .into_any_element()
     }
 }

@@ -1,5 +1,5 @@
-//! Inline content flattened into one `RichText` run: emphasis, code chips
-//! and links, with their ranges.
+//! Inline content flattened into one `RichText` run: emphasis, inline code
+//! and links, with the links' ranges.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -8,15 +8,10 @@ pub(super) struct Palette {
     pub(super) strong: Rgba,
 }
 
-/// Flattened inline text: content, styled runs, code-chip ranges and links.
-pub(super) type Flattened = (
-    String,
-    Vec<TextRun>,
-    Vec<Range<usize>>,
-    Vec<(Range<usize>, SharedString)>,
-);
+/// Flattened inline text: content, styled runs and links.
+pub(super) type Flattened = (String, Vec<TextRun>, Vec<(Range<usize>, SharedString)>);
 
-/// Flattens inlines into text, runs, chip and link ranges (`white-space` per block).
+/// Flattens inlines into text, runs and link ranges (`white-space` per block).
 pub(super) fn flatten(
     inlines: &[Inline],
     preserve: bool,
@@ -65,7 +60,7 @@ pub(super) fn flatten(
             }),
         });
         if let Some(url) = &link {
-            out.3.push((start..out.0.len(), url.clone()));
+            out.2.push((start..out.0.len(), url.clone()));
         }
     };
     let color = if weight.0 >= 600. {
@@ -94,19 +89,14 @@ pub(super) fn flatten(
                     };
                 push(out, &text, font(crate::theme::sans(), weight), color)
             }
-            Inline::Code(code) => {
-                let start = out.0.len();
-                let pad = CODE_PAD.to_string();
-                push(out, &pad, font(crate::theme::sans(), weight), palette.text);
-                push(
-                    out,
-                    code,
-                    font(crate::theme::mono(), FontWeight::NORMAL),
-                    palette.text,
-                );
-                push(out, &pad, font(crate::theme::sans(), weight), palette.text);
-                out.2.push(start..out.0.len());
-            }
+            // The product Markdown editor's inline code: the monospace face
+            // in the surrounding colour, no box (`--po-md-inline-code-*`).
+            Inline::Code(code) => push(
+                out,
+                code,
+                font(crate::theme::mono(), FontWeight::NORMAL),
+                color,
+            ),
             Inline::Image(alt) => push(out, alt, font(crate::theme::sans(), weight), color),
             // `<sup>`: the footnote's number, raised.
             Inline::FootnoteRef(number) => {

@@ -284,6 +284,12 @@ impl TerminalView {
             return;
         }
         let key = &event.keystroke.key;
+        // An ended session starts again on Enter.
+        if key == "enter" && self.can_restart() {
+            self.restart(cx);
+            cx.stop_propagation();
+            return;
+        }
         let m = event.keystroke.modifiers;
         let use_platform_clipboard = crate::platform::conventions::Conventions::current()
             .terminal_clipboard_uses_platform_modifier;

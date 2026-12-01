@@ -22,6 +22,7 @@ use gpui_kit::base::v_flex;
 use std::{
     ops::Range,
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 mod activity;

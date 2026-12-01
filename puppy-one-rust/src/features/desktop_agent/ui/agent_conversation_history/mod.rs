@@ -202,9 +202,9 @@ fn spinning(
         .into_any_element()
 }
 
-/// `formatHistoryDate`: `Intl.DateTimeFormat(undefined, { month: "short",
-/// day: "numeric", hour: "numeric", minute: "2-digit" })` — the system's
-/// region, in local time.
+/// A conversation's date in a list row: the time today, the month and day
+/// this year, the date with its year before that — in the system's region and
+/// local time ([`crate::platform::locale_format::compact_date`]).
 pub fn format_history_date(unix_ms: i64) -> String {
-    crate::platform::locale_format::month_day_time(unix_ms)
+    crate::platform::locale_format::compact_date(unix_ms)
 }

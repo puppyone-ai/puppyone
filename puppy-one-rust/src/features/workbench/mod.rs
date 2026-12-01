@@ -15,17 +15,22 @@ mod item;
 mod lab;
 mod layout;
 mod menus;
+mod pane;
 mod persistence;
 mod store;
 #[cfg(test)]
 mod tests;
 mod view;
+#[cfg(test)]
+pub use header::WINDOW_MOVES;
 pub use host::{CreationRetry, LauncherContext, WorkbenchHost, WorkbenchView};
 pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, WorkbenchItem};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
+pub use pane::{CardDrag, PaneDrag, SHELL_MARK};
 pub use persistence::RetainedItem;
+pub use store::GlobalTab;
 
 use crate::platform::ui_state_store::{self, ResultEvent};
 use crate::theme;
@@ -34,10 +39,12 @@ use crate::ui::{
     components::{Button, ButtonVariant, ResizeHandle},
 };
 use crate::{theme::Theme, wake::Wake};
-use drag::{DropIntent, Edge};
+use drag::DropIntent;
+pub use drag::Edge;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
-use layout::{Axis, Layout, Node};
+use layout::{Layout, Node};
+pub use layout::{Axis, PaneTree};
 use persistence::StoredProject;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::mpsc};
 
@@ -89,12 +96,23 @@ struct Project {
     preparing: admission::Preparations,
     layout: Layout,
     content: HashMap<Id, Content>,
+    /// Per-tab project root ownership used when the Workbench runs as a global
+    /// cross-project temporary tab bar (`global_tabs == true`).
+    tab_roots: HashMap<Id, PathBuf>,
     loading: bool,
     /// Sidebar opened while saved state was still loading: create a fresh
     /// `New tab` once loading settles if the project has zero saved tabs.
     ensure_tab_on_load: bool,
     saved: Option<blake3::Hash>,
     storage_error: Option<String>,
+}
+
+/// Synthetic container key in `Workbench::projects` for the window-level
+/// temporary tab bar when `global_tabs` is enabled.
+const GLOBAL_TAB_STORE_KEY: &str = "__puppytwo_global_tabs__";
+
+fn global_tab_store_key() -> PathBuf {
+    PathBuf::from(GLOBAL_TAB_STORE_KEY)
 }
 #[derive(Clone)]
 struct DragTab {
@@ -131,6 +149,24 @@ impl Render for DragTab {
             .child(self.title.clone())
     }
 }
+/// Inline window-top-bar chrome rendered inside a top-edge group header when
+/// the Workbench owns Row 1 (`y = 0..40`) on a headerless main canvas.
+#[derive(Default)]
+pub struct WindowTopChrome {
+    /// Whether the Workbench sits directly at the window's top edge (`y = 0`).
+    pub window_top: bool,
+    /// Optional leading chrome before the top-left group's tabs (traffic-light
+    /// inset + expand-sidebar toggle while the left sidebar is collapsed).
+    pub leading: Option<AnyElement>,
+    /// Optional trailing chrome after the top-right group's tabs (Windows /
+    /// Linux CSD window caption buttons while the right drawer is closed).
+    pub trailing: Option<AnyElement>,
+}
+
+/// Supplies [`WindowTopChrome`] when the Workbench is mounted on a headerless
+/// main canvas.
+pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome>;
+
 /// Requests the workbench's items make of the window (routed by the shell):
 /// each opens something the workbench does not own.
 #[derive(Clone, Debug)]
@@ -147,11 +183,44 @@ pub enum WorkbenchEvent {
     /// The user closed the last remaining tab in the active project, leaving
     /// the workbench empty so the right sidebar can collapse cleanly.
     ClosedLastTab,
+    /// In global-tabs mode, switching to a temporary tab belonging to another
+    /// local project asks the shell to quietly sync its active workspace root.
+    ActiveProjectChanged(PathBuf),
+    /// Pane `tab`, dragged by its grip, dropped on pane `target`'s `edge`.
+    PaneDropped {
+        tab: Id,
+        target: Id,
+        edge: Edge,
+    },
+    /// Sidebar card `card` dropped on pane `target`'s `edge`: its panes
+    /// join there.
+    CardDropped {
+        card: String,
+        target: Id,
+        edge: Edge,
+    },
+    /// Pane `tab` leaves its card for a card of its own.
+    TakeOut(Id),
+    /// A new chat beside pane `tab`.
+    NewBeside(Id),
+    /// Terminal pane `tab` closes (and leaves its card).
+    CloseTerminal(Id),
+    /// Tab `tab` of the global container is gone.
+    GlobalTabClosed(Id),
+    /// The global container's panes were resized (a divider let go).
+    GlobalPanesResized,
 }
 impl EventEmitter<WorkbenchEvent> for Workbench {}
 pub struct Workbench {
     projects: HashMap<PathBuf, Project>,
     root: Option<PathBuf>,
+    /// Window-level temporary tab bar mode (decoupled from left-sidebar
+    /// project selection so tabs from multiple projects coexist side-by-side).
+    global_tabs: bool,
+    /// Fallback local project root for new blank tabs in `global_tabs` mode.
+    default_root: Option<PathBuf>,
+    /// Last active project root emitted via `ActiveProjectChanged`.
+    last_active_project: Option<PathBuf>,
     /// The shell's launcher and the contributions behind it.
     host: Option<Rc<dyn WorkbenchHost>>,
     confirm: Option<Id>,
@@ -179,19 +248,25 @@ pub struct Workbench {
     overflow_hidden: HashMap<Id, Vec<Id>>,
     /// The tab being dragged and where releasing it would put it.
     dragging: Option<Id>,
+    /// The pane a dragged pane or card is over, the edge it would split
+    /// off, and whether both halves would keep their minimum size.
+    pane_drop: Option<(Id, Edge, bool)>,
     drop_intent: Option<DropIntent>,
     /// `creationFailure`: an item a launcher tab could not become.
     creation_failure: Option<CreationFailure>,
     /// The close dialog refuses (an unconfirmed Cloud submission).
     close_blocked: bool,
     /// Tabs whose item is being released.
-    closing: std::collections::HashSet<Id>,
+    closing: std::collections::HashSet<(PathBuf, Id)>,
     /// What the host last heard (it hears only changes).
     shown: WorkbenchView,
     /// `active`: the sidebar shows the workbench (open, on its surface).
     /// Hidden items keep their content but are neither presented nor a
     /// command target.
     content_visible: bool,
+    /// Optional window-top-bar chrome provider when mounted at `y = 0` on a
+    /// headerless main canvas.
+    top_chrome: Option<TopChromeProvider>,
 }
 /// `AuxiliaryWorkbenchCreationFailure`: the tab, the item it was to be
 /// (`label`) and the contribution's retry (`retryCreation`).
@@ -230,6 +305,9 @@ impl Workbench {
             store_rx,
             projects: HashMap::new(),
             root: None,
+            global_tabs: false,
+            default_root: None,
+            last_active_project: None,
             host: None,
             confirm: None,
             close_focus: cx.focus_handle(),
@@ -246,13 +324,43 @@ impl Workbench {
             motion_frame: false,
             overflow_hidden: HashMap::new(),
             dragging: None,
+            pane_drop: None,
             drop_intent: None,
             creation_failure: None,
             close_blocked: false,
             closing: Default::default(),
             shown: WorkbenchView::default(),
             content_visible: true,
+            top_chrome: None,
         }
+    }
+    /// Enables or disables global cross-project temporary tabs (unbound from
+    /// per-project sidebar selection).
+    pub fn set_global_tabs(&mut self, enabled: bool) {
+        self.global_tabs = enabled;
+    }
+    /// Whether this workbench runs as a global cross-project temporary tab bar.
+    pub fn is_global_tabs(&self) -> bool {
+        self.global_tabs
+    }
+    pub(super) fn is_showing_global(&self) -> bool {
+        self.global_tabs && self.root.as_deref() == Some(std::path::Path::new(GLOBAL_TAB_STORE_KEY))
+    }
+    /// Sets (or clears, e.g. in File Mode) the window-top-bar chrome provider
+    /// for Row-1 header integration on a headerless main canvas.
+    pub fn set_top_chrome(
+        &mut self,
+        provider: Option<TopChromeProvider>,
+        cx: &mut Context<Self>,
+    ) {
+        self.top_chrome = provider;
+        cx.notify();
+    }
+    /// Whether the active project currently displays a group tab header bar
+    /// (2+ tabs in any group, or split groups).
+    pub fn has_top_header(&self) -> bool {
+        self.project()
+            .is_some_and(|p| !p.loading && p.layout.groups.values().any(|g| !g.tabs.is_empty()))
     }
     #[cfg(test)]
     pub fn content_visible(&self) -> bool {
@@ -310,10 +418,10 @@ impl Workbench {
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.persist(cx);
         self.sync_presentation(window, cx);
-        let mut roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
-        roots.sort();
+        let active_project = self.root().cloned();
+        let roots = self.open_roots();
         let view = WorkbenchView {
-            root: self.root.clone(),
+            root: active_project.clone(),
             roots,
             open_chats: self.open_resources(ItemKind::Chat, cx),
         };
@@ -321,6 +429,12 @@ impl Workbench {
             self.shown = view.clone();
             if let Some(host) = self.host.clone() {
                 host.changed(view, cx);
+            }
+        }
+        if self.is_showing_global() && active_project != self.last_active_project {
+            self.last_active_project = active_project.clone();
+            if let Some(next_root) = active_project {
+                cx.emit(WorkbenchEvent::ActiveProjectChanged(next_root));
             }
         }
         // The close dialog follows its item: a vanished item takes it down.

@@ -34,6 +34,8 @@ fn option(value: &str, label: &str) -> AgentSessionControlOption {
         label: label.into(),
         description: None,
         keywords: Some(value.into()),
+        provider: None,
+        efforts: Vec::new(),
     }
 }
 

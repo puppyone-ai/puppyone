@@ -1,4 +1,4 @@
-//! Tables in Chromium's auto layout inside a 12px scrollbar gutter, their
+//! Tables in Chromium's auto layout, edge to edge inside their border, their
 //! columns aligned as authored (`:---:`), in a horizontal viewport the
 //! keyboard can reach and scroll (`tabIndex=0`).
 use super::*;
@@ -61,6 +61,9 @@ pub(super) fn table(
             } else {
                 FontWeight::NORMAL
             },
+            fallbacks: Some(crate::ui::fonts::fallbacks(
+                crate::typography::fonts::Category::Sans,
+            )),
             ..Font::default()
         };
         let run = TextRun {
@@ -87,9 +90,9 @@ pub(super) fn table(
             maxima[c] = maxima[c].max(measure(cell, false, cx.window).clamp(76., 280.) + 18.);
         }
     }
-    // The table fills the answer width inside the wrapper border and the
-    // 12px gutter `scrollbar-gutter: stable` reserves.
-    let widths = column_widths(&maxima, cx.width - 2. - 12.);
+    // The table fills the answer width inside the wrapper border. No
+    // scrollbar gutter: a reserved strip read as an empty last column.
+    let widths = column_widths(&maxima, cx.width - 2.);
     let cell = |content: AnyElement, width: f32, last_col: bool, last_row: bool, header: bool| {
         div()
             .w(px(width))
@@ -134,6 +137,7 @@ pub(super) fn table(
                 FontWeight::NORMAL
             };
             cx.align = align.get(c).copied().and_then(text_align);
+            cx.join_before = if c == 0 { "\n" } else { "\t" };
             let content = rich(
                 &inlines,
                 false,
@@ -144,6 +148,7 @@ pub(super) fn table(
                 &format!("{path}.{r}.{c}"),
             );
             cx.align = None;
+            cx.join_before = "\n";
             row = row.child(cell(
                 content,
                 width,
@@ -193,7 +198,6 @@ pub(super) fn table(
         })
         .rounded(px(8.))
         .bg(a.markdown_disclosure_surface)
-        .pr(px(12.))
         .child(grid)
         .into_any_element()
 }

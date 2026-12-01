@@ -14,6 +14,7 @@ use super::agent_chat_view_model::AgentChatViewModel;
 use super::agent_theme::AgentTheme;
 use super::elements::mention_chip;
 use super::pickers::SessionPickers;
+use super::pickers::session_menu::{composer_frame, composer_prompt, composer_toolbar};
 use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
 };
@@ -28,7 +29,7 @@ use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
 use gpui::{prelude::*, *};
-use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::base::v_flex;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{InlineToken, InputContent};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -44,6 +45,8 @@ pub struct ComposerInput {
     pub previews: HashMap<String, String>,
     pub placeholder: String,
     pub runtime_label: String,
+    /// The Agent's brand mark for the session trigger.
+    pub runtime_icon_key: Option<String>,
     pub running: bool,
     pub stopping: bool,
     pub submitting: bool,
@@ -76,6 +79,7 @@ impl ComposerInput {
                 .collect(),
             placeholder: view.composer_placeholder.clone(),
             runtime_label: view.runtime.runtime_label.clone(),
+            runtime_icon_key: view.runtime.runtime_icon_key.clone(),
             running: view.running,
             stopping: state.stopping,
             submitting: view.submission_pending,
@@ -109,9 +113,8 @@ pub enum ComposerEvent {
     Stop,
     /// `onPaste`: images and files from the clipboard.
     Paste(PastedFiles),
-    /// "Add from computer" / "Add from workspace".
+    /// `+`: files from this computer.
     PickFiles,
-    PickWorkspace,
     /// A slash command was chosen.
     Command(String),
 }
@@ -128,11 +131,6 @@ pub struct ComposerView {
     /// Mentions removed by their Retry: their reference is acquired again,
     /// not released (`retryMentionRemoval`).
     retried: Vec<String>,
-    /// Whether the capsule has morphed into its 2-row full-width layout (M1).
-    multiline: bool,
-    /// Character count where single-line soft-wrap first triggered expansion,
-    /// providing hysteresis so widening the input never causes oscillation.
-    wrap_expand_chars: Option<usize>,
 }
 
 /// `.desktop-agent-prompt-mention`: the chip a mention token renders as,
@@ -316,17 +314,9 @@ impl ComposerView {
                 cx,
             )
         });
+        // The same prompt field as the launcher's first screen.
         input.update(cx, |input, cx| {
-            // One 1.5em line at rest; Enter sends, Shift+Enter breaks the line.
-            // Cap auto-grow at 7 rows before internal scrolling.
-            let size = crate::theme::ty().left.content;
-            input.prompt_text = Some((size, size * 1.5));
-            input.placeholder_color = Some(|t| AgentTheme::new(t).composer_placeholder);
-            input.min_height = size * 1.5;
-            input.appearance = false;
-            input.submit_on_enter = true;
-            input.paste_files = true;
-            input.set_max_rows(7, cx);
+            super::pickers::session_menu::configure_prompt(input, cx)
         });
         let references = Rc::<RefCell<HashMap<String, DraftReference>>>::default();
         let renderer = token_renderer(references.clone(), cx.weak_entity());
@@ -341,7 +331,6 @@ impl ComposerView {
             InputEvent::Changed => s.changed(cx),
         })
         .detach();
-        cx.observe(&input, |s, _, cx| s.sync_multiline(cx)).detach();
         cx.observe(&pickers, |_, _, cx| cx.notify()).detach();
         Self {
             input,
@@ -350,8 +339,6 @@ impl ComposerView {
             shown_draft: Default::default(),
             references,
             retried: Vec::new(),
-            multiline: false,
-            wrap_expand_chars: None,
         }
     }
     /// The conversation changed: the draft shows in the editor, and new
@@ -374,7 +361,6 @@ impl ComposerView {
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         self.sync(window, cx);
-        self.sync_multiline(cx);
         cx.notify();
     }
     /// Whether the editor is composing (IME) text.
@@ -504,143 +490,53 @@ impl ComposerView {
             mentions: document.1,
             removed,
         });
-        self.sync_multiline(cx);
     }
 
-    /// Approximate display width units (ASCII = 1, wide/CJK = 2) for safe
-    /// collapse hysteresis when no single-line wrap threshold was measured.
-    fn weighted_len(text: &str) -> usize {
-        text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
-    }
-
-    /// Adaptive M1 morphing: stay a compact 42px single-line pill while text
-    /// fits on one line with no visual attachments; morph into a full-width
-    /// 2-row soft card on newline, soft-wrap, or visual attachment, with
-    /// hysteresis so widening the text field never oscillates.
-    fn sync_multiline(&mut self, cx: &mut Context<Self>) {
-        let has_visual = self.data.references.iter().any(is_agent_media_reference);
-        let text = self.input.read(cx).current_text(cx);
-        let has_newline = text.contains('\n');
-        let wrap_rows = self.input.read(cx).wrap_row_count(cx);
-        let chars = text.chars().count();
-
-        let next = if has_visual || has_newline {
-            true
-        } else if wrap_rows > 1 {
-            if !self.multiline && wrap_rows == 2 {
-                self.wrap_expand_chars = Some(chars);
-            }
-            true
-        } else if !self.multiline || text.is_empty() {
-            self.wrap_expand_chars = None;
-            false
-        } else {
-            match self.wrap_expand_chars {
-                Some(trigger) => chars + 6 >= trigger,
-                None => Self::weighted_len(&text) > 20,
-            }
-        };
-
-        if !next {
-            self.wrap_expand_chars = None;
-        }
-        if next != self.multiline {
-            self.multiline = next;
-            cx.notify();
-        }
-    }
-
-    /// `AgentComposer`: M1 adaptive floating capsule (`[+ | prompt | ↑]` at
-    /// 1 line, morphing into full-width text over `[+ ... ↑]` when multiline
-    /// or holding visual attachments), with quiet session chips below on 16pt.
+    /// `AgentComposer`: the same card as the launcher's first screen, the
+    /// prompt over `[+] … [session trigger][↑]`.
     fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.data.clone();
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
         let attach = self.render_attach(&view, &a, cx);
         let primary = self.render_primary_action(&view, &a, cx);
-        let controls = self.render_controls_row(&view, window, cx);
+        let unified_control = self.render_unified_control(&view, cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
-        let size = theme::ty().left.content;
-        let line_height = size * 1.5;
-        let text_pad_y = ((toolbar::CAPSULE_ACTION - line_height) * 0.5).max(3.);
         let visual = self.render_visual_attachments(cx);
         let has_visual = visual.is_some();
-        let expanded = self.multiline || has_visual;
         let commands = self.render_commands(cx);
-        let body: AnyElement = if expanded {
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .child(
-                    div()
-                        .debug_selector(|| "agent-composer-input".into())
-                        .w_full()
-                        .min_w_0()
-                        .pt(px(if has_visual { 6. } else { 11. }))
-                        .pb(px(4.))
-                        // 9px wrapper + Textarea's 4px inner inset = 13px symmetric horizontal padding.
-                        .px(px(9.))
-                        .text_size(px(size))
-                        .line_height(px(line_height))
-                        .child(self.input.clone()),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .pt(px(2.))
-                        .pb(px(6.))
-                        .px(px(6.))
-                        .child(attach)
-                        .child(primary),
-                )
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_end()
-                .gap(px(2.))
-                .p(px(5.))
-                .child(attach)
-                .child(
-                    div()
-                        .debug_selector(|| "agent-composer-input".into())
-                        .flex_1()
-                        .min_w_0()
-                        .py(px(text_pad_y))
-                        .text_size(px(size))
-                        .line_height(px(line_height))
-                        .child(self.input.clone()),
-                )
-                .child(primary)
-                .into_any_element()
-        };
-        v_flex()
+        let body = v_flex()
             .w_full()
             .min_w_0()
-            .max_w(px(900.))
-            .mx_auto()
-            .children(commands.map(|c| div().mb(px(6.)).child(c)))
+            .child(
+                composer_prompt(has_visual)
+                    .debug_selector(|| "agent-composer-input".into())
+                    .child(self.input.clone()),
+            )
+            .child(
+                composer_toolbar()
+                    .child(attach)
+                    .child(div().flex_1())
+                    .children(unified_control)
+                    .child(primary),
+            );
+        div()
+            .w_full()
+            .min_w_0()
             .child(
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .rounded(px(if expanded { 18. } else { 21. }))
-                    .border_1()
-                    .border_color(if focused {
-                        a.composer_border_focus
-                    } else {
-                        a.composer_border
-                    })
-                    .bg(a.composer_surface)
-                    .when(view.composer_disabled, |d| d.opacity(0.72))
-                    .children(visual)
-                    .child(body),
+                    .max_w(px(super::CHAT_COLUMN_MAX))
+                    .mx_auto()
+                    .children(commands.map(|c| div().mb(px(6.)).child(c)))
+                    .child(
+                        composer_frame(&a, focused)
+                            .when(view.composer_disabled, |d| d.opacity(0.72))
+                            .children(visual)
+                            .child(body),
+                    ),
             )
-            .children(controls)
             .into_any_element()
     }
 }

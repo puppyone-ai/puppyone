@@ -17,7 +17,36 @@ pub(super) fn code_block(
         language.to_owned()
     };
     let code = theme::ty().right.code;
+    let line_height = code * 1.5;
     let label: SharedString = crate::localization::t("common.action.copy").into();
+    let source = text.replace('\t', "  ");
+    let body: AnyElement = if source.is_empty() {
+        div().h(px(line_height)).into_any_element()
+    } else {
+        cx.order += 1;
+        let font = Font {
+            family: theme::mono().into(),
+            fallbacks: Some(crate::ui::fonts::fallbacks(
+                crate::typography::fonts::Category::Monospace,
+            )),
+            ..Font::default()
+        };
+        let mut rich = RichText::plain(
+            SharedString::from(format!("{}:{path}:code", cx.key)),
+            source,
+            font,
+            code,
+            line_height,
+            a.text_muted,
+            WhiteSpace::Nowrap,
+        )
+        .document_order(cx.order)
+        .selection_color(t.selection.into());
+        if let Some(selection) = cx.selection.clone() {
+            rich = rich.with_host(selection, cx.row_index);
+        }
+        rich.into_any_element()
+    };
     div()
         .w_full()
         .min_w_0()
@@ -76,12 +105,7 @@ pub(super) fn code_block(
                 .overflow_scroll()
                 .px(px(12.))
                 .py(px(10.))
-                .font_family(theme::mono())
-                .text_size(px(code))
-                .line_height(px(code * 1.5))
-                .text_color(a.text_muted)
-                .whitespace_nowrap()
-                .child(text.replace('\t', "  ")),
+                .child(body),
         )
         .into_any_element()
 }

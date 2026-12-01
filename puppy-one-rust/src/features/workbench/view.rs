@@ -2,30 +2,64 @@
 //! each shows, drag and split previews, and the creation-failure notice.
 use super::*;
 
+/// Which outer edges of the Workbench a leaf group touches.
+#[derive(Clone, Copy, Default)]
+pub(super) struct GroupEdges {
+    pub top: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
 impl Workbench {
-    pub(super) fn group(
+    pub(super) fn group(&mut self, id: Id, edges: GroupEdges, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        crate::ui::layout::with_bounds(("group-bounds", id), move |bounds, window, cx| {
+            let width = f32::from(bounds.size.width);
+            entity.update(cx, |s, cx| s.render_group_body(id, width, edges, window, cx))
+        })
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .into_any_element()
+    }
+
+    fn render_group_body(
         &mut self,
         id: Id,
+        width: f32,
+        edges: GroupEdges,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
-        let g = self.project().unwrap().layout.groups[&id].clone();
-        let width = self
-            .bounds
-            .get(&id)
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(360.);
-        // `AuxiliaryWorkbenchPanel`: with no items at all the launcher fills
-        // the panel and there is no tab header.
-        let empty = self
-            .project()
-            .unwrap()
-            .layout
-            .groups
-            .values()
-            .all(|g| g.tabs.is_empty());
-        let header = (!empty).then(|| self.render_header(id, width, cx));
+        let Some(project) = self.project() else {
+            return div().size_full().bg(t.agent()).into_any_element();
+        };
+        let Some(g) = project.layout.groups.get(&id).cloned() else {
+            return div().size_full().bg(t.agent()).into_any_element();
+        };
+        // In Agent View (`global_tabs`), each pane sits under its card name bar.
+        // In Files View (project-scoped right sidebar), keep the tab bar whenever
+        // the workbench has any tab so `+` and history controls stay reachable.
+        let panes = self.is_showing_global();
+        let empty = project.layout.groups.values().all(|g| g.tabs.is_empty());
+        let show_header = panes || !empty;
+        let header = show_header.then(|| {
+            let top_chrome = edges
+                .top
+                .then(|| self.top_chrome.as_ref().map(|f| f(window, cx)))
+                .flatten()
+                .unwrap_or_default();
+            let window_top = top_chrome.window_top;
+            let leading = edges.left.then_some(top_chrome.leading).flatten();
+            let trailing = edges.right.then_some(top_chrome.trailing).flatten();
+            if panes {
+                self.render_pane_bar(id, g.active, window_top, leading, trailing, cx)
+            } else {
+                self.render_header(id, width, window_top, leading, trailing, cx)
+                    .into_any_element()
+            }
+        });
         let split_preview = match self.drop_intent {
             Some(DropIntent::Split {
                 group,
@@ -75,18 +109,31 @@ impl Workbench {
             }
             Some(Content::Launcher) => match self.host.clone() {
                 Some(host) => {
+                    let tab_root = g
+                        .active
+                        .and_then(|tab| self.tab_root(tab).cloned())
+                        .or_else(|| self.root().cloned());
+                    let can_chat = tab_root
+                        .as_deref()
+                        .map_or_else(|| self.can_create(ItemKind::Chat), |r| self.can_create_for(r, ItemKind::Chat));
+                    let can_terminal = tab_root.as_deref().map_or_else(
+                        || self.can_create(ItemKind::Terminal),
+                        |r| self.can_create_for(r, ItemKind::Terminal),
+                    );
                     let context = LauncherContext {
                         group: id,
                         tab: g.active,
+                        root: tab_root,
                         width,
-                        can_chat: self.can_create(ItemKind::Chat),
-                        can_terminal: self.can_create(ItemKind::Terminal),
+                        can_chat,
+                        can_terminal,
+                        global: self.is_showing_global(),
                     };
                     host.launcher(context, window, cx)
                 }
                 None => div().into_any_element(),
             },
-            None => div().size_full().bg(t.auxiliary()).into_any_element(),
+            None => div().size_full().bg(t.agent()).into_any_element(),
         };
         let group = v_flex()
             .id(("group", id))
@@ -95,8 +142,13 @@ impl Workbench {
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .bg(t.auxiliary())
+            .bg(t.agent())
             .children(header);
+        let group = if panes {
+            self.pane_drop_zone(id, group, cx)
+        } else {
+            group
+        };
         let entity = cx.entity();
         group
             .child(
@@ -117,11 +169,11 @@ impl Workbench {
                     .child(
                         canvas(
                             move |bounds, _, cx| {
-                                entity.update(cx, |s, cx| {
-                                    // Header density follows the measured group width.
-                                    if s.bounds.insert(id, bounds) != Some(bounds) {
-                                        cx.notify();
-                                    }
+                                // Record content bounds silently for keyboard split checks
+                                // (`move_active_to_edge`); layout already uses exact current-frame
+                                // bounds via `with_bounds` above without needing a second draw.
+                                entity.update(cx, |s, _| {
+                                    s.bounds.insert(id, bounds);
                                 });
                             },
                             |_, _, _, _| {},
@@ -130,24 +182,7 @@ impl Workbench {
                         .size_full(),
                     )
                     .when_some(split_preview, |d, (edge, allowed)| {
-                        // `.desktop-terminal-drop-preview`: the half the tab would take.
-                        // Refused drops stripe 10% / 18% danger at 135deg, 5px each.
-                        let preview = div()
-                            .absolute()
-                            .bg(if allowed { theme::alpha(t.accent, 0.14) } else { theme::alpha(t.danger, 0.10) })
-                            .when(!allowed, |d| {
-                                d.child(
-                                    div()
-                                        .size_full()
-                                        .bg(pattern_slash(theme::alpha(t.danger, 0.089), 5., 5.)),
-                                )
-                            });
-                        d.child(match edge {
-                            Edge::Left => preview.top_0().bottom_0().left_0().w(relative(0.5)),
-                            Edge::Right => preview.top_0().bottom_0().right_0().w(relative(0.5)),
-                            Edge::Top => preview.left_0().right_0().top_0().h(relative(0.5)),
-                            Edge::Bottom => preview.left_0().right_0().bottom_0().h(relative(0.5)),
-                        })
+                        d.child(drop_preview(edge, allowed, &t))
                     })
                     .on_drag_move::<DragTab>(cx.listener(move |s, e: &DragMoveEvent<DragTab>, _, cx| {
                         let drag = e.drag(cx).clone();
@@ -195,17 +230,25 @@ impl Workbench {
                         cx.notify();
                     })),
             )
+            // Over the whole pane, name bar and content: the half a dragged
+            // pane or card would take.
+            .children(
+                self.pane_drop
+                    .filter(|(group, ..)| panes && *group == id)
+                    .map(|(_, edge, allowed)| drop_preview(edge, allowed, &t)),
+            )
             .into_any_element()
     }
 
     pub(super) fn node(
         &mut self,
         node: &Node,
+        edges: GroupEdges,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match node {
-            Node::Group(id) => self.group(*id, window, cx),
+            Node::Group(id) => self.group(*id, edges, cx),
             Node::Split {
                 id,
                 axis,
@@ -215,98 +258,120 @@ impl Workbench {
             } => {
                 let id = *id;
                 let axis = *axis;
-                let t = cx.palette();
-                let a = self.node(first, window, cx);
-                let b = self.node(second, window, cx);
+                let ratio = *ratio;
+                let (first_edges, second_edges) = if axis == Axis::Horizontal {
+                    (
+                        GroupEdges {
+                            top: edges.top,
+                            left: edges.left,
+                            right: false,
+                        },
+                        GroupEdges {
+                            top: edges.top,
+                            left: false,
+                            right: edges.right,
+                        },
+                    )
+                } else {
+                    (
+                        GroupEdges {
+                            top: edges.top,
+                            left: edges.left,
+                            right: edges.right,
+                        },
+                        GroupEdges {
+                            top: false,
+                            left: edges.left,
+                            right: edges.right,
+                        },
+                    )
+                };
+                let a = self.node(first, first_edges, window, cx);
+                let b = self.node(second, second_edges, window, cx);
                 let entity = cx.entity();
-                let horizontal = axis == Axis::Horizontal;
-                // `grid-template-*: (100% - 1px) × ratio | 1px | rest`.
-                let total = self.bounds.get(&id).map(|b| {
-                    f32::from(if horizontal {
-                        b.size.width
-                    } else {
-                        b.size.height
-                    })
-                });
-                let first_size = total.map(|total| (total - layout::DIVIDER).max(0.) * ratio);
                 let resizing = self.drag_split.map(|d| d.0) == Some(id);
-                // `.desktop-terminal-splitter`: the 1px painter in the flow and
-                // an 8px hit lane centred on it, above both panes, whose stroke
-                // paints the hover and drag states over the painter.
-                let painter = div()
-                    .flex_shrink_0()
-                    .when(horizontal, |d| d.w(px(layout::DIVIDER)).h_full())
-                    .when(!horizontal, |d| d.h(px(layout::DIVIDER)).w_full())
-                    .bg(t.divider);
+                let horizontal = axis == Axis::Horizontal;
                 let hit = theme::metric::PANE_SASH;
                 let offset = (hit - layout::DIVIDER) / 2.;
-                let start = first_size.map(px).unwrap_or(px(0.)) - px(offset);
-                let lane = ResizeHandle::new(
-                    ("split-sash", id),
-                    if horizontal {
-                        gpui::Axis::Horizontal
+                crate::ui::layout::with_bounds(("split-bounds", id), move |bounds, _, cx| {
+                    // Record split container bounds silently for sash drag starts;
+                    // the panes and sash below already lay out from this frame's exact `bounds`.
+                    entity.update(cx, |s, _| {
+                        s.bounds.insert(id, bounds);
+                    });
+                    let t = cx.palette();
+                    // `grid-template-*: (100% - 1px) × ratio | 1px | rest`.
+                    let total = f32::from(if horizontal {
+                        bounds.size.width
                     } else {
-                        gpui::Axis::Vertical
-                    },
-                )
-                .stroke_at(offset)
-                .resizing(resizing)
-                .on_drag_start(cx.listener(move |s, _, _, cx| {
-                    if let Some(bounds) = s.bounds.get(&id) {
-                        s.drag_split = Some((id, axis, *bounds));
-                    }
-                    cx.notify();
-                }))
-                .absolute()
-                .occlude()
-                .when(horizontal, |d| d.top_0().bottom_0().left(start).w(px(hit)))
-                .when(!horizontal, |d| d.left_0().right_0().top(start).h(px(hit)));
-                div()
-                    .relative()
-                    .flex()
-                    .when(!horizontal, |d| d.flex_col())
-                    .size_full()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .map(|d| match (horizontal, first_size) {
-                                (true, Some(size)) => d.w(px(size)).h_full(),
-                                (true, None) => d.w(relative(*ratio)).h_full(),
-                                (false, Some(size)) => d.h(px(size)).w_full(),
-                                (false, None) => d.h(relative(*ratio)).w_full(),
-                            })
-                            .child(a),
+                        bounds.size.height
+                    });
+                    let first_size = (total - layout::DIVIDER).max(0.) * ratio;
+                    // `.desktop-terminal-splitter`: the 1px painter in the flow and
+                    // an 8px hit lane centred on it, above both panes, whose stroke
+                    // paints the hover and drag states over the painter.
+                    let painter = div()
+                        .flex_shrink_0()
+                        .when(horizontal, |d| d.w(px(layout::DIVIDER)).h_full())
+                        .when(!horizontal, |d| d.h(px(layout::DIVIDER)).w_full())
+                        .bg(t.divider);
+                    let start = px(first_size - offset);
+                    let drag_entity = entity.clone();
+                    let lane = ResizeHandle::new(
+                        ("split-sash", id),
+                        if horizontal {
+                            gpui::Axis::Horizontal
+                        } else {
+                            gpui::Axis::Vertical
+                        },
                     )
-                    .child(painter)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(b),
-                    )
-                    .when(first_size.is_some(), |d| d.child(lane))
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                entity.update(cx, |s, cx| {
-                                    if s.bounds.insert(id, bounds) != Some(bounds) {
-                                        cx.notify();
-                                    }
-                                });
-                            },
-                            |_, _, _, _| {},
+                    .stroke_at(offset)
+                    .resizing(resizing)
+                    .on_drag_start(move |_, _, cx| {
+                        drag_entity.update(cx, |s, cx| {
+                            if let Some(bounds) = s.bounds.get(&id) {
+                                s.drag_split = Some((id, axis, *bounds));
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .absolute()
+                    .occlude()
+                    .when(horizontal, |d| d.top_0().bottom_0().left(start).w(px(hit)))
+                    .when(!horizontal, |d| d.left_0().right_0().top(start).h(px(hit)));
+                    div()
+                        .relative()
+                        .flex()
+                        .when(!horizontal, |d| d.flex_col())
+                        .size_full()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .when(horizontal, |d| d.w(px(first_size)).h_full())
+                                .when(!horizontal, |d| d.h(px(first_size)).w_full())
+                                .child(a),
                         )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .into_any_element()
+                        .child(painter)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(b),
+                        )
+                        .child(lane)
+                        .into_any_element()
+                })
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .into_any_element()
             }
         }
     }
@@ -383,6 +448,11 @@ impl Workbench {
     }
 
     pub(super) fn end_drag(&mut self, cx: &mut Context<Self>) {
+        // A divider let go in the global container: whoever arranges its
+        // panes keeps the new sizes.
+        if self.drag_split.is_some() && self.is_showing_global() {
+            cx.emit(WorkbenchEvent::GlobalPanesResized);
+        }
         if self.drag_split.is_some() || self.drop_intent.is_some() || self.dragging.is_some() {
             self.drag_split = None;
             self.drop_intent = None;
@@ -479,7 +549,16 @@ impl Render for Workbench {
                 .child(crate::localization::t("workspace.restoring.message"))
                 .into_any_element()
         } else if let Some(tree) = tree {
-            self.node(&tree, window, cx)
+            self.node(
+                &tree,
+                GroupEdges {
+                    top: true,
+                    left: true,
+                    right: true,
+                },
+                window,
+                cx,
+            )
         } else {
             div()
                 .p(px(24.))
@@ -490,7 +569,7 @@ impl Render for Workbench {
         let context_menu = self.render_context_menu(cx);
         div()
             .size_full()
-            .bg(t.auxiliary())
+            .bg(t.agent())
             .text_color(t.text)
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if let Some((id, axis, b)) = s.drag_split {
@@ -540,5 +619,30 @@ impl Render for Workbench {
                     .child(div().flex_1().min_h_0().child(content)),
             )
             .children(self.creation_notice(cx))
+    }
+}
+
+/// `.desktop-terminal-drop-preview`: the half a dropped tab or pane would
+/// take. Refused drops stripe 10% / 18% danger at 135deg, 5px each.
+fn drop_preview(edge: Edge, allowed: bool, t: &Theme) -> Div {
+    let preview = div()
+        .absolute()
+        .bg(if allowed {
+            theme::alpha(t.accent, 0.14)
+        } else {
+            theme::alpha(t.danger, 0.10)
+        })
+        .when(!allowed, |d| {
+            d.child(
+                div()
+                    .size_full()
+                    .bg(pattern_slash(theme::alpha(t.danger, 0.089), 5., 5.)),
+            )
+        });
+    match edge {
+        Edge::Left => preview.top_0().bottom_0().left_0().w(relative(0.5)),
+        Edge::Right => preview.top_0().bottom_0().right_0().w(relative(0.5)),
+        Edge::Top => preview.left_0().right_0().top_0().h(relative(0.5)),
+        Edge::Bottom => preview.left_0().right_0().bottom_0().h(relative(0.5)),
     }
 }

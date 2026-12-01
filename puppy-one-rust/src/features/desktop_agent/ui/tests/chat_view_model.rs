@@ -500,6 +500,71 @@ fn inspection(models: Value, modes: Value) -> RuntimeInspection {
     }))
 }
 
+/// Agent → provider → model: the same model through two providers is two
+/// choices, each under its provider's name; one provider names none.
+#[test]
+fn models_from_several_providers_are_listed_provider_by_provider() {
+    let several = inspection(
+        json!([
+            { "id": "anthropic/claude-opus", "model": "anthropic/claude-opus", "displayName": "Claude Opus",
+              "description": "", "isDefault": true, "providerId": "anthropic" },
+            { "id": "google-antigravity/claude-opus", "model": "google-antigravity/claude-opus",
+              "displayName": "Claude Opus", "description": "", "isDefault": false, "providerId": "google-antigravity" },
+            { "id": "anthropic/claude-haiku", "model": "anthropic/claude-haiku", "displayName": "Claude Haiku",
+              "description": "", "isDefault": false, "providerId": "anthropic" },
+        ]),
+        json!([]),
+    );
+    let controls = derive_agent_session_controls(
+        Some(&several),
+        AgentSessionControlSelection {
+            selected_model: Some("google-antigravity/claude-opus"),
+            ..Default::default()
+        },
+    );
+    let models: Vec<(&str, Option<&str>)> = controls[0]
+        .options
+        .iter()
+        .map(|o| (o.value.as_str(), o.provider.as_deref()))
+        .collect();
+    assert_eq!(
+        models,
+        vec![
+            ("anthropic/claude-opus", Some("Anthropic")),
+            ("anthropic/claude-haiku", Some("Anthropic")),
+            ("google-antigravity/claude-opus", Some("Google Antigravity")),
+        ]
+    );
+    // A conversation under way stays on its provider: only its models
+    // remain, still under its name.
+    let locked = derive_agent_session_controls(
+        Some(&several),
+        AgentSessionControlSelection {
+            selected_model: Some("google-antigravity/claude-opus"),
+            locked_provider: Some("google-antigravity"),
+            ..Default::default()
+        },
+    );
+    let models: Vec<(&str, Option<&str>)> = locked[0]
+        .options
+        .iter()
+        .map(|o| (o.value.as_str(), o.provider.as_deref()))
+        .collect();
+    assert_eq!(
+        models,
+        vec![("google-antigravity/claude-opus", Some("Google Antigravity"))]
+    );
+    let one = inspection(
+        json!([
+            { "id": "a", "model": "a", "displayName": "A", "description": "", "isDefault": true, "providerId": "anthropic" },
+            { "id": "b", "model": "b", "displayName": "B", "description": "", "isDefault": false, "providerId": "anthropic" },
+        ]),
+        json!([]),
+    );
+    let controls = derive_agent_session_controls(Some(&one), AgentSessionControlSelection::default());
+    assert!(controls[0].options.iter().all(|o| o.provider.is_none()));
+}
+
 #[test]
 fn projects_native_model_and_mode_capabilities_without_inventing_effort() {
     let inspection = inspection(
@@ -519,6 +584,7 @@ fn projects_native_model_and_mode_capabilities_without_inventing_effort() {
             selected_model: Some("auto"),
             selected_effort: None,
             selected_mode: Some("agent"),
+            locked_provider: None,
         },
     );
     let ids: Vec<AgentSessionControlId> = controls.iter().map(|c| c.id).collect();
@@ -557,6 +623,7 @@ fn derives_effort_only_from_the_selected_models_native_variants() {
             selected_model: Some("deep"),
             selected_effort: Some("high"),
             selected_mode: None,
+            locked_provider: None,
         },
     );
     let ids: Vec<AgentSessionControlId> = controls.iter().map(|c| c.id).collect();
@@ -723,4 +790,21 @@ fn a_prompt_in_the_live_tail_removes_the_empty_cue() {
         })
         .show_ready_empty_state
     );
+}
+
+/// Each provider runs its own harness: once the first message goes out the
+/// conversation stays on its provider, and only that provider's models
+/// remain to choose.
+#[test]
+fn a_conversation_under_way_keeps_its_provider() {
+    let mut state = ready_state();
+    state.selected_provider_id = Some("google-antigravity".into());
+    assert_eq!(
+        state.locked_provider(),
+        None,
+        "before the first message any provider goes"
+    );
+    state.pending_prompt = Some("Hello".into());
+    assert!(state.conversation_started());
+    assert_eq!(state.locked_provider(), Some("google-antigravity"));
 }

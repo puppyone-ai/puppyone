@@ -25,6 +25,7 @@ pub fn next_agent_stream_text(displayed: &str, authoritative: &str) -> String {
 /// `splitStreamingMarkdown(text)`: `{ stable, tail }`. A validated GFM table
 /// is the one exception to keeping incomplete blocks in the tail: once its
 /// header contract is complete, newline-terminated body rows become stable.
+#[cfg(test)]
 pub fn split_streaming_markdown(text: &str) -> (String, String) {
     let normalized = normalize_newlines(text);
     let mut open_fence: Option<OpenMarkdownFence> = None;
@@ -96,16 +97,19 @@ pub fn split_streaming_markdown(text: &str) -> (String, String) {
     )
 }
 
+#[cfg(test)]
 fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+#[cfg(test)]
 fn gfm_table_header_column_count(line: &str) -> Option<usize> {
     split_gfm_table_cells(line)
         .filter(|cells| !cells.is_empty())
         .map(|cells| cells.len())
 }
 
+#[cfg(test)]
 fn is_gfm_table_delimiter(line: &str, header_columns: usize) -> bool {
     static CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:?-+:?$").expect("cell"));
     split_gfm_table_cells(line).is_some_and(|cells| {
@@ -113,12 +117,14 @@ fn is_gfm_table_delimiter(line: &str, header_columns: usize) -> bool {
     })
 }
 
+#[cfg(test)]
 const GFM_TABLE_HTML_BLOCK_TAGS: &str = "address|article|aside|base|basefont|blockquote|body|caption|center|col|\
 colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|\
 head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|\
 section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 
 /// Flow blocks end a GFM table instead of becoming padded body rows.
+#[cfg(test)]
 fn interrupts_gfm_table(line: &str) -> bool {
     static INDENTED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(?: {4}|\t)").expect("indented"));
@@ -147,6 +153,7 @@ fn interrupts_gfm_table(line: &str) -> bool {
 
 /// Splits only structural pipes, leaving escaped pipes and inline code
 /// intact.
+#[cfg(test)]
 fn split_gfm_table_cells(line: &str) -> Option<Vec<String>> {
     let source: Vec<char> = text::trim(line).chars().collect();
     let mut cells: Vec<String> = Vec::new();

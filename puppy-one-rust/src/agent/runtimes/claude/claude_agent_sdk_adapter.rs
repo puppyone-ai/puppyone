@@ -19,7 +19,7 @@ use super::claude_interactions::{
 use super::claude_message_channel::{ClaudeMessageChannel, create_claude_user_message};
 use super::claude_native_values::{
     bounded, clean_environment, compatible_claude_effort, normalize_account, normalize_commands,
-    normalize_date, normalize_models,
+    normalize_date, normalize_models, normalize_providers,
 };
 use super::claude_prompt_input::{
     CLAUDE_NATIVE_IMAGE_MAX_BYTES, CLAUDE_NATIVE_IMAGE_MIME_TYPES,
@@ -586,7 +586,7 @@ impl ClaudeAgentSdkAdapter {
             .build();
         json!({
             "account": account,
-            "providers": [],
+            "providers": normalize_providers(&models),
             "models": models,
             "modes": [
                 { "id": "agent", "displayName": "Agent", "description": "Claude Code's standard permission flow.", "isDefault": true },

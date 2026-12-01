@@ -3,23 +3,367 @@
 //! and the saved state.
 use super::*;
 
+/// One tab of the window's global tab container, for Puppy Two's sidebar,
+/// which lists every tab under one of its cards.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlobalTab {
+    /// The group showing it; `None` while its card is not shown (it keeps
+    /// running unseen).
+    pub group: Option<Id>,
+    pub tab: Id,
+    /// The folder the tab's item works in.
+    pub root: PathBuf,
+    pub launcher: bool,
+    /// What the tab holds once it is no launcher, and how that stands
+    /// (`None` while saved and not yet reopened).
+    pub kind: Option<ItemKind>,
+    pub status: Option<ItemStatus>,
+    pub active: bool,
+    pub running: bool,
+    /// The item waits for the user (an approval or a question).
+    pub waiting: bool,
+    pub title: String,
+    /// `title` is the item's own, not a stand-in while it loads.
+    pub own_title: bool,
+    pub icon_key: Option<String>,
+    /// What the tab is saved as; a launcher has none.
+    pub retained: Option<RetainedItem>,
+}
+
 impl Workbench {
-    /// The project at `root` is shown (a local folder, or a hosted
-    /// Project's Agent location).
-    pub fn show(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.attach(root, cx);
+    /// Every tab of the global container, shown or not, by id.
+    pub fn global_tabs(&self, cx: &App) -> Vec<GlobalTab> {
+        let key = global_tab_store_key();
+        let Some(p) = self.projects.get(&key) else {
+            return Vec::new();
+        };
+        let shown = self.root.as_ref() == Some(&key);
+        let mut tabs: Vec<Id> = p.content.keys().copied().collect();
+        tabs.sort_unstable();
+        let mut out = Vec::new();
+        for tab in tabs {
+            let (Some(content), Some(root)) = (
+                p.content.get(&tab),
+                p.tab_roots.get(&tab).or(self.default_root.as_ref()),
+            ) else {
+                continue;
+            };
+            let group = p
+                .layout
+                .groups
+                .iter()
+                .find(|(_, g)| g.tabs.contains(&tab))
+                .map(|(id, g)| (*id, g.active == Some(tab)));
+            let mut entry = GlobalTab {
+                group: group.map(|(id, _)| id),
+                tab,
+                root: root.clone(),
+                launcher: false,
+                kind: None,
+                status: None,
+                active: shown
+                    && group.is_some_and(|(id, active)| active && id == p.layout.active_group),
+                running: false,
+                waiting: false,
+                title: String::new(),
+                own_title: false,
+                icon_key: None,
+                retained: None,
+            };
+            match content {
+                Content::Launcher | Content::Retained(RetainedItem::Launcher) => {
+                    entry.launcher = true;
+                }
+                Content::Retained(item) => {
+                    entry.title = item.title();
+                    entry.kind = item.kind();
+                    entry.icon_key = match item {
+                        RetainedItem::Chat { runtime, .. } => Some(runtime.icon_key().into()),
+                        RetainedItem::Terminal { runtime, .. } => {
+                            runtime.map(|r| r.icon_key().into())
+                        }
+                        RetainedItem::Launcher => None,
+                    };
+                    entry.retained = Some(item.clone());
+                }
+                Content::Item { item, .. } => {
+                    let snapshot = item.snapshot(cx);
+                    entry.kind = Some(item.kind());
+                    entry.status = Some(snapshot.status);
+                    entry.running = snapshot.running;
+                    entry.waiting = snapshot.waiting;
+                    entry.title = snapshot.title;
+                    entry.own_title = snapshot.own_title;
+                    entry.icon_key = snapshot.icon_key;
+                    entry.retained = Some(item.retained(cx));
+                }
+            }
+            out.push(entry);
+        }
+        out
     }
 
-    /// The shown project.
-    pub fn root(&self) -> Option<&PathBuf> {
+    /// Shows the global container's panes as `tree` lays them out, `active`
+    /// focused; its other tabs keep running unseen. Panes whose tab is gone
+    /// are left out.
+    pub fn show_panes(
+        &mut self,
+        tree: Option<&PaneTree>,
+        active: Option<Id>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_showing_global() {
+            return;
+        }
+        let Some(p) = self.project_mut() else {
+            return;
+        };
+        let tree = tree.and_then(|t| t.keep(&|tab| p.content.contains_key(&tab)));
+        let shown = p.layout.pane_tree();
+        let same = match (&tree, &shown) {
+            (Some(a), Some(b)) => a.same(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same
+            && active.is_none_or(|a| {
+                p.layout
+                    .groups
+                    .get(&p.layout.active_group)
+                    .is_some_and(|g| g.active == Some(a))
+            })
+        {
+            return;
+        }
+        let next = p
+            .content
+            .keys()
+            .copied()
+            .max()
+            .map_or(0, |id| id + 1)
+            .max(p.layout.next_id());
+        p.layout = Layout::from_tree(tree.as_ref(), active, next);
+        p.loading = false;
+        p.ensure_tab_on_load = false;
+        self.bounds.clear();
+        self.overflow = None;
+        self.pane_drop = None;
+        cx.notify();
+    }
+
+    /// The global container's panes as they show.
+    pub fn shown_panes(&self) -> Option<PaneTree> {
+        if !self.is_showing_global() {
+            return None;
+        }
+        self.project()?.layout.pane_tree()
+    }
+
+    /// A new tab of the global container that reopens `item` in `root`.
+    pub fn open_retained(
+        &mut self,
+        root: PathBuf,
+        item: RetainedItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Id, Id)> {
+        if !self.global_tabs || matches!(item, RetainedItem::Launcher) {
+            return None;
+        }
+        self.ensure_global_container(root.clone());
+        let (group, tab) = {
+            let p = self.project_mut()?;
+            p.loading = false;
+            p.ensure_tab_on_load = false;
+            let group = p.layout.active_group;
+            let tab = p.layout.add(group);
+            p.content.insert(tab, Content::Retained(item.clone()));
+            p.tab_roots.insert(tab, root);
+            p.layout.activate(group, tab);
+            (group, tab)
+        };
+        self.reopen(group, tab, item, window, cx);
+        Some((group, tab))
+    }
+
+    /// A launcher tab of the global container now starts its item in `root`.
+    pub fn set_launcher_root(&mut self, tab: Id, root: PathBuf, cx: &mut Context<Self>) -> bool {
+        if !self.is_showing_global() {
+            return false;
+        }
+        let Some(p) = self.project_mut() else {
+            return false;
+        };
+        if !matches!(p.content.get(&tab), Some(Content::Launcher)) || p.preparing.has_tab(tab) {
+            return false;
+        }
+        if p.tab_roots.get(&tab) == Some(&root) {
+            return false;
+        }
+        p.tab_roots.insert(tab, root);
+        cx.notify();
+        true
+    }
+
+    /// Returns `(group, tab)` if the currently active tab is a non-preparing
+    /// blank `Content::Launcher`.
+    pub fn active_blank_launcher(&self) -> Option<(Id, Id)> {
+        let p = self.project()?;
+        let gid = p.layout.active_group;
+        let tab = p.layout.groups.get(&gid)?.active?;
+        (matches!(p.content.get(&tab), Some(Content::Launcher)) && !p.preparing.has_tab(tab))
+            .then_some((gid, tab))
+    }
+
+    /// Project root bound to `tab` in the active workbench container.
+    pub fn tab_root(&self, tab: Id) -> Option<&PathBuf> {
+        if self.is_showing_global() {
+            return self
+                .project()
+                .and_then(|p| p.tab_roots.get(&tab))
+                .or(self.default_root.as_ref());
+        }
         self.root.as_ref()
     }
 
-    /// Sorted list of all project roots attached to this workbench.
+    fn active_tab_root(&self) -> Option<&PathBuf> {
+        if !self.is_showing_global() {
+            return self.root.as_ref();
+        }
+        let p = self.project()?;
+        let active_tab = p.layout.groups.get(&p.layout.active_group)?.active?;
+        p.tab_roots.get(&active_tab).or(self.default_root.as_ref())
+    }
+
+    /// Ensures the global temporary tab container exists and is shown, bound by
+    /// default to `root`, without replacing any open temporary tabs.
+    fn ensure_global_container(&mut self, root: PathBuf) {
+        let key = global_tab_store_key();
+        self.default_root = Some(root.clone());
+        let project = self.projects.entry(key.clone()).or_insert_with(|| Project {
+            loading: false,
+            ..Default::default()
+        });
+        project.loading = false;
+        // Backfill any unowned tabs (e.g. created before the first project entered).
+        let unowned: Vec<Id> = project
+            .content
+            .keys()
+            .copied()
+            .filter(|id| !project.tab_roots.contains_key(id))
+            .collect();
+        for id in unowned {
+            project.tab_roots.insert(id, root.clone());
+        }
+        self.root = Some(key);
+    }
+
+    /// Opens (or reuses an untouched blank launcher for) a temporary tab bound
+    /// to `root` in the global top tab bar, without disturbing other open tabs.
+    /// Does not synchronously call back into `host.focus_launcher` so callers
+    /// inside `WorkbenchLauncher` can focus safely without re-entrant updates.
+    pub fn open_tab_for_project(
+        &mut self,
+        root: PathBuf,
+        reuse_active_blank: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<(Id, Id)> {
+        let global_tabs = self.global_tabs;
+        if global_tabs {
+            self.ensure_global_container(root.clone());
+        } else {
+            self.attach(root.clone(), cx);
+        }
+        let existing = reuse_active_blank.then(|| self.active_blank_launcher()).flatten();
+        let (group, tab) = if let Some((gid, tab)) = existing {
+            if let Some(p) = self.project_mut() {
+                p.loading = false;
+                p.ensure_tab_on_load = false;
+                if global_tabs {
+                    p.tab_roots.insert(tab, root);
+                }
+                p.layout.activate(gid, tab);
+            }
+            (gid, tab)
+        } else {
+            let gid = self.project()?.layout.active_group;
+            let tab = {
+                let p = self.project_mut()?;
+                p.loading = false;
+                p.ensure_tab_on_load = false;
+                let id = p.layout.add(gid);
+                p.content.insert(id, Content::Launcher);
+                if global_tabs {
+                    p.tab_roots.insert(id, root);
+                }
+                p.layout.activate(gid, id);
+                id
+            };
+            (gid, tab)
+        };
+        cx.notify();
+        Some((group, tab))
+    }
+
+    /// Closes `tab` through the normal close barrier (prompting if running).
+    pub fn close_tab(&mut self, tab: Id, cx: &mut Context<Self>) {
+        self.close(tab, false, cx);
+    }
+
+    /// The shown project's active group id, if a project is attached.
+    #[allow(dead_code)]
+    pub fn active_group_id(&self) -> Option<Id> {
+        self.project().map(|p| p.layout.active_group)
+    }
+
+    /// The project at `root` is shown (a local folder, or in legacy mode a
+    /// hosted Project's Agent location). In global-tabs mode, keeps all open
+    /// temporary tabs intact across projects.
+    pub fn show(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.global_tabs {
+            self.ensure_global_container(root);
+            self.confirm = None;
+            self.bounds.clear();
+            self.overflow = None;
+            cx.notify();
+            return;
+        }
+        self.attach(root, cx);
+    }
+
+    /// Shows an isolated per-project container (used for hosted Cloud projects
+    /// so hosted tabs stay separated from local cross-project temporary tabs).
+    pub fn show_isolated(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.attach(root, cx);
+    }
+
+    /// The active tab's project root (or fallback default root in global-tabs
+    /// mode).
+    pub fn root(&self) -> Option<&PathBuf> {
+        if self.is_showing_global() {
+            return self.active_tab_root().or(self.default_root.as_ref());
+        }
+        self.root.as_ref()
+    }
+
+    /// Sorted list of all real project roots referenced by open tabs in this
+    /// workbench.
     pub fn open_roots(&self) -> Vec<PathBuf> {
-        let mut roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
-        roots.sort();
-        roots
+        let global_key = global_tab_store_key();
+        let mut set = std::collections::BTreeSet::new();
+        if let Some(default_root) = &self.default_root {
+            set.insert(default_root.clone());
+        }
+        for (key, project) in &self.projects {
+            if key == &global_key {
+                for root in project.tab_roots.values() {
+                    set.insert(root.clone());
+                }
+            } else {
+                set.insert(key.clone());
+            }
+        }
+        set.into_iter().collect()
     }
 
     /// Prepares a `(group, launcher_tab)` slot in the shown project's active
@@ -54,7 +398,12 @@ impl Workbench {
     /// Whether `tab` of `root` still shows a launcher (a creation that
     /// finishes later only replaces the launcher it started from).
     pub fn is_launcher(&self, root: &std::path::Path, tab: Id) -> bool {
-        self.root.as_deref() == Some(root)
+        let owner_matches = if self.is_showing_global() {
+            self.tab_root(tab).map(PathBuf::as_path) == Some(root)
+        } else {
+            self.root.as_deref() == Some(root)
+        };
+        owner_matches
             && matches!(
                 self.project().and_then(|p| p.content.get(&tab)),
                 Some(Content::Launcher)
@@ -73,12 +422,16 @@ impl Workbench {
 
     /// A new launcher tab in `group` (`createLauncher`).
     pub fn new_launcher_tab(&mut self, group: Id, cx: &mut Context<Self>) -> Option<Id> {
+        let target_root = self.is_showing_global().then(|| self.root().cloned()).flatten();
         let p = self.project_mut()?;
         // Explicit work takes precedence over an older asynchronous restore.
         p.loading = false;
         p.ensure_tab_on_load = false;
         let id = p.layout.add(group);
         p.content.insert(id, Content::Launcher);
+        if let Some(root) = target_root {
+            p.tab_roots.insert(id, root);
+        }
         cx.notify();
         Some(id)
     }
@@ -88,6 +441,11 @@ impl Workbench {
     /// the "1 tab = 1 page" invariant. If saved state is still loading, defers
     /// creation until restore finishes so persisted tabs are never overwritten.
     pub fn ensure_open_tab(&mut self, cx: &mut Context<Self>) {
+        // A global tab's new chat works in the home folder until the user
+        // picks one; the project shown never chooses it.
+        let target_root = self
+            .is_showing_global()
+            .then(crate::platform::paths::home_dir);
         let Some(p) = self.project_mut() else {
             return;
         };
@@ -100,6 +458,9 @@ impl Workbench {
             let group = p.layout.active_group;
             let id = p.layout.add(group);
             p.content.insert(id, Content::Launcher);
+            if let Some(root) = target_root {
+                p.tab_roots.insert(id, root);
+            }
             cx.notify();
         }
     }
@@ -113,19 +474,25 @@ impl Workbench {
         item: Rc<dyn WorkbenchItem>,
         cx: &mut Context<Self>,
     ) -> Option<Id> {
-        if !self.can_create(item.kind()) {
+        let target_root = tab
+            .and_then(|t| self.tab_root(t).cloned())
+            .or_else(|| self.root().cloned())?;
+        if !self.can_create_for(&target_root, item.kind()) {
             return None;
         }
-        if let Some(tab) = tab {
-            let root = self.root.as_ref()?;
-            if !self.launcher_available(root, tab) {
-                return None;
-            }
+        if let Some(tab) = tab
+            && !self.launcher_available(&target_root, tab)
+        {
+            return None;
         }
+        let is_global = self.is_showing_global();
         let content = self.content(item, cx);
         let p = self.project_mut()?;
         let id = tab.unwrap_or_else(|| p.layout.add(group));
         p.content.insert(id, content);
+        if is_global {
+            p.tab_roots.entry(id).or_insert(target_root);
+        }
         // Replacing a launcher keeps its visual key, group and current selection.
         if tab.is_none() {
             p.layout.activate(group, id);
@@ -210,7 +577,42 @@ impl Workbench {
     /// The resources the shown project's `kind` items have open
     /// (`excludedHistoryResourceIds`).
     pub fn open_resources(&self, kind: ItemKind, cx: &App) -> Vec<String> {
-        self.project()
+        self.root
+            .as_deref()
+            .map(|root| self.open_resources_for(root, kind, cx))
+            .unwrap_or_default()
+    }
+
+    /// The resources `root`'s `kind` items have open
+    /// (`excludedHistoryResourceIds`).
+    pub fn open_resources_for(
+        &self,
+        root: &std::path::Path,
+        kind: ItemKind,
+        cx: &App,
+    ) -> Vec<String> {
+        let global_key = global_tab_store_key();
+        if self.global_tabs
+            && let Some(p) = self.projects.get(&global_key)
+            && !self.projects.contains_key(root)
+        {
+            return p
+                .content
+                .iter()
+                .filter(|(tab_id, _)| {
+                    p.tab_roots
+                        .get(tab_id)
+                        .or(self.default_root.as_ref())
+                        .map(PathBuf::as_path)
+                        == Some(root)
+                })
+                .filter_map(|(_, c)| c.item())
+                .filter(|item| item.kind() == kind)
+                .filter_map(|item| item.snapshot(cx).resource_id)
+                .collect();
+        }
+        self.projects
+            .get(root)
             .map(|p| {
                 p.content
                     .values()
@@ -394,8 +796,9 @@ impl Workbench {
     }
 
     pub(super) fn persist(&mut self, cx: &App) {
+        let global_key = global_tab_store_key();
         for (root, project) in &mut self.projects {
-            if project.loading {
+            if project.loading || root == &global_key {
                 continue;
             }
             let items = project
@@ -442,7 +845,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(root), Some(host)) = (self.root.clone(), self.host.clone()) else {
+        let (Some(root), Some(host)) = (self.tab_root(tab).cloned(), self.host.clone()) else {
             return;
         };
         let content = match item {
@@ -478,18 +881,57 @@ impl Workbench {
             host.shutdown(cx);
         }
         self.root = None;
+        self.default_root = None;
+        self.last_active_project = None;
         cx.notify();
+    }
+
+    pub(super) fn item_count_for(
+        &self,
+        project: &Project,
+        root: &std::path::Path,
+        kind: ItemKind,
+    ) -> usize {
+        if self.is_showing_global() {
+            project
+                .content
+                .iter()
+                .filter(|(tab_id, content)| {
+                    content.kind() == Some(kind)
+                        && project
+                            .tab_roots
+                            .get(tab_id)
+                            .or(self.default_root.as_ref())
+                            .map(PathBuf::as_path)
+                            == Some(root)
+                })
+                .count()
+        } else {
+            project
+                .content
+                .values()
+                .filter(|c| c.kind() == Some(kind))
+                .count()
+        }
     }
 
     /// `ProjectWorkbenchStore.canCreate`: a contribution's `maximumItems`.
     pub fn can_create(&self, kind: ItemKind) -> bool {
+        if let Some(root) = self.root() {
+            return self.can_create_for(root, kind);
+        }
+        false
+    }
+
+    /// Per-project admission limit for `kind` in `root`.
+    pub fn can_create_for(&self, root: &std::path::Path, kind: ItemKind) -> bool {
         self.project().is_some_and(|p| {
-            !p.preparing.has_kind(kind)
-                && p.content
-                    .values()
-                    .filter(|c| c.kind() == Some(kind))
-                    .count()
-                    < kind.maximum_items()
+            let preparing = if self.is_showing_global() {
+                p.preparing.has_kind_for(root, kind)
+            } else {
+                p.preparing.has_kind(kind)
+            };
+            !preparing && self.item_count_for(p, root, kind) < kind.maximum_items()
         })
     }
 
@@ -506,9 +948,13 @@ impl Workbench {
     }
 
     pub(super) fn add(&mut self, group: Id, cx: &mut Context<Self>) {
+        let target_root = self.is_showing_global().then(|| self.root().cloned()).flatten();
         if let Some(p) = self.project_mut() {
             let id = p.layout.add(group);
             p.content.insert(id, Content::Launcher);
+            if let Some(root) = target_root {
+                p.tab_roots.insert(id, root);
+            }
             p.layout.active_group = group;
         }
         cx.notify();
@@ -517,14 +963,15 @@ impl Workbench {
     /// `close.decide`, then `close.commit`: a busy item asks first, a
     /// blocked one only keeps its tab.
     pub(super) fn close(&mut self, id: Id, force: bool, cx: &mut Context<Self>) {
-        // A close already committed waits for its release: asking again
-        // commits nothing more.
-        if (force && self.close_blocked) || self.closing.contains(&id) {
-            return;
-        }
         let Some(root) = self.root.clone() else {
             return;
         };
+        let key = (root.clone(), id);
+        // A close already committed waits for its release: asking again
+        // commits nothing more.
+        if (force && self.close_blocked) || self.closing.contains(&key) {
+            return;
+        }
         let item = self
             .project()
             .and_then(|p| p.content.get(&id))
@@ -553,13 +1000,13 @@ impl Workbench {
             return;
         };
         self.confirm = None;
-        self.closing.insert(id);
+        self.closing.insert(key.clone());
         // The tab closes once its item is released; a refusal presents the
         // latest decision again.
         cx.spawn(async move |this, cx| {
             let released = release.await;
             this.update(cx, |s, cx| {
-                s.closing.remove(&id);
+                s.closing.remove(&key);
                 if released {
                     s.remove_tab(&root, id, cx);
                 } else if s.root.as_ref() == Some(&root)
@@ -580,6 +1027,7 @@ impl Workbench {
     /// when the active project has no tabs left.
     pub(super) fn remove_tab(&mut self, root: &std::path::Path, id: Id, cx: &mut Context<Self>) {
         let mut closed_last = false;
+        let global = root == global_tab_store_key();
         if let Some(p) = self.projects.get_mut(root) {
             let group = p
                 .layout
@@ -589,6 +1037,7 @@ impl Workbench {
                 .map(|(gid, _)| *gid);
             p.layout.remove(id);
             p.content.remove(&id);
+            p.tab_roots.remove(&id);
             p.preparing.remove(id);
             if let Some(gid) = group {
                 p.layout.remove_empty_group(gid);
@@ -612,6 +1061,9 @@ impl Workbench {
             self.confirm = None;
         }
         self.close_blocked = false;
+        if global {
+            cx.emit(WorkbenchEvent::GlobalTabClosed(id));
+        }
         if closed_last {
             cx.emit(WorkbenchEvent::ClosedLastTab);
         }

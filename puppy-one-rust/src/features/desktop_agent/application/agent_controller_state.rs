@@ -212,6 +212,27 @@ impl AgentControllerState {
     pub fn error_code(&self) -> Option<&str> {
         self.error.as_ref().map(|e| e.code.as_str())
     }
+    /// The conversation is under way: a turn ran, runs or is going out.
+    pub fn conversation_started(&self) -> bool {
+        !self.projection.turns.is_empty()
+            || !self.projection.messages.is_empty()
+            || self.running_turn_id().is_some()
+            || self
+                .pending_prompt
+                .as_deref()
+                .is_some_and(|p| !p.is_empty())
+    }
+    /// The provider a conversation under way stays on: each provider runs
+    /// its own harness, so the conversation goes on with it to the end and
+    /// only its models remain to choose. `None` before the first message.
+    pub fn locked_provider(&self) -> Option<&str> {
+        if !self.conversation_started() {
+            return None;
+        }
+        self.selected_provider_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+    }
 }
 
 macro_rules! state_patch {

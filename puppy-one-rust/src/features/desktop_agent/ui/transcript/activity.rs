@@ -5,6 +5,7 @@ use super::super::activity::agent_activity_views::{
     ActivityShell, ActivityView, ShellDetail, StatusIcon, activity_view, status_icon,
 };
 use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+use super::super::agent_markdown;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::{
     EVIDENCE_RAIL_INLINE, OpenFile, context_divider, evidence_branch, evidence_tree,
@@ -17,6 +18,7 @@ use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
+use crate::ui::rich_text::RichText;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -27,6 +29,7 @@ impl TranscriptView {
     /// An activity part standalone, or as one step of a tool group.
     pub(super) fn render_activity(
         &mut self,
+        row_index: usize,
         row_id: &str,
         part: &Part,
         in_group: bool,
@@ -58,13 +61,16 @@ impl TranscriptView {
                 )
                 .child(div().min_w_0().whitespace_normal().child(label))
                 .into_any_element(),
-            ActivityView::Shell(shell) => self.render_shell(row_id, part, &shell, in_group, cx),
+            ActivityView::Shell(shell) => {
+                self.render_shell(row_index, row_id, part, &shell, in_group, cx)
+            }
         }
     }
 
     /// `AgentActivityShell`: a step line whose detail opens beneath it.
     fn render_shell(
         &mut self,
+        row_index: usize,
         row_id: &str,
         part: &Part,
         shell: &ActivityShell,
@@ -129,22 +135,51 @@ impl TranscriptView {
             let _ = weak.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
         });
         let detail = (expanded && has_detail).then(|| match &shell.detail {
-            ShellDetail::Evidence(nodes) => {
-                evidence_branch(evidence_tree(&key, nodes, Some(open_file), &a)).into_any_element()
-            }
+            ShellDetail::Evidence(nodes) => evidence_branch(evidence_tree(
+                &key,
+                nodes,
+                Some(open_file),
+                Some((self.selection.clone(), row_index, palette.selection)),
+                &a,
+            ))
+            .into_any_element(),
             ShellDetail::Prose { text, plan } => prose_branch(
                 v_flex()
                     .gap(px(6.))
                     .children(text.clone().map(|text| {
+                        let size = theme::ty().left.content;
+                        let line_height = size * 1.55;
+                        let lang = agent_markdown::language(&text);
+                        let font = Font {
+                            family: theme::sans().into(),
+                            fallbacks: Some(crate::ui::fonts::fallbacks_for(
+                                crate::typography::fonts::Category::Sans,
+                                Some(lang.as_ref()),
+                            )),
+                            ..Font::default()
+                        };
+                        let body: AnyElement = if text.is_empty() {
+                            div().into_any_element()
+                        } else {
+                            RichText::plain(
+                                SharedString::from(format!("{key}-prose-text")),
+                                text,
+                                font,
+                                size,
+                                line_height,
+                                a.text_muted,
+                                WhiteSpace::Normal,
+                            )
+                            .with_host(self.selection.clone(), row_index)
+                            .selection_color(palette.selection.into())
+                            .into_any_element()
+                        };
                         div()
                             .id(SharedString::from(format!("{key}-prose")))
                             .max_h(px(220.))
                             .overflow_y_scroll()
-                            .text_size(px(theme::ty().left.content))
-                            .line_height(px(theme::ty().left.content * 1.55))
-                            .text_color(a.text_muted)
                             .whitespace_normal()
-                            .child(text)
+                            .child(body)
                     }))
                     .when(!plan.is_empty(), |d| d.child(plan_list(plan, &a)))
                     .into_any_element(),
@@ -168,6 +203,7 @@ impl TranscriptView {
     /// exploration fold into one "Explored" line.
     pub(super) fn render_tool_group(
         &mut self,
+        row_index: usize,
         row_id: &str,
         parts: &[Arc<Part>],
         cx: &mut Context<Self>,
@@ -184,7 +220,7 @@ impl TranscriptView {
         for segment in agent_tool_step_segments(parts) {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {
-                    group = group.child(self.render_activity(row_id, &part, true, cx));
+                    group = group.child(self.render_activity(row_index, row_id, &part, true, cx));
                 }
                 AgentToolStepSegment::Explored {
                     id,
@@ -261,7 +297,8 @@ impl TranscriptView {
                             .border_l_1()
                             .border_color(a.border_subtle);
                         for part in &folded {
-                            body = body.child(self.render_activity(row_id, part, true, cx));
+                            body =
+                                body.child(self.render_activity(row_index, row_id, part, true, cx));
                         }
                         fold = fold.child(body);
                     }
