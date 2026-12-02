@@ -227,9 +227,18 @@ impl AgentAttachmentStore {
 
     async fn initialize_once(&self) -> AgentResult<()> {
         let inner = &self.0;
-        create_private_directory(&inner.root_path)?;
-        self.sweep_orphan_directories();
-        create_private_directory(&inner.process_directory)?;
+        let root_path = inner.root_path.clone();
+        let process_directory = inner.process_directory.clone();
+        let ttl_ms = inner.ttl_ms;
+        let now = self.now();
+        tokio::task::spawn_blocking(move || -> AgentResult<()> {
+            create_private_directory(&root_path)?;
+            sweep_orphan_directories_blocking(&root_path, &process_directory, ttl_ms, now);
+            create_private_directory(&process_directory)?;
+            Ok(())
+        })
+        .await
+        .unwrap_or_else(|err| Err(error(err.to_string())))?;
         let interval = inner.ttl_ms.clamp(1_000, 60_000) as u64;
         let weak = Rc::downgrade(&self.0);
         let task = spawn_local(async move {
@@ -557,16 +566,21 @@ impl AgentAttachmentStore {
                 self.revoke_entries(std::slice::from_ref(&entry));
                 return Err(error("An attachment grant expired. Add the file again."));
             }
-            let intact = std::fs::read(&entry.snapshot_path)
-                .ok()
-                .is_some_and(|bytes| {
-                    bytes.len() as u64 == entry.size
+            let snapshot_path = entry.snapshot_path.clone();
+            let expected_size = entry.size;
+            let expected_digest = entry.digest.clone();
+            let intact = tokio::task::spawn_blocking(move || {
+                std::fs::read(&snapshot_path).ok().is_some_and(|bytes| {
+                    bytes.len() as u64 == expected_size
                         && Sha256::digest(&bytes)
                             .iter()
                             .map(|byte| format!("{byte:02x}"))
                             .collect::<String>()
-                            == entry.digest
-                });
+                            == expected_digest
+                })
+            })
+            .await
+            .unwrap_or(false);
             if !intact {
                 self.revoke_entries(std::slice::from_ref(&entry));
                 return Err(error("A staged attachment is no longer available."));
@@ -718,7 +732,13 @@ impl AgentAttachmentStore {
             .cloned()
             .collect();
         self.revoke_entries(&expired);
-        self.sweep_orphan_directories();
+        let root_path = self.0.root_path.clone();
+        let process_directory = self.0.process_directory.clone();
+        let ttl_ms = self.0.ttl_ms;
+        let _ = tokio::task::spawn_blocking(move || {
+            sweep_orphan_directories_blocking(&root_path, &process_directory, ttl_ms, now);
+        })
+        .await;
     }
 
     fn revoke_entries(&self, values: &[Entry]) {
@@ -755,32 +775,39 @@ impl AgentAttachmentStore {
         }
         let all = self.0.entries.borrow().clone();
         self.revoke_entries(&all);
-        let _ = std::fs::remove_dir_all(&self.0.process_directory);
+        let process_directory = self.0.process_directory.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(&process_directory);
+        })
+        .await;
     }
+}
 
-    /// `sweepOrphanDirectories()`: staging of exited processes.
-    fn sweep_orphan_directories(&self) {
-        let inner = &self.0;
-        let Ok(children) = std::fs::read_dir(&inner.root_path) else {
-            return;
-        };
-        let now = self.now();
-        for child in children.filter_map(Result::ok) {
-            if !child.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let candidate = inner.root_path.join(child.file_name());
-            if candidate == inner.process_directory {
-                continue;
-            }
-            let modified = std::fs::metadata(&candidate)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis() as i64);
-            if modified.is_some_and(|modified| modified + inner.ttl_ms <= now) {
-                let _ = std::fs::remove_dir_all(&candidate);
-            }
+/// `sweepOrphanDirectories()`: staging of exited processes.
+fn sweep_orphan_directories_blocking(
+    root_path: &Path,
+    process_directory: &Path,
+    ttl_ms: i64,
+    now: i64,
+) {
+    let Ok(children) = std::fs::read_dir(root_path) else {
+        return;
+    };
+    for child in children.filter_map(Result::ok) {
+        if !child.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let candidate = root_path.join(child.file_name());
+        if candidate == process_directory {
+            continue;
+        }
+        let modified = std::fs::metadata(&candidate)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64);
+        if modified.is_some_and(|modified| modified + ttl_ms <= now) {
+            let _ = std::fs::remove_dir_all(&candidate);
         }
     }
 }

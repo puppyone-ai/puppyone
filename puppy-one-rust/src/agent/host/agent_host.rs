@@ -68,6 +68,11 @@ enum Command {
     InvalidateReadiness {
         runtime_id: Option<String>,
     },
+    WatchModelConnections {
+        updates: tokio::sync::watch::Receiver<
+            Arc<crate::agent::model_connections::ModelConnectionSnapshot>,
+        >,
+    },
     Shutdown {
         reply: oneshot::Sender<()>,
     },
@@ -172,6 +177,16 @@ impl AgentHostHandle {
                                     .service
                                     .invalidate_runtime_readiness(runtime_id.as_deref());
                             }
+                            Command::WatchModelConnections { mut updates } => {
+                                let services = services.clone();
+                                tokio::task::spawn_local(async move {
+                                    while updates.changed().await.is_ok() {
+                                        services.service.invalidate_runtime_readiness(Some(
+                                            crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
+                                        ));
+                                    }
+                                });
+                            }
                             Command::Shutdown { reply } => {
                                 let closed = services.service.close_all().await;
                                 if let Some(store) = services.attachment_store.as_ref() {
@@ -199,26 +214,9 @@ impl AgentHostHandle {
         let model_connections = options.model_connections.clone();
         let handle = Self::start(Box::new(move |roots| production_services(options, roots)))?;
         if let Some(service) = model_connections {
-            let mut updates = service.subscribe();
-            let host = handle.clone();
-            std::thread::Builder::new()
-                .name("puppyone-agent-readiness-sync".into())
-                .spawn(move || {
-                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    else {
-                        return;
-                    };
-                    rt.block_on(async move {
-                        while updates.changed().await.is_ok() {
-                            host.invalidate_runtime_readiness(Some(
-                                crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
-                            ));
-                        }
-                    });
-                })
-                .ok();
+            let _ = handle.commands.send(Command::WatchModelConnections {
+                updates: service.subscribe(),
+            });
         }
         Ok(handle)
     }

@@ -60,13 +60,17 @@ impl EphemeralAgentSessionCache {
         let legacy_path =
             user_data.map(|dir| dir.join(legacy_filename.unwrap_or(LEGACY_JOURNAL_FILENAME)));
         let legacy_cleanup = shared(async move {
-            if let Some(path) = legacy_path
-                && let Err(error) = remove_legacy_journals(&path)
-                && let Some(logger) = logger.as_ref()
-            {
-                logger(&format!(
-                    "Unable to remove the legacy Desktop Agent chat journal: {error}"
-                ));
+            if let Some(path) = legacy_path {
+                let result = tokio::task::spawn_blocking(move || remove_legacy_journals(&path))
+                    .await
+                    .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
+                if let Err(error) = result
+                    && let Some(logger) = logger.as_ref()
+                {
+                    logger(&format!(
+                        "Unable to remove the legacy Desktop Agent chat journal: {error}"
+                    ));
+                }
             }
         });
         tokio::task::spawn_local(legacy_cleanup.clone());
