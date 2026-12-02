@@ -69,14 +69,31 @@ impl AgentTheme {
             border_subtle,
             control_surface,
             code_header_surface: crate::theme::alpha(control_surface, 0.3),
-            // The composer is a product card: the raised panel inside the
-            // ordinary border, the strong border while focused. Sent prompts
-            // stay quiet and borderless.
+            // The composer is a product card: the raised panel inside its
+            // border, stronger while focused; sent prompts are borderless.
+            // In the ADE View the chat leads, so the eye goes to the
+            // composer first, then the person's own messages, and only then
+            // the sidebar's selection: the strong border with a darker edge
+            // while focused, and prompts clearly filled, a step above the
+            // sidebar's selected row. The IDE View's side chat stays quiet.
             composer_surface: t.panel_raised,
-            composer_border: t.border,
-            composer_border_focus: t.border_strong,
+            composer_border: if t.agent_stage {
+                t.border_strong
+            } else {
+                t.border
+            },
+            composer_border_focus: if t.agent_stage {
+                alpha(text, if t.dark { 0.26 } else { 0.42 })
+            } else {
+                t.border_strong
+            },
             composer_placeholder: mix(text_muted, t.subtle, 0.52),
-            user_message_surface: alpha(text, if t.dark { 0.04 } else { 0.045 }),
+            user_message_surface: match (t.agent_stage, t.dark) {
+                (true, true) => alpha(text, 0.10),
+                (true, false) => alpha(text, 0.09),
+                (false, true) => alpha(text, 0.04),
+                (false, false) => alpha(text, 0.045),
+            },
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
             // quiet icon, softly muted verb, and an even lighter subtle

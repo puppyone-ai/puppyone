@@ -115,8 +115,9 @@ pub fn trigger_summary(
     (model.unwrap_or_else(|| fallback.to_owned()), effort)
 }
 
-/// The composer's session trigger: `[mark] Model  Effort ⌄`, one type size,
-/// the effort quieter by colour rather than by size.
+/// The composer's session trigger: `[mark] Model  Effort ⌄` in the prompt's
+/// type size and one ink, which lifts to the text colour on hover or while
+/// its menu is open.
 pub fn session_trigger(
     id: impl Into<ElementId>,
     selector: impl Into<SharedString>,
@@ -128,6 +129,7 @@ pub fn session_trigger(
 ) -> gpui_kit::base::Button {
     let t = cx.palette();
     let m = theme::ty();
+    let ink = if open { t.text } else { t.muted };
     let debug_label = label.clone();
     let selector = selector.into();
     gpui_kit::base::Button::new(id)
@@ -141,9 +143,9 @@ pub fn session_trigger(
         .px(px(metric::MENU_ITEM_PADDING_INLINE))
         .gap(px(6.))
         .rounded(px(metric::CONTROL_RADIUS))
-        .text_size(px(m.ui.caption))
-        .line_height(px(m.right.caption_line_height))
-        .text_color(if open { t.text } else { t.muted })
+        .text_size(px(m.left.content))
+        .line_height(px(m.left.line_height))
+        .text_color(ink)
         .when(open, |b| b.bg(t.hover))
         .disabled(disabled)
         .when(disabled, |b| b.opacity(0.45))
@@ -156,18 +158,18 @@ pub fn session_trigger(
                 LauncherIdentity::brand(key),
                 true,
                 t.dark,
-                if open { t.text } else { t.muted },
+                ink,
             ))
         })
         .child(div().min_w_0().truncate().child(label))
         .when_some(effort, |b, effort| {
-            b.child(div().flex_shrink_0().text_color(t.subtle).child(effort))
+            b.child(div().flex_shrink_0().child(effort))
         })
         .child(
             Icon::new("chevron-down")
                 .with_size(px(12.))
                 .stroke(2.)
-                .color(t.subtle),
+                .color(ink),
         )
 }
 
@@ -214,7 +216,8 @@ pub fn composer_toolbar() -> Div {
 }
 
 /// The composer card around the prompt: the product's card radius, the
-/// raised panel and its ordinary border (the strong border while focused).
+/// raised panel and its border (stronger while focused), with no outer drop
+/// shadow.
 pub fn composer_frame(a: &AgentTheme, focused: bool) -> Div {
     v_flex()
         .w_full()

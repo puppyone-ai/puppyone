@@ -217,10 +217,11 @@ impl AgentBench {
                     .child(mark)
                     .into_any_element()
             };
+            // The chat's own type size: the name reads as the chat's line.
             let name = div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(theme::ty().header.content))
+                .text_size(px(theme::ty().left.content))
                 .text_color(if active || panes <= 1 { t.text } else { t.muted })
                 .child(title);
             let title_bar = if window_top {

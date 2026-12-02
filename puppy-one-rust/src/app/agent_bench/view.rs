@@ -626,7 +626,7 @@ impl AgentBenchLauncher {
             .text_size(px(heading_size))
             .line_height(px((heading_size * 1.4).round()))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::mix(a.text, a.text_muted, 0.28))
+            .text_color(a.text)
             .truncate()
             .child(title);
 

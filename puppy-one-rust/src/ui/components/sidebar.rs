@@ -26,7 +26,11 @@ pub enum RowVariant {
     /// Resource lists (`.desktop-working-tree-row`): the active row rests on
     /// the hover tint and takes the selected tint when hovered.
     List,
-    /// Navigation (`.po-sidebar-row`): the selected row takes the selected tint.
+    /// Navigation (`.po-sidebar-row`): the selected row takes the selected
+    /// tint. In the ADE View the sidebar is a quiet column beside the chat:
+    /// the selected row rests on the hover tint (as the Explorer's does)
+    /// with its name at full ink, and takes the hover fill when hovered;
+    /// other rows take a lighter fill.
     Nav,
     /// A quiet command row (the Explorer's list-end "New"): UI meta type in
     /// a muted mix, lifting to subtle on hover and to text while its menu is
@@ -192,6 +196,14 @@ impl RenderOnce for SidebarRow {
             RowVariant::Tree => (open.then(|| solid(t.hover)), Some(solid(tint))),
             RowVariant::List if selected => (Some(solid(t.hover)), Some(solid(t.selected))),
             RowVariant::List => (open.then(|| solid(t.hover)), Some(solid(t.hover))),
+            RowVariant::Nav if t.agent_stage => (
+                selected.then(|| solid(tint)),
+                Some(solid(if selected {
+                    t.hover
+                } else {
+                    theme::alpha(t.hover, 0.6)
+                })),
+            ),
             RowVariant::Nav => (
                 selected.then(|| solid(t.selected)),
                 Some(solid(if selected { t.selected } else { t.hover })),

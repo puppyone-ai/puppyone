@@ -35,7 +35,8 @@
 //! Agent), `agent-settled` (its session prepared or failed),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
-//! `agent-history-open` (its first chat opens), `scroll-y:<by>,<x>,<y>` (a
+//! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
+//! becomes a recorded conversation), `scroll-y:<by>,<x>,<y>` (a
 //! wheel at a window point), `scroll-x:<by>,<x>,<y>` (a
 //! horizontal wheel at a window point), and in a file window `file-menu:<view|settings>` (a
 //! title bar menu), `file-edit` (a space typed at the end of the first
@@ -155,6 +156,8 @@ enum Step {
     AgentHistory,
     /// `agent-history-open`: History opens its first chat.
     AgentHistoryOpen,
+    /// `chat-fixture`: the new chat becomes a recorded conversation.
+    ChatFixture,
 }
 fn parse(text: &str) -> VecDeque<Step> {
     text.split(';')
@@ -256,6 +259,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-idle" => Step::AgentIdle,
                 "agent-history" => Step::AgentHistory,
                 "agent-history-open" => Step::AgentHistoryOpen,
+                "chat-fixture" => Step::ChatFixture,
                 other => {
                     po_platform::diagnosticln!("Unknown capture step {other:?}");
                     return None;
@@ -630,6 +634,15 @@ impl Shell {
                     .agent
                     .launcher
                     .update(cx, |w, cx| w.capture_history_open(window, cx))
+                {
+                    return false;
+                }
+            }
+            Step::ChatFixture => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_chat(window, cx))
                 {
                     return false;
                 }
