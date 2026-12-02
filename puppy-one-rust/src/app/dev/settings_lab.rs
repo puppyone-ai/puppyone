@@ -114,7 +114,7 @@ impl Shell {
             p.state.experimental.cloud_workspace = true;
             p.state.experimental.payments = true;
         });
-        crate::features::cloud::global_spaces(cx)
+        crate::features::cloud::global_machines(cx)
             .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
         self.open_modal(Modal::Task(Task::Settings), cx);
         let settings = self.dialogs.read(cx).settings.clone();
@@ -123,8 +123,8 @@ impl Shell {
         cx.spawn(async move |_, cx| {
             for _ in 0..200 {
                 let ready = cx.update(|cx| {
-                    crate::features::cloud::global_spaces_read(cx)
-                        .is_some_and(|s| s.spaces().len() == 3)
+                    crate::features::cloud::global_machines_read(cx)
+                        .is_some_and(|s| s.machines().len() == 3)
                 });
                 if ready {
                     break;

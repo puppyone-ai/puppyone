@@ -12,7 +12,7 @@ use crate::{
         Button, ButtonVariant, PersonMark, SettingRow, SettingsList, SettingsNote, SettingsSection,
         SettingsSubsection,
     },
-    workspace::cloud::spaces::{mark_initial, mark_tone},
+    workspace::cloud::machines::{mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
@@ -153,7 +153,7 @@ impl SettingsWorkspaceSurface {
         // Personal Space livery lives here so every signed-in user can pick and
         // reroll their Personal Cloud Computer livery immediately after sign-in.
         let personal_livery = (account.is_some() && status == Status::Authenticated)
-            .then(|| self.settings_space(cx))
+            .then(|| self.settings_machine(cx))
             .flatten()
             .filter(|space| space.is_default)
             .map(|space| self.space_livery_subsection(&space, true, t, cx));

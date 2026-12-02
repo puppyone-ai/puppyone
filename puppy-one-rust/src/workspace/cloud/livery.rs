@@ -177,8 +177,10 @@ pub fn normalize_seed(seed: Option<u32>) -> Option<u32> {
     seed.filter(|&s| s < LIVERY_SEED_MODULO)
 }
 
-/// Resolve a Space's livery, falling back deterministically to its ID when unset.
-pub fn resolve_space_livery(
+/// Resolve a Cloud Machine's livery, falling back deterministically to its ID
+/// when unset (preserving the wire/hash seed prefix `"space:{id}"` for parity
+/// with `liveryEngine.ts`).
+pub fn resolve_machine_livery(
     id: &str,
     explicit_family: Option<LiveryFamily>,
     explicit_seed: Option<u32>,
@@ -963,7 +965,7 @@ mod tests {
     #[test]
     fn deterministic_hash_resolution_and_reroll_match_ts_engine() {
         assert_eq!(hash_livery_str("space:org-1"), 0xf756_71af);
-        let spec = resolve_space_livery("org-1", None, None);
+        let spec = resolve_machine_livery("org-1", None, None);
         assert_eq!(spec.seed, hash_livery_str("space:org-1") % 10_000);
         assert_eq!(
             spec.family,
@@ -976,11 +978,11 @@ mod tests {
 
     #[test]
     fn explicit_overrides_and_out_of_range_seed_fallback() {
-        let explicit = resolve_space_livery("org-1", Some(LiveryFamily::Crackle), Some(321));
+        let explicit = resolve_machine_livery("org-1", Some(LiveryFamily::Crackle), Some(321));
         assert_eq!(explicit.family, LiveryFamily::Crackle);
         assert_eq!(explicit.seed, 321);
 
-        let fallback = resolve_space_livery("org-1", Some(LiveryFamily::Tartan), Some(99_999));
+        let fallback = resolve_machine_livery("org-1", Some(LiveryFamily::Tartan), Some(99_999));
         assert_eq!(fallback.family, LiveryFamily::Tartan);
         assert_eq!(fallback.seed, hash_livery_str("space:org-1") % 10_000);
     }

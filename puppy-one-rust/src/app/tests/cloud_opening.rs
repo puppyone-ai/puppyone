@@ -10,7 +10,7 @@ use core::prelude::v1::test;
 #[gpui::test]
 fn a_linked_folder_opens_its_cloud_project_in_the_same_window(cx: &mut TestAppContext) {
     use super::audience::AudienceAction;
-    use super::project_place::Place;
+    use super::machine_place::Place;
     use std::sync::atomic::{AtomicBool, Ordering};
     // The opening is held until the Header has been read while it opens.
     let hold = std::sync::Arc::new(AtomicBool::new(false));
@@ -765,7 +765,7 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
         let link = s.place_menu_now(cx).and_then(|m| m.link);
         assert!(matches!(
             link,
-            Some((super::project_place::Notice::Missing, _))
+            Some((super::machine_place::Notice::Missing, _))
         ));
     });
     settle(&view, cx, "the reviewed remote", &|s, cx| {
@@ -1426,7 +1426,7 @@ fn opening_a_cloud_project_waits_for_the_restoring_session(cx: &mut TestAppConte
 /// Project.
 #[gpui::test]
 fn a_scope_checkout_is_linked_to_its_project_but_never_opens_it(cx: &mut TestAppContext) {
-    use super::project_place::{LinkedEntry, Notice, linked_entry, notice_act};
+    use super::machine_place::{LinkedEntry, Notice, linked_entry, notice_act};
     use std::sync::{Arc, Mutex};
     let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
     let base = cloud_project_responder();

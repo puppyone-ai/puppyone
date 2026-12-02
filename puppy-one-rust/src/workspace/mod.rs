@@ -4,6 +4,7 @@
 mod acceptance;
 pub mod cloud;
 pub mod hosts;
+pub mod machine;
 pub use po_contracts::workspace::contracts;
 mod file_window;
 mod local;

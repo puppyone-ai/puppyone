@@ -9,7 +9,7 @@ use crate::{
     features::{cloud::account as auth, flags},
     localization::t as tr,
     ui::components::{Menu, MenuItem, MenuVariant, PersonMark},
-    workspace::cloud::spaces::{mark_initial, mark_tone},
+    workspace::cloud::machines::{mark_initial, mark_tone},
 };
 use gpui::*;
 

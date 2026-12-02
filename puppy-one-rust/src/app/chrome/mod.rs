@@ -41,7 +41,7 @@ use std::path::PathBuf;
 /// Optical vertical lift for single-line Header text on macOS: GPUI centers a
 /// line box using `(ascent + descent) / 2`, which leaves `.SystemUIFont`
 /// (SF Pro) glyphs sitting ~1.5px below the geometric centerline of the
-/// traffic lights, place icons (`💻` / `☁` / `SpaceMark`), and vertical divider.
+/// traffic lights, place icons (`💻` / `☁` / `MachineMark`), and vertical divider.
 pub(in crate::app) const HEADER_TEXT_OPTICAL_Y: f32 =
     crate::platform::conventions::Conventions::current().header_text_optical_y();
 
@@ -127,7 +127,7 @@ impl WindowChrome {
         cx.observe(&coachmarks, |_, _, cx| cx.notify()).detach();
         cx.observe(&owners.panes, |_, _, cx| cx.notify()).detach();
         cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
-        let spaces = crate::features::cloud::global_spaces(cx);
+        let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         observe_slice(
             &owners.preferences,

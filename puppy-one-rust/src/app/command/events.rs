@@ -219,7 +219,7 @@ impl Shell {
             // `onCreated`: the spaces read again, then the new one's
             // Members, ready for an invitation.
             CloudEvent::SpaceCreated(space) => {
-                crate::features::cloud::global_spaces(cx)
+                crate::features::cloud::global_machines(cx)
                     .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
                 return self.open_space_settings(space.clone(), true, window, cx);
             }
@@ -470,8 +470,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use crate::features::settings::Page;
-        let resolved = crate::features::cloud::global_spaces_read(cx).and_then(|s| {
-            let spaces = s.spaces();
+        let resolved = crate::features::cloud::global_machines_read(cx).and_then(|s| {
+            let spaces = s.machines();
             space
                 .as_deref()
                 .and_then(|id| spaces.iter().find(|sp| sp.id == id))

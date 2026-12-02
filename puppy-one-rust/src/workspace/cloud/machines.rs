@@ -1,52 +1,66 @@
-//! `useCloudSpaces`, `CloudSpace` (`lib/workspaceHomeModel.ts`) and
-//! `spacePresentation.ts`: the spaces an account's Cloud projects live in.
-//! An account is a person; a space is ownership: the account's own (default)
-//! space beside any number of shared ones (puppy-issues "Accounts and Cloud
-//! spaces"). The server states which space is the account's own and whether
-//! this account may create projects in each; an old server that does not
-//! say the latter is unavailable for grouping, never guessed from a name or
+//! Cloud Machines (`Personal Machine` and `Team Machine`, backed by Cloud
+//! organizations): the hosted Cloud computers an account's projects and
+//! sessions live on. An account is a person; a Cloud Machine is ownership: the
+//! account's own (default) Personal Machine beside any number of shared Team
+//! Machines. The server states which machine is the account's default and
+//! whether this account may create projects in each; an old server that does
+//! not say the latter is unavailable for grouping, never guessed from a name or
 //! a member count.
 use super::catalog::Item;
-use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_space_livery};
+use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_machine_livery};
 use super::services::{Client, Error, Organization, Result};
 use crate::text::locale_compare;
+use crate::workspace::machine::{MachineId, MachineKind};
 
-/// `CloudSpace`.
+/// A hosted Cloud Machine (`Personal Machine` or `<Team> Machine`), backed by
+/// a Cloud organization.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Space {
+pub struct CloudMachine {
     pub id: String,
     pub name: String,
-    /// The account's own space, which reads as "Personal" everywhere.
+    /// The account's own default Cloud Machine ("Personal Machine").
     pub is_default: bool,
     pub role: Option<String>,
     pub can_manage_space: bool,
     pub can_create_projects: bool,
-    /// The plan this space is on, when billing has published one; projects
-    /// here use it.
+    /// The billing plan this Cloud Machine is on, when billing has published one.
     pub plan_id: Option<String>,
-    /// Explicit livery family chosen by the Space owner; falls back
-    /// deterministically to the Space's ID when unset.
+    /// Explicit livery family chosen by the Machine owner; falls back
+    /// deterministically to the Machine's ID when unset.
     pub livery_family: Option<LiveryFamily>,
     /// Explicit livery seed (`0..9999`); falls back deterministically to the
-    /// Space's ID when unset.
+    /// Machine's ID when unset.
     pub livery_seed: Option<u32>,
 }
 
-impl Space {
-    /// Deterministic resolved livery for this Space.
+impl CloudMachine {
+    /// Unified cross-view [`MachineId`] for this Cloud Machine.
+    pub fn machine_id(&self) -> MachineId {
+        MachineId::Cloud(self.id.clone())
+    }
+
+    pub const fn kind(&self) -> MachineKind {
+        if self.is_default {
+            MachineKind::PersonalCloud
+        } else {
+            MachineKind::TeamCloud
+        }
+    }
+
+    /// Deterministic resolved livery for this Cloud Machine.
     pub fn livery(&self) -> LiverySpec {
-        resolve_space_livery(&self.id, self.livery_family, self.livery_seed)
+        resolve_machine_livery(&self.id, self.livery_family, self.livery_seed)
     }
 }
 
-/// `can_create_projects` for every space, or nothing: one space the server
-/// does not describe makes the whole answer unusable. The account's own
-/// space first, then by name and identity.
-pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<Space>> {
-    let mut spaces = organizations
+/// `can_create_projects` for every Cloud Machine, or nothing: one machine the
+/// server does not describe makes the whole answer unusable. The account's own
+/// Personal Machine first, then by name and identity.
+pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<CloudMachine>> {
+    let mut machines = organizations
         .into_iter()
         .map(|org| {
-            Ok(Space {
+            Ok(CloudMachine {
                 can_create_projects: org.can_create_projects.ok_or(Error::Invalid("spaces"))?,
                 id: org.id,
                 name: org.name,
@@ -59,19 +73,18 @@ pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<Space>
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    spaces.sort_by(|a, b| {
+    machines.sort_by(|a, b| {
         b.is_default
             .cmp(&a.is_default)
             .then_with(|| locale_compare(&a.name, &b.name))
             .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(spaces)
+    Ok(machines)
 }
 
-/// `useCloudSpaces`' read: the organizations, and when none is the
-/// account's own a deliberate `POST` that provisions it (the server returns
-/// the same one on every call). Old rows are never guessed to be it.
-pub fn discover(client: &Client) -> Result<Vec<Space>> {
+/// Discovers the account's Cloud Machines, provisioning the default Personal
+/// Machine once if missing.
+pub fn discover(client: &Client) -> Result<Vec<CloudMachine>> {
     let mut organizations = client.organizations()?;
     if !organizations.iter().any(|org| org.is_default == Some(true)) {
         let own = client.ensure_default_space()?;
@@ -81,40 +94,40 @@ pub fn discover(client: &Client) -> Result<Vec<Space>> {
     from_organizations(organizations)
 }
 
-/// `resolveProjectSpace`: the space that holds an open Cloud project, once
-/// the account's catalog names it.
-pub fn project_space<'a>(
-    spaces: &'a [Space],
+/// The Cloud Machine that holds an open Cloud project, once the account's
+/// catalog names it.
+pub fn project_machine<'a>(
+    machines: &'a [CloudMachine],
     project: Option<&str>,
     items: &[Item],
-) -> Option<&'a Space> {
+) -> Option<&'a CloudMachine> {
     let project = project?;
     let owner = items
         .iter()
         .find(|item| item.cloud_project.as_deref() == Some(project))?
         .cloud_organization
         .as_deref()?;
-    spaces.iter().find(|space| space.id == owner)
+    machines.iter().find(|machine| machine.id == owner)
 }
 
-/// `resolveSettingsSpace`: the one space Settings manages: the space its
-/// opener named, else the one holding the open Cloud project (`owner`, as
-/// the account's catalog names it), else the account's own. It never filters
-/// navigation or keeps a global choice.
-pub fn settings_space<'a>(
+/// The one Cloud Machine Settings manages: the machine its opener named, else
+/// the one holding the open Cloud project (`owner`), else the account's own
+/// Personal Machine.
+pub fn settings_machine<'a>(
     signed_in: bool,
-    spaces: &'a [Space],
+    machines: &'a [CloudMachine],
     owner: Option<&str>,
     requested: Option<&str>,
-) -> Option<&'a Space> {
+) -> Option<&'a CloudMachine> {
     if !signed_in {
         return None;
     }
-    let find = |id: Option<&str>| id.and_then(|id| spaces.iter().find(|space| space.id == id));
+    let find =
+        |id: Option<&str>| id.and_then(|id| machines.iter().find(|machine| machine.id == id));
     find(requested)
         .or_else(|| find(owner))
-        .or_else(|| spaces.iter().find(|space| space.is_default))
-        .or_else(|| spaces.first())
+        .or_else(|| machines.iter().find(|machine| machine.is_default))
+        .or_else(|| machines.first())
 }
 
 /// `SpacePlanKey`: the three plans people choose between.
@@ -146,11 +159,11 @@ impl PlanKey {
 /// `spaceDisplayName`: the account's own space reads as `personal`, never
 /// the server's generated name, so it cannot be mistaken for a shared space
 /// named after the account.
-pub fn display_name<'a>(space: &'a Space, personal: &'a str) -> &'a str {
-    if space.is_default {
+pub fn display_name<'a>(machine: &'a CloudMachine, personal: &'a str) -> &'a str {
+    if machine.is_default {
         personal
     } else {
-        &space.name
+        &machine.name
     }
 }
 
@@ -207,8 +220,8 @@ mod tests {
             personal_space: personal,
         })
     }
-    fn ids(spaces: &[Space]) -> Vec<&str> {
-        spaces.iter().map(|s| s.id.as_str()).collect()
+    fn ids(machines: &[CloudMachine]) -> Vec<&str> {
+        machines.iter().map(|s| s.id.as_str()).collect()
     }
 
     #[test]
@@ -325,8 +338,8 @@ mod tests {
     }
 
     /// `settingsSpace.test.ts`.
-    fn settings_fixture() -> (Vec<Space>, Vec<Item>) {
-        let space = |id: &str, own| Space {
+    fn settings_fixture() -> (Vec<CloudMachine>, Vec<Item>) {
+        let machine = |id: &str, own| CloudMachine {
             id: id.into(),
             name: id.to_uppercase(),
             is_default: own,
@@ -346,7 +359,7 @@ mod tests {
             remote: None,
         };
         (
-            vec![space("a", true), space("b", false)],
+            vec![machine("a", true), machine("b", false)],
             vec![
                 item("a1", None, Some("pa"), Some("a")),
                 item("b1", None, Some("pb"), Some("b")),
@@ -357,7 +370,7 @@ mod tests {
     }
     #[test]
     fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
-        let (spaces, items) = settings_fixture();
+        let (machines, items) = settings_fixture();
         fn owner_in<'a>(items: &'a [Item], project: &str) -> Option<&'a str> {
             items
                 .iter()
@@ -365,11 +378,11 @@ mod tests {
                 .and_then(|i| i.cloud_organization.as_deref())
         }
         let owner = |project: &str| owner_in(&items, project);
-        let id = |space: Option<&Space>| space.map(|s| s.id.clone());
+        let id = |machine: Option<&CloudMachine>| machine.map(|s| s.id.clone());
         let resolve = |project: Option<&str>, requested| {
-            id(settings_space(
+            id(settings_machine(
                 true,
-                &spaces,
+                &machines,
                 project.and_then(owner),
                 requested,
             ))
@@ -377,21 +390,21 @@ mod tests {
         assert_eq!(resolve(Some("pb"), None).as_deref(), Some("b"));
         assert_eq!(resolve(None, None).as_deref(), Some("a"));
         assert_eq!(resolve(Some("pa"), Some("b")).as_deref(), Some("b"));
-        // A requested space the account cannot reach is not chosen.
+        // A requested machine the account cannot reach is not chosen.
         assert_eq!(resolve(Some("pb"), Some("gone")).as_deref(), Some("b"));
-        assert_eq!(settings_space(false, &spaces, None, Some("b")), None);
-        // The open project's space only once the account lists it.
+        assert_eq!(settings_machine(false, &machines, None, Some("b")), None);
+        // The open project's machine only once the account lists it.
         assert_eq!(
-            id(settings_space(true, &spaces[..1], owner("pb"), None)).as_deref(),
+            id(settings_machine(true, &machines[..1], owner("pb"), None)).as_deref(),
             Some("a")
         );
         assert_eq!(
-            id(project_space(&spaces, Some("pb"), &items)).as_deref(),
+            id(project_machine(&machines, Some("pb"), &items)).as_deref(),
             Some("b")
         );
-        assert_eq!(project_space(&spaces[..1], Some("pb"), &items), None);
-        assert_eq!(project_space(&spaces, Some("pb"), &items[2..]), None);
-        assert_eq!(project_space(&spaces, None, &items), None);
+        assert_eq!(project_machine(&machines[..1], Some("pb"), &items), None);
+        assert_eq!(project_machine(&machines, Some("pb"), &items[2..]), None);
+        assert_eq!(project_machine(&machines, None, &items), None);
     }
 
     /// `spacePresentation.test.ts`.
@@ -405,13 +418,13 @@ mod tests {
         assert_eq!(PlanKey::of("business"), PlanKey::Enterprise);
         assert_eq!(PlanKey::of("free"), PlanKey::Free);
         assert_eq!(PlanKey::of("something-new"), PlanKey::Free);
-        let own = Space {
+        let own = CloudMachine {
             id: "p".into(),
             name: "alex-7f3".into(),
             is_default: true,
             ..Default::default()
         };
-        let shared = Space {
+        let shared = CloudMachine {
             id: "t".into(),
             name: "Design".into(),
             ..Default::default()

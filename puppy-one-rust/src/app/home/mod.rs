@@ -19,7 +19,7 @@ use super::{
     project_actions::ProjectActions,
     session::SessionView,
 };
-use crate::features::cloud::{CloudCatalog, CloudSpaces, SpacesStatus};
+use crate::features::cloud::{CloudCatalog, CloudMachines, MachinesStatus};
 use crate::features::settings::{PreferencesStore, RecentProject};
 use crate::geometry::Rect;
 use crate::localization::t as tr;
@@ -126,7 +126,7 @@ pub(in crate::app) struct Homepage {
     session: SessionView,
     preferences: Entity<PreferencesStore>,
     catalog: Entity<CloudCatalog>,
-    pub(in crate::app) spaces: Entity<CloudSpaces>,
+    pub(in crate::app) spaces: Entity<CloudMachines>,
     pub(in crate::app) hosts: Entity<crate::features::hosts::HostCatalog>,
     actions: Entity<ProjectActions>,
     dialogs: WeakEntity<DialogLayer>,
@@ -219,7 +219,7 @@ impl Homepage {
     ) -> Self {
         cx.observe(&preferences, |h, _, cx| h.refresh(cx)).detach();
         cx.observe(&catalog, |h, _, cx| h.refresh(cx)).detach();
-        let spaces = crate::features::cloud::global_spaces(cx);
+        let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |h, _, cx| h.refresh(cx)).detach();
         let hosts = crate::features::hosts::global(cx);
         cx.observe(&hosts, |h, _, cx| h.refresh(cx)).detach();
@@ -468,7 +468,7 @@ impl Homepage {
         !self.project_items(cx).is_empty()
             || self.list_held()
             || (crate::features::flags::cloud_enabled(&self.preferences, cx)
-                && !self.spaces.read(cx).spaces().is_empty())
+                && !self.spaces.read(cx).machines().is_empty())
     }
 
     fn recent<'a>(&self, cx: &'a App) -> &'a [RecentProject] {
@@ -678,7 +678,7 @@ impl Homepage {
             let list_held = self.list_held();
             let held = held || list_held;
             let note = (crate::features::flags::cloud_enabled(&self.preferences, cx)
-                && self.spaces.read(cx).status() == SpacesStatus::Error)
+                && self.spaces.read(cx).status() == MachinesStatus::Error)
                 .then(|| {
                     SpacesUnavailableNote::new(cx.listener(|s, _, _, cx| s.read_spaces(true, cx)))
                         .into_any_element()

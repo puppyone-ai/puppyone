@@ -1,28 +1,28 @@
-//! Settings Space Livery picker (`SpaceLiverySettings`):
+//! Settings CloudMachine Livery picker (`SpaceLiverySettings`):
 //! 6 deterministic pattern families (`camo`, `stars`, `tartan`, `topo`,
 //! `crackle`, `signal`), live mini header/tray preview with frosted decals and
-//! Space member faces, `"Reroll (same family)"` button, and `No.XXXX` serial.
+//! CloudMachine member faces, `"Reroll (same family)"` button, and `No.XXXX` serial.
 //!
-//! Shown for **every** Space:
-//! - Personal Space on `Page::Account` (always owned & editable by the signed-in user)
-//! - Team Space on `Page::SpaceSettings` and `Page::Space` (editable by owner)
+//! Shown for **every** CloudMachine:
+//! - Personal CloudMachine on `Page::Account` (always owned & editable by the signed-in user)
+//! - Team CloudMachine on `Page::SpaceSettings` and `Page::Space` (editable by owner)
 //!
-//! Saves optimistically: updates `global_spaces` immediately on click so every
-//! Header, ADE composer place tray, `SpaceMark`, and place menu chip repaints on
+//! Saves optimistically: updates `global_machines` immediately on click so every
+//! Header, ADE composer place tray, `MachineMark`, and place menu chip repaints on
 //! the very next frame with zero loading flicker, while coalescing rapid clicks
 //! into a single debounced `PUT /organizations/{id}` request.
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::localization::t as tr;
 use crate::theme::{self, Theme};
 use crate::ui::components::{
-    Button, SettingRow, SettingsNote, SettingsSubsection, SpaceMark, SpaceMarkSize,
+    Button, SettingRow, SettingsNote, SettingsSubsection, MachineMark, MachineMarkSize,
 };
 use crate::ui::livery::{LiverySurface, livery_plate, livery_rgba};
 use crate::workspace::cloud::livery::{
     LIVERY_SEED_MODULO, LiveryFamily, LiveryStarMember, format_livery_serial,
     member_avatar_color, member_avatar_initial, reroll_livery_seed, resolve_livery_accent,
 };
-use crate::workspace::cloud::spaces::Space;
+use crate::workspace::cloud::machines::CloudMachine;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 use std::time::Duration;
@@ -41,8 +41,8 @@ impl SettingsWorkspaceSurface {
         cx: &mut Context<Self>,
     ) {
         let safe_seed = seed % LIVERY_SEED_MODULO;
-        crate::features::cloud::global_spaces(cx).update(cx, |spaces, cx| {
-            spaces.set_space_livery(&org_id, family, safe_seed, cx);
+        crate::features::cloud::global_machines(cx).update(cx, |spaces, cx| {
+            spaces.set_machine_livery(&org_id, family, safe_seed, cx);
         });
         let Some(client) = crate::features::cloud::services_client(cx) else {
             return;
@@ -63,7 +63,7 @@ impl SettingsWorkspaceSurface {
                 match result {
                     Ok(()) => {
                         s.space_page.livery_failed = false;
-                        crate::features::cloud::global_spaces(cx)
+                        crate::features::cloud::global_machines(cx)
                             .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
                     }
                     Err(_) => {
@@ -76,23 +76,23 @@ impl SettingsWorkspaceSurface {
         cx.notify();
     }
 
-    /// Space Livery picker subsection for `space`.
+    /// CloudMachine Livery picker subsection for `space`.
     pub(in crate::features::settings) fn space_livery_subsection(
         &self,
-        space: &Space,
+        space: &CloudMachine,
         editable: bool,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let spec = space.livery();
-        let space_name = crate::features::cloud::space_name(space);
+        let space_name = crate::features::cloud::machine_name(space);
         let accent = livery_rgba(resolve_livery_accent(spec.family, spec.seed), 1.0);
         let plate = livery_plate(t.dark);
         let ui = &theme::ty().ui;
         let org_id = space.id.clone();
 
-        // Preview faces from real Space members when loaded for this Space, else
-        // the signed-in account / Space initial.
+        // Preview faces from real CloudMachine members when loaded for this CloudMachine, else
+        // the signed-in account / CloudMachine initial.
         let members_for_space: Vec<(String, String, bool, bool)> = if self.space_page.org()
             == Some(space.id.as_str())
             && !self.space_page.members.is_empty()
@@ -254,8 +254,8 @@ impl SettingsWorkspaceSurface {
                             .border_color(plate.edge)
                             .shadow(plate.shadow.clone())
                             .child(
-                                SpaceMark::new(0, "S")
-                                    .size(SpaceMarkSize::Medium)
+                                MachineMark::new(0, "S")
+                                    .size(MachineMarkSize::Medium)
                                     .livery(spec),
                             )
                             .child(

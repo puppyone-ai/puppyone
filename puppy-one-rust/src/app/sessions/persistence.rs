@@ -13,7 +13,7 @@ pub(super) fn read_library(saved: Value) -> Option<Library> {
         1 => serde_json::from_value::<legacy::Library>(saved)
             .ok()?
             .into_cards(),
-        v if v == u64::from(VERSION) => serde_json::from_value::<Library>(saved).ok()?,
+        2 | 3 => serde_json::from_value::<Library>(saved).ok()?,
         _ => return None,
     };
     Some(library.normalized())
@@ -219,5 +219,56 @@ mod tests {
         assert_eq!(card.title(), Some("Old"));
         assert_eq!(card.sessions[0].folder.as_deref(), Some(Path::new("/tmp")));
         assert!(!card.sessions[0].is_draft());
+    }
+
+    #[test]
+    fn v2_local_libraries_migrate_and_v3_roundtrips_cloud_machines() {
+        // v2 saved JSON with `"machine": "local"` loads losslessly under v3.
+        let v2 = serde_json::json!({
+            "version": 2,
+            "spaces": [{ "id": "sp1", "name": "Sprint", "machine": "local" }],
+            "cards": [{
+                "id": "c1",
+                "machine": "local",
+                "space": "sp1",
+                "chats": [{
+                    "id": "s1",
+                    "folder": "/tmp/repo",
+                    "title": "Fix bug",
+                    "saved": { "Chat": { "runtime": "Codex", "thread": "t1", "title": "Fix bug", "runtime_id": "codex" } }
+                }]
+            }],
+            "archived": []
+        });
+        let restored_v2 = read_library(v2).unwrap();
+        assert_eq!(restored_v2.spaces_of(&Machine::Local).count(), 1);
+        assert_eq!(restored_v2.card("c1").unwrap().machine, Machine::Local);
+
+        // v3 saves and restores Cloud Machines (`Personal Machine` / `Team Machine`) with `cloud_project`.
+        let mut l = Library::default();
+        let team = Machine::cloud("org-team-42");
+        let space = l.add_space(team.clone(), "Release".into());
+        let mut s = Session::cloud_draft("proj-cloud-7");
+        s.title = "Deploy check".into();
+        s.saved = session("Deploy check").saved;
+        let card = Card::of(team.clone(), Some(space.clone()), s);
+        let card_id = card.id.clone();
+        l.insert_first(card);
+
+        let saved = to_saved(&l).unwrap();
+        assert_eq!(saved["version"], 3);
+        assert_eq!(saved["spaces"][0]["machine"], "cloud:org-team-42");
+        assert_eq!(saved["cards"][0]["machine"], "cloud:org-team-42");
+        assert_eq!(saved["cards"][0]["chats"][0]["cloud_project"], "proj-cloud-7");
+
+        let back = read_library(saved).unwrap();
+        assert_eq!(back.spaces_of(&team).count(), 1);
+        let restored = back.card(&card_id).unwrap();
+        assert_eq!(restored.machine, team);
+        assert_eq!(restored.space.as_deref(), Some(space.as_str()));
+        assert_eq!(
+            restored.sessions[0].cloud_project.as_deref(),
+            Some("proj-cloud-7")
+        );
     }
 }

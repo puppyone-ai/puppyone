@@ -16,7 +16,7 @@ use crate::{
             SurfaceCorners, SurfaceStyledExt,
         },
     },
-    workspace::cloud::spaces::{PlanKey, Space, mark_initial, mark_tone},
+    workspace::cloud::machines::{PlanKey, CloudMachine, mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -26,16 +26,16 @@ use gpui_kit::{
 
 /// The mark a space is shown with: Personal is the person, every other
 /// space its rounded square.
-pub(in crate::features::settings) fn scope_mark(space: &Space, email: Option<&str>) -> AnyElement {
+pub(in crate::features::settings) fn scope_mark(space: &CloudMachine, email: Option<&str>) -> AnyElement {
     match email.filter(|_| space.is_default) {
         Some(email) => {
             PersonMark::new(mark_tone(email) as usize, mark_initial(email)).into_any_element()
         }
-        None => crate::features::cloud::space_mark(space).into_any_element(),
+        None => crate::features::cloud::machine_mark(space).into_any_element(),
     }
 }
 /// The reader's role and the space's plan, as the switcher's menu says them.
-fn role_and_plan(space: &Space) -> String {
+fn role_and_plan(space: &CloudMachine) -> String {
     let plan = tr(&format!(
         "settings.plan.name.{}",
         PlanKey::of(space.plan_id.as_deref().unwrap_or("free")).key()
@@ -60,7 +60,7 @@ impl SettingsWorkspaceSurface {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = cx.palette();
-        let space = self.settings_space(cx);
+        let space = self.settings_machine(cx);
         let nav = v_flex()
             .id("settings-navigation")
             .w(px(width))
@@ -110,7 +110,7 @@ impl SettingsWorkspaceSurface {
     /// The scope switcher: a row like the ones under it, and its menu.
     fn scope_switcher(
         &self,
-        current: &Space,
+        current: &CloudMachine,
         menu_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,15 +118,15 @@ impl SettingsWorkspaceSurface {
         let email = crate::features::cloud::account::snapshot(cx)
             .and_then(|s| s.account)
             .map(|a| a.email);
-        let spaces = crate::features::cloud::global_spaces_read(cx)
-            .map(|s| s.spaces().to_vec())
+        let spaces = crate::features::cloud::global_machines_read(cx)
+            .map(|s| s.machines().to_vec())
             .unwrap_or_default();
         let entity = cx.entity();
         let current_id = current.id.clone();
         let trigger = SidebarRow::new("settings-scope")
             .variant(RowVariant::Nav)
             .leading(scope_mark(current, email.as_deref()))
-            .label(crate::features::cloud::space_name(current))
+            .label(crate::features::cloud::machine_name(current))
             .child(
                 Icon::new("chevrons-up-down")
                     .with_size(px(14.))
@@ -146,11 +146,11 @@ impl SettingsWorkspaceSurface {
                         .text_color(t.subtle)
                         .child(label.to_owned())
                 };
-                let option = |space: &Space| {
+                let option = |space: &CloudMachine| {
                     let id = space.id.clone();
                     let entity = entity.clone();
                     let chosen = space.id == current_id;
-                    let mut item = MenuItem::new(crate::features::cloud::space_name(space))
+                    let mut item = MenuItem::new(crate::features::cloud::machine_name(space))
                         .icon_element(scope_mark(space, email.as_deref()))
                         .detail_below(role_and_plan(space))
                         .on_click(move |_, cx| {

@@ -987,19 +987,20 @@ impl Sessions {
         }
     }
 
-    /// A new Space named `name` on this machine, card `with` filed into it.
+    /// A new Space named `name` on `machine`, card `with` filed into it.
     pub fn new_space(
         &mut self,
+        machine: Machine,
         name: String,
         with: Option<String>,
         cx: &mut Context<Self>,
     ) -> String {
-        let space = self.library.add_space(Machine::Local, name);
+        let space = self.library.add_space(machine.clone(), name);
         if let Some(id) = with {
             self.library.move_to(
                 &id,
                 Place {
-                    machine: Machine::Local,
+                    machine,
                     space: Some(space.clone()),
                 },
                 None,
@@ -1149,7 +1150,7 @@ impl Sessions {
                 .map(|s| s.name.clone());
             (space, c.sessions.iter().map(|x| x.title.clone()).collect())
         };
-        for space in self.library.spaces_of(Machine::Local) {
+        for space in self.library.spaces_of(&Machine::Local) {
             let place = Place {
                 machine: Machine::Local,
                 space: Some(space.id.clone()),
@@ -1175,7 +1176,7 @@ impl Sessions {
             )
         };
         let mut out = Vec::new();
-        for space in self.library.spaces_of(Machine::Local) {
+        for space in self.library.spaces_of(&Machine::Local) {
             let place = Place {
                 machine: Machine::Local,
                 space: Some(space.id.clone()),

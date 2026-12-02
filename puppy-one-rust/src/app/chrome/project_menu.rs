@@ -257,7 +257,7 @@ impl WindowChrome {
     /// Home leads only while there is no space button to hold it.
     fn project_actions_menu(&self, cx: &App) -> impl FnOnce(Menu) -> Menu + 'static {
         use super::navigation::Navigate;
-        use crate::app::project_place::{Place, place_name};
+        use crate::app::machine_place::{Place, place_name};
         let host = self.weak.clone();
         let t = cx.palette();
         let ty = theme::ty().ui;
@@ -315,10 +315,10 @@ impl WindowChrome {
             let (mark, subtitle): (AnyElement, Option<String>) = match &place_menu {
                 Some(menu) => match (&menu.space, menu.place) {
                     (Some(space), _) => (
-                        crate::features::cloud::space_mark(space).into_any_element(),
+                        crate::features::cloud::machine_mark(space).into_any_element(),
                         Some(format!(
                             "{} · {}",
-                            crate::features::cloud::space_name(space),
+                            crate::features::cloud::machine_name(space),
                             tr("cloud.home.location.cloud")
                         )),
                     ),
@@ -366,7 +366,7 @@ impl WindowChrome {
                     self.session
                         .root
                         .as_deref()
-                        .and_then(crate::app::project_place::local_address)
+                        .and_then(crate::app::machine_place::local_address)
                         .map(|a| a.short),
                 ),
             };
@@ -575,8 +575,8 @@ impl WindowChrome {
             .place_menu(&items, cx)
             .filter(|_| !opening);
         let spaces = if crate::features::flags::cloud_enabled(&self.owners.preferences, cx) {
-            crate::features::cloud::global_spaces_read(cx)
-                .map(|s| s.spaces().to_vec())
+            crate::features::cloud::global_machines_read(cx)
+                .map(|s| s.machines().to_vec())
                 .unwrap_or_default()
         } else {
             vec![]
@@ -712,7 +712,7 @@ impl WindowChrome {
 #[derive(Clone, Debug, PartialEq)]
 enum GroupKind {
     Local,
-    Space(crate::workspace::cloud::spaces::Space),
+    CloudMachine(crate::workspace::cloud::machines::CloudMachine),
     Cloud,
 }
 struct Group {
@@ -723,14 +723,14 @@ struct Group {
 #[derive(Clone, Debug, PartialEq)]
 enum MenuPlace {
     Local,
-    Space(String),
+    CloudMachine(String),
     Cloud,
 }
 /// `groupProjectsByPlace`: this computer, then each space as the account
 /// orders them, then Cloud projects whose space is not known yet.
 fn groups_by_place(
     items: &[Item],
-    spaces: &[crate::workspace::cloud::spaces::Space],
+    spaces: &[crate::workspace::cloud::machines::CloudMachine],
 ) -> Vec<Group> {
     let (local, cloud): (Vec<Item>, Vec<Item>) =
         items.iter().cloned().partition(|i| i.local_path.is_some());
@@ -749,7 +749,7 @@ fn groups_by_place(
             .collect();
         if !held.is_empty() {
             groups.push(Group {
-                kind: GroupKind::Space(space.clone()),
+                kind: GroupKind::CloudMachine(space.clone()),
                 items: held,
             });
         }
@@ -771,10 +771,10 @@ fn groups_by_place(
     groups
 }
 /// `projectMenuPlace`: another computer's folders keep every place.
-fn menu_place(menu: &crate::app::project_place::PlaceMenu) -> Option<MenuPlace> {
-    use crate::app::project_place::Place;
+fn menu_place(menu: &crate::app::machine_place::PlaceMenu) -> Option<MenuPlace> {
+    use crate::app::machine_place::Place;
     if let Some(space) = &menu.space {
-        return Some(MenuPlace::Space(space.id.clone()));
+        return Some(MenuPlace::CloudMachine(space.id.clone()));
     }
     match menu.place {
         Place::Computer => None,
@@ -787,7 +787,7 @@ fn in_place(groups: Vec<Group>, place: &MenuPlace) -> Vec<Group> {
     groups
         .into_iter()
         .filter(|g| match (place, &g.kind) {
-            (MenuPlace::Space(id), GroupKind::Space(space)) => &space.id == id,
+            (MenuPlace::CloudMachine(id), GroupKind::CloudMachine(space)) => &space.id == id,
             (MenuPlace::Local, GroupKind::Local) | (MenuPlace::Cloud, GroupKind::Cloud) => true,
             _ => false,
         })
@@ -801,11 +801,11 @@ fn needs_headings(groups: &[Group]) -> bool {
 fn group_label(kind: &GroupKind, t: Theme) -> AnyElement {
     let ty = theme::ty().ui;
     let (mark, name): (AnyElement, String) = match kind {
-        GroupKind::Space(space) => (
-            crate::features::cloud::space_mark(space)
-                .size(crate::ui::components::SpaceMarkSize::Small)
+        GroupKind::CloudMachine(space) => (
+            crate::features::cloud::machine_mark(space)
+                .size(crate::ui::components::MachineMarkSize::Small)
                 .into_any_element(),
-            crate::features::cloud::space_name(space),
+            crate::features::cloud::machine_name(space),
         ),
         GroupKind::Local => (
             Icon::product(crate::ui::components::ProductIcon::Local)

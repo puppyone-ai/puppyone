@@ -71,8 +71,8 @@ pub(super) fn rows(
     };
     let cloud = crate::features::flags::cloud_enabled(preferences, cx);
     let spaces: Vec<_> = if cloud {
-        crate::features::cloud::global_spaces_read(cx)
-            .map(|s| s.spaces().to_vec())
+        crate::features::cloud::global_machines_read(cx)
+            .map(|s| s.machines().to_vec())
             .unwrap_or_default()
     } else {
         vec![]
@@ -121,8 +121,8 @@ pub(super) fn rows(
             .when(checked, |d| {
                 d.child(Icon::new("check").small().stroke(2.).color(t.muted))
             });
-        let item = MenuItem::new(crate::features::cloud::space_name(space))
-            .icon_element(crate::features::cloud::space_mark(space).into_any_element())
+        let item = MenuItem::new(crate::features::cloud::machine_name(space))
+            .icon_element(crate::features::cloud::machine_mark(space).into_any_element())
             .selected(checked)
             .trailing(trailing)
             .on_click(action(Navigate::ShowPlace(space.id.clone())));

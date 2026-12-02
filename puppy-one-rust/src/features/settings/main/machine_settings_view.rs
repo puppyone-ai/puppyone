@@ -1,8 +1,8 @@
-//! Settings › Members and Space settings, on the owner-authorized
+//! Settings › Members and CloudMachine settings, on the owner-authorized
 //! organization API, drawn as every Settings page is: rows with the label
 //! at the start and the control at the end. Members: the owner's invitation
 //! row, then who is in the space, each with a role its owner changes in
-//! place and a menu for removing them, confirmed on the row under it. Space
+//! place and a menu for removing them, confirmed on the row under it. CloudMachine
 //! settings (a team space's owner only): its name, its owner and handing it
 //! on. Membership never starts a hidden purchase. A failure says so in one
 //! fixed sentence; the server's own wording is not shown.
@@ -15,7 +15,7 @@ use crate::ui::components::{
 };
 use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::services::{self, Member, MemberRole, SPACE_NAME_MAX};
-use crate::workspace::cloud::spaces::{Space, mark_initial, mark_tone};
+use crate::workspace::cloud::machines::{CloudMachine, mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 
@@ -41,7 +41,7 @@ pub(in crate::features::settings) struct SpacePage {
     /// The window whose keyboard goes to the invitation field once the
     /// owner's page shows (`focusInvite`).
     pub(in crate::features::settings) focus_invite: Option<AnyWindowHandle>,
-    /// Monotonic counter for debounced latest-wins Space livery saves.
+    /// Monotonic counter for debounced latest-wins CloudMachine livery saves.
     pub(super) livery_save_seq: u64,
     /// In-flight debounced livery save task (cancelled on newer click).
     pub(super) livery_save_task: Option<Task<()>>,
@@ -139,7 +139,7 @@ impl SettingsWorkspaceSurface {
     /// The members and the reader's access for the Settings space, again
     /// after every change; a new space or session starts the page over.
     pub(in crate::features::settings) fn load_space(&mut self, cx: &mut Context<Self>) {
-        let Some(space) = self.settings_space(cx) else {
+        let Some(space) = self.settings_machine(cx) else {
             self.space_page.reset(cx);
             return;
         };
@@ -164,7 +164,7 @@ impl SettingsWorkspaceSurface {
             page.invite_url = None;
             page.transfer_to = None;
             page.removing = None;
-            let name = crate::features::cloud::space_name(&space);
+            let name = crate::features::cloud::machine_name(&space);
             page.name.update(cx, |input, cx| input.set_text(name, cx));
             page.email.update(cx, |input, cx| input.set_text("", cx));
         }
@@ -198,7 +198,7 @@ impl SettingsWorkspaceSurface {
                         // The field draws with this read; the keyboard
                         // reaches it on the next frame. Keep `focus_invite`
                         // armed if a fallback space resolved before the newly
-                        // created requested space arrived in `global_spaces`.
+                        // created requested space arrived in `global_machines`.
                         if matches_requested
                             && let Some(handle) = page.focus_invite.take().filter(|_| page.owner)
                         {
@@ -261,7 +261,7 @@ impl SettingsWorkspaceSurface {
                             s.space_page.email.update(cx, |i, cx| i.set_text("", cx));
                         }
                         s.load_space(cx);
-                        crate::features::cloud::global_spaces(cx)
+                        crate::features::cloud::global_machines(cx)
                             .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
                     }
                     Err(_) => s.space_page.failed = true,
@@ -276,14 +276,14 @@ impl SettingsWorkspaceSurface {
     /// Submits a space rename when the reader owns a non-personal space and
     /// typed a distinct non-empty name.
     pub(in crate::features::settings) fn submit_space_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(space) = self.settings_space(cx) else {
+        let Some(space) = self.settings_machine(cx) else {
             return;
         };
         let page = &self.space_page;
         if !page.owner || space.is_default || page.busy || page.loading {
             return;
         }
-        let current = crate::features::cloud::space_name(&space);
+        let current = crate::features::cloud::machine_name(&space);
         let typed = page.name.read(cx).text().trim().to_owned();
         if typed.is_empty() || typed == current {
             return;
@@ -352,13 +352,13 @@ impl SettingsWorkspaceSurface {
             .focus_handle(cx)
             .is_focused(window)
     }
-    /// What Members and Space settings show before there is a space to
+    /// What Members and CloudMachine settings show before there is a space to
     /// manage: restoring, signed out, or none chosen.
     fn space_unavailable(
         &self,
         section: SettingsSection,
         cx: &mut Context<Self>,
-    ) -> Result<(Space, String), AnyElement> {
+    ) -> Result<(CloudMachine, String), AnyElement> {
         use crate::features::cloud::account::Status;
         if crate::features::cloud::account::status(cx) == Some(Status::Restoring) {
             return Err(section
@@ -381,7 +381,7 @@ impl SettingsWorkspaceSurface {
                 )
                 .into_any_element());
         };
-        match self.settings_space(cx) {
+        match self.settings_machine(cx) {
             Some(space) => Ok((space, binding.user.clone())),
             None => Err(section
                 .child(SettingsNote::new(tr("settings.space.choose")))
@@ -408,7 +408,7 @@ impl SettingsWorkspaceSurface {
         };
         let page = &self.space_page;
         let disabled = page.busy || page.loading;
-        let name = crate::features::cloud::space_name(&space);
+        let name = crate::features::cloud::machine_name(&space);
         let owner_name = page
             .members
             .iter()
@@ -742,7 +742,7 @@ impl SettingsWorkspaceSurface {
             .into_any_element()
     }
 
-    /// Settings › Space settings: a team space's name, its owner, and
+    /// Settings › CloudMachine settings: a team space's name, its owner, and
     /// handing it to someone else.
     pub(in crate::features::settings) fn space_details(
         &self,
@@ -756,7 +756,7 @@ impl SettingsWorkspaceSurface {
         };
         let page = &self.space_page;
         let disabled = page.busy || page.loading || !page.owner;
-        let name = crate::features::cloud::space_name(&space);
+        let name = crate::features::cloud::machine_name(&space);
         let typed = page.name.read(cx).text().trim().to_owned();
         let renamable = page.owner && !space.is_default;
         let save = Button::new("space-rename")

@@ -10,7 +10,7 @@
 //! spaces lead, then the computers on this computer, then the other
 //! computers, and the plain folders last, quietly.
 use crate::localization::t as tr;
-use crate::workspace::cloud::{catalog::Item, spaces::Space};
+use crate::workspace::cloud::{catalog::Item, machines::CloudMachine};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum GroupId {
@@ -65,7 +65,7 @@ pub(in crate::app) struct DropTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum Mark {
     Computer,
-    Space(Space),
+    Space(CloudMachine),
     /// The computers on this computer (`Cpu`).
     Computers,
 }
@@ -115,7 +115,7 @@ impl Group {
 
 /// What the groups are made from.
 pub(in crate::app) struct Inputs<'a> {
-    pub spaces: &'a [Space],
+    pub spaces: &'a [CloudMachine],
     /// The visible projects, in the order the page shows them.
     pub items: Vec<Item>,
     /// The local folder being dragged in the page, by its absolute path.
@@ -175,7 +175,7 @@ pub(in crate::app) fn groups(inputs: Inputs) -> Vec<Group> {
         let writable = space.can_create_projects && !inputs.busy && inputs.can_publish;
         let mut group = Group::new(
             GroupId::Space(space.id.clone()),
-            crate::features::cloud::space_name(space),
+            crate::features::cloud::machine_name(space),
         );
         group.mark = Some(Mark::Space(space.clone()));
         group.empty = items.is_empty();
@@ -298,15 +298,15 @@ mod tests {
             remote: None,
         }
     }
-    fn space(id: &str, name: &str, create: bool) -> Space {
-        Space {
+    fn space(id: &str, name: &str, create: bool) -> CloudMachine {
+        CloudMachine {
             id: id.into(),
             name: name.into(),
             can_create_projects: create,
             ..Default::default()
         }
     }
-    fn spaces() -> Vec<Space> {
+    fn spaces() -> Vec<CloudMachine> {
         vec![
             space("personal", "Alex", true),
             space("team", "Design", true),
@@ -325,7 +325,7 @@ mod tests {
             item("cloud", None, Some("remote"), Some("team")),
         ]
     }
-    fn inputs<'a>(spaces: &'a [Space], items: Vec<Item>, dragging: Option<&'a str>) -> Inputs<'a> {
+    fn inputs<'a>(spaces: &'a [CloudMachine], items: Vec<Item>, dragging: Option<&'a str>) -> Inputs<'a> {
         Inputs {
             spaces,
             items,
@@ -399,7 +399,7 @@ mod tests {
         assert!(!keys(&super::groups(input)).contains(&"local-computers".to_owned()));
     }
 
-    /// `homepageCloudSpaces.test.tsx`: every space together, empty and
+    /// `homepageCloudMachines.test.tsx`: every space together, empty and
     /// read-only ones included, after this computer.
     #[test]
     fn every_space_shows_after_this_computer_even_empty_or_read_only() {

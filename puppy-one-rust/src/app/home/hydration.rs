@@ -235,7 +235,7 @@ impl Homepage {
         .detach();
     }
 
-    /// `useCloudSpaces` (`App.tsx`): the spaces of the signed-in account.
+    /// `useCloudMachines` (`App.tsx`): the spaces of the signed-in account.
     pub(in crate::app::home) fn read_spaces(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::cloud_enabled(&self.preferences, cx);
         let visible = !self.session.restoring;
@@ -250,7 +250,7 @@ impl Homepage {
         window: &mut Window,
         cx: &App,
     ) -> bool {
-        let awaiting = self.spaces.read(cx).status() == SpacesStatus::Loading
+        let awaiting = self.spaces.read(cx).status() == MachinesStatus::Loading
             && items.iter().any(|item| item.local_path.is_none());
         if !awaiting {
             self.spaces_wait = None;
@@ -338,7 +338,7 @@ impl Homepage {
             })
         };
         groups::groups(groups::Inputs {
-            spaces: if cloud { spaces.spaces() } else { &[] },
+            spaces: if cloud { spaces.machines() } else { &[] },
             items,
             dragging_path: self
                 .dragging_path
@@ -394,7 +394,7 @@ impl Homepage {
         let cloud = crate::features::flags::cloud_enabled(&self.preferences, cx)
             && crate::features::cloud::account::has_account(cx);
         let spaces = self.spaces.read(cx);
-        let spaces = if cloud { spaces.spaces() } else { &[] };
+        let spaces = if cloud { spaces.machines() } else { &[] };
         let shared = item
             .host_folder
             .as_ref()
@@ -410,8 +410,8 @@ impl Homepage {
                 .filter(|s| s.can_create_projects)
                 .map(|space| SpaceTarget {
                     id: space.id.clone(),
-                    name: crate::features::cloud::space_name(space),
-                    tone: crate::workspace::cloud::spaces::mark_tone(&space.id) as usize,
+                    name: crate::features::cloud::machine_name(space),
+                    tone: crate::workspace::cloud::machines::mark_tone(&space.id) as usize,
                     action: A::CopyToTeam {
                         path: path.clone(),
                         space: space.id.clone(),

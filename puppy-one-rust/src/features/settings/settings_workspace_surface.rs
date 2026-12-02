@@ -92,7 +92,7 @@ impl SettingsWorkspaceSurface {
         // turns to Personal.
         if page == Page::Account
             && let Some(personal) = self.personal_space(cx)
-            && self.settings_space(cx).is_some_and(|s| s.id != personal)
+            && self.settings_machine(cx).is_some_and(|s| s.id != personal)
         {
             self.requested_space = Some(personal);
             self.follow_space(cx);
@@ -147,8 +147,8 @@ impl SettingsWorkspaceSurface {
     }
     /// The account's own space, once the spaces are known.
     fn personal_space(&self, cx: &App) -> Option<String> {
-        crate::features::cloud::global_spaces_read(cx)?
-            .spaces()
+        crate::features::cloud::global_machines_read(cx)?
+            .machines()
             .iter()
             .find(|s| s.is_default)
             .map(|s| s.id.clone())
@@ -172,11 +172,11 @@ impl SettingsWorkspaceSurface {
         }
         self.follow_space(cx);
     }
-    /// Keeps `Space`, `Plan` and `Account` aligned with the active account,
-    /// flags, and resolved `settings_space`, clearing stale org data when
+    /// Keeps `CloudMachine`, `Plan` and `Account` aligned with the active account,
+    /// flags, and resolved `settings_machine`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     fn follow_space(&mut self, cx: &mut Context<Self>) {
-        let expected_space = self.settings_space(cx).and_then(|space| {
+        let expected_space = self.settings_machine(cx).and_then(|space| {
             let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
             Some((
                 crate::features::cloud::billing_namespace(&binding),
@@ -185,7 +185,7 @@ impl SettingsWorkspaceSurface {
         });
         // Members are read for the space's own pages, and for Personal to
         // know whether anyone else is in it (`Scope::Personal`).
-        let personal = self.settings_space(cx).is_some_and(|s| s.is_default);
+        let personal = self.settings_machine(cx).is_some_and(|s| s.is_default);
         if expected_space.is_none() && self.space_page.org().is_some() {
             self.space_page.reset(cx);
         } else if (personal || matches!(self.page, Page::Space | Page::SpaceSettings))
@@ -203,18 +203,18 @@ impl SettingsWorkspaceSurface {
     }
     /// `resolveSettingsSpace`: the one space Settings manages, while the
     /// account is signed in and its spaces are known.
-    pub fn settings_space(&self, cx: &App) -> Option<crate::workspace::cloud::spaces::Space> {
-        // The Space group follows Cloud (`requiresCloud`).
+    pub fn settings_machine(&self, cx: &App) -> Option<crate::workspace::cloud::machines::CloudMachine> {
+        // The CloudMachine group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
         }
         let signed_in = crate::features::cloud::account::broker_and_binding(cx).is_some();
-        let spaces = crate::features::cloud::global_spaces_read(cx)?.spaces();
+        let spaces = crate::features::cloud::global_machines_read(cx)?.machines();
         let owner = self
             .cloud_project
             .as_deref()
             .and_then(|project| crate::features::cloud::owner_of(project, cx));
-        crate::workspace::cloud::spaces::settings_space(
+        crate::workspace::cloud::machines::settings_machine(
             signed_in,
             spaces,
             owner.as_deref(),
@@ -327,7 +327,7 @@ impl SettingsWorkspaceSurface {
         if let Some(updates) = crate::features::updates::global(cx) {
             cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         }
-        let spaces = crate::features::cloud::global_spaces(cx);
+        let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |s, _, cx| s.follow_space(cx)).detach();
         let space_page = super::main::SpacePage::new(window, cx);
         cx.subscribe(
@@ -495,7 +495,7 @@ impl SettingsWorkspaceSurface {
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
-            scope: self.settings_space(cx).map(|space| {
+            scope: self.settings_machine(cx).map(|space| {
                 if space.is_default {
                     Scope::Personal {
                         members: self.space_page.others_in(&space.id),

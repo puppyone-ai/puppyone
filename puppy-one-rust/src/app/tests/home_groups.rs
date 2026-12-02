@@ -47,7 +47,7 @@ fn home_with_spaces<'a>(
     settle_cloud(&view, cx, "the groups", &|s, cx| {
         let home = s.home.read(cx);
         !home.list_held()
-            && home.spaces.read(cx).status() == crate::features::cloud::SpacesStatus::Ready
+            && home.spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
             && home.visible_projects(cx).len() == 3
     });
     draw(cx);
@@ -203,7 +203,7 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     });
     command(&view, cx, Command::Home);
     settle_cloud(&view, cx, "the spaces", &|s, cx| {
-        s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::SpacesStatus::Ready
+        s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
     });
     view.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
@@ -321,7 +321,7 @@ fn a_cloud_project_saves_its_desktop_before_it_first_opens(cx: &mut TestAppConte
     });
     command(&view, cx, Command::Home);
     settle_cloud(&view, cx, "the spaces", &|s, cx| {
-        s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::SpacesStatus::Ready
+        s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
     });
     view.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
@@ -408,7 +408,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_space(cx).map(|s| s.id),
+            settings.settings_machine(cx).map(|s| s.id),
             Some("team-1".to_owned())
         );
         assert!(settings.page_shown(crate::features::settings::Page::Space));
@@ -422,7 +422,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_space(cx).map(|s| s.id),
+            settings.settings_machine(cx).map(|s| s.id),
             Some("me".to_owned())
         );
     });
@@ -1010,7 +1010,7 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
     settle_cloud(&view, cx, "home ready", &|s, cx| {
         let home = s.home.read(cx);
         !home.list_held()
-            && home.spaces.read(cx).status() == crate::features::cloud::SpacesStatus::Ready
+            && home.spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
             && home.visible_projects(cx).len() == 3
     });
     draw(cx);

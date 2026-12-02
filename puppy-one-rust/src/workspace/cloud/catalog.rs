@@ -34,6 +34,16 @@ pub struct CloudEntry {
     /// `projectAllows(project, "project.delete")`.
     pub can_delete: bool,
 }
+impl CloudEntry {
+    /// Unified top-level Cloud [`MachineId`](crate::workspace::machine::MachineId)
+    /// owning this project (`org_id`), when the catalog provides it.
+    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
+        self.org
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(crate::workspace::machine::MachineId::cloud)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Location {
     /// A local folder.
@@ -104,6 +114,22 @@ impl Item {
             (Some(_), None) => Location::Local,
             _ => Location::CloudOnly,
         }
+    }
+
+    /// Unified [`MachineId`](crate::workspace::machine::MachineId) holding this item.
+    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
+        if let Some(remote) = &self.remote {
+            return Some(crate::workspace::machine::MachineId::remote(
+                remote.device.clone(),
+            ));
+        }
+        if self.local_path.is_some() {
+            return Some(crate::workspace::machine::MachineId::Local);
+        }
+        self.cloud_organization
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(crate::workspace::machine::MachineId::cloud)
     }
 }
 

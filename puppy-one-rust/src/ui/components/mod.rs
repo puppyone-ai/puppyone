@@ -13,6 +13,7 @@ mod dialog;
 mod hint;
 mod icon;
 mod layer;
+mod machine_mark;
 mod menu;
 mod notice;
 mod popover;
@@ -22,7 +23,6 @@ mod segmented;
 mod select;
 mod settings;
 mod sidebar;
-mod space_mark;
 mod spinner;
 mod stepper;
 mod surface;
@@ -49,7 +49,7 @@ pub use settings::{
 pub use sidebar::{
     RowActionButton, RowVariant, SectionHeader, SidebarGroup, SidebarRow, selected_gradient,
 };
-pub use space_mark::{PersonMark, SpaceMark, SpaceMarkSize, SpacePlanBadge};
+pub use machine_mark::{MachineMark, MachineMarkSize, MachinePlanBadge, PersonMark};
 pub use spinner::Spinner;
 pub use stepper::Stepper;
 pub use surface::{

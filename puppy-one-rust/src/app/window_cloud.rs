@@ -17,7 +17,7 @@ use super::{
     cloud_computer_ui::ComputerAnchor,
     cloud_members_ui::MembersAnchor,
     dialogs::{DialogKey, DialogLayer},
-    project_place::Disconnect,
+    machine_place::Disconnect,
     session::SessionView,
 };
 use crate::features::cloud::CloudCatalog;
@@ -30,10 +30,10 @@ use crate::features::cloud::ScreenLayout;
 use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
-use crate::workspace::cloud::livery::{LiverySpec, resolve_space_livery};
+use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
 use crate::workspace::cloud::opening::Failure;
 use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
-use crate::workspace::cloud::spaces::Space;
+use crate::workspace::cloud::machines::CloudMachine;
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
@@ -53,7 +53,7 @@ pub(super) enum CloudEvent {
     WakeWorkspace,
     /// `CloudScreen` entered or left the main editor area.
     ScreenVisibilityChanged,
-    /// Open Settings directly on a Space's livery picker.
+    /// Open Settings directly on a CloudMachine's livery picker.
     OpenSpaceLivery(Option<String>),
 }
 
@@ -78,7 +78,7 @@ pub(super) struct WindowCloud {
     pub repository: Entity<RepositoryCloud>,
     /// Who is in the hosted Project (`useWorkspaceAgents`).
     pub agents: Entity<CloudAgents>,
-    /// Human Space members currently on this Cloud Computer (`useCloudWorkspacePresence`).
+    /// Human CloudMachine members currently on this Cloud Computer (`useCloudWorkspacePresence`).
     pub presence: Entity<CloudPresence>,
     /// The hosted Project's chats (Telegram, Slack, WeCom).
     pub chats: Entity<CloudChats>,
@@ -94,7 +94,7 @@ pub(super) struct WindowCloud {
     pub(super) agents_choosing: bool,
     /// Where the Header's collaborating human members pill sits.
     pub(super) members_anchor: MembersAnchor,
-    /// Whether the Header's `"On {Space} now"` members popover is open.
+    /// Whether the Header's `"On {CloudMachine} now"` members popover is open.
     pub(super) members_panel: bool,
     /// Active workspace-relative path reported to collaborator presence.
     active_document_path: Option<String>,
@@ -131,7 +131,7 @@ pub(super) struct WindowCloud {
     /// Copy details was pressed on the failure that shows.
     pub(super) recovery_copied: bool,
     /// `CreateTeamDialog`, while it is open.
-    pub(super) create_space: Option<super::create_space::CreateSpace>,
+    pub(super) create_space: Option<super::create_machine::CreateSpace>,
     /// `CloudSignInDialog`, while it is open.
     pub(super) sign_in: Option<sign_in::SignInDialog>,
     /// What the last drop into the hosted Project did, while it shows.
@@ -191,7 +191,7 @@ impl WindowCloud {
         cx.observe(&presence, |_, _, cx| cx.notify()).detach();
         let chats = cx.new(|_| CloudChats::new());
         cx.observe(&chats, |s, _, cx| s.refresh(cx)).detach();
-        let spaces = crate::features::cloud::global_spaces(cx);
+        let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let chat_inputs = super::cloud_agents_ui::ChatInputs::new(window, cx);
         let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
@@ -293,7 +293,7 @@ impl WindowCloud {
     }
     /// The spaces' authority now (account, deployment, generation).
     fn spaces_authority(&self, cx: &App) -> Option<String> {
-        crate::features::cloud::global_spaces_read(cx)
+        crate::features::cloud::global_machines_read(cx)
             .and_then(|s| s.authority().map(str::to_owned))
     }
     /// A drop on a team's group, or Copy to a team from a folder's menu:
@@ -447,9 +447,9 @@ impl WindowCloud {
             )
         });
     }
-    /// Resolve the Space owning the active (or opening) Cloud Computer project.
-    /// Applies to EVERY Cloud Computer — both Personal Space and Team Spaces.
-    pub(super) fn active_cloud_space(&self, cx: &App) -> Option<Space> {
+    /// Resolve the CloudMachine owning the active (or opening) Cloud Computer project.
+    /// Applies to EVERY Cloud Computer — both Personal CloudMachine and Team Spaces.
+    pub(super) fn active_cloud_space(&self, cx: &App) -> Option<CloudMachine> {
         let project = if self.session.opening && self.session.cloud_opening {
             self.session.cloud_project.as_deref()
         } else {
@@ -460,8 +460,8 @@ impl WindowCloud {
             })
         }?;
         let org_id = crate::features::cloud::owner_of(project, cx);
-        let spaces = crate::features::cloud::global_spaces_read(cx)
-            .map(|s| s.spaces())
+        let spaces = crate::features::cloud::global_machines_read(cx)
+            .map(|s| s.machines())
             .unwrap_or(&[]);
         if let Some(org) = org_id.as_deref()
             && let Some(found) = spaces.iter().find(|s| s.id == org)
@@ -471,7 +471,7 @@ impl WindowCloud {
         // Fallback before spaces finish hydrating so Cloud opening/booting wears
         // a stable deterministic livery immediately.
         let fallback_id = org_id.unwrap_or_else(|| project.to_owned());
-        Some(Space {
+        Some(CloudMachine {
             id: fallback_id,
             name: crate::localization::t("cloud.home.location.cloud").to_owned(),
             ..Default::default()
@@ -484,11 +484,11 @@ impl WindowCloud {
             return None;
         }
         let space = self.active_cloud_space(cx)?;
-        let spec = resolve_space_livery(&space.id, space.livery_family, space.livery_seed);
-        let real_space = crate::features::cloud::global_spaces_read(cx)
-            .is_some_and(|s| s.spaces().iter().any(|sp| sp.id == space.id));
+        let spec = resolve_machine_livery(&space.id, space.livery_family, space.livery_seed);
+        let real_space = crate::features::cloud::global_machines_read(cx)
+            .is_some_and(|s| s.machines().iter().any(|sp| sp.id == space.id));
         let label = if real_space {
-            crate::features::cloud::space_name(&space)
+            crate::features::cloud::machine_name(&space)
         } else {
             space.name.clone()
         };

@@ -1,9 +1,8 @@
-//! `SpaceMark` and `SpacePlanBadge` (`features/cloud/spaces/SpaceMark.tsx`,
-//! `space-mark.css`): a Space is a rounded square everywhere it appears (the
-//! Header, the project menu, the Homepage and Settings); a person is a circle
-//! and a computer a line icon, so the shape alone says which kind of thing is
-//! named. Beside a Space's name, its plan says who pays for the projects there.
-//! The features layer turns a Space into a tone, a letter and a plan label.
+//! `MachineMark` and `MachinePlanBadge`: a Cloud Machine (`Personal Machine`
+//! or `<Team> Machine`) is a rounded square everywhere it appears (the Header,
+//! the project menu, the Homepage, ADE sidebar, and Settings); a person is a
+//! circle and a local/remote computer a line icon, so the shape alone says
+//! which kind of thing is named.
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance as _;
 use crate::ui::livery::LiverySurface;
@@ -12,7 +11,7 @@ use gpui::{prelude::*, *};
 
 /// `data-size`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SpaceMarkSize {
+pub enum MachineMarkSize {
     Small,
     #[default]
     Medium,
@@ -20,40 +19,40 @@ pub enum SpaceMarkSize {
 }
 
 #[derive(IntoElement)]
-pub struct SpaceMark {
+pub struct MachineMark {
     tone: usize,
     initial: SharedString,
-    size: SpaceMarkSize,
+    size: MachineMarkSize,
     livery: Option<LiverySpec>,
 }
-impl SpaceMark {
-    /// `tone` is the Space's (`spaceMarkTone`), `initial` its letter.
+impl MachineMark {
+    /// `tone` is the Machine's (`mark_tone`), `initial` its letter.
     pub fn new(tone: usize, initial: impl Into<SharedString>) -> Self {
         Self {
             tone,
             initial: initial.into(),
-            size: SpaceMarkSize::Medium,
+            size: MachineMarkSize::Medium,
             livery: None,
         }
     }
-    pub fn size(mut self, size: SpaceMarkSize) -> Self {
+    pub fn size(mut self, size: MachineMarkSize) -> Self {
         self.size = size;
         self
     }
-    /// Render the Space's procedural livery patch instead of a flat tone + letter.
+    /// Render the Cloud Machine's procedural livery patch instead of a flat tone + letter.
     pub fn livery(mut self, spec: LiverySpec) -> Self {
         self.livery = Some(spec);
         self
     }
 }
-impl RenderOnce for SpaceMark {
+impl RenderOnce for MachineMark {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let ui = &theme::ty().ui;
         // Side, corner radius and letter size by `data-size`.
         let (side, radius, text) = match self.size {
-            SpaceMarkSize::Small => (12., 3., ui.glyph),
-            SpaceMarkSize::Medium => (16., 4., ui.micro),
-            SpaceMarkSize::Large => (22., 6., ui.meta),
+            MachineMarkSize::Small => (12., 3., ui.glyph),
+            MachineMarkSize::Medium => (16., 4., ui.micro),
+            MachineMarkSize::Large => (22., 6., ui.meta),
         };
         if let Some(spec) = self.livery {
             return div()
@@ -79,7 +78,7 @@ impl RenderOnce for SpaceMark {
             .justify_center()
             .size(px(side))
             .rounded(px(radius))
-            .bg(theme::space_mark(self.tone, cx.is_dark()))
+            .bg(theme::machine_mark(self.tone, cx.is_dark()))
             .text_color(theme::space_mark_letter())
             .text_size(px(text))
             .line_height(px(text))
@@ -130,7 +129,7 @@ impl RenderOnce for PersonMark {
             .justify_center()
             .size(px(self.side))
             .rounded_full()
-            .bg(theme::space_mark(self.tone, cx.is_dark()))
+            .bg(theme::machine_mark(self.tone, cx.is_dark()))
             .text_color(theme::space_mark_letter())
             .text_size(px(text))
             .line_height(px(text))
@@ -139,13 +138,13 @@ impl RenderOnce for PersonMark {
     }
 }
 
-/// `SpacePlanBadge`: the plan's name, accent-tinted unless it is Free.
+/// `MachinePlanBadge`: the plan's name, accent-tinted unless it is Free.
 #[derive(IntoElement)]
-pub struct SpacePlanBadge {
+pub struct MachinePlanBadge {
     label: SharedString,
     paid: bool,
 }
-impl SpacePlanBadge {
+impl MachinePlanBadge {
     pub fn new(label: impl Into<SharedString>, paid: bool) -> Self {
         Self {
             label: label.into(),
@@ -153,7 +152,7 @@ impl SpacePlanBadge {
         }
     }
 }
-impl RenderOnce for SpacePlanBadge {
+impl RenderOnce for MachinePlanBadge {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.palette();
         let size = theme::ty().ui.micro;

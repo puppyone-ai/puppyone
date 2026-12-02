@@ -3,7 +3,7 @@
 //! Rasterizes each Space's deterministic [`LiverySpec`] via
 //! [`crate::workspace::cloud::livery::rasterize_livery`] into a 2x HiDPI
 //! `Arc<RenderImage>` backed by a bounded thread-local LRU cache, so repainting
-//! headers, ADE composer place trays, `SpaceMark` patches, Place menu chips,
+//! headers, ADE composer place trays, `MachineMark` patches, Place menu chips,
 //! and Settings swatches is a single cached GPU blit.
 use crate::workspace::cloud::livery::{
     LiveryFamily, LiveryPaintOptions, LiverySpec, LiveryStarMember, rasterize_livery,

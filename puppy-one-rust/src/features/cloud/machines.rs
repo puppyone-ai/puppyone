@@ -1,29 +1,29 @@
-//! `useCloudSpaces` with `homepageCloudCatalogCache`'s spaces: the spaces
-//! of the signed-in account, which decide each Cloud project's Homepage
-//! group. Read for one account, deployment and session generation; a late
-//! answer for another is dropped. The spaces an account last saw stand in
-//! until it answers (names only; signing out removes them), and a failed
-//! read keeps what the account already answered.
+//! Cloud Machines (`Personal Machine` and `Team Machine`) of the signed-in
+//! account, shared across IDE View (Homepage, Header, Settings) and ADE View
+//! (left sidebar `Machine → Space → Card → Session` and composer place picker).
+//! Disk cache keeps reading/writing `cloud-spaces.v1.json` for backward
+//! compatibility.
 use crate::localization::t;
-use crate::ui::components::SpaceMark;
+use crate::ui::components::MachineMark;
 use crate::workspace::cloud::livery::LiveryFamily;
-use crate::workspace::cloud::spaces::{self, Space};
+use crate::workspace::cloud::machines::{self, CloudMachine};
 use gpui::*;
 
-/// `SpaceMark` for `space`: renders its Space livery patch inside the rounded square.
-pub fn mark(space: &Space) -> SpaceMark {
-    SpaceMark::new(
-        spaces::mark_tone(&space.id) as usize,
-        spaces::mark_initial(&space.name),
+/// `MachineMark` for `machine`: renders its Cloud Machine livery patch inside
+/// the rounded square.
+pub fn mark(machine: &CloudMachine) -> MachineMark {
+    MachineMark::new(
+        machines::mark_tone(&machine.id) as usize,
+        machines::mark_initial(&machine.name),
     )
-    .livery(space.livery())
+    .livery(machine.livery())
 }
-/// `useSpaceName`: the account's own space reads "Personal".
-pub fn name(space: &Space) -> String {
-    spaces::display_name(space, t("settings.space.personal")).to_owned()
+/// Display name: the account's own default Cloud Machine reads "Personal Machine".
+pub fn name(machine: &CloudMachine) -> String {
+    machines::display_name(machine, t("settings.space.personal")).to_owned()
 }
 
-/// `status` of `useCloudSpaces`.
+/// `status` of `CloudMachines`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     SignedOut,
@@ -32,30 +32,30 @@ pub enum Status {
     Error,
 }
 
-pub struct CloudSpaces {
+pub struct CloudMachines {
     /// `[api, user, generation]` of the session read for.
     authority: Option<String>,
     /// What that authority answered, and whether the last read failed.
-    own: Option<(String, Vec<Space>, bool)>,
-    /// `[api, user]`'s spaces as the account last saw them.
-    cached: Option<(String, Vec<Space>)>,
+    own: Option<(String, Vec<CloudMachine>, bool)>,
+    /// `[api, user]`'s Cloud Machines as the account last saw them.
+    cached: Option<(String, Vec<CloudMachine>)>,
     epoch: u64,
     /// The authority a read is on its way for.
     reading: Option<String>,
-    /// Where the account's last spaces are kept; none in tests unless given.
+    /// Where the account's last Cloud Machines are kept; none in tests unless given.
     pub cache_dir: Option<std::path::PathBuf>,
 }
 
 mod cache {
-    use super::Space;
+    use super::CloudMachine;
     use serde_json::{Value, json};
     use std::path::Path;
 
     const FILE: &str = "cloud-spaces.v1.json";
 
-    /// `readCachedSpaces`: spaces written before v0.4.4 carry a `personal`
-    /// or `team` kind; they read as spaces like any other.
-    pub fn read(dir: &Path, scope: &str) -> Option<Vec<Space>> {
+    /// Reads cached Cloud Machines, accepting legacy `"space"`, `"personal"`,
+    /// `"team"`, and `"machine"` kinds.
+    pub fn read(dir: &Path, scope: &str) -> Option<Vec<CloudMachine>> {
         let value: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE)).ok()?).ok()?;
         if value["scope"].as_str() != Some(scope) {
             return None;
@@ -65,10 +65,10 @@ mod cache {
                 .as_array()?
                 .iter()
                 .filter_map(|s| {
-                    if !matches!(s["kind"].as_str()?, "space" | "personal" | "team") {
+                    if !matches!(s["kind"].as_str()?, "space" | "personal" | "team" | "machine") {
                         return None;
                     }
-                    Some(Space {
+                    Some(CloudMachine {
                         id: s["id"].as_str()?.to_owned(),
                         name: s["name"].as_str()?.to_owned(),
                         is_default: s["isDefault"] == true,
@@ -90,9 +90,10 @@ mod cache {
                 .collect(),
         )
     }
-    /// `writeCachedSpaces`: the `CloudSpace` records as the product keeps them.
-    pub fn write(dir: &Path, scope: &str, spaces: &[Space]) {
-        let spaces: Vec<Value> = spaces
+    /// Writes cached Cloud Machine records (retaining `cloud-spaces.v1.json`
+    /// wire layout for downgrade compatibility).
+    pub fn write(dir: &Path, scope: &str, machines: &[CloudMachine]) {
+        let spaces: Vec<Value> = machines
             .iter()
             .map(|s| {
                 json!({"id": s.id, "name": s.name, "kind": "space",
@@ -101,7 +102,6 @@ mod cache {
                     "liveryFamily": s.livery_family.map(|f| f.key()), "liverySeed": s.livery_seed})
             })
             .collect();
-        // Without the cache the next launch waits for the spaces.
         if std::fs::create_dir_all(dir).is_ok()
             && let Ok(bytes) = serde_json::to_vec(&json!({"scope": scope, "spaces": spaces}))
         {
@@ -153,14 +153,14 @@ mod cache {
     }
 }
 
-struct Service(Entity<CloudSpaces>);
+struct Service(Entity<CloudMachines>);
 impl Global for Service {}
 
-pub fn global(cx: &mut App) -> Entity<CloudSpaces> {
+pub fn global(cx: &mut App) -> Entity<CloudMachines> {
     if let Some(service) = cx.try_global::<Service>() {
         return service.0.clone();
     }
-    let spaces = cx.new(|_| CloudSpaces {
+    let machines = cx.new(|_| CloudMachines {
         authority: None,
         own: None,
         cached: None,
@@ -168,16 +168,16 @@ pub fn global(cx: &mut App) -> Entity<CloudSpaces> {
         reading: None,
         cache_dir: (!cfg!(test)).then(|| crate::platform::data_dir().join("cloud")),
     });
-    cx.set_global(Service(spaces.clone()));
-    spaces
+    cx.set_global(Service(machines.clone()));
+    machines
 }
 
-/// The spaces, when the service has been made.
-pub fn read(cx: &App) -> Option<&CloudSpaces> {
+/// The Cloud Machines, when the service has been made.
+pub fn read(cx: &App) -> Option<&CloudMachines> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
-impl CloudSpaces {
+impl CloudMachines {
     /// `[api, user]`: the account, across its sessions.
     fn scope(binding: &crate::cloud::auth::model::Binding) -> String {
         serde_json::json!([binding.environment.api(), binding.user]).to_string()
@@ -237,7 +237,7 @@ impl CloudSpaces {
                     cancel: Default::default(),
                 },
             ));
-            spaces::discover(&client)
+            machines::discover(&client)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -271,10 +271,9 @@ impl CloudSpaces {
         .detach();
         cx.notify();
     }
-    /// The spaces to group by: this session's answer (a ready one even when
-    /// empty; a failed one only while it keeps spaces), else the account's
-    /// last ones, else none.
-    pub fn spaces(&self) -> &[Space] {
+    /// The Cloud Machines (`Personal Machine` first, then Team Machines): this
+    /// session's answer, else the account's cached list, else empty.
+    pub fn machines(&self) -> &[CloudMachine] {
         let own = self
             .own
             .as_ref()
@@ -300,15 +299,15 @@ impl CloudSpaces {
             None => Status::Loading,
         }
     }
-    /// The session the spaces were read for (`authority`), which fixes a
-    /// publication intent.
+    /// The session the Cloud Machines were read for (`authority`), which fixes
+    /// a publication intent.
     pub fn authority(&self) -> Option<&str> {
         self.authority.as_deref()
     }
-    /// Optimistically update one Space's livery locally and in disk cache so
-    /// every Header, ADE tray, `SpaceMark`, and Place menu chip reflects the
-    /// choice on the very next frame without waiting for a catalog refetch.
-    pub fn set_space_livery(
+    /// Optimistically update one Cloud Machine's livery locally and in disk
+    /// cache so every Header, ADE tray, `MachineMark`, and Place menu chip
+    /// reflects the choice on the very next frame.
+    pub fn set_machine_livery(
         &mut self,
         org_id: &str,
         family: LiveryFamily,
@@ -348,13 +347,13 @@ impl CloudSpaces {
 
 #[cfg(test)]
 mod tests {
-    use super::{CloudSpaces, Space, cache};
+    use super::{CloudMachine, CloudMachines, cache};
     use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
     use gpui::{AppContext as _, TestAppContext};
 
-    fn fixture_spaces() -> Vec<Space> {
+    fn fixture_machines() -> Vec<CloudMachine> {
         vec![
-            Space {
+            CloudMachine {
                 id: "org-personal".into(),
                 name: "Personal".into(),
                 is_default: true,
@@ -365,7 +364,7 @@ mod tests {
                 livery_family: Some(LiveryFamily::Stars),
                 livery_seed: Some(2048),
             },
-            Space {
+            CloudMachine {
                 id: "org-team".into(),
                 name: "Design Ops".into(),
                 is_default: false,
@@ -383,10 +382,10 @@ mod tests {
     fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
         let dir = tempfile::tempdir().expect("tempdir");
         let scope = "https://api.puppyone.ai|user-1";
-        let spaces = fixture_spaces();
-        cache::write(dir.path(), scope, &spaces);
+        let machines = fixture_machines();
+        cache::write(dir.path(), scope, &machines);
 
-        let loaded = cache::read(dir.path(), scope).expect("cached spaces");
+        let loaded = cache::read(dir.path(), scope).expect("cached machines");
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded[0].id, "org-personal");
         assert!(loaded[0].is_default);
@@ -409,9 +408,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let scope = "https://api.puppyone.ai|user-1";
         let authority = "https://api.puppyone.ai|user-1|1";
-        let initial = fixture_spaces();
+        let initial = fixture_machines();
 
-        let entity = cx.new(|_| CloudSpaces {
+        let entity = cx.new(|_| CloudMachines {
             authority: Some(authority.into()),
             own: Some((authority.into(), initial.clone(), false)),
             cached: Some((scope.into(), initial)),
@@ -421,12 +420,16 @@ mod tests {
         });
 
         entity.update(cx, |s, cx| {
-            // Seed wraps modulo 10_000 and persists for Personal Space immediately.
-            s.set_space_livery("org-personal", LiveryFamily::Tartan, 14_321, cx);
+            // Seed wraps modulo 10_000 and persists for Personal Machine immediately.
+            s.set_machine_livery("org-personal", LiveryFamily::Tartan, 14_321, cx);
         });
 
         entity.read_with(cx, |s, _| {
-            let personal = s.spaces().iter().find(|sp| sp.id == "org-personal").unwrap();
+            let personal = s
+                .machines()
+                .iter()
+                .find(|sp| sp.id == "org-personal")
+                .unwrap();
             assert_eq!(
                 personal.livery(),
                 LiverySpec {

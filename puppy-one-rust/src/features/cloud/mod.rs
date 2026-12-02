@@ -12,10 +12,10 @@ mod catalog;
 mod chat_apps;
 mod clients;
 mod home_details_cache;
+mod machines;
 mod publish;
 mod repository;
 mod screen;
-mod spaces;
 mod workspace_agents;
 mod workspace_presence;
 
@@ -44,9 +44,9 @@ pub(crate) use publish::states as publish_states;
 pub use publish::{CloudPublish, HeaderStatus, Organizations, format_transfer};
 pub use repository::RepositoryCloud;
 pub use screen::{CloudScreen, CloudScreenEvent, ScreenLayout, ScreenState};
-pub use spaces::{
-    CloudSpaces, Status as SpacesStatus, global as global_spaces, mark as space_mark,
-    name as space_name, read as global_spaces_read,
+pub use machines::{
+    CloudMachines, Status as MachinesStatus, global as global_machines, mark as machine_mark,
+    name as machine_name, read as global_machines_read,
 };
 #[cfg(test)]
 pub use workspace_agents::Invite;

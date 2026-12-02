@@ -14,6 +14,7 @@ pub mod graph;
 pub mod history;
 pub mod livery;
 pub mod locator;
+pub mod machines;
 mod model;
 mod mutations;
 pub mod open_link;
@@ -25,7 +26,6 @@ pub mod recovery;
 pub mod repository;
 pub mod sandbox;
 pub mod services;
-pub mod spaces;
 #[cfg(test)]
 mod tests;
 use super::{Workspace, contracts::*, ports::*};

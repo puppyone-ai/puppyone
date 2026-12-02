@@ -89,7 +89,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::spaces::Space>,
+    lab: Option<crate::workspace::cloud::machines::CloudMachine>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -100,7 +100,7 @@ impl SettingsWorkspaceSurface {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-        let org = self.settings_space(cx)?.id;
+        let org = self.settings_machine(cx)?.id;
         Some((
             crate::features::cloud::billing_client(cx)?,
             billing_namespace(&binding),
@@ -152,14 +152,14 @@ impl SettingsWorkspaceSurface {
     pub(super) fn plan_reader(
         &self,
         cx: &App,
-    ) -> (bool, Option<crate::workspace::cloud::spaces::Space>) {
+    ) -> (bool, Option<crate::workspace::cloud::machines::CloudMachine>) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
             return (true, Some(space.clone()));
         }
         (
             crate::features::cloud::account::broker_and_binding(cx).is_some(),
-            self.settings_space(cx),
+            self.settings_machine(cx),
         )
     }
     /// Captures: `#cloud-plans-visual-smoke?state=<state>` (`free`, `team`,
@@ -249,7 +249,7 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::spaces::Space {
+            lab: Some(crate::workspace::cloud::machines::CloudMachine {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 role: Some("owner".into()),

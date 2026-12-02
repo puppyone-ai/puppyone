@@ -113,7 +113,7 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
     view.read_with(cx, |s, cx| {
         assert!(s.hosted_project(cx).is_none());
         let menu = s.cloud.read(cx).place_menu(&[], cx).unwrap();
-        assert_eq!(menu.place, crate::app::project_place::Place::Computer);
+        assert_eq!(menu.place, crate::app::machine_place::Place::Computer);
         assert_eq!(menu.address.unwrap().full, "Studio Mac");
         assert_eq!(
             menu.detail.as_deref(),

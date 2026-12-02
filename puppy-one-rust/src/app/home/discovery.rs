@@ -335,7 +335,7 @@ impl Homepage {
         let personal_space = self
             .spaces
             .read(cx)
-            .spaces()
+            .machines()
             .iter()
             .find(|space| space.is_default)
             .map(|space| space.id.clone());
@@ -454,7 +454,7 @@ impl Homepage {
         let personal_space = self
             .spaces
             .read(cx)
-            .spaces()
+            .machines()
             .iter()
             .find(|space| space.is_default)
             .map(|space| space.id.as_str());

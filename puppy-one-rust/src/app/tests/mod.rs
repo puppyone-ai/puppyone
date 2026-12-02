@@ -311,7 +311,7 @@ impl Shell {
 }
 impl Shell {
     /// The Header place menu as it would open now.
-    fn place_menu_now(&self, cx: &App) -> Option<super::project_place::PlaceMenu> {
+    fn place_menu_now(&self, cx: &App) -> Option<super::machine_place::PlaceMenu> {
         let items = self.home.read(cx).project_items(cx);
         self.cloud.read(cx).place_menu(&items, cx)
     }

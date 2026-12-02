@@ -368,7 +368,7 @@ impl Homepage {
         });
         let mark: Option<AnyElement> = group.mark.as_ref().map(|mark| match mark {
             super::super::groups::Mark::Space(space) => {
-                crate::features::cloud::space_mark(space).into_any_element()
+                crate::features::cloud::machine_mark(space).into_any_element()
             }
             super::super::groups::Mark::Computer => Icon::product(ProductIcon::Local)
                 .with_size(px(16.))
@@ -391,7 +391,7 @@ impl Homepage {
         // The plan and whether this account owns a shared space, said
         // quietly after the name rather than as badges.
         let plan = group.plan.as_deref().map(|plan| {
-            let key = crate::workspace::cloud::spaces::PlanKey::of(plan).key();
+            let key = crate::workspace::cloud::machines::PlanKey::of(plan).key();
             tr(&format!("onboarding.spaces.plan.{key}")).to_owned()
         });
         let owner = group

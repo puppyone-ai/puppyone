@@ -155,16 +155,43 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<crate::workspace::cloud::spaces::Space>,
+    pub space: Option<crate::workspace::cloud::machines::CloudMachine>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
+}
+impl PlaceMenu {
+    /// Unified cross-view [`MachineId`](crate::workspace::machine::MachineId)
+    /// for this workspace location (shared between IDE View and ADE View).
+    pub fn machine_id(&self) -> crate::workspace::machine::MachineId {
+        match self.place {
+            Place::Local => crate::workspace::machine::MachineId::Local,
+            Place::Cloud => {
+                if let Some(machine) = &self.space {
+                    machine.machine_id()
+                } else {
+                    crate::workspace::machine::MachineId::cloud(
+                        self.address
+                            .as_ref()
+                            .map(|a| a.full.clone())
+                            .unwrap_or_else(|| "cloud".to_owned()),
+                    )
+                }
+            }
+            Place::Computer => crate::workspace::machine::MachineId::remote(
+                self.label
+                    .clone()
+                    .or_else(|| self.address.as_ref().map(|a| a.full.clone()))
+                    .unwrap_or_else(|| "remote".to_owned()),
+            ),
+        }
+    }
 }
 /// `resolveProjectPlaceMenu`: without Cloud, a local folder's place alone.
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<crate::workspace::cloud::spaces::Space>,
+    space: Option<crate::workspace::cloud::machines::CloudMachine>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,
@@ -276,7 +303,7 @@ pub(super) fn cloud_address(organization: Option<&str>) -> Option<Address> {
 /// known, or this computer and the folder's path.
 pub(super) fn place_name(menu: &PlaceMenu) -> (String, Vec<String>) {
     if let Some(space) = &menu.space {
-        let name = crate::features::cloud::space_name(space);
+        let name = crate::features::cloud::machine_name(space);
         let role = space
             .role
             .as_deref()
@@ -375,13 +402,13 @@ impl WindowCloud {
         }
         let cloud = crate::features::flags::cloud_enabled(&self.preferences, cx);
         let hosted = self.hosted();
-        let spaces = crate::features::cloud::global_spaces_read(cx)
+        let spaces = crate::features::cloud::global_machines_read(cx)
             .filter(|_| cloud)
-            .map(|s| s.spaces().to_vec())
+            .map(|s| s.machines().to_vec())
             .unwrap_or_default();
         let (place, address, space) = match &hosted {
             Some(project) => {
-                let space = crate::workspace::cloud::spaces::project_space(
+                let space = crate::workspace::cloud::machines::project_machine(
                     &spaces,
                     Some(project.as_str()),
                     items,
@@ -421,7 +448,7 @@ impl WindowCloud {
         let (name, _) = place_name(menu);
         let accessible = spoken_place(menu);
         let mark: AnyElement = match (&menu.space, menu.place) {
-            (Some(space), _) => crate::features::cloud::space_mark(space).into_any_element(),
+            (Some(space), _) => crate::features::cloud::machine_mark(space).into_any_element(),
             (None, Place::Cloud) => Icon::product(ProductIcon::Cloud)
                 .with_size(px(16.))
                 .stroke(1.75)
@@ -925,7 +952,7 @@ mod tests {
     #[test]
     fn the_place_names_a_space_or_this_computer_and_states_a_link() {
         crate::localization::set_current("en");
-        let space = crate::workspace::cloud::spaces::Space {
+        let space = crate::workspace::cloud::machines::CloudMachine {
             id: "s".into(),
             name: "Design".into(),
             role: Some("owner".into()),
@@ -970,7 +997,7 @@ mod tests {
     /// space (the account's own one is Personal) and the account's role.
     #[test]
     fn the_place_button_says_the_place_its_path_or_role_and_its_link() {
-        use crate::workspace::cloud::spaces::Space;
+        use crate::workspace::cloud::machines::CloudMachine;
         crate::localization::set_current("en");
         let device = if cfg!(target_os = "macos") {
             "This Mac"
@@ -1012,7 +1039,7 @@ mod tests {
             cloud(cloud_address(Some("Acme")), None),
             "Cloud project, Acme, Places and account"
         );
-        let acme = Space {
+        let acme = CloudMachine {
             id: "acme".into(),
             name: "Acme".into(),
             role: Some("owner".into()),
@@ -1023,7 +1050,7 @@ mod tests {
             cloud(cloud_address(Some("Acme org")), Some(acme)),
             "Acme, Owner, Places and account"
         );
-        let own = Space {
+        let own = CloudMachine {
             id: "mine".into(),
             name: "guanqun's Workspace".into(),
             is_default: true,

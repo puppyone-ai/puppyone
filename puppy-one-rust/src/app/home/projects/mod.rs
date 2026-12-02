@@ -4,13 +4,13 @@
 //! - `tile` — Grid cell (`104 × 78` `ProjectFolderGlyph` + name + one caption)
 //! - `row` — List row (`34 × 26` `ProjectFolderGlyph`, `open_control`, actions)
 mod groups_view;
+mod machine_views;
 mod row;
-mod space_views;
 mod tile;
 mod toolbar;
 
 pub(in crate::app::home) use groups_view::SpacesUnavailableNote;
-pub(in crate::app::home) use space_views::SpaceSwipeGesture;
+pub(in crate::app::home) use machine_views::SpaceSwipeGesture;
 
 use super::*;
 use crate::features::settings::{HomepageLayout, HomepageSort};

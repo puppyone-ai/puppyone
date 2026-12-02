@@ -82,10 +82,10 @@ fn native() -> &'static Value {
 /// Localized copy for Space Livery (涂装) and Cloud Computer collaborator presence.
 const SPACE_LIVERY_MESSAGES: &str = r#"{
   "en": {
-    "settings.space.livery.title": "Space livery",
-    "settings.space.livery.description": "Pick a pattern family for this Space. Every Cloud Computer in this Space wears its own deterministic variation so you can tell at a glance whose computer you are on.",
+    "settings.space.livery.title": "Machine livery",
+    "settings.space.livery.description": "Pick a pattern family for this Cloud Machine. Every project on this machine wears its own deterministic variation so you can tell at a glance which machine you are on.",
     "settings.space.livery.current": "Current look",
-    "settings.space.livery.currentHint": "Shown on the workspace Header, ADE place tray, Space badge, and place menu.",
+    "settings.space.livery.currentHint": "Shown on the workspace Header, ADE machine tray, machine badge, and place menu.",
     "settings.space.livery.reroll": "Reroll (same family)",
     "settings.space.livery.family.camo": "Camo",
     "settings.space.livery.family.stars": "Star map",
@@ -103,10 +103,10 @@ const SPACE_LIVERY_MESSAGES: &str = r#"{
     "cloud.presence.customizeLivery": "Customize livery…"
   },
   "zh-Hans": {
-    "settings.space.livery.title": "空间涂装",
-    "settings.space.livery.description": "为这个空间挑一个花纹家族。这个空间下的每台云电脑都会呈现独一无二的专属涂装，一眼就能分辨当前在哪台电脑上。",
+    "settings.space.livery.title": "云电脑涂装",
+    "settings.space.livery.description": "为这台云电脑挑一个花纹家族。这台云电脑下的所有项目都会呈现独一无二的专属涂装，一眼就能分辨当前在哪台电脑上。",
     "settings.space.livery.current": "当前涂装",
-    "settings.space.livery.currentHint": "会同步展示在顶栏、ADE 地点托盘、空间徽章与地点菜单中。",
+    "settings.space.livery.currentHint": "会同步展示在顶栏、ADE 托盘、云电脑徽章与地点菜单中。",
     "settings.space.livery.reroll": "换一身（同一家族）",
     "settings.space.livery.family.camo": "迷彩",
     "settings.space.livery.family.stars": "星图",

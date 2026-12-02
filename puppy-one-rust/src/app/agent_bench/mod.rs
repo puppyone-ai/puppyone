@@ -167,7 +167,7 @@ impl AgentBenchLauncher {
         cx.observe(&discovery, |s, _, cx| s.sync_inventory(cx))
             .detach();
         crate::features::cloud::account::observe(window, cx, |_, _, cx| cx.notify()).detach();
-        let spaces = crate::features::cloud::global_spaces(cx);
+        let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let found = discovery.read(cx).inventory();
         let (scanning, refreshing) = {

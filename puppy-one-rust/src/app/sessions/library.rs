@@ -10,22 +10,17 @@ use std::path::PathBuf;
 
 /// The saved state's key in the UI state store.
 pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
-pub(super) const VERSION: u8 = 2;
+pub(super) const VERSION: u8 = 3;
 /// Archived entries kept; the oldest leave first.
 const ARCHIVE_LIMIT: usize = 200;
 /// Sessions one card shows side by side: as many as its panes.
 pub const CARD_SESSIONS: usize = MAX_PANES;
 
-/// The computer a session runs on. Only this one for now; Cloud computers and
-/// other hosts join as their own machines.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Machine {
-    #[default]
-    Local,
-}
+/// The computer a session runs on (`This Mac`, `Personal Machine`,
+/// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
+pub type Machine = crate::workspace::machine::MachineId;
 
-/// A group of cards the user made and named.
+/// A group of cards the user made and named inside a [`Machine`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Space {
     pub id: String,
@@ -39,9 +34,12 @@ pub struct Space {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
-    /// The folder it works in; `None` runs it in the home folder.
+    /// The local folder it works in; `None` runs it in the home folder.
     #[serde(default)]
     pub folder: Option<PathBuf>,
+    /// The Cloud project ID it works in when hosted on a Cloud Machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_project: Option<String>,
     #[serde(default)]
     pub title: String,
     /// What it reopens as, once it has run. A new conversation has none and is
@@ -54,6 +52,16 @@ impl Session {
         Self {
             id: new_id(),
             folder,
+            cloud_project: None,
+            title: String::new(),
+            saved: None,
+        }
+    }
+    pub fn cloud_draft(project_id: impl Into<String>) -> Self {
+        Self {
+            id: new_id(),
+            folder: None,
+            cloud_project: Some(project_id.into()),
             title: String::new(),
             saved: None,
         }
@@ -202,7 +210,7 @@ impl Card {
     }
     pub fn place(&self) -> Place {
         Place {
-            machine: self.machine,
+            machine: self.machine.clone(),
             space: self.space.clone(),
         }
     }
@@ -297,8 +305,8 @@ impl Library {
         self.cards.iter().filter(move |c| c.place() == *place)
     }
     /// A machine's Spaces, in order.
-    pub fn spaces_of(&self, machine: Machine) -> impl Iterator<Item = &Space> + '_ {
-        self.spaces.iter().filter(move |s| s.machine == machine)
+    pub fn spaces_of<'a>(&'a self, machine: &'a Machine) -> impl Iterator<Item = &'a Space> + 'a {
+        self.spaces.iter().filter(move |s| &s.machine == machine)
     }
 
     /// `card` becomes the first of its place.
@@ -424,7 +432,7 @@ impl Library {
             return None;
         }
         let session = self.remove_session(id)?;
-        let card = Card::of(place.machine, place.space.clone(), session);
+        let card = Card::of(place.machine.clone(), place.space.clone(), session);
         let new = card.id.clone();
         match self.cards.iter().position(|c| c.id == source_id) {
             Some(at) if place == home => self.cards.insert(at + 1, card),
@@ -548,7 +556,7 @@ impl Library {
                 cards,
                 index,
             } => {
-                let machine = space.machine;
+                let machine = space.machine.clone();
                 let at = self
                     .spaces
                     .iter()
@@ -596,6 +604,7 @@ pub(super) mod legacy {
                 super::Session {
                     id: new_id(),
                     folder: self.folder,
+                    cloud_project: None,
                     title: self.title,
                     saved: self.chat,
                 },
@@ -852,5 +861,62 @@ mod tests {
         assert!(l.archive_space(&space));
         assert_eq!(l.restore(1), vec![ia.clone()]);
         assert_eq!(l.card(&ia).unwrap().space, None);
+    }
+
+    #[test]
+    fn cloud_and_local_machines_keep_independent_spaces_and_cards() {
+        let mut l = Library::default();
+        let personal = Machine::cloud("org-personal");
+        let team = Machine::cloud("org-team");
+
+        let local_space = l.add_space(Machine::Local, "Local work".into());
+        let cloud_space = l.add_space(personal.clone(), "Cloud sprint".into());
+        let team_space = l.add_space(team.clone(), "Team launch".into());
+
+        let local_card = Card::of(Machine::Local, Some(local_space.clone()), session("l1"));
+        let cloud_session = {
+            let mut s = Session::cloud_draft("proj-1");
+            s.title = "c1".into();
+            s.saved = session("c1").saved;
+            s
+        };
+        let cloud_card = Card::of(personal.clone(), Some(cloud_space.clone()), cloud_session);
+        let local_id = local_card.id.clone();
+        let cloud_id = cloud_card.id.clone();
+        l.insert_first(local_card);
+        l.insert_first(cloud_card);
+
+        assert_eq!(l.spaces_of(&Machine::Local).count(), 1);
+        assert_eq!(l.spaces_of(&personal).count(), 1);
+        assert_eq!(l.spaces_of(&team).count(), 1);
+        assert_eq!(
+            l.spaces_of(&personal).next().unwrap().name,
+            "Cloud sprint"
+        );
+        assert_eq!(l.spaces_of(&team).next().unwrap().name, "Team launch");
+
+        // Cards cannot be moved or merged across different Machines.
+        assert!(!l.move_to(
+            &local_id,
+            Place {
+                machine: personal.clone(),
+                space: Some(cloud_space.clone()),
+            },
+            None,
+        ));
+        assert!(!l.move_to(
+            &cloud_id,
+            Place {
+                machine: team.clone(),
+                space: Some(team_space),
+            },
+            None,
+        ));
+        assert!(!l.merge(&local_id, &cloud_id, None));
+
+        // Moving within the same Cloud Machine works identically to Local.
+        assert!(l.move_to(&cloud_id, Place::loose(personal.clone()), None));
+        assert_eq!(l.card(&cloud_id).unwrap().space, None);
+        assert_eq!(l.card(&cloud_id).unwrap().machine, personal);
     }
 }

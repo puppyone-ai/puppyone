@@ -60,8 +60,8 @@ pub(in crate::app) struct CreateProject {
     /// where it runs instead of who can open it; one made on this computer
     /// becomes one of its computers.
     pub(in crate::app) computer: bool,
-    /// Started from a Space's own New project tile: where it goes already
-    /// follows from that Space, so the dialog asks for nothing but the name
+    /// Started from a CloudMachine's own New project tile: where it goes already
+    /// follows from that CloudMachine, so the dialog asks for nothing but the name
     /// (and, on this computer, shows the folder picked first).
     pub(in crate::app) scoped: bool,
 }
@@ -103,7 +103,7 @@ pub(in crate::app) fn audiences(devices: bool, teams: usize) -> Vec<Audience> {
 }
 /// The team spaces a project can start in, `(id, name)`.
 pub(in crate::app) fn creatable_teams(
-    spaces: &[crate::workspace::cloud::spaces::Space],
+    spaces: &[crate::workspace::cloud::machines::CloudMachine],
 ) -> Vec<(String, String)> {
     spaces
         .iter()
@@ -259,7 +259,7 @@ impl Homepage {
             cx,
             Self::submit_create_project,
         );
-        // Default to the active Space tab when it accepts new projects, else
+        // Default to the active CloudMachine tab when it accepts new projects, else
         // this computer (or Cloud in Computer Mode when available).
         let active_team = match &self.active_group {
             Some(groups::GroupId::Space(id))
@@ -298,8 +298,8 @@ impl Homepage {
         self.open_dialog(DialogKey::CreateProject, cx);
         cx.notify();
     }
-    /// New project from a Space's dashed tile.
-    /// - In a Cloud Space: asks only for the name, created directly in that Space.
+    /// New project from a CloudMachine's dashed tile.
+    /// - In a Cloud CloudMachine: asks only for the name, created directly in that CloudMachine.
     /// - On this computer: opens the create dialog immediately, prefilled with
     ///   the default `Documents/PuppyOne` folder (changeable inline), without
     ///   asking local vs Cloud, and with detected local Agents / Open folder /
@@ -427,7 +427,7 @@ impl Homepage {
         {
             return vec![];
         }
-        creatable_teams(self.spaces.read(cx).spaces())
+        creatable_teams(self.spaces.read(cx).machines())
     }
     /// The audiences the dialog offers now.
     pub(in crate::app) fn create_audiences(&self, cx: &App) -> Vec<Audience> {
@@ -1106,7 +1106,7 @@ impl Homepage {
             } else {
                 destination.location.is_some()
             };
-        // A Space's own tile already says where: a Cloud project needs no
+        // A CloudMachine's own tile already says where: a Cloud project needs no
         // place row, a local one defaults to `Documents/PuppyOne`.
         let location = if in_cloud {
             (!create.scoped).then(|| self.cloud_location(cx))
@@ -1123,7 +1123,7 @@ impl Homepage {
             ))
         };
         let scoped_local = create.scoped && !in_cloud;
-        // From a Space's own tile: just the name (and on this computer one
+        // From a CloudMachine's own tile: just the name (and on this computer one
         // quiet line for where it goes); the other ways in sit on the
         // footer row beside Cancel / Create.
         let fields = if create.scoped {
@@ -1497,13 +1497,13 @@ mod tests {
     /// offered; a retry of the same project repeats its operation.
     #[test]
     fn the_audience_decides_where_a_new_project_is_kept() {
-        use crate::workspace::cloud::spaces::Space;
+        use crate::workspace::cloud::machines::CloudMachine;
         assert_eq!(audiences(false, 0), vec![Audience::Local]);
         assert_eq!(
             audiences(true, 2),
             vec![Audience::Local, Audience::Devices, Audience::Team]
         );
-        let space = |id: &str, own, can| Space {
+        let space = |id: &str, own, can| CloudMachine {
             id: id.into(),
             name: id.into(),
             is_default: own,
