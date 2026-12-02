@@ -25,7 +25,6 @@ use crate::agent::storage::agent_conversation_catalog::{
 };
 use crate::agent::storage::agent_session_repository::AgentSessionRepository;
 use crate::agent::runtime::sender::Sender;
-use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -151,12 +150,12 @@ impl AgentHostHandle {
                                 });
                             }
                             Command::OpenWindow { window, sink } => {
-                                // Frames are checked and typed here, off the
-                                // window's thread.
-                                let sender = Sender::new(
+                                // Frames arrive pre-validated and strongly typed
+                                // straight from AgentSessionFeed off the window thread.
+                                let sender = Sender::new_typed(
                                     window,
-                                    Rc::new(move |frame: Value| {
-                                        sink(AgentEvent::SessionFrame(SessionFrame::read(&frame)))
+                                    Rc::new(move |frame: SessionFrame| {
+                                        sink(AgentEvent::SessionFrame(frame))
                                     }),
                                 );
                                 if let Some(previous) = windows.borrow_mut().insert(window, sender) {

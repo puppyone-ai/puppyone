@@ -159,13 +159,20 @@ pub fn apply_agent_event(
 }
 
 fn apply_one(next: &mut Projection, event: &Value, options: ProjectionOptions) {
-    apply_legacy_agent_event(next, event, options);
-    project_typed_part(next, event, options);
+    let typed = AgentEventKind::parse(event.event_type())
+        .map(|kind| EventPayload::from_kind_and_value(kind, event.payload()));
+    apply_legacy_agent_event(next, event, typed.as_ref(), options);
+    project_typed_part(next, event, typed.as_ref(), options);
     reconcile_terminal_agent_turn(next, event);
     prune_provider_activities(next, event);
 }
 
-fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: ProjectionOptions) {
+fn apply_legacy_agent_event(
+    next: &mut Projection,
+    event: &Value,
+    typed: Option<&EventPayload>,
+    options: ProjectionOptions,
+) {
     let sequence = event.sequence();
     let last = next.d.last_sequence();
     if sequence <= last {
@@ -197,10 +204,10 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
         seal_streaming_assistant_segments(next, event.turn_id());
     }
 
-    let Some(event_kind) = AgentEventKind::parse(event_type) else {
+    let Some(typed_payload) = typed else {
         return;
     };
-    let typed_payload = EventPayload::from_kind_and_value(event_kind, event.payload());
+    let event_kind = typed_payload.kind();
     match typed_payload {
         EventPayload::SessionStarted(_) | EventPayload::SessionResumed(_) => {
             next.d.set("sessionState", "active")
@@ -218,7 +225,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             let references = read_reference_displays(started.raw.get("referenceDisplays"));
             let prompt_mentions =
                 read_prompt_mentions(started.raw.get("promptMentions"), &prompt, &references);
-            let user_message_id = started.user_message_id;
+            let user_message_id = started.user_message_id.clone();
             if find_agent_user_message(&next.d.messages, event).is_some() {
                 let payload = Obj::from(&started.raw).set("text", prompt).build();
                 upsert_user_message(next, &js::with(event, "payload", payload));
@@ -259,7 +266,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 if !restored {
                     message = message
                         .opt("clientUserMessageId", user_message_id.clone())
-                        .opt("submissionId", started.submission_id);
+                        .opt("submissionId", started.submission_id.clone());
                 }
                 let message = message
                     .set("text", prompt)
@@ -768,7 +775,8 @@ pub fn project_agent_user_submission(
         },
     });
     upsert_user_message(&mut next, &event);
-    project_typed_part(&mut next, &event, ProjectionOptions::default());
+    let typed = EventPayload::from_kind_and_value(AgentEventKind::UserMessage, event.payload());
+    project_typed_part(&mut next, &event, Some(&typed), ProjectionOptions::default());
     next.into_display()
 }
 

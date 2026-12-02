@@ -351,6 +351,13 @@ pub enum SessionOpenResult {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayPatch(pub(in crate::agent) Value);
 
+impl DisplayPatch {
+    /// Construct a [`DisplayPatch`] from a contract-validated patch payload.
+    pub fn from_validated_value(value: Value) -> Self {
+        Self(value)
+    }
+}
+
 /// `AgentSessionFrame`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionFrame {

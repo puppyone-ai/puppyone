@@ -3,6 +3,7 @@
 use super::super::ports::Logger;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::redact_secret_text;
+use crate::agent::contract::dto::SessionFrame;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_frame;
 use crate::agent::domain::agent_control_view::project_agent_control_view;
@@ -432,7 +433,7 @@ impl AgentSessionFeed {
             return;
         }
         match assert_agent_session_frame(&frame) {
-            Ok(()) => sender.send_frame(frame),
+            Ok(()) => sender.send_validated_frame(frame, SessionFrame::from_validated_value),
             Err(error) => {
                 self.logger.warn(
                     &format!(

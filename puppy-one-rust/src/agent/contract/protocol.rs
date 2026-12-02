@@ -762,13 +762,26 @@ impl SessionFrame {
             .get("subscriptionId")
             .and_then(Value::as_str)
             .map(str::to_string);
+        if let Err(error) = super::schema::assert_agent_session_frame(value) {
+            return Self::Malformed {
+                subscription_id: subscription,
+                error: error.0,
+            };
+        }
+        Self::from_validated_value(value)
+    }
+
+    /// Decode a frame that has already passed `assert_agent_session_frame`
+    /// without re-running contract schema validation.
+    pub fn from_validated_value(value: &Value) -> Self {
+        let subscription = value
+            .get("subscriptionId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let malformed = |error: String| Self::Malformed {
             subscription_id: subscription.clone(),
             error,
         };
-        if let Err(error) = super::schema::assert_agent_session_frame(value) {
-            return malformed(error.0);
-        }
         let text = |key: &str| js::string_or_empty(value.get(key));
         let integer = |key: &str| value.get(key).and_then(js::safe_integer).unwrap_or(0);
         if value.get("type").and_then(Value::as_str) == Some("resync-required") {

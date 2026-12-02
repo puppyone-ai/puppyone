@@ -1,8 +1,6 @@
 //! `transcript/display-projection.mjs`: the canonical typed-part timeline
 //! (turns, parts, rows) every event revises after the legacy collections.
-use super::content_readers::{
-    activity_id, pick_safe_activity_detail, pick_usage, read_provider_message,
-};
+use super::content_readers::{activity_id, pick_safe_activity_detail, read_provider_message};
 use super::provider_activity_policy::{classify_provider_activity, is_transcript_activity};
 use super::provider_notice_policy::{
     is_non_diagnostic_provider_status_message, legacy_provider_connection_update,
@@ -12,6 +10,7 @@ use super::transcript_indexes::{Projection, entry, revise};
 use super::turn_lifecycle::agent_turn_terminal_state;
 use super::turn_timing::{parse_agent_event_time, read_agent_turn_duration_ms};
 use crate::agent::contract::display_types::Entry;
+use crate::agent::contract::dto::{EventPayload, TurnTerminalPayload};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
 use crate::text;
@@ -24,20 +23,40 @@ pub struct ProjectionOptions {
     pub legacy_provider_connection_warnings: bool,
 }
 
-/// `projectTypedPart(projection, event, options)`.
-pub fn project_typed_part(projection: &mut Projection, event: &Value, options: ProjectionOptions) {
-    if event.event_type() == "provider.connection.updated" {
+fn payload_restored(event: &Value, typed: Option<&EventPayload>) -> bool {
+    match typed {
+        Some(EventPayload::TurnStarted(p)) => p.restored,
+        Some(
+            EventPayload::TurnCompleted(p)
+            | EventPayload::TurnFailed(p)
+            | EventPayload::TurnInterrupted(p),
+        ) => p.restored,
+        Some(EventPayload::UserMessage(p)) => p.restored,
+        Some(EventPayload::AssistantDelta(p) | EventPayload::AssistantCompleted(p)) => p.restored,
+        Some(EventPayload::ReasoningSummaryDelta(p)) => p.restored,
+        _ => js::truthy_opt(event.field("restored")),
+    }
+}
+
+/// `projectTypedPart(projection, event, typed, options)`.
+pub fn project_typed_part(
+    projection: &mut Projection,
+    event: &Value,
+    typed: Option<&EventPayload>,
+    options: ProjectionOptions,
+) {
+    if matches!(typed, Some(EventPayload::ProviderConnectionUpdated(_))) {
         return;
     }
-    let auxiliary = event.event_type() == "provider.notification"
-        || (event.event_type() == "provider.activity"
+    let auxiliary = matches!(typed, Some(EventPayload::ProviderNotification(_)))
+        || (matches!(typed, Some(EventPayload::ProviderActivity(_)))
             && !is_transcript_activity(&classify_provider_activity(event)));
     let turn = if auxiliary {
         None
     } else {
-        update_turn(projection, event)
+        update_turn(projection, event, typed)
     };
-    let Some(part) = part_for_event(projection, event, options) else {
+    let Some(part) = part_for_event(projection, event, typed, options) else {
         return;
     };
     let (d, indexes) = projection.split();
@@ -114,9 +133,13 @@ pub fn project_typed_part(projection: &mut Projection, event: &Value, options: P
     }
 }
 
-fn update_turn(projection: &mut Projection, event: &Value) -> Option<Entry> {
+fn update_turn(
+    projection: &mut Projection,
+    event: &Value,
+    typed: Option<&EventPayload>,
+) -> Option<Entry> {
     let turn_id = event.turn_id().filter(|t| !t.is_empty())?.to_string();
-    let restored = js::truthy_opt(event.field("restored"));
+    let restored = payload_restored(event, typed);
     let (d, indexes) = projection.split();
     let turn_index = match indexes.turns.get(&turn_id).copied() {
         Some(index) => index,
@@ -154,15 +177,18 @@ fn update_turn(projection: &mut Projection, event: &Value) -> Option<Entry> {
     };
     let mut turn: Map<String, Value> = d.turns[turn_index].as_object().cloned().unwrap_or_default();
     let mut changed = false;
-    let event_type = event.event_type();
-    let recovery = event.text("recoveryOfTurnId");
-    if event_type == "turn.started" && !recovery.is_empty() {
+    if let Some(EventPayload::TurnStarted(started)) = typed
+        && let Some(recovery) = started.recovery_of_turn_id.as_deref()
+        && !recovery.is_empty()
+    {
         turn.insert("recoveryOfTurnId".into(), recovery.into());
         changed = true;
     }
     let event_at_ms = parse_agent_event_time(event.get("emittedAt"));
-    if matches!(event_type, "approval.requested" | "question.requested")
-        && js::nullish(turn.get("userWaitStartedAtMs"))
+    if matches!(
+        typed,
+        Some(EventPayload::ApprovalRequested(_) | EventPayload::QuestionRequested(_))
+    ) && js::nullish(turn.get("userWaitStartedAtMs"))
         && let Some(at) = event_at_ms
     {
         turn.insert("userWaitStartedAtMs".into(), at.into());
@@ -170,8 +196,10 @@ fn update_turn(projection: &mut Projection, event: &Value) -> Option<Entry> {
     }
     let same_turn =
         |entry: &Entry| entry.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str());
-    if matches!(event_type, "approval.resolved" | "question.resolved")
-        && !d.approvals.iter().any(same_turn)
+    if matches!(
+        typed,
+        Some(EventPayload::ApprovalResolved(_) | EventPayload::QuestionResolved(_))
+    ) && !d.approvals.iter().any(same_turn)
         && !d.questions.iter().any(same_turn)
     {
         changed |= close_agent_turn_user_wait(&mut turn, event_at_ms);
@@ -179,19 +207,39 @@ fn update_turn(projection: &mut Projection, event: &Value) -> Option<Entry> {
     if let Some(terminal_state) = agent_turn_terminal_state(event) {
         close_agent_turn_user_wait(&mut turn, event_at_ms);
         let started_at_ms = turn.get("startedAtMs").and_then(Value::as_i64);
+        let terminal_payload = match typed {
+            Some(
+                EventPayload::TurnCompleted(p)
+                | EventPayload::TurnFailed(p)
+                | EventPayload::TurnInterrupted(p),
+            ) => Some(p),
+            _ => None,
+        };
         turn.insert("status".into(), terminal_state.into());
         turn.insert("completedAtSequence".into(), event.sequence().into());
         turn.insert(
             "durationMs".into(),
             read_agent_turn_duration_ms(
-                event.field("durationMs"),
+                terminal_payload
+                    .and_then(|p| p.duration_ms.as_ref())
+                    .or_else(|| event.field("durationMs")),
                 started_at_ms,
                 event.get("emittedAt"),
             )
             .into(),
         );
         if terminal_state == "completed" {
-            completed_turn_quality(&mut turn, event.payload());
+            if let Some(p) = terminal_payload {
+                completed_turn_quality(&mut turn, p);
+            } else {
+                completed_turn_quality(
+                    &mut turn,
+                    &TurnTerminalPayload {
+                        raw: event.payload().clone(),
+                        ..Default::default()
+                    },
+                );
+            }
         }
         changed = true;
     }
@@ -201,37 +249,35 @@ fn update_turn(projection: &mut Projection, event: &Value) -> Option<Entry> {
     Some(d.turns[turn_index].clone())
 }
 
-fn completed_turn_quality(turn: &mut Map<String, Value>, payload: &Value) {
-    if payload.get("completionQuality") != Some(&Value::from("degraded")) {
+fn completed_turn_quality(turn: &mut Map<String, Value>, payload: &TurnTerminalPayload) {
+    if payload.completion_quality.as_deref() != Some("degraded") {
         turn.insert("completionQuality".into(), "complete".into());
         turn.shift_remove("recovery");
         return;
     }
-    let one_of = |key: &str, allowed: &[&str], fallback: &str| -> String {
-        payload
-            .get(key)
-            .and_then(Value::as_str)
+    let pick_allowed = |candidate: Option<&str>, allowed: &[&str], fallback: &str| -> String {
+        candidate
             .filter(|v| allowed.contains(v))
             .unwrap_or(fallback)
             .to_string()
     };
-    let failure_scope = one_of(
-        "failureScope",
+    let failure_scope = pick_allowed(
+        payload.failure_scope.as_deref(),
         &["child-task", "tool", "upstream-request", "turn"],
         "turn",
     );
-    let transport_health = one_of(
-        "transportHealth",
+    let transport_health = pick_allowed(
+        payload.transport_health.as_deref(),
         &["healthy", "recovering", "exited", "unknown"],
         "unknown",
     );
-    let side_effects = one_of(
-        "sideEffects",
+    let side_effects = pick_allowed(
+        payload.raw.get("sideEffects").and_then(Value::as_str),
         &["none", "possible", "confirmed", "unknown"],
         "unknown",
     );
-    let code = js::str_or_empty(payload.get("failureCode"));
-    let diagnostic = js::str_or_empty(payload.get("diagnostic"));
+    let code = payload.failure_code.as_deref().unwrap_or("");
+    let diagnostic = payload.diagnostic.as_deref().unwrap_or("");
     turn.insert("completionQuality".into(), "degraded".into());
     turn.insert(
         "recovery".into(),
@@ -246,10 +292,7 @@ fn completed_turn_quality(turn: &mut Map<String, Value>, payload: &Value) {
                     code
                 },
             )
-            .set(
-                "retryable",
-                payload.get("retryable").and_then(Value::as_bool),
-            )
+            .set("retryable", payload.retryable)
             .set("transportHealth", transport_health)
             .set("sideEffects", side_effects)
             .opt("diagnostic", (!diagnostic.is_empty()).then_some(diagnostic))
@@ -277,9 +320,9 @@ fn close_agent_turn_user_wait(turn: &mut Map<String, Value>, event_at_ms: Option
 fn part_for_event(
     projection: &mut Projection,
     event: &Value,
+    typed: Option<&EventPayload>,
     options: ProjectionOptions,
 ) -> Option<Value> {
-    let event_type = event.event_type();
     let turn_value = event.turn_value();
     let message_turn =
         |message: &Value| message.get("turnId").cloned().unwrap_or(Value::Null) == turn_value;
@@ -291,8 +334,8 @@ fn part_for_event(
             .and_then(Value::as_i64)
             == Some(event.sequence())
     };
-    match event_type {
-        "turn.started" => {
+    match typed {
+        Some(EventPayload::TurnStarted(_)) => {
             let turn_id = event.turn_id().filter(|t| !t.is_empty())?.to_string();
             let (d, indexes) = projection.split();
             indexes
@@ -303,7 +346,7 @@ fn part_for_event(
                 .find(|message| message.get("role") == Some(&Value::from("user")))
                 .map(|message| message_part(message))
         }
-        "assistant.delta" | "assistant.completed" => {
+        Some(EventPayload::AssistantDelta(_) | EventPayload::AssistantCompleted(_)) => {
             let base_id = format!(
                 "assistant:{}",
                 event
@@ -333,7 +376,7 @@ fn part_for_event(
                 })
                 .map(|message| message_part(message))
         }
-        "user.message" => {
+        Some(EventPayload::UserMessage(_)) => {
             let item = event.item_id();
             projection
                 .d
@@ -356,15 +399,19 @@ fn part_for_event(
                 })
                 .map(|message| message_part(message))
         }
-        "reasoning.summary.delta"
-        | "plan.updated"
-        | "command.output.delta"
-        | "file.change.updated"
-        | "provider.activity"
-        | "provider.notification" => activity_part_at(projection, &activity_id(event)),
-        _ if event_type.starts_with("tool.") => activity_part_at(projection, &activity_id(event)),
-        "provider.warning" | "provider.error" => {
-            let label = read_provider_message(event.field("message"));
+        Some(
+            EventPayload::ReasoningSummaryDelta(_)
+            | EventPayload::PlanUpdated(_)
+            | EventPayload::CommandOutputDelta(_)
+            | EventPayload::FileChangeUpdated(_)
+            | EventPayload::ProviderActivity(_)
+            | EventPayload::ProviderNotification(_)
+            | EventPayload::ToolStarted(_)
+            | EventPayload::ToolProgress(_)
+            | EventPayload::ToolCompleted(_),
+        ) => activity_part_at(projection, &activity_id(event)),
+        Some(EventPayload::ProviderWarning(diag) | EventPayload::ProviderError(diag)) => {
+            let label = read_provider_message(diag.raw.get("message"));
             if options.legacy_provider_connection_warnings
                 && legacy_provider_connection_update(event, &label).is_some()
             {
@@ -373,7 +420,7 @@ fn part_for_event(
             if !label.is_empty() && is_non_diagnostic_provider_status_message(&label) {
                 return None;
             }
-            let fallback = if event_type == "provider.error" {
+            let fallback = if matches!(typed, Some(EventPayload::ProviderError(_))) {
                 "error"
             } else {
                 "warning"
@@ -385,71 +432,92 @@ fn part_for_event(
             );
             activity_part_at(projection, &identity.id)
         }
-        "usage.updated" => Some(
+        Some(EventPayload::UsageUpdated(metrics)) => Some(
             Obj::new()
                 .set("id", "usage:current")
                 .set("turnId", turn_value.clone())
                 .set("itemId", event.item_value())
                 .set("kind", "usage")
-                .set("usage", pick_usage(event.payload()))
+                .set("usage", metrics.to_value())
                 .set("sequence", event.sequence())
                 .set("updatedSequence", event.sequence())
                 .build(),
         ),
-        "approval.requested" | "approval.resolved" | "question.requested" | "question.resolved" => {
-            let request_id = event.text("requestId");
-            if request_id.is_empty() {
+        Some(EventPayload::ApprovalRequested(p)) => {
+            blocker_part(event, &turn_value, "permission", &p.request_id, false)
+        }
+        Some(EventPayload::ApprovalResolved(p)) => {
+            blocker_part(event, &turn_value, "permission", &p.request_id, true)
+        }
+        Some(EventPayload::QuestionRequested(p)) => {
+            blocker_part(event, &turn_value, "question", &p.request_id, false)
+        }
+        Some(EventPayload::QuestionResolved(p)) => {
+            blocker_part(event, &turn_value, "question", &p.request_id, true)
+        }
+        Some(
+            EventPayload::SessionStarted(_)
+            | EventPayload::SessionResumed(_)
+            | EventPayload::SessionUpdated(_)
+            | EventPayload::SessionClosed(_)
+            | EventPayload::TurnCompleted(_)
+            | EventPayload::TurnFailed(_)
+            | EventPayload::TurnInterrupted(_)
+            | EventPayload::ProviderConnectionUpdated(_),
+        ) => None,
+        None => {
+            let event_type = event.event_type();
+            if event_type.starts_with("session.") || event_type.starts_with("turn.") {
                 return None;
             }
-            let (prefix, kind) = if event_type.starts_with("approval.") {
-                ("permission", "permission")
-            } else {
-                ("question", "question")
-            };
             Some(
                 Obj::new()
-                    .set("id", format!("{prefix}:{request_id}"))
+                    .set(
+                        "id",
+                        format!(
+                            "unknown:{event_type}:{}",
+                            event
+                                .item_id()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| event.sequence().to_string())
+                        ),
+                    )
                     .set("turnId", turn_value.clone())
                     .set("itemId", event.item_value())
-                    .set("kind", kind)
-                    .set("requestId", request_id)
-                    .set(
-                        "state",
-                        if event_type.ends_with("resolved") {
-                            "resolved"
-                        } else {
-                            "pending"
-                        },
-                    )
+                    .set("kind", "unknown")
+                    .set("eventType", event_type)
+                    .set("label", "")
+                    .set("labelCode", "unsupported-event")
                     .set("sequence", event.sequence())
                     .set("updatedSequence", event.sequence())
                     .build(),
             )
         }
-        _ if event_type.starts_with("session.") || event_type.starts_with("turn.") => None,
-        _ => Some(
-            Obj::new()
-                .set(
-                    "id",
-                    format!(
-                        "unknown:{event_type}:{}",
-                        event
-                            .item_id()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| event.sequence().to_string())
-                    ),
-                )
-                .set("turnId", turn_value.clone())
-                .set("itemId", event.item_value())
-                .set("kind", "unknown")
-                .set("eventType", event_type)
-                .set("label", "")
-                .set("labelCode", "unsupported-event")
-                .set("sequence", event.sequence())
-                .set("updatedSequence", event.sequence())
-                .build(),
-        ),
     }
+}
+
+fn blocker_part(
+    event: &Value,
+    turn_value: &Value,
+    kind: &'static str,
+    request_id: &str,
+    resolved: bool,
+) -> Option<Value> {
+    if request_id.is_empty() {
+        return None;
+    }
+    Some(
+        Obj::new()
+            .set("id", format!("{kind}:{request_id}"))
+            .set("turnId", turn_value.clone())
+            .set("itemId", event.item_value())
+            .set("kind", kind)
+            .set("requestId", request_id)
+            .set("state", if resolved { "resolved" } else { "pending" })
+            .set("sequence", event.sequence())
+            .set("updatedSequence", event.sequence())
+            .build(),
+    )
 }
 
 fn activity_part_at(projection: &mut Projection, id: &str) -> Option<Value> {
