@@ -1,0 +1,244 @@
+//! Codex app-server turn execution, steering, interruption, forking, compaction, and interactions.
+use super::*;
+
+impl CodexAppServerAdapter {
+    pub(super) async fn start_turn_inner(&self, request: Value) -> AgentResult<Value> {
+        let inner = &self.0;
+        let thread_id = inner.require_thread()?;
+        if inner.pending_turn_start.borrow().is_some() {
+            return Err(AgentError::new("A Codex turn is already starting."));
+        }
+        let client_user_message_id = match request.get("clientUserMessageId") {
+            None => uuid::Uuid::new_v4().to_string(),
+            Some(id) => js::to_js_string(Some(id)),
+        };
+        let model = request.get("model").filter(|m| !m.is_null()).cloned();
+        let profile = model.as_ref().and_then(|model| {
+            inner
+                .model_profiles
+                .borrow()
+                .get(&js::to_js_string(Some(model)))
+                .cloned()
+        });
+        let effort = compatible_reasoning_effort(profile.as_ref(), request.get("effort"))?;
+        let list = |key: &str| {
+            request
+                .get(key)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let references = list("references");
+        let references = if references.is_empty() {
+            [list("contextReferences"), list("attachments")].concat()
+        } else {
+            references
+        };
+        let input = build_codex_turn_input(
+            js::str_or_empty(request.get("prompt")),
+            &references,
+            Some(&inner.workspace_root),
+        )?;
+        let (resolve, mut native_start) = oneshot::channel::<String>();
+        // Codex does not support a local prompt queue, so one pending start can
+        // be correlated safely with the next native turn/started notification.
+        let pending = Rc::new(PendingTurnStart {
+            resolve: RefCell::new(Some(resolve)),
+            uncertain: Cell::new(false),
+            client_user_message_id: client_user_message_id.clone(),
+        });
+        *inner.pending_turn_start.borrow_mut() = Some(pending.clone());
+        let late = {
+            let weak = Rc::downgrade(inner);
+            let pending = pending.clone();
+            Rc::new(move |result: AgentResult<Value>| {
+                let Some(inner) = weak.upgrade() else { return };
+                let current = inner
+                    .pending_turn_start
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|p| Rc::ptr_eq(p, &pending));
+                if inner.disposed.get() || !current {
+                    return;
+                }
+                if let Ok(value) = result
+                    && js::truthy_opt(value.get("turn").and_then(|t| t.get("id")))
+                {
+                    let thread_id = inner.thread_id.borrow().clone();
+                    inner.handle_notification(&json!({
+                        "method": "turn/started",
+                        "params": { "threadId": thread_id, "turn": value["turn"] },
+                    }));
+                }
+            })
+        };
+        let outcome = async {
+            let connection = inner.require_connection()?;
+            let mut rpc = connection.request(
+                "turn/start",
+                Obj::new()
+                    .set("threadId", thread_id.as_str())
+                    .set("clientUserMessageId", client_user_message_id.as_str())
+                    .set("input", input)
+                    .set("cwd", inner.workspace_root.as_str())
+                    .set("approvalPolicy", "on-request")
+                    .opt("model", model.clone().filter(js::truthy))
+                    .opt("effort", effort)
+                    .build(),
+                RequestOptions {
+                    on_late_response: Some(late),
+                    ..Default::default()
+                },
+            );
+            tokio::select! {
+                biased;
+                result = &mut rpc => result,
+                Ok(turn_id) = &mut native_start => {
+                    // A correlated native start is authoritative delivery
+                    // evidence. The RPC response may still arrive later; a late
+                    // timeout must not retire a live connection after the turn
+                    // has already started or completed.
+                    spawn_local(async move {
+                        let _ = rpc.await;
+                    });
+                    Ok(json!({ "turn": { "id": turn_id } }))
+                }
+            }
+        }
+        .await;
+        let outcome = outcome.map_err(|mut error| {
+            if error.has_unknown_delivery_outcome() {
+                pending.uncertain.set(true);
+            }
+            // The request identity remains useful even when delivery is
+            // ambiguous: a native user item may still arrive and confirm that
+            // exact command.
+            error.client_user_message_id = Some(client_user_message_id.clone());
+            error
+        });
+        if !pending.uncertain.get() {
+            let mut current = inner.pending_turn_start.borrow_mut();
+            if current.as_ref().is_some_and(|p| Rc::ptr_eq(p, &pending)) {
+                *current = None;
+            }
+        }
+        let result = outcome?;
+        let turn_id = require_string(
+            result.get("turn").and_then(|t| t.get("id")),
+            "Codex turn/start did not return a turn id.",
+        )?;
+        // A receipt confirms delivery. Notifications received while awaiting
+        // it already describe newer native execution state and must win.
+        if !inner.terminal_turn_ids.borrow().contains(&turn_id) {
+            let mut active = inner.active_turn_id.borrow_mut();
+            if active.as_ref().is_none_or(|active| *active == turn_id) {
+                *active = Some(turn_id.clone());
+            }
+        }
+        Ok(json!({ "turnId": turn_id, "clientUserMessageId": client_user_message_id }))
+    }
+
+    pub(super) async fn interrupt_turn_inner(&self, request: Value) -> AgentResult<Value> {
+        let thread_id = self.0.require_thread()?;
+        let turn_id = request.get("turnId").cloned().unwrap_or(Value::Null);
+        self.0
+            .require_connection()?
+            .request(
+                "turn/interrupt",
+                Obj::new()
+                    .set("threadId", thread_id)
+                    .set("turnId", turn_id.clone())
+                    .build(),
+                RequestOptions::default(),
+            )
+            .await?;
+        codex_clear_pending_approvals_for_turn(&self.0, turn_id.as_str(), "turn-interrupted", true);
+        codex_clear_pending_questions_for_turn(&self.0, turn_id.as_str().unwrap_or(""), true);
+        Ok(Value::Null)
+    }
+
+    pub(super) async fn steer_turn_inner(&self, request: Value) -> AgentResult<Value> {
+        let thread_id = self.0.require_thread()?;
+        if request
+            .get("references")
+            .and_then(Value::as_array)
+            .is_some_and(|references| !references.is_empty())
+        {
+            return Err(AgentError::new(
+                "Codex steer does not accept reference inputs.",
+            ));
+        }
+        let input = build_codex_turn_input(js::str_or_empty(request.get("message")), &[], None)?;
+        self.0
+            .require_connection()?
+            .request(
+                "turn/steer",
+                Obj::new()
+                    .set("threadId", thread_id)
+                    .set(
+                        "expectedTurnId",
+                        request.get("turnId").cloned().unwrap_or(Value::Null),
+                    )
+                    .set("input", input)
+                    .build(),
+                RequestOptions::default(),
+            )
+            .await?;
+        Ok(Value::Null)
+    }
+
+    pub(super) async fn fork_session_inner(&self, request: Value) -> AgentResult<Value> {
+        let thread_id = self.0.require_thread()?;
+        if self.0.active_turn_id.borrow().is_some() {
+            return Err(AgentError::new(
+                "Stop the active Codex turn before forking.",
+            ));
+        }
+        let history = self.0.history_request()?;
+        let result = request_codex_metadata_only_thread(
+            &*history,
+            "thread/fork",
+            Obj::new()
+                .set("threadId", thread_id)
+                .opt(
+                    "messageId",
+                    request.get("messageId").filter(|m| js::truthy(m)).cloned(),
+                )
+                .build(),
+        )
+        .await?;
+        let provider_session_id = require_string(
+            result.get("thread").and_then(|t| t.get("id")),
+            "Codex thread/fork did not return a thread id.",
+        )?;
+        Ok(json!({ "providerSessionId": provider_session_id }))
+    }
+
+    pub(super) async fn compact_session_inner(&self) -> AgentResult<Value> {
+        let thread_id = self.0.require_thread()?;
+        if self.0.active_turn_id.borrow().is_some() {
+            return Err(AgentError::new(
+                "Stop the active Codex turn before compacting.",
+            ));
+        }
+        self.0
+            .require_connection()?
+            .request(
+                "thread/compact/start",
+                json!({ "threadId": thread_id }),
+                RequestOptions::default(),
+            )
+            .await?;
+        Ok(Value::Null)
+    }
+
+    /// `adapter.resolveApproval(request)`.
+    pub fn resolve_approval_now(&self, request: &Value) -> AgentResult<()> {
+        codex_resolve_approval(&self.0, request)
+    }
+
+    /// `adapter.resolveQuestion(request)`.
+    pub fn resolve_question_now(&self, request: &Value) -> AgentResult<()> {
+        codex_resolve_question(&self.0, request)
+    }
+}
