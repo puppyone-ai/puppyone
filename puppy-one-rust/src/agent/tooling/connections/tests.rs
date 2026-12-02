@@ -708,7 +708,7 @@ fn adds_a_new_inventory_tool_through_one_validated_descriptor_without_changing_i
 #[test]
 fn preserves_the_local_connection_characterization() {
     let cases: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../fixtures/agent/connections/local-connection-policy.json"
+        "../../../../fixtures/agent/connections/local-connection-policy.json"
     ))
     .unwrap();
     assert_eq!(cases.len(), 26);

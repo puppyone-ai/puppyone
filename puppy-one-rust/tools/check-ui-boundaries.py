@@ -74,7 +74,7 @@ for relative in ['src/documents/mod.rs', 'src/app/explorer', 'src/features/creat
 # Installation discovery inspects executables only: it never reads or changes
 # an Agent's activity Hook enrollment (`detects local Agents without reading or
 # changing activity Hook enrollment`).
-discovery = list((root / 'src/agent/installation').rglob('*.rs')) + [
+discovery = list((root / 'src/agent/tooling/installation').rglob('*.rs')) + [
     root / 'src/agent/host/installation_host.rs',
     root / 'src/features/local_agents/discovery.rs',
 ]
@@ -191,10 +191,10 @@ def code(path):
     """Source without comments or its test module."""
     source = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
     return re.sub(r'/\*.*?\*/', '', re.sub(r'//[^\n]*', '', source), flags=re.S)
-agent_concrete = {'runtimes', 'connections', 'cache', 'protocols', 'security', 'transports',
-                  'bootstrap', 'persistence', 'infrastructure', 'migrations', 'installation', 'discovery'}
+agent_concrete = {'runtimes', 'tooling', 'storage', 'protocols', 'security', 'transports'}
 for path in (root / 'src/agent').rglob('*.rs'):
-    if fixture(path) or path.relative_to(root / 'src/agent').parts[0] in agent_concrete:
+    rel = path.relative_to(root / 'src/agent')
+    if fixture(path) or rel.parts[0] in agent_concrete or rel.as_posix() == 'host/create_agent_runtime_host.rs':
         continue
     if provider_name.search(code(path)):
         errors.append(f'{path.relative_to(root)}: names a concrete runtime outside a runtime implementation, composition root or migration edge')

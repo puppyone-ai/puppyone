@@ -1,7 +1,9 @@
 pub mod agent_control_view;
 pub mod agent_conversation_metadata;
+pub mod agent_error;
 pub mod agent_event_checkpoint;
 pub mod agent_event_workspace_paths;
+pub mod agent_events;
 pub mod agent_recovery;
 pub mod agent_reference_error;
 pub mod agent_session_actor;

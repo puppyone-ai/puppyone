@@ -986,8 +986,8 @@ fn reconstructs_string_content_user_messages_across_multiple_turns_and_skips_syn
             ] } }),
             json!({ "type": "user", "uuid": "meta-1", "isMeta": true, "message": { "role": "user", "content": "Meta instruction" } }),
             json!({ "type": "user", "uuid": "compact-1", "isCompactSummary": true, "message": { "role": "user", "content": "Compacted summary" } }),
-            json!({ "type": "user", "uuid": "cmd-1", "message": { "role": "user", "content": "<local-command-caveat>Caveat</local-command-caveat>" } }),
-            json!({ "type": "user", "uuid": "cmd-2", "message": { "role": "user", "content": "<command-name>/clear</command-name>" } }),
+            json!({ "type": "user", "uuid": "local-1", "message": { "role": "user", "content": "<local-command-caveat>Caveat</local-command-caveat>" } }),
+            json!({ "type": "user", "uuid": "local-2", "message": { "role": "user", "content": "<command-name>/clear</command-name>" } }),
             json!({ "type": "user", "uuid": "user-2", "message": { "role": "user", "content": "Second question" } }),
             json!({ "type": "assistant", "uuid": "assistant-2", "message": { "id": "msg-2", "content": [
                 { "type": "text", "text": "Second answer" },
