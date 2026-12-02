@@ -26,7 +26,7 @@ pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::desktop_agent::CHAT_COL
 /// Discovery feedback appears only after 200ms (`useDelayedDiscoveryFeedback`).
 const FEEDBACK_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// `availabilityMessage` while discovery runs: nothing for the first
     /// 200ms, then what it is doing. Never a failure or an empty result:
     /// background discovery is best-effort and manual refresh stays.

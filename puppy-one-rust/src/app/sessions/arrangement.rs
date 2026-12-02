@@ -4,7 +4,7 @@
 //! dropped on another's edge splits that one's room with it; one that
 //! leaves gives its room to its neighbours in proportion. Dividers the user
 //! drags come back as shares, so a card keeps its shape.
-use crate::features::workbench::{Axis, Edge, Id, PaneTree};
+use crate::features::agent_bench::{Axis, Edge, Id, PaneTree};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

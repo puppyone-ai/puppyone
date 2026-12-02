@@ -1,8 +1,8 @@
-//! What a tab's content is to the Workbench (`lib/workbench/types.ts`): the
+//! What a tab's content is to the AgentBench (`lib/workbench/types.ts`): the
 //! generic chrome reads an item's snapshot, saved form and close decision
 //! and hosts its view; the contribution that made the item (the Agent chat,
 //! the terminal) owns its runtime.
-use super::Workbench;
+use super::AgentBench;
 use super::layout::Id;
 use super::persistence::RetainedItem;
 use futures_util::future::LocalBoxFuture;
@@ -85,7 +85,7 @@ pub struct CloseCopy {
 }
 
 /// A tab's content, as its contribution provides it.
-pub trait WorkbenchItem {
+pub trait AgentBenchItem {
     fn kind(&self) -> ItemKind;
     fn snapshot(&self, cx: &App) -> ItemSnapshot;
     /// The item's content view.
@@ -127,7 +127,7 @@ pub trait WorkbenchItem {
     fn restart(&self, _cx: &mut App) -> bool {
         false
     }
-    /// `onPresentationChange` and the item's host requests: the Workbench
+    /// `onPresentationChange` and the item's host requests: the AgentBench
     /// redraws when the item changes.
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription;
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription;
 }

@@ -84,7 +84,7 @@ pub fn agent_mark(icon_key: Option<&str>, t: &Theme) -> AnyElement {
     }
 }
 
-impl Workbench {
+impl AgentBench {
     /// A pane's mark and name: its item's, or for a new chat the Agent its
     /// prompt starts on.
     fn pane_identity(&self, tab: Id, cx: &App) -> (Option<String>, SharedString) {
@@ -260,7 +260,7 @@ impl Workbench {
                         .debug_selector(move || format!("workbench-pane-new-{group}"))
                         .label(crate::localization::t("puppytwo.pane.newBeside"))
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(WorkbenchEvent::NewBeside(tab));
+                            cx.emit(AgentBenchEvent::NewBeside(tab));
                         })),
                 );
             if panes > 1 && started {
@@ -269,7 +269,7 @@ impl Workbench {
                         .debug_selector(move || format!("workbench-pane-take-out-{group}"))
                         .label(crate::localization::t("puppytwo.pane.takeOut"))
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(WorkbenchEvent::TakeOut(tab));
+                            cx.emit(AgentBenchEvent::TakeOut(tab));
                         })),
                 );
             }
@@ -281,7 +281,7 @@ impl Workbench {
                         .debug_selector(move || format!("workbench-pane-close-{group}"))
                         .label(crate::localization::t("puppytwo.pane.closeTerminal"))
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(WorkbenchEvent::CloseTerminal(tab));
+                            cx.emit(AgentBenchEvent::CloseTerminal(tab));
                         })),
                 );
             }
@@ -377,7 +377,7 @@ impl Workbench {
                 if let Some((target, edge)) = s.take_pane_drop(group)
                     && target != drag.tab
                 {
-                    cx.emit(WorkbenchEvent::PaneDropped {
+                    cx.emit(AgentBenchEvent::PaneDropped {
                         tab: drag.tab,
                         target,
                         edge,
@@ -387,7 +387,7 @@ impl Workbench {
             }))
             .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
                 if let Some((target, edge)) = s.take_pane_drop(group) {
-                    cx.emit(WorkbenchEvent::CardDropped {
+                    cx.emit(AgentBenchEvent::CardDropped {
                         card: drag.card.clone(),
                         target,
                         edge,

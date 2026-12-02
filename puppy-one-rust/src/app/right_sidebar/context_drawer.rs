@@ -1,8 +1,18 @@
-//! Compact segmented header & empty-preview state for Puppy Two's right
-//! on-demand Inspector Drawer (Files | Preview | Changes / History).
-use super::{RightSidebar, Surface};
+//! Outer right-sidebar Context Drawer for `WorkspaceView::Agent`
+//! (`Files | Preview | Changes / History`, plus `HostTools`).
+//!
+//! Renders borrowed handles to the window's first-class Context core
+//! (`Explorer`, `EditorArea`, `DocumentSession`, `SourceControl`,
+//! `CloudHistory`, `HostTools`). Has zero coupling to `AgentBench`.
+use super::Surface;
 use crate::{
-    app::{chrome::window_frame::title_bar, header::GitTitlebarStatus},
+    app::{
+        chrome::window_frame::title_bar,
+        context::ContextHandles,
+        fill,
+        header::GitTitlebarStatus,
+    },
+    features::settings::PreferencesStore,
     localization::t as tr,
     theme::{self, metric},
     ui::{
@@ -16,15 +26,76 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// Height of the right Inspector Drawer's top tab bar, matching `theme::HEADER`
+/// Height of the right Context Drawer's top tab bar, matching `theme::HEADER`
 /// so it aligns flush with the window's top bar in headerless mode.
 pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
 
-impl RightSidebar {
-    /// Active opened file's basename, if any document is currently loaded in
-    /// the Preview editor.
-    pub(super) fn preview_filename(&self, cx: &App) -> Option<String> {
-        let docs = self.docs.read(cx);
+/// User actions emitted by the Agent-view Context Drawer header and empty state.
+pub(super) enum ContextDrawerEvent {
+    OpenFiles,
+    OpenPreview,
+    OpenChangesOrHistory,
+    Collapse,
+}
+
+/// Dedicated outer right-drawer view for `WorkspaceView::Agent`.
+pub(super) struct ContextDrawer {
+    context: ContextHandles,
+    preferences: Entity<PreferencesStore>,
+    surface: Surface,
+    hosted_project: Option<String>,
+}
+
+impl EventEmitter<ContextDrawerEvent> for ContextDrawer {}
+
+impl ContextDrawer {
+    pub fn new(
+        context: ContextHandles,
+        preferences: Entity<PreferencesStore>,
+        surface: Surface,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&context.docs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&context.source_control, |_, _, cx| cx.notify())
+            .detach();
+        cx.observe(&context.host_tools, |_, _, cx| cx.notify())
+            .detach();
+        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+        Self {
+            context,
+            preferences,
+            surface,
+            hosted_project: None,
+        }
+    }
+
+    pub fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        if self.surface != surface {
+            self.surface = surface;
+            cx.notify();
+        }
+    }
+
+    pub fn set_hosted_project(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
+        if self.hosted_project != hosted_project {
+            self.hosted_project = hosted_project;
+            cx.notify();
+        }
+    }
+
+    /// Background ground matching the drawer's active Context surface
+    /// (canvas for Preview, auxiliary ground for Files / Changes).
+    pub fn surface_bg(&self, cx: &App) -> Rgba {
+        let t = cx.palette();
+        if self.surface == Surface::Preview {
+            t.canvas
+        } else {
+            t.auxiliary()
+        }
+    }
+
+    fn preview_filename(&self, cx: &App) -> Option<String> {
+        let docs = self.context.docs.read(cx);
         let relative = docs
             .loading_active_pane()
             .map(|(p, _)| p)
@@ -36,7 +107,7 @@ impl RightSidebar {
         (!name.is_empty()).then_some(name)
     }
 
-    pub(super) fn render_inspector_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty().header;
         let hosted = self.hosted_project.is_some();
@@ -44,7 +115,7 @@ impl RightSidebar {
         let git_status = if hosted {
             GitTitlebarStatus::default()
         } else {
-            GitTitlebarStatus::of(self.source_control.read(cx))
+            GitTitlebarStatus::of(self.context.source_control.read(cx))
         };
         let changes_count = git_status.conflicts + git_status.local;
 
@@ -107,7 +178,7 @@ impl RightSidebar {
             tr("puppytwo.inspector.files").to_owned(),
             None,
         )
-        .on_click(cx.listener(|s, _, _, cx| s.open_files(cx)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
 
         let preview_tab = tab_pill(
             "inspector-tab-preview",
@@ -121,7 +192,7 @@ impl RightSidebar {
             preview_name.unwrap_or_else(|| tr("puppytwo.inspector.preview").to_owned()),
             None,
         )
-        .on_click(cx.listener(|s, _, _, cx| s.open_preview(cx)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenPreview)));
 
         let changes_label = if hosted {
             tr("puppytwo.inspector.history").to_owned()
@@ -148,7 +219,7 @@ impl RightSidebar {
             changes_label,
             changes_badge,
         )
-        .on_click(cx.listener(|s, _, _, cx| s.open_changes_or_history(cx)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenChangesOrHistory)));
 
         let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
         h_flex()
@@ -186,16 +257,15 @@ impl RightSidebar {
                         .label(tr("puppytwo.inspector.collapse"))
                         .w(px(theme::control()))
                         .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.collapse(cx);
-                            cx.emit(super::SidebarEvent::Closed);
-                        })),
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)),
+                        ),
                 )
             })
             .into_any_element()
     }
 
-    pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         v_flex()
             .id("inspector-empty-preview")
@@ -226,103 +296,61 @@ impl RightSidebar {
                     .variant(ButtonVariant::Outline)
                     .icon(Icon::product(ProductIcon::Folder).with_size(px(13.5)))
                     .label(tr("puppytwo.inspector.browseFiles"))
-                    .on_click(cx.listener(|s, _, _, cx| s.open_files(cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles))),
             )
             .into_any_element()
     }
+}
 
-    // ------------------------------------------------------- Inspector actions
-
-    /// Opens the Agent-view right Inspector Drawer on Files (`Explorer`).
-    pub fn open_files(&mut self, cx: &mut Context<Self>) {
-        self.surface = Surface::Files;
-        self.agent_surface = Surface::Files;
-        self.set_open(true, cx);
-        cx.notify();
-    }
-
-    /// Toggles the Agent-view right Inspector Drawer's Files tab.
-    pub fn toggle_files(&mut self, cx: &mut Context<Self>) {
-        if self.open(cx) && self.surface == Surface::Files {
-            return self.set_open(false, cx);
-        }
-        self.open_files(cx);
-    }
-
-    /// Opens the Agent-view right Inspector Drawer on Preview (`EditorArea`).
-    pub fn open_preview(&mut self, cx: &mut Context<Self>) {
-        self.surface = Surface::Preview;
-        self.agent_surface = Surface::Preview;
-        self.set_open(true, cx);
-        cx.notify();
-    }
-
-    /// Toggles the Agent-view right Inspector Drawer's Preview tab.
-    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
-        if self.open(cx) && self.surface == Surface::Preview {
-            return self.set_open(false, cx);
-        }
-        self.open_preview(cx);
-    }
-
-    /// Drawer Changes/History tab: switches to CloudHistory (hosted) or Git (local).
-    pub(super) fn open_changes_or_history(&mut self, cx: &mut Context<Self>) {
-        if let Some(project) = self.hosted_project.clone() {
-            self.surface = Surface::CloudHistory;
-            self.agent_surface = Surface::CloudHistory;
-            let open = self.cloud_history.update(cx, |h, cx| h.open(&project, cx));
-            self.set_open(open, cx);
-        } else {
-            self.surface = Surface::Git;
-            self.agent_surface = Surface::Git;
-            self.source_control.update(cx, |s, cx| {
-                s.show_changes(cx);
-                s.refresh(cx);
-            });
-            self.store(cx);
-            self.set_open(true, cx);
-        }
-        cx.notify();
-    }
-
-    /// Outer right-sidebar shell for `WorkspaceView::Agent`: the on-demand
-    /// Inspector Drawer (`Files | Preview | Changes / History`) with a
-    /// unified-ground header and aligned collapse toggle.
-    pub(super) fn render_agent_inspector(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::app::fill;
+impl Render for ContextDrawer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.surface == Surface::HostTools {
             return v_flex()
                 .size_full()
                 .bg(cx.palette().auxiliary())
-                .child(self.host_tools.clone())
+                .child(self.context.host_tools.clone())
                 .into_any_element();
         }
         let has_preview = self.preview_filename(cx).is_some();
         let body = match self.surface {
-            Surface::Files => self.explorer.clone().cached(fill()).into_any_element(),
+            Surface::Files => self
+                .context
+                .explorer
+                .clone()
+                .cached(fill())
+                .into_any_element(),
             Surface::Preview => {
                 if has_preview {
-                    self.editor.clone().into_any_element()
+                    self.context.editor.clone().into_any_element()
                 } else {
                     self.render_empty_preview(cx)
                 }
             }
             Surface::Git => self
+                .context
                 .source_control
                 .clone()
                 .cached(fill())
                 .into_any_element(),
-            Surface::CloudHistory => self.cloud_history.clone().cached(fill()).into_any_element(),
-            Surface::Agent | Surface::HostTools => {
-                self.explorer.clone().cached(fill()).into_any_element()
-            }
+            Surface::CloudHistory => self
+                .context
+                .cloud_history
+                .clone()
+                .cached(fill())
+                .into_any_element(),
+            Surface::Agent | Surface::HostTools => self
+                .context
+                .explorer
+                .clone()
+                .cached(fill())
+                .into_any_element(),
         };
         v_flex()
             .id("inspector-drawer")
             .debug_selector(|| "inspector-drawer".into())
             .size_full()
             .bg(self.surface_bg(cx))
-            .child(self.render_inspector_header(cx))
+            .child(self.render_header(cx))
             .child(div().relative().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
     }

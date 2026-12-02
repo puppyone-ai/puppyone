@@ -6,9 +6,9 @@ use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::desktop_agent::{AgentChatItem, HistoryBrowserEvent, lab_history_browser};
 use crate::features::terminal::TerminalView;
-use crate::features::workbench::LabTabs;
+use crate::features::agent_bench::LabTabs;
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     pub(crate) fn lab_fixture(
         &mut self,
         scenario: &str,
@@ -49,9 +49,9 @@ impl WorkbenchLauncher {
         } else {
             scenario
         };
-        let chat: Rc<dyn WorkbenchItem> =
+        let chat: Rc<dyn AgentBenchItem> =
             Rc::new(AgentChatItem::lab_fixture(chat_scenario, window, cx));
-        let terminal: Rc<dyn WorkbenchItem> = match scenario {
+        let terminal: Rc<dyn AgentBenchItem> = match scenario {
             "terminal" => {
                 let view = cx.new(TerminalView::lab_fixture);
                 Rc::new(TerminalItem::of(
@@ -75,7 +75,7 @@ impl WorkbenchLauncher {
             _ => self.lab_terminal(window, cx),
         };
         let narrow = (scenario == "tabs-narrow").then(|| {
-            let second: Rc<dyn WorkbenchItem> =
+            let second: Rc<dyn AgentBenchItem> =
                 Rc::new(AgentChatItem::lab_fixture("chat-empty", window, cx));
             (second, self.lab_terminal(window, cx))
         });
@@ -105,7 +105,7 @@ impl WorkbenchLauncher {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Rc<dyn WorkbenchItem> {
+    ) -> Rc<dyn AgentBenchItem> {
         let view = cx.new(|cx| TerminalView::new(std::env::temp_dir(), "shell", window, cx));
         Rc::new(TerminalItem::of(
             view,
@@ -123,7 +123,7 @@ impl WorkbenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let item: Rc<dyn WorkbenchItem> =
+        let item: Rc<dyn AgentBenchItem> =
             Rc::new(AgentChatItem::visual_fixture(populated, window, cx));
         workbench.update(cx, |w, cx| w.lab_single(item, cx));
     }

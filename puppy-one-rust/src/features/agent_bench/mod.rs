@@ -1,9 +1,9 @@
 //! `AuxiliaryWorkbench`: the right sidebar's tabbed, splittable
 //! workbench (`AuxiliaryWorkbenchPanel` over `ProjectWorkbenchStore`). It
 //! owns the topology (groups, tabs, splits), the header chrome and the saved
-//! state; each tab's content is a contribution's [`WorkbenchItem`]. The
+//! state; each tab's content is a contribution's [`AgentBenchItem`]. The
 //! launcher and the items it creates come from the shell's
-//! [`WorkbenchHost`]; nothing here names a contribution.
+//! [`AgentBenchHost`]; nothing here names a contribution.
 mod admission;
 mod close_dialog;
 mod drag;
@@ -23,8 +23,8 @@ mod tests;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
-pub use host::{CreationRetry, LauncherContext, WorkbenchHost, WorkbenchView};
-pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, WorkbenchItem};
+pub use host::{CreationRetry, LauncherContext, AgentBenchHost, AgentBenchView};
+pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, AgentBenchItem};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
@@ -51,14 +51,14 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::mpsc};
 enum Content {
     Launcher,
     Retained(RetainedItem),
-    /// A contribution's item, and what keeps the Workbench watching it.
+    /// A contribution's item, and what keeps the AgentBench watching it.
     Item {
-        item: Rc<dyn WorkbenchItem>,
+        item: Rc<dyn AgentBenchItem>,
         _watch: Subscription,
     },
 }
 impl Content {
-    fn item(&self) -> Option<&dyn WorkbenchItem> {
+    fn item(&self) -> Option<&dyn AgentBenchItem> {
         match self {
             Self::Item { item, .. } => Some(item.as_ref()),
             _ => None,
@@ -96,7 +96,7 @@ struct Project {
     preparing: admission::Preparations,
     layout: Layout,
     content: HashMap<Id, Content>,
-    /// Per-tab project root ownership used when the Workbench runs as a global
+    /// Per-tab project root ownership used when the AgentBench runs as a global
     /// cross-project temporary tab bar (`global_tabs == true`).
     tab_roots: HashMap<Id, PathBuf>,
     loading: bool,
@@ -107,7 +107,7 @@ struct Project {
     storage_error: Option<String>,
 }
 
-/// Synthetic container key in `Workbench::projects` for the window-level
+/// Synthetic container key in `AgentBench::projects` for the window-level
 /// temporary tab bar when `global_tabs` is enabled.
 const GLOBAL_TAB_STORE_KEY: &str = "__puppytwo_global_tabs__";
 
@@ -150,10 +150,10 @@ impl Render for DragTab {
     }
 }
 /// Inline window-top-bar chrome rendered inside a top-edge group header when
-/// the Workbench owns Row 1 (`y = 0..40`) on a headerless main canvas.
+/// the AgentBench owns Row 1 (`y = 0..40`) on a headerless main canvas.
 #[derive(Default)]
 pub struct WindowTopChrome {
-    /// Whether the Workbench sits directly at the window's top edge (`y = 0`).
+    /// Whether the AgentBench sits directly at the window's top edge (`y = 0`).
     pub window_top: bool,
     /// Optional leading chrome before the top-left group's tabs (traffic-light
     /// inset + expand-sidebar toggle while the left sidebar is collapsed).
@@ -163,7 +163,7 @@ pub struct WindowTopChrome {
     pub trailing: Option<AnyElement>,
 }
 
-/// Supplies [`WindowTopChrome`] when the Workbench is mounted on a headerless
+/// Supplies [`WindowTopChrome`] when the AgentBench is mounted on a headerless
 /// main canvas.
 pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome>;
 
@@ -171,7 +171,7 @@ pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome
 /// each opens something the workbench does not own.
 #[derive(Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
-pub enum WorkbenchEvent {
+pub enum AgentBenchEvent {
     OpenModelConnections,
     /// A chat asked for the account (`onOpenAccount`).
     OpenAccount,
@@ -210,8 +210,8 @@ pub enum WorkbenchEvent {
     /// The global container's panes were resized (a divider let go).
     GlobalPanesResized,
 }
-impl EventEmitter<WorkbenchEvent> for Workbench {}
-pub struct Workbench {
+impl EventEmitter<AgentBenchEvent> for AgentBench {}
+pub struct AgentBench {
     projects: HashMap<PathBuf, Project>,
     root: Option<PathBuf>,
     /// Window-level temporary tab bar mode (decoupled from left-sidebar
@@ -222,7 +222,7 @@ pub struct Workbench {
     /// Last active project root emitted via `ActiveProjectChanged`.
     last_active_project: Option<PathBuf>,
     /// The shell's launcher and the contributions behind it.
-    host: Option<Rc<dyn WorkbenchHost>>,
+    host: Option<Rc<dyn AgentBenchHost>>,
     confirm: Option<Id>,
     /// Close dialog keyboard state: focused action (0 Cancel, 1 confirm),
     /// whether it was reached by keyboard, and a pending initial focus.
@@ -259,7 +259,7 @@ pub struct Workbench {
     /// Tabs whose item is being released.
     closing: std::collections::HashSet<(PathBuf, Id)>,
     /// What the host last heard (it hears only changes).
-    shown: WorkbenchView,
+    shown: AgentBenchView,
     /// `active`: the sidebar shows the workbench (open, on its surface).
     /// Hidden items keep their content but are neither presented nor a
     /// command target.
@@ -277,7 +277,7 @@ struct CreationFailure {
     message: String,
     retry: Option<CreationRetry>,
 }
-impl Workbench {
+impl AgentBench {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (wake, rx) = Wake::channel();
         let (store_tx, store_rx) = mpsc::sync_channel(64);
@@ -329,7 +329,7 @@ impl Workbench {
             creation_failure: None,
             close_blocked: false,
             closing: Default::default(),
-            shown: WorkbenchView::default(),
+            shown: AgentBenchView::default(),
             content_visible: true,
             top_chrome: None,
         }
@@ -379,7 +379,7 @@ impl Workbench {
         }
     }
     /// The shell's launcher and contributions.
-    pub fn set_host(&mut self, host: Rc<dyn WorkbenchHost>) {
+    pub fn set_host(&mut self, host: Rc<dyn AgentBenchHost>) {
         self.host = Some(host);
     }
     /// Move keyboard focus into the active tab's composer (or active launcher's
@@ -420,7 +420,7 @@ impl Workbench {
         self.sync_presentation(window, cx);
         let active_project = self.root().cloned();
         let roots = self.open_roots();
-        let view = WorkbenchView {
+        let view = AgentBenchView {
             root: active_project.clone(),
             roots,
             open_chats: self.open_resources(ItemKind::Chat, cx),
@@ -434,7 +434,7 @@ impl Workbench {
         if self.is_showing_global() && active_project != self.last_active_project {
             self.last_active_project = active_project.clone();
             if let Some(next_root) = active_project {
-                cx.emit(WorkbenchEvent::ActiveProjectChanged(next_root));
+                cx.emit(AgentBenchEvent::ActiveProjectChanged(next_root));
             }
         }
         // The close dialog follows its item: a vanished item takes it down.
@@ -475,7 +475,7 @@ impl Workbench {
         }
     }
     /// The tab's content over `item`, watched.
-    fn content(&mut self, item: Rc<dyn WorkbenchItem>, cx: &mut Context<Self>) -> Content {
+    fn content(&mut self, item: Rc<dyn AgentBenchItem>, cx: &mut Context<Self>) -> Content {
         let subscription = item.watch(cx);
         Content::Item {
             item,

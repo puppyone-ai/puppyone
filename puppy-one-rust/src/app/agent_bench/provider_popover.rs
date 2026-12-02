@@ -7,7 +7,7 @@ use crate::features::desktop_agent::session_menu::{self, AgentChoice, SessionMen
 use crate::localization::t as tr;
 use std::rc::Rc;
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// The trigger's words: the chosen model, else the Agent's name, and the
     /// reasoning effort.
     pub(super) fn trigger_summary(

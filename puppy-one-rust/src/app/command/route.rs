@@ -121,7 +121,7 @@ impl Shell {
             self.editor.update(cx, |e, cx| e.end_resize(false, cx));
         }
         match command {
-            Command::Quit if self.sidebar.read(cx).workbench.read(cx).has_running(cx) => {
+            Command::Quit if self.agent.bench.read(cx).has_running(cx) => {
                 self.open_modal(Modal::ConfirmQuit, cx);
                 self.frame.focus.focus(window, cx);
                 cx.notify();
@@ -281,7 +281,8 @@ impl Shell {
                     self.apply_workspace_view(next, true, window, cx);
                 }
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                self.sessions
+                self.agent
+                    .sessions
                     .update(cx, |s, cx| s.new_chat(None, window, cx));
             }
             Command::SetWorkspaceView(next) => {
@@ -369,17 +370,14 @@ impl Shell {
             Command::Escape
                 if self.right_shows(Surface::CloudHistory, cx)
                     && self
-                        .sidebar
-                        .read(cx)
+                        .context
                         .cloud_history
                         .read(cx)
                         .focus_handle()
                         .contains_focused(window, cx) =>
             {
-                self.sidebar
-                    .read(cx)
+                self.context
                     .cloud_history
-                    .clone()
                     .update(cx, |h, cx| h.back(cx));
             }
             Command::Escape => {
@@ -467,8 +465,7 @@ impl Shell {
                     .update(cx, |s, cx| s.toggle_cloud_history(&project, cx));
                 if open {
                     let history = self
-                        .sidebar
-                        .read(cx)
+                        .context
                         .cloud_history
                         .read(cx)
                         .focus_handle()

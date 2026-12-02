@@ -2,7 +2,7 @@
 //! each shows, drag and split previews, and the creation-failure notice.
 use super::*;
 
-/// Which outer edges of the Workbench a leaf group touches.
+/// Which outer edges of the AgentBench a leaf group touches.
 #[derive(Clone, Copy, Default)]
 pub(super) struct GroupEdges {
     pub top: bool,
@@ -10,7 +10,7 @@ pub(super) struct GroupEdges {
     pub right: bool,
 }
 
-impl Workbench {
+impl AgentBench {
     pub(super) fn group(&mut self, id: Id, edges: GroupEdges, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
         crate::ui::layout::with_bounds(("group-bounds", id), move |bounds, window, cx| {
@@ -451,7 +451,7 @@ impl Workbench {
         // A divider let go in the global container: whoever arranges its
         // panes keeps the new sizes.
         if self.drag_split.is_some() && self.is_showing_global() {
-            cx.emit(WorkbenchEvent::GlobalPanesResized);
+            cx.emit(AgentBenchEvent::GlobalPanesResized);
         }
         if self.drag_split.is_some() || self.drop_intent.is_some() || self.dragging.is_some() {
             self.drag_split = None;
@@ -535,7 +535,7 @@ impl Workbench {
     }
 }
 
-impl Render for Workbench {
+impl Render for AgentBench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::platform::watchdog::activity("workbench.render");
         let t = cx.palette();

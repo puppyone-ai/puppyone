@@ -95,7 +95,12 @@ impl Shell {
             // A lone file has no Git or Terminal; an HTML file window binds its
             // parent folder only for the on-demand Local Agent Chat drawer.
             if !self.file_mode() {
-                self.sidebar.update(cx, |s, cx| s.enter(&ws, cx));
+                let hosted = ws.agent_target().map(|t| t.project.clone());
+                if let Some(root) = ws.local_root() {
+                    self.context.set_local_root(root.to_owned(), cx);
+                }
+                self.agent.enter_workspace(&ws, cx);
+                self.sidebar.update(cx, |s, cx| s.enter(hosted, cx));
                 if let Some(entered_root) = ws.local_root() {
                     let entered_canon = entered_root
                         .canonicalize()
@@ -122,16 +127,23 @@ impl Shell {
                                 cx,
                             )
                         });
-                        self.sidebar.update(cx, |s, cx| {
-                            s.launch_agent_start(&start.runtime_id, &start.prompt, window, cx)
-                        });
+                        self.sidebar
+                            .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
+                        self.agent
+                            .launch_agent_start(&start.runtime_id, &start.prompt, window, cx);
                     }
                 }
             } else if self.file.as_ref().is_some_and(|f| f.read(cx).is_html())
                 && let Some(root) = ws.local_root()
             {
                 let root = root.to_path_buf();
-                self.sidebar.update(cx, |s, cx| s.enter_file_mode(root, cx));
+                self.explorer
+                    .view
+                    .update(cx, |e, cx| e.set_embedded_under_header(false, cx));
+                self.editor
+                    .update(cx, |e, cx| e.set_embedded_under_header(false, cx));
+                self.agent.enter_file_mode(root, cx);
+                self.sidebar.update(cx, |s, cx| s.enter_file_mode(cx));
             }
             self.close_modal(|m| matches!(m, Modal::Error(_)), cx);
             let root = ws.local_root().map(PathBuf::from);
@@ -146,7 +158,8 @@ impl Shell {
             });
             if let Some(session) = session {
                 self.sidebar
-                    .update(cx, |s, cx| s.open_hosted_session(session, window, cx));
+                    .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
+                self.agent.open_hosted_session(session, window, cx);
             }
             self.dialogs.update(cx, |d, cx| {
                 d.set_root(root, cx);
@@ -205,8 +218,7 @@ impl Shell {
                 }
             }
         }
-        let workbench = self.sidebar.read(cx).workbench.clone();
-        workbench.update(cx, |s, cx| s.shutdown(cx));
+        self.agent.shutdown(cx);
         // Window retirement blocks new editor allocations and waits for
         // this window's admitted tasks to confirm their exit.
         let scheduler = crate::platform::tasks::Scheduler::global();
@@ -228,14 +240,16 @@ impl Shell {
         self.session.docs.update(cx, |d, _| d.file_window = true);
         self.session.project.update(cx, |p, _| p.file_window = true);
         self.panes.update(cx, |p, cx| p.configure_file_mode(cx));
-        self.sidebar
-            .read(cx)
-            .workbench
-            .clone()
-            .update(cx, |wb, cx| wb.set_top_chrome(None, cx));
+        self.agent.bench.update(cx, |b, cx| b.set_top_chrome(None, cx));
         if file.is_html() {
             let root = file.root.clone();
-            self.sidebar.update(cx, |s, cx| s.enter_file_mode(root, cx));
+            self.explorer
+                .view
+                .update(cx, |e, cx| e.set_embedded_under_header(false, cx));
+            self.editor
+                .update(cx, |e, cx| e.set_embedded_under_header(false, cx));
+            self.agent.enter_file_mode(root, cx);
+            self.sidebar.update(cx, |s, cx| s.enter_file_mode(cx));
         }
         if file.admission == file_mode::Admission::Readable && !hold {
             self.session.project.update(cx, |p, _| {
@@ -246,16 +260,30 @@ impl Shell {
                 .docs
                 .update(cx, |d, _| d.begin(Intent::OpenSingleFile(path)));
         }
-        let (docs, editor, prefs, sidebar, panes, cloud) = (
+        let (docs, editor, prefs, agent_bench, agent_launcher, sidebar, panes, cloud) = (
             self.session.docs.clone(),
             self.editor.clone(),
             self.prefs.store.clone(),
+            self.agent.bench.clone(),
+            self.agent.launcher.clone(),
             self.sidebar.clone(),
             self.panes.clone(),
             self.cloud.clone(),
         );
         let file = cx.new(|cx| {
-            file_mode::FileWindow::new(file, docs, editor, prefs, sidebar, panes, cloud, window, cx)
+            file_mode::FileWindow::new(
+                file,
+                docs,
+                editor,
+                prefs,
+                agent_bench,
+                agent_launcher,
+                sidebar,
+                panes,
+                cloud,
+                window,
+                cx,
+            )
         });
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
         self.file = Some(file);
@@ -270,12 +298,12 @@ impl Shell {
             .as_ref()
             .and_then(|remote| crate::features::hosts::read(cx)?.tools_target(remote));
         let gone = target.is_none();
-        self.sidebar.update(cx, |s, cx| {
-            if gone {
-                s.leave_host_tools(cx);
-            }
-            s.host_tools.update(cx, |h, cx| h.set_target(target, cx));
-        });
+        if gone {
+            self.sidebar.update(cx, |s, cx| s.leave_host_tools(cx));
+        }
+        self.context
+            .host_tools
+            .update(cx, |h, cx| h.set_target(target, cx));
     }
     pub(in crate::app) fn sync_session_view(&mut self, cx: &mut Context<Self>) {
         let files = &self.files(cx);

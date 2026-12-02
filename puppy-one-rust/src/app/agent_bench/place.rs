@@ -23,7 +23,7 @@ pub(crate) fn this_machine_label() -> &'static str {
     })
 }
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// A fresh launcher tab of the global container whose chat will work in
     /// `root`, focused. Never reuses another launcher: each is its own row.
     pub(crate) fn open_blank_chat(

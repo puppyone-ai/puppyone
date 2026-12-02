@@ -143,7 +143,7 @@ for desktop_file in desktop_files:
     desktop_src = desktop_file.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
     if re.search(r'\b(?:NSImage|setApplicationIconImage|CFBundleIconFile)\b', desktop_src):
         errors.append(f'{desktop_file.relative_to(root)}: Dock icon or bundle assembly belongs in src/platform/app_icon.rs')
-for path in (root / 'src/features/workbench').rglob('*.rs'):
+for path in (root / 'src/features/agent_bench').rglob('*.rs'):
     if re.search(r'\bstd\s*::\s*(?:fs|process)|platform::git|source_control::', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: workbench topology owns a feature operation')
 for path in (root / 'src/agent').rglob('*.rs'):
@@ -176,7 +176,7 @@ for path in (root / 'src/features/desktop_agent').rglob('*.rs'):
 # Agent chats, terminals and hosted chats (`renderLauncher`, contributions).
 contribution_feature = re.compile(
     r'(?:features\s*::\s*|super\s*::\s*)(?:desktop_agent|terminal|cloud|local_agents)\b')
-for path in (root / 'src/features/workbench').rglob('*.rs'):
+for path in (root / 'src/features/agent_bench').rglob('*.rs'):
     if fixture(path):
         continue
     source = re.sub(r'//[^\n]*', '', path.read_text(encoding="utf-8").split('#[cfg(test)]')[0])
@@ -274,7 +274,7 @@ def json_edge(path):
     return fixture(path) or 'dev' in path.parts or 'infrastructure' in path.parts \
         or path.name in ('infrastructure.rs', 'persistence.rs')
 views = [*(root / 'src/app').rglob('*.rs'), *(root / 'src/ui').rglob('*.rs'),
-         *(root / 'src/features/workbench').rglob('*.rs'),
+         *(root / 'src/features/agent_bench').rglob('*.rs'),
          *(p for p in (root / 'src/features').rglob('*.rs') if 'ui' in p.parts or p.name == 'ui.rs')]
 for path in sorted(set(views)):
     if not json_edge(path) and untyped_json.search(rust_paths.strip(path.read_text(encoding="utf-8"))):
@@ -394,7 +394,7 @@ for name, crates in sorted(mounted.items()):
 # Views stay readable: a view file over 500 lines (its tests aside) is
 # reported, not refused; split it along the product's components.
 large_views = []
-view_roots = [*(root / 'src/features').glob('*/ui'), root / 'src/features/workbench',
+view_roots = [*(root / 'src/features').glob('*/ui'), root / 'src/features/agent_bench',
               root / 'src/app/right_sidebar']
 view_files = [path for base in view_roots for path in base.rglob('*.rs')]
 view_files += [root / 'src/features/cloud/agent' / name for name in ('conversation.rs', 'item.rs')]

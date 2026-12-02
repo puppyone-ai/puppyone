@@ -10,7 +10,7 @@ use crate::features::desktop_agent::{
 };
 use crate::features::local_agents::{agent_chat_runtime_id, local_agent_id_for_agent_chat_runtime};
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences};
-use crate::features::workbench::Id;
+use crate::features::agent_bench::Id;
 use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
 use gpui::{Entity, FocusHandle, ImageFormat, Pixels, Point, ScrollHandle, SharedString};

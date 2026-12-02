@@ -17,7 +17,7 @@ const CLOSE: f32 = 22.;
 /// Layout key of the insertion slot while a tab is dragged over the bar.
 const SLOT: Id = Id::MAX;
 
-impl Workbench {
+impl AgentBench {
     /// `AuxiliaryWorkbenchStatus`: the item's mark in a 14px slot (or the
     /// contribution's own status); a running item adds the pulsing 5px
     /// accent dot at its corner.
@@ -635,7 +635,7 @@ impl Workbench {
     }
 }
 
-/// Native window drag region for empty space in a Row-1 Workbench header
+/// Native window drag region for empty space in a Row-1 AgentBench header
 /// (matches `app::chrome::window_frame::title_bar::drag_area`).
 pub(super) fn window_drag_area(id: impl Into<ElementId>) -> Stateful<Div> {
     let conventions = crate::platform::conventions::Conventions::current();

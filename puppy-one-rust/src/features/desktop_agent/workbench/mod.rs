@@ -1,8 +1,8 @@
-//! `desktop-agent/workbench`: the Agent chat's Workbench contribution. Its
-//! items implement the Workbench's [`WorkbenchItem`]; the shell's launcher
+//! `desktop-agent/workbench`: the Agent chat's AgentBench contribution. Its
+//! items implement the AgentBench's [`AgentBenchItem`]; the shell's launcher
 //! creates them through [`AgentChats`].
 //!
-//! [`WorkbenchItem`]: crate::features::workbench::WorkbenchItem
+//! [`AgentBenchItem`]: crate::features::agent_bench::AgentBenchItem
 mod chats;
 mod item;
 #[cfg(feature = "dev-capture")]

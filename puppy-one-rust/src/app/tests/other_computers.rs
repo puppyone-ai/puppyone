@@ -120,7 +120,7 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
             Some(crate::localization::t("hosts.catalog.editable"))
         );
         assert_eq!(
-            s.sidebar.read(cx).host_tools.read(cx).tools(),
+            s.context.host_tools.read(cx).tools(),
             [Tool::Terminal, Tool::Git]
         );
     });
@@ -130,10 +130,10 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
             .update(cx, |sb, cx| sb.toggle_host_tool(Tool::Git, w, cx))
     });
     settle_cloud(&view, cx, "the Changes", &|s, cx| {
-        s.sidebar.read(cx).host_tools.read(cx).status().is_some()
+        s.context.host_tools.read(cx).status().is_some()
     });
     view.read_with(cx, |s, cx| {
-        let tools = s.sidebar.read(cx).host_tools.read(cx);
+        let tools = s.context.host_tools.read(cx);
         assert_eq!(tools.status().unwrap()["isRepo"], false);
         assert!(s.sidebar.read(cx).shows_host_tool(Tool::Git, cx));
     });
@@ -143,17 +143,13 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
             .update(cx, |sb, cx| sb.toggle_host_tool(Tool::Terminal, w, cx))
     });
     settle_cloud(&view, cx, "the terminal", &|s, cx| {
-        s.sidebar
-            .read(cx)
-            .host_tools
+        s.context.host_tools
             .read(cx)
             .session(Tool::Terminal)
             .is_some_and(|(_, running)| running)
     });
     let terminal = view.read_with(cx, |s, cx| {
-        s.sidebar
-            .read(cx)
-            .host_tools
+        s.context.host_tools
             .read(cx)
             .session(Tool::Terminal)
             .unwrap()

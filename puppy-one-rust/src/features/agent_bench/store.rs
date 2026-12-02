@@ -30,7 +30,7 @@ pub struct GlobalTab {
     pub retained: Option<RetainedItem>,
 }
 
-impl Workbench {
+impl AgentBench {
     /// Every tab of the global container, shown or not, by id.
     pub fn global_tabs(&self, cx: &App) -> Vec<GlobalTab> {
         let key = global_tab_store_key();
@@ -261,7 +261,7 @@ impl Workbench {
     /// Opens (or reuses an untouched blank launcher for) a temporary tab bound
     /// to `root` in the global top tab bar, without disturbing other open tabs.
     /// Does not synchronously call back into `host.focus_launcher` so callers
-    /// inside `WorkbenchLauncher` can focus safely without re-entrant updates.
+    /// inside `AgentBenchLauncher` can focus safely without re-entrant updates.
     pub fn open_tab_for_project(
         &mut self,
         root: PathBuf,
@@ -471,7 +471,7 @@ impl Workbench {
         &mut self,
         group: Id,
         tab: Option<Id>,
-        item: Rc<dyn WorkbenchItem>,
+        item: Rc<dyn AgentBenchItem>,
         cx: &mut Context<Self>,
     ) -> Option<Id> {
         let target_root = tab
@@ -1023,7 +1023,7 @@ impl Workbench {
     }
 
     /// `removeItem`: the tab leaves `root`'s layout. Collapses any secondary
-    /// split group emptied by the close, and emits [`WorkbenchEvent::ClosedLastTab`]
+    /// split group emptied by the close, and emits [`AgentBenchEvent::ClosedLastTab`]
     /// when the active project has no tabs left.
     pub(super) fn remove_tab(&mut self, root: &std::path::Path, id: Id, cx: &mut Context<Self>) {
         let mut closed_last = false;
@@ -1062,10 +1062,10 @@ impl Workbench {
         }
         self.close_blocked = false;
         if global {
-            cx.emit(WorkbenchEvent::GlobalTabClosed(id));
+            cx.emit(AgentBenchEvent::GlobalTabClosed(id));
         }
         if closed_last {
-            cx.emit(WorkbenchEvent::ClosedLastTab);
+            cx.emit(AgentBenchEvent::ClosedLastTab);
         }
         cx.notify();
     }

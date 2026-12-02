@@ -1,4 +1,4 @@
-//! Workbench menus on the product menu surface. A tab's context menu (its
+//! AgentBench menus on the product menu surface. A tab's context menu (its
 //! session actions, then Close) is pinned at the pointer; the header's
 //! overflow list
 //! (`AuxiliaryWorkbenchOverflowMenu`) hangs from its trigger. GPUI Kit
@@ -16,7 +16,7 @@ pub(super) enum ContextMenu {
     Tab { tab: Id, at: Point<Pixels> },
 }
 
-impl Workbench {
+impl AgentBench {
     pub(super) fn open_context_menu(&mut self, menu: ContextMenu, cx: &mut Context<Self>) {
         self.context_menu = Some(menu);
         cx.notify();

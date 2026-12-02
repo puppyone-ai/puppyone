@@ -325,14 +325,7 @@ impl Shell {
                 && (!file || self.files(cx).opened().is_some())
                 && !self.files(cx).busy()
                 && !self.files(cx).folder_busy;
-        let git_ready = file
-            || self
-                .sidebar
-                .read(cx)
-                .source_control
-                .read(cx)
-                .snapshot
-                .is_some();
+        let git_ready = file || self.context.source_control.read(cx).snapshot.is_some();
         if !(workspace_ready && git_ready) && !timed_out {
             return false;
         }
@@ -341,13 +334,8 @@ impl Shell {
             return false;
         }
         let Some(step) = scenario.steps.front().cloned() else {
-            let reading = self.home.read(cx).reading
-                || self
-                    .sidebar
-                    .read(cx)
-                    .source_control
-                    .read(cx)
-                    .reading_detail();
+            let reading =
+                self.home.read(cx).reading || self.context.source_control.read(cx).reading_detail();
             return !reading || timed_out;
         };
         if let Step::Wait(ms) = step {
@@ -421,20 +409,16 @@ impl Shell {
             Step::GitDiff(path, staged) => {
                 let (path, staged) = (path.clone(), *staged);
                 if !self
-                    .sidebar
-                    .read(cx)
+                    .context
                     .source_control
-                    .clone()
                     .update(cx, |s, cx| s.select_path(&path, staged, cx))
                 {
                     return false;
                 }
             }
             Step::GitHistory => self
-                .sidebar
-                .read(cx)
+                .context
                 .source_control
-                .clone()
                 .update(cx, |s, cx| s.open_history(cx)),
             Step::ProjectEntry => self.home.update(cx, |h, cx| h.open_project_entry(cx)),
             Step::Import(other_apps) => {
@@ -544,10 +528,8 @@ impl Shell {
             Step::GitCommit(index) => {
                 let index = *index;
                 if !self
-                    .sidebar
-                    .read(cx)
+                    .context
                     .source_control
-                    .clone()
                     .update(cx, |s, cx| s.select_commit(index, cx))
                 {
                     return false;
@@ -612,54 +594,32 @@ impl Shell {
             Step::Wait(_) => {}
             Step::AgentChat(runtime_id) => {
                 if !self
-                    .sidebar
-                    .read(cx)
+                    .agent
                     .launcher
-                    .clone()
                     .update(cx, |w, cx| w.capture_new_chat(runtime_id, window, cx))
                 {
                     return false;
                 }
             }
             Step::AgentSettled => {
-                if !self
-                    .sidebar
-                    .read(cx)
-                    .launcher
-                    .read(cx)
-                    .capture_agent_settled(cx)
-                {
+                if !self.agent.launcher.read(cx).capture_agent_settled(cx) {
                     return false;
                 }
             }
             Step::AgentPrompt(text) => {
-                if !self
-                    .sidebar
-                    .read(cx)
-                    .launcher
-                    .read(cx)
-                    .capture_agent_prompt(text, cx)
-                {
+                if !self.agent.launcher.read(cx).capture_agent_prompt(text, cx) {
                     return false;
                 }
             }
             Step::AgentIdle => {
-                if !self
-                    .sidebar
-                    .read(cx)
-                    .launcher
-                    .read(cx)
-                    .capture_agent_idle(cx)
-                {
+                if !self.agent.launcher.read(cx).capture_agent_idle(cx) {
                     return false;
                 }
             }
             Step::AgentHistory => {
                 if !self
-                    .sidebar
-                    .read(cx)
+                    .agent
                     .launcher
-                    .clone()
                     .update(cx, |w, cx| w.capture_history(window, cx))
                 {
                     return false;
@@ -667,10 +627,8 @@ impl Shell {
             }
             Step::AgentHistoryOpen => {
                 if !self
-                    .sidebar
-                    .read(cx)
+                    .agent
                     .launcher
-                    .clone()
                     .update(cx, |w, cx| w.capture_history_open(window, cx))
                 {
                     return false;
@@ -959,23 +917,15 @@ pub(in crate::app) fn prepare_surface(s: &mut Shell, window: &mut Window, cx: &m
         }
         if surface == "agent-panel" || surface == "agent-panel-empty" {
             s.panes.update(cx, |p, cx| p.set_right_open(true, cx));
-            s.sidebar
-                .read(cx)
-                .launcher
-                .clone()
-                .update(cx, |launcher, cx| {
-                    launcher.visual_fixture_panel(surface == "agent-panel", window, cx)
-                });
+            s.agent.launcher.update(cx, |launcher, cx| {
+                launcher.visual_fixture_panel(surface == "agent-panel", window, cx)
+            });
         }
         if surface == "agent-empty" || surface == "agent-transcript" {
             s.panes.update(cx, |p, cx| p.set_right_open(true, cx));
-            s.sidebar
-                .read(cx)
-                .launcher
-                .clone()
-                .update(cx, |launcher, cx| {
-                    launcher.visual_fixture_panel(surface == "agent-transcript", window, cx)
-                });
+            s.agent.launcher.update(cx, |launcher, cx| {
+                launcher.visual_fixture_panel(surface == "agent-transcript", window, cx)
+            });
         }
     }
 }

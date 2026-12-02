@@ -4,7 +4,7 @@
 //! it shows side by side, left to right. A chat's folder is one of its own
 //! facts; it never decides where the chat sits.
 use super::arrangement::Arrangement;
-use crate::features::workbench::{Edge, RetainedItem};
+use crate::features::agent_bench::{Edge, RetainedItem};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

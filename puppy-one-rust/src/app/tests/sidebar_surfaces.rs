@@ -9,7 +9,7 @@ fn hiding_or_switching_the_changes_sidebar_rolls_back_its_section_drag(cx: &mut 
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(500.)));
     let sidebar = view.read_with(cx, |s, _| s.sidebar.clone());
-    let git = sidebar.read_with(cx, |s, _| s.source_control.clone());
+    let git = view.read_with(cx, |s, _| s.context.source_control.clone());
     git.update(cx, |s, cx| {
         s.receive_snapshot_for_test(
             Snapshot {
@@ -124,7 +124,7 @@ fn the_header_entries_switch_and_close_the_right_sidebar(cx: &mut TestAppContext
         // surface only until the sidebar is pulled out.
         assert!(!sidebar.update(cx, |b, cx| b.toggle_cloud_history("project", cx)));
         assert!(!open(s, cx) && is(Surface::CloudHistory, cx));
-        sidebar.update(cx, |b, _| b.pulled_out());
+        sidebar.update(cx, |b, cx| b.pulled_out(cx));
         assert!(is(Surface::Agent, cx));
     });
 }
@@ -142,9 +142,7 @@ fn the_right_sidebar_keeps_and_restores_its_surface(cx: &mut TestAppContext) {
     // reopens on History, the Header entry reveals the Changes list.
     command(&view, cx, Command::Changes);
     view.update(cx, |s, cx| {
-        s.sidebar
-            .read(cx)
-            .source_control
+        s.context.source_control
             .clone()
             .update(cx, |c, cx| c.open_history(cx))
     });
@@ -158,13 +156,13 @@ fn the_right_sidebar_keeps_and_restores_its_surface(cx: &mut TestAppContext) {
     command(&view, cx, Command::Changes);
     view.update(cx, |s, cx| {
         assert!(!s.panes.read(cx).right().open && s.sidebar.read(cx).is(Surface::Git));
-        assert!(s.sidebar.read(cx).source_control.read(cx).history_open());
+        assert!(s.context.source_control.read(cx).history_open());
     });
     assert_eq!(stored(&view, cx), RightSidebarSurface::History);
     command(&view, cx, Command::Changes);
     view.update(cx, |s, cx| {
         assert!(s.right_shows(Surface::Git, cx));
-        assert!(!s.sidebar.read(cx).source_control.read(cx).history_open());
+        assert!(!s.context.source_control.read(cx).history_open());
     });
     assert_eq!(stored(&view, cx), RightSidebarSurface::Changes);
     // The Agent is Chat; closing it keeps Chat.
@@ -184,24 +182,27 @@ fn the_right_sidebar_keeps_and_restores_its_surface(cx: &mut TestAppContext) {
             )
         });
         let panes = cx.new(|cx| panes::PaneLayout::new(false, w, cx));
-        let explorer = s.explorer.view.clone();
-        let editor = s.editor.clone();
-        let docs = s.session.docs.clone();
+        let context = context::ContextTools::new(w, cx);
+        let source_control = context.source_control.clone();
+        let handles = context.handles(
+            s.explorer.view.clone(),
+            s.editor.clone(),
+            s.session.docs.clone(),
+        );
+        let bench = s.agent.bench.clone();
         let sidebar = cx.new(|cx| {
             right_sidebar::RightSidebar::new(
                 Surface::Agent,
                 preferences,
                 panes,
-                explorer,
-                editor,
-                docs,
-                w,
+                bench,
+                handles,
                 cx,
             )
         });
         sidebar.update(cx, |b, cx| {
             assert!(b.is(Surface::Git));
-            assert!(b.source_control.read(cx).history_open());
+            assert!(source_control.read(cx).history_open());
             b.restore(RightSidebarSurface::Chat, cx);
             assert!(b.is(Surface::Git));
         });
@@ -221,9 +222,7 @@ fn changes_open_file_opens_it_in_the_editor(cx: &mut TestAppContext) {
         });
     });
     view.update(cx, |s, cx| {
-        s.sidebar
-            .read(cx)
-            .source_control
+        s.context.source_control
             .clone()
             .update(cx, |_, cx| {
                 cx.emit(
@@ -272,7 +271,7 @@ fn cloud_history_closes_outside_a_hosted_project(cx: &mut TestAppContext) {
     });
     view.read_with(cx, |s, cx| {
         assert!(!s.panes.read(cx).right().open);
-        assert!(!s.sidebar.read(cx).cloud_history.read(cx).is_open());
+        assert!(!s.context.cloud_history.read(cx).is_open());
     });
 }
 
@@ -286,7 +285,7 @@ fn the_workbench_is_visible_only_while_the_open_sidebar_shows_it(cx: &mut TestAp
         cx.run_until_parked();
         view.read_with(cx, |s, cx| {
             let shows = s.right_shows(Surface::Agent, cx);
-            let visible = s.sidebar.read(cx).workbench.read(cx).content_visible();
+            let visible = s.agent.bench.read(cx).content_visible();
             assert_eq!(visible, shows);
             visible
         })
@@ -383,7 +382,12 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
         s.session.docs.update(cx, |d, _| {
             d.workspace = Some(crate::workspace::Workspace::open(dir.path()).unwrap());
         });
-        s.sidebar.update(cx, |b, cx| b.enter(&ws, cx));
+        if let Some(root) = ws.local_root() {
+            s.context.set_local_root(root.to_owned(), cx);
+        }
+        s.agent.enter_workspace(&ws, cx);
+        s.sidebar
+            .update(cx, |b, cx| b.enter(ws.agent_target().map(|t| t.project.clone()), cx));
     });
     if !view.read_with(cx, |s, cx| s.right_shows(Surface::Agent, cx)) {
         command(&view, cx, Command::ToggleRightSidebar);
@@ -393,7 +397,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
         cx.run_until_parked();
         draw(cx);
         let ready = view.read_with(cx, |s, cx| {
-            s.sidebar.read(cx).workbench.read(cx).tab_count() == 1
+            s.agent.bench.read(cx).tab_count() == 1
         });
         if ready {
             break;
@@ -407,7 +411,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
 
     let first_tab = view
         .read_with(cx, |s, cx| {
-            s.sidebar.read(cx).workbench.read(cx).active_tab()
+            s.agent.bench.read(cx).active_tab()
         })
         .expect("initial launcher tab is active");
     assert!(cx.debug_bounds("launcher-heading").is_some());
@@ -428,7 +432,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
             !s.panes.read(cx).right().open,
             "closing the last tab collapses the right sidebar"
         );
-        let wb = s.sidebar.read(cx).workbench.read(cx);
+        let wb = s.agent.bench.read(cx);
         assert!(!wb.content_visible());
         assert_eq!(wb.tab_count(), 0);
     });
@@ -446,7 +450,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
     let second_tab = view.read_with(cx, |s, cx| {
         assert!(s.panes.read(cx).right().open);
         assert!(s.right_shows(Surface::Agent, cx));
-        let wb = s.sidebar.read(cx).workbench.read(cx);
+        let wb = s.agent.bench.read(cx);
         assert!(wb.content_visible());
         assert_eq!(wb.tab_count(), 1);
         wb.active_tab().expect("fresh launcher tab is active")
@@ -457,8 +461,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
     assert!(
         cx.update(|window, cx| {
             view.read(cx)
-                .sidebar
-                .read(cx)
+                .agent
                 .launcher
                 .read(cx)
                 .tab_input(second_tab)
@@ -518,7 +521,7 @@ fn dragging_explorer_file_into_launcher_composer_works_end_to_end(cx: &mut TestA
     }
     cx.update(|_, cx| cx.set_reduce_motion(true));
     settle(&view, cx, &|s, cx| {
-        s.sidebar.read(cx).workbench.read(cx).tab_count() == 1
+        s.agent.bench.read(cx).tab_count() == 1
             && s.frame.layout.editor.right() <= s.frame.layout.auxiliary.x + 0.5
     });
     draw(cx);
@@ -551,13 +554,11 @@ fn dragging_explorer_file_into_launcher_composer_works_end_to_end(cx: &mut TestA
 
     let tab = view
         .read_with(cx, |s, cx| {
-            s.sidebar.read(cx).workbench.read(cx).active_tab()
+            s.agent.bench.read(cx).active_tab()
         })
         .unwrap();
     let text = view.read_with(cx, |s, cx| {
-        s.sidebar
-            .read(cx)
-            .launcher
+        s.agent.launcher
             .read(cx)
             .tab_input(tab)
             .unwrap()

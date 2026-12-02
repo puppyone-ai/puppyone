@@ -3,7 +3,7 @@
 use super::*;
 use crate::cloud::auth::{Error as AuthError, Responder};
 use crate::features::cloud::CloudAgentConversation;
-use crate::features::workbench::ItemKind;
+use crate::features::agent_bench::ItemKind;
 use core::prelude::v1::test;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -116,9 +116,8 @@ fn open_link(cx: &mut VisualTestContext, url: String) -> bool {
 fn shown_session(view: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |s, cx| {
         let chat = s
-            .sidebar
-            .read(cx)
-            .workbench
+            .agent
+            .bench
             .read(cx)
             .active_item_view(ItemKind::Chat)?
             .downcast::<CloudAgentConversation>()

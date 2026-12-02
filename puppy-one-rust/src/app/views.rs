@@ -1,6 +1,6 @@
 //! Distinct outer layout shells (`WorkspaceView::Files` vs `WorkspaceView::Agent`)
-//! over shared Puppy One kernels (`Explorer`, `EditorArea`, `Workbench`,
-//! `Sessions`, `SourceControl`, `WindowCloud`).
+//! over shared first-class Context (`Explorer`, `EditorArea`, `SourceControl`,
+//! `CloudHistory`, `WindowCloud`) and Agent (`AgentBench`, `Sessions`) kernels.
 //!
 //! Each outer shell is a standalone stateless renderer taking explicit kernel
 //! entity handles so `Shell` stays a lean composition root and switching views
@@ -9,6 +9,7 @@ use super::{
     agent_sidebar::{AgentSidebar, AgentSidebarColumn},
     at, chrome, editor_area, explorer, fill, panes, right_sidebar, sidebar, window_cloud,
 };
+use crate::features::agent_bench::AgentBench;
 use crate::geometry::Rect;
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
@@ -24,7 +25,7 @@ pub(super) struct ViewFrame<'a> {
     pub panes: &'a panes::PaneFrames,
 }
 
-/// Shared handles needed to render the Files outer shell.
+/// Shared handles needed to render the Context-first (`Files`) outer shell.
 pub(super) struct FilesShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
@@ -35,37 +36,38 @@ pub(super) struct FilesShellHandles<'a> {
     pub footer: sidebar::SidebarFooter,
 }
 
-/// Shared handles needed to render the Agent outer shell.
+/// Shared handles needed to render the Agent-first outer shell.
 pub(super) struct AgentShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
+    pub agent_bench: &'a Entity<AgentBench>,
     pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
     pub cloud: &'a Entity<window_cloud::WindowCloud>,
-    pub workbench_top_state: &'a Rc<Cell<(bool, bool, bool, f32)>>,
+    pub bench_top_state: &'a Rc<Cell<(bool, bool, bool, f32)>>,
 }
 
-/// Installs or clears the Row-1 top-chrome provider on `Workbench`.
+/// Installs or clears the Row-1 top-chrome provider on `AgentBench`.
 /// Active only in `WorkspaceView::Agent` (never in `Files` view or File Mode).
-pub(super) fn install_workbench_top_chrome(
-    workbench: &Entity<crate::features::workbench::Workbench>,
+pub(super) fn install_agent_bench_top_chrome(
+    agent_bench: &Entity<AgentBench>,
     chrome: &Entity<chrome::WindowChrome>,
     top_state: &Rc<Cell<(bool, bool, bool, f32)>>,
     enabled: bool,
     cx: &mut App,
 ) {
     if !enabled {
-        workbench.update(cx, |wb, cx| wb.set_top_chrome(None, cx));
+        agent_bench.update(cx, |bench, cx| bench.set_top_chrome(None, cx));
         return;
     }
     let top_state = top_state.clone();
     let chrome_weak = chrome.downgrade();
-    workbench.update(cx, |wb, cx| {
-        wb.set_top_chrome(
+    agent_bench.update(cx, |bench, cx| {
+        bench.set_top_chrome(
             Some(Rc::new(move |window, cx| {
                 let (window_top, leading, captions, rail) = top_state.get();
                 if !window_top {
-                    return crate::features::workbench::WindowTopChrome::default();
+                    return crate::features::agent_bench::WindowTopChrome::default();
                 }
                 let leading_el = leading
                     .then(|| {
@@ -82,7 +84,7 @@ pub(super) fn install_workbench_top_chrome(
                             .flatten()
                     })
                     .flatten();
-                crate::features::workbench::WindowTopChrome {
+                crate::features::agent_bench::WindowTopChrome {
                     window_top: true,
                     leading: leading_el,
                     trailing: trailing_el,
@@ -93,10 +95,10 @@ pub(super) fn install_workbench_top_chrome(
     });
 }
 
-/// Puppy One's Files-first outer shell:
+/// Puppy One's Context-first (`Files`) outer shell:
 /// - Start: `ExplorerColumn` (`Explorer` + `SidebarFooter`)
 /// - Main: `EditorArea` (or `CloudScreen`) with floating scrim bar
-/// - End: `RightSidebar` in Files shell (`Agent` workbench / `Git` / `CloudHistory`)
+/// - End: `RightSidebar` rendering `FilesRightShell` (`AgentBench` / `Git` / `CloudHistory`)
 pub(super) fn render_files_view(
     handles: FilesShellHandles<'_>,
     frame: ViewFrame<'_>,
@@ -144,10 +146,10 @@ pub(super) fn render_files_view(
 
 /// Puppy Two's Agent-first outer shell:
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
-/// - Main: global `Workbench` (cards & split panes, or `CloudScreen`)
-/// - End: `RightSidebar` in Inspector Drawer shell (`Files` / `Preview` / `Changes`)
+/// - Main: global `AgentBench` (cards & split panes, or `CloudScreen`)
+/// - End: `RightSidebar` rendering `ContextDrawer` (`Files` / `Preview` / `Changes`)
 ///
-/// Returns `(element, workbench_has_header)`.
+/// Returns `(element, bench_has_header)`.
 pub(super) fn render_agent_view(
     handles: AgentShellHandles<'_>,
     frame: ViewFrame<'_>,
@@ -175,27 +177,27 @@ pub(super) fn render_agent_view(
         stack = stack.end(frame.layout.auxiliary, end);
     }
     let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
-    let workbench = handles.sidebar.read(cx).workbench.clone();
-    let workbench_has_header = !screen_shown && workbench.read(cx).has_top_header();
+    let agent_bench = handles.agent_bench.clone();
+    let bench_has_header = !screen_shown && agent_bench.read(cx).has_top_header();
     let next_top_state = (
         frame.headerless && !screen_shown,
         frame.plane.is_none(),
         frame.panes.end.is_none(),
         frame.rail,
     );
-    let top_changed = handles.workbench_top_state.replace(next_top_state) != next_top_state;
+    let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let main = if screen_shown {
         handles.cloud.read(cx).screen.clone().into_any_element()
-    } else if top_changed && workbench_has_header {
-        div().size_full().child(workbench).into_any_element()
+    } else if top_changed && bench_has_header {
+        div().size_full().child(agent_bench).into_any_element()
     } else {
-        workbench.cached(fill()).into_any_element()
+        agent_bench.cached(fill()).into_any_element()
     };
     let main = if let Some(b) = bar {
         b.agent_main_pane(
             frame.plane.is_none(),
             main,
-            workbench_has_header,
+            bench_has_header,
             window,
             cx,
         )
@@ -205,5 +207,5 @@ pub(super) fn render_agent_view(
     let main = at(frame.layout.editor)
         .when(frame.home, |d| d.invisible())
         .child(main);
-    (stack.main(main).into_any_element(), workbench_has_header)
+    (stack.main(main).into_any_element(), bench_has_header)
 }

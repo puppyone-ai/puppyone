@@ -167,6 +167,7 @@ pub(super) struct HeaderCoachmarks {
     session: SessionView,
     preferences: Entity<PreferencesStore>,
     sidebar: Entity<RightSidebar>,
+    source_control: Entity<crate::features::source_control::SourceControl>,
     dialogs: Entity<DialogLayer>,
     weak: WeakEntity<Self>,
 }
@@ -178,13 +179,13 @@ impl HeaderCoachmarks {
     pub fn new(
         preferences: Entity<PreferencesStore>,
         sidebar: Entity<RightSidebar>,
+        source_control: Entity<crate::features::source_control::SourceControl>,
         dialogs: Entity<DialogLayer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&preferences, |s, _, cx| s.sync(cx)).detach();
         cx.observe(&sidebar, |s, _, cx| s.sync(cx)).detach();
-        let source_control = sidebar.read(cx).source_control.clone();
         cx.observe(&source_control, |s, _, cx| s.sync(cx)).detach();
         cx.observe(&dialogs, |_, _, cx| cx.notify()).detach();
         // An open introduction closes on Escape wherever focus is
@@ -204,6 +205,7 @@ impl HeaderCoachmarks {
             session: SessionView::default(),
             preferences,
             sidebar,
+            source_control,
             dialogs,
             weak: cx.weak_entity(),
         }
@@ -222,7 +224,7 @@ impl HeaderCoachmarks {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let prefs = self.preferences.read(cx).state.clone();
         let sidebar = self.sidebar.read(cx);
-        let source_control = sidebar.source_control.read(cx);
+        let source_control = self.source_control.read(cx);
         let status = super::header::GitTitlebarStatus::of(source_control);
         let repository = source_control.snapshot.is_some();
         let scope = self

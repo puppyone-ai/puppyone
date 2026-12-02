@@ -17,7 +17,7 @@ impl Drop for Item {
         self.releases.set(self.releases.get() + 1);
     }
 }
-impl WorkbenchItem for Item {
+impl AgentBenchItem for Item {
     fn kind(&self) -> ItemKind {
         self.kind
     }
@@ -62,11 +62,11 @@ impl WorkbenchItem for Item {
             blocked: false,
         }
     }
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         cx.observe(&self.view, |_, _, cx| cx.notify())
     }
 }
-fn item(kind: ItemKind, cx: &mut Context<Workbench>) -> Rc<dyn WorkbenchItem> {
+fn item(kind: ItemKind, cx: &mut Context<AgentBench>) -> Rc<dyn AgentBenchItem> {
     Rc::new(Item {
         kind,
         view: cx.new(|_| Surface),
@@ -75,11 +75,11 @@ fn item(kind: ItemKind, cx: &mut Context<Workbench>) -> Rc<dyn WorkbenchItem> {
 }
 fn setup(
     cx: &mut TestAppContext,
-) -> (Entity<Workbench>, tempfile::TempDir, &mut VisualTestContext) {
+) -> (Entity<AgentBench>, tempfile::TempDir, &mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |w, cx| {
         w.show(root.path().to_path_buf(), cx);
         w.project_mut().unwrap().loading = false;
@@ -185,7 +185,7 @@ fn a_closed_launcher_discards_late_readiness_without_recreating_a_tab(cx: &mut T
         let tab = w.new_launcher_tab(0, cx).unwrap();
         let permit = w.reserve_creation(ItemKind::Chat, tab, cx).unwrap();
         let releases = Rc::new(std::cell::Cell::new(0));
-        let prepared: Rc<dyn WorkbenchItem> = Rc::new(Item {
+        let prepared: Rc<dyn AgentBenchItem> = Rc::new(Item {
             kind: ItemKind::Chat,
             view: cx.new(|_| Surface),
             releases: releases.clone(),

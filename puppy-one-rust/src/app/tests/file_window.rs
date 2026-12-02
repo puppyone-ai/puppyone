@@ -358,8 +358,8 @@ fn file_window_html_dom_picker_and_js_error_self_heal_stage_into_local_agent_cha
             editor.read(cx).html_tool_state().unwrap().mode,
             HtmlToolMode::None
         );
-        let sb = s.sidebar.clone();
-        sb.update(cx, |sb, cx| sb.ensure_active_chat(w, cx).unwrap())
+        let (bench, launcher) = (s.agent.bench.clone(), s.agent.launcher.clone());
+        agent_bench::AgentCore::ensure_active_chat(&bench, &launcher, w, cx).unwrap()
     });
     // The page is staged once its workspace reference resolves, off the
     // main thread.
@@ -481,8 +481,8 @@ fn file_window_html_screenshot_and_annotations_copy_png_and_stage_to_chat(cx: &m
     cx.run_until_parked();
     draw(cx);
     let panel = view.update_in(cx, |s, w, cx| {
-        let sb = s.sidebar.clone();
-        sb.update(cx, |sb, cx| sb.ensure_active_chat(w, cx).unwrap())
+        let (bench, launcher) = (s.agent.bench.clone(), s.agent.launcher.clone());
+        agent_bench::AgentCore::ensure_active_chat(&bench, &launcher, w, cx).unwrap()
     });
     // Attachments stage off the main thread.
     let staged = panel.clone();

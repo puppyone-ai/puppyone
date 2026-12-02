@@ -2,8 +2,8 @@
 //! `renderLauncher`, and the contributions' `prepare` for a saved tab). The
 //! workbench owns the topology and hosts items; it never names the Agent
 //! chat, the terminal or the hosted Agent. The shell's launcher creates
-//! their items and places them with [`super::Workbench::place`].
-use super::{Id, RetainedItem, WorkbenchItem};
+//! their items and places them with [`super::AgentBench::place`].
+use super::{Id, RetainedItem, AgentBenchItem};
 use gpui::{AnyElement, App, Rgba, Window};
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +32,7 @@ pub struct LauncherContext {
 /// What the workbench shows after a change. The host hears it once the
 /// change's update has finished, never from inside a call it made.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct WorkbenchView {
+pub struct AgentBenchView {
     pub root: Option<PathBuf>,
     /// The window's open projects (the Agent host authorizes their roots).
     pub roots: Vec<PathBuf>,
@@ -44,7 +44,7 @@ pub struct WorkbenchView {
 pub type CreationRetry = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The shell's part of the workbench.
-pub trait WorkbenchHost {
+pub trait AgentBenchHost {
     /// A launcher tab's content (`renderLauncher(context)`).
     fn launcher(&self, context: LauncherContext, window: &mut Window, cx: &mut App) -> AnyElement;
     /// Move keyboard focus into the launcher of `(group, tab)` (e.g. its hero prompt input).
@@ -65,9 +65,9 @@ pub trait WorkbenchHost {
         item: &RetainedItem,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<Rc<dyn WorkbenchItem>, String>;
+    ) -> Result<Rc<dyn AgentBenchItem>, String>;
     /// After every workbench change.
-    fn changed(&self, view: WorkbenchView, cx: &mut App);
+    fn changed(&self, view: AgentBenchView, cx: &mut App);
     /// `tab` left its project.
     fn tab_removed(&self, tab: Id, cx: &mut App);
     /// The window's projects closed.

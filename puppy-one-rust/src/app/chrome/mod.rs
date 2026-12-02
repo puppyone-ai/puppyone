@@ -82,6 +82,8 @@ pub(super) struct Owners {
     pub project: Entity<ProjectLifecycle>,
     pub panes: Entity<PaneLayout>,
     pub sidebar: Entity<RightSidebar>,
+    pub source_control: Entity<crate::features::source_control::SourceControl>,
+    pub host_tools: Entity<crate::features::hosts::HostTools>,
     pub home: Entity<Homepage>,
     pub cloud: Entity<WindowCloud>,
     pub editor: Entity<EditorArea>,
@@ -362,7 +364,7 @@ impl WindowChrome {
         if session.device.is_some() {
             use crate::features::hosts::Tool;
             use gpui_kit::base::Selectable as _;
-            for tool in sidebar.host_tools.read(cx).tools() {
+            for tool in o.host_tools.read(cx).tools() {
                 let icon = match tool {
                     Tool::Terminal => "square-terminal",
                     Tool::Agent => "agent-entry",
@@ -409,7 +411,7 @@ impl WindowChrome {
         }
         if !hosted && changes {
             use gpui_kit::base::Selectable as _;
-            let status = header::GitTitlebarStatus::of(sidebar.source_control.read(cx));
+            let status = header::GitTitlebarStatus::of(o.source_control.read(cx));
             let introduced = coachmarks.active() == Some(Coachmark::Changes);
             let button = header::ChangesButton::new(status)
                 .selected(sidebar.shows(Surface::Git, cx))

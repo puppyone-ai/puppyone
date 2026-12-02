@@ -269,7 +269,7 @@ fn a_refused_close_asks_to_keep_the_window_or_close_anyway(cx: &mut TestAppConte
 #[gpui::test]
 fn a_git_failure_is_its_dialog_until_dismissed(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
-    let source_control = view.read_with(cx, |s, cx| s.sidebar.read(cx).source_control.clone());
+    let source_control = view.read_with(cx, |s, _| s.context.source_control.clone());
     source_control.update(cx, |s, cx| {
         s.fail(
             "push",

@@ -4,7 +4,7 @@
 use super::*;
 use crate::features::desktop_agent::{HistoryBrowserEvent, HistoryTarget, OpenFailure};
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// `onOpenHistory`: the launcher tab itself, or a new launcher tab.
     pub(super) fn open_history(
         &mut self,
@@ -142,7 +142,7 @@ impl WorkbenchLauncher {
             this.update_in(cx, |s, window, cx| {
                 let launcher = workbench.read(cx).is_launcher(&root, tab);
                 if opened.is_ok() && workbench.read(cx).creation_is_current(&permit) {
-                    let item: Rc<dyn WorkbenchItem> =
+                    let item: Rc<dyn AgentBenchItem> =
                         Rc::new(s.chats.saved_chat(saved, window, cx));
                     s.history.remove(&tab);
                     s.remove_page(LauncherSlot::Tab(tab));
@@ -200,7 +200,7 @@ impl WorkbenchLauncher {
         // Only a failure that says so is worth another try.
         let retry = failure
             .retryable
-            .then(|| -> crate::features::workbench::CreationRetry {
+            .then(|| -> crate::features::agent_bench::CreationRetry {
                 Rc::new(move |window, cx| {
                     let target = target.clone();
                     let _ = launcher

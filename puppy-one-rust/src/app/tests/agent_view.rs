@@ -41,7 +41,7 @@ fn agent_view_mounts_agent_sidebar_main_workbench_and_closed_inspector(cx: &mut 
             !s.panes.read(cx).right().open,
             "right Inspector Drawer starts closed by default"
         );
-        let wb = s.sidebar.read(cx).workbench.read(cx);
+        let wb = s.agent.bench.read(cx);
         assert!(
             wb.content_visible(),
             "main-canvas Agent workbench stays live even while the right drawer is closed"
@@ -145,8 +145,8 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
 
     // Opening a file referenced by an Agent slides out Preview again.
     view.update_in(cx, |s, w, cx| {
-        s.sidebar_event(
-            &right_sidebar::SidebarEvent::OpenAgentFile {
+        s.agent_bench_event(
+            &crate::features::agent_bench::AgentBenchEvent::OpenAgentFile {
                 root: dir.path().to_path_buf(),
                 path: "hello.md".into(),
             },
@@ -183,15 +183,15 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
     // the project that opened.
     let home = crate::platform::paths::home_dir();
     let tabs = view.read_with(cx, |s, cx| {
-        s.sidebar.read(cx).workbench.read(cx).global_tabs(cx)
+        s.agent.bench.read(cx).global_tabs(cx)
     });
     assert_eq!(tabs.len(), 1, "{tabs:?}");
     assert!(tabs[0].launcher && tabs[0].root == home, "{tabs:?}");
     // Not sent yet, the new chat is the composer only: no row.
-    let rows = view.read_with(cx, |s, cx| s.sessions.read(cx).rows_for_test());
+    let rows = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).rows_for_test());
     assert_eq!(rows, vec![]);
     let unsent = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |s, cx| s.sessions.read(cx).unsent_for_test())
+        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).unsent_for_test())
     };
     assert_eq!(unsent(&view, cx), 1);
 
@@ -199,17 +199,17 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
     // the new chat; the global tabs never show a tab strip, only name bars.
     let group = tabs[0].group.expect("the new chat shows");
     view.update(cx, |s, cx| {
-        let wb = s.sidebar.read(cx).workbench.clone();
+        let wb = s.agent.bench.clone();
         wb.update(cx, |wb, cx| {
             wb.new_launcher_tab(group, cx);
         });
     });
     cx.run_until_parked();
     draw(cx);
-    let tabs_now = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.read(cx).global_tabs(cx));
+    let tabs_now = view.read_with(cx, |s, cx| s.agent.bench.read(cx).global_tabs(cx));
     assert_eq!(tabs_now.len(), 2, "{tabs_now:?}");
     assert!(tabs_now.iter().all(|t| t.group.is_some()), "both show: {tabs_now:?}");
-    let rows = view.read_with(cx, |s, cx| s.sessions.read(cx).rows_for_test());
+    let rows = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).rows_for_test());
     assert_eq!(rows, vec![]);
     assert_eq!(unsent(&view, cx), 2);
     for tab in &tabs_now {
@@ -222,7 +222,7 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
 
     // A saved chat sleeps until clicked; showing it reopens it in a tab and
     // the untouched new chats left behind go.
-    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let saved = sidebar.update(cx, |s, cx| {
         let id = s.add_saved_chat_for_test("Weekly report", None);
         cx.notify();
@@ -238,7 +238,7 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
     let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
     assert_eq!(rows, vec![(None, "Weekly report".into(), false)], "{rows:?}");
     assert_eq!(unsent(&view, cx), 0);
-    let tabs_left = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.read(cx).global_tabs(cx));
+    let tabs_left = view.read_with(cx, |s, cx| s.agent.bench.read(cx).global_tabs(cx));
     assert_eq!(tabs_left.len(), 1, "{tabs_left:?}");
 }
 
@@ -253,7 +253,7 @@ fn a_new_chat_is_listed_once_it_starts(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(760.)));
     cx.run_until_parked();
     draw(cx);
-    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     assert_eq!(sidebar.read_with(cx, |s, _| s.rows_for_test()), vec![]);
     assert_eq!(sidebar.read_with(cx, |s, _| s.unsent_for_test()), 1);
 
@@ -271,14 +271,14 @@ fn a_new_chat_is_listed_once_it_starts(cx: &mut TestAppContext) {
 
     // The new chat starts (its Agent in a terminal): it is listed, first.
     let tab = view.read_with(cx, |s, cx| {
-        s.sidebar.read(cx).workbench.read(cx).global_tabs(cx)[0].clone()
+        s.agent.bench.read(cx).global_tabs(cx)[0].clone()
     });
     assert!(tab.launcher, "{tab:?}");
     view.update_in(cx, |s, w, cx| {
         let terminal =
             cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, true, w, cx));
         let item = TerminalItem::of(terminal, "repo".into(), None);
-        let wb = s.sidebar.read(cx).workbench.clone();
+        let wb = s.agent.bench.clone();
         wb.update(cx, |wb, cx| {
             wb.place(tab.group.unwrap(), Some(tab.tab), std::rc::Rc::new(item), cx)
         });
@@ -306,13 +306,13 @@ fn chats_file_into_spaces_come_out_and_archive_by_choice(cx: &mut TestAppContext
     command(&view, cx, Command::NewThread);
     cx.run_until_parked();
     let (listed, unsent) = view.read_with(cx, |s, cx| {
-        let sidebar = s.sessions.read(cx);
+        let sidebar = s.agent.sessions.read(cx);
         (sidebar.rows_for_test().len(), sidebar.unsent_for_test())
     });
     assert_eq!((listed, unsent), (0, 1));
 
     // Two saved chats that sleep; one goes into a Space and comes back out.
-    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let (work, report) = sidebar.update(cx, |s, cx| {
         let work = s.add_space_for_test("Work");
         s.add_saved_chat_for_test("Weekly report", None);
@@ -393,7 +393,7 @@ fn main_canvas_launcher_composer_tracks_window_resize_in_one_frame(cx: &mut Test
             .debug_bounds("launcher-stage")
             .expect("launcher stage painted");
         let expected_w =
-            (editor.w - 48.).clamp(0., crate::app::right_sidebar::launcher::HERO_COLUMN_MAX);
+            (editor.w - 48.).clamp(0., crate::app::agent_bench::HERO_COLUMN_MAX);
         assert!(
             (f32::from(stage.size.width) - expected_w).abs() < 1.0,
             "at window width {window_w} (editor.w = {}), launcher stage width {} drifted from {expected_w}",
@@ -578,14 +578,14 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
 /// unseen).
 #[gpui::test]
 fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
-    use crate::features::workbench::{Axis, Edge, PaneTree, WorkbenchEvent};
+    use crate::features::agent_bench::{Axis, Edge, PaneTree, AgentBenchEvent};
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(800.)));
     cx.run_until_parked();
     draw(cx);
-    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
-    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let (fix, weekly) = sidebar.update(cx, |s, cx| {
         let weekly = s.add_saved_chat_for_test("Weekly report", None);
         let fix = s.add_saved_chat_for_test("Fix login", None);
@@ -600,7 +600,7 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 
     // Weekly report's card dropped on the right edge of Fix login's pane.
     workbench.update(cx, |_, cx| {
-        cx.emit(WorkbenchEvent::CardDropped {
+        cx.emit(AgentBenchEvent::CardDropped {
             card: weekly.clone(),
             target: fix_tab,
             edge: Edge::Right,
@@ -629,7 +629,7 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 
     // Weekly report's pane moves to the left of Fix login's.
     workbench.update(cx, |_, cx| {
-        cx.emit(WorkbenchEvent::PaneDropped {
+        cx.emit(AgentBenchEvent::PaneDropped {
             tab: tabs[1],
             target: tabs[0],
             edge: Edge::Left,
@@ -641,7 +641,7 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 
     // Fix login's pane goes under Weekly report's: one above the other.
     workbench.update(cx, |_, cx| {
-        cx.emit(WorkbenchEvent::PaneDropped {
+        cx.emit(AgentBenchEvent::PaneDropped {
             tab: tabs[0],
             target: tabs[1],
             edge: Edge::Bottom,
@@ -664,7 +664,7 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 
     // Taken out, Weekly report is a card of its own right after the one it
     // left, which shows Fix login alone; its tab keeps running unseen.
-    workbench.update(cx, |_, cx| cx.emit(WorkbenchEvent::TakeOut(tabs[1])));
+    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::TakeOut(tabs[1])));
     cx.run_until_parked();
     draw(cx);
     let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
@@ -686,15 +686,15 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) {
     use crate::features::terminal::{TerminalItem, TerminalView};
-    use crate::features::workbench::WorkbenchEvent;
+    use crate::features::agent_bench::AgentBenchEvent;
     use crate::platform::terminal::Terminal;
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1200.), px(760.)));
     cx.run_until_parked();
     draw(cx);
-    let sidebar = view.read_with(cx, |s, _| s.sessions.clone());
-    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let tab = workbench.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
     view.update_in(cx, |_, w, cx| {
         let terminal =
@@ -719,7 +719,7 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     draw(cx);
     assert!(cx.debug_bounds(close).is_some(), "a terminal pane offers to close");
 
-    workbench.update(cx, |_, cx| cx.emit(WorkbenchEvent::CloseTerminal(tab.tab)));
+    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::CloseTerminal(tab.tab)));
     cx.run_until_parked();
     draw(cx);
     let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
@@ -740,8 +740,8 @@ fn a_closed_chat_tab_sleeps_and_its_card_reopens_it(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(760.)));
     cx.run_until_parked();
     draw(cx);
-    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
-    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let card = sessions.update(cx, |s, cx| {
         let id = s.add_saved_chat_for_test("Weekly report", None);
         cx.notify();
@@ -779,8 +779,8 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(760.)));
     cx.run_until_parked();
     draw(cx);
-    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
-    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let card = sessions.update(cx, |s, cx| {
         let id = s.add_saved_chat_for_test("Weekly report", None);
         cx.notify();
@@ -816,7 +816,7 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
         draw(cx);
         dragging
     };
-    let moves = || crate::features::workbench::WINDOW_MOVES.with(|n| n.get());
+    let moves = || crate::features::agent_bench::WINDOW_MOVES.with(|n| n.get());
     let before = moves();
     let name = cx
         .debug_bounds(selector("name"))
@@ -838,14 +838,14 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
 /// the new sizes, and they show again when the card comes back.
 #[gpui::test]
 fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) {
-    use crate::features::workbench::{Axis, Edge, PaneTree, WorkbenchEvent};
+    use crate::features::agent_bench::{Axis, Edge, PaneTree, AgentBenchEvent};
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(800.)));
     cx.run_until_parked();
     draw(cx);
-    let sessions = view.read_with(cx, |s, _| s.sessions.clone());
-    let workbench = view.read_with(cx, |s, cx| s.sidebar.read(cx).workbench.clone());
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let (fix, weekly, other) = sessions.update(cx, |s, cx| {
         let other = s.add_saved_chat_for_test("Other", None);
         let weekly = s.add_saved_chat_for_test("Weekly report", None);
@@ -857,7 +857,7 @@ fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let fix_tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&fix))[0];
     workbench.update(cx, |_, cx| {
-        cx.emit(WorkbenchEvent::CardDropped {
+        cx.emit(AgentBenchEvent::CardDropped {
             card: weekly.clone(),
             target: fix_tab,
             edge: Edge::Right,
@@ -874,7 +874,7 @@ fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) 
     };
     workbench.update(cx, |w, cx| {
         w.show_panes(Some(&dragged), Some(tabs[0]), cx);
-        cx.emit(WorkbenchEvent::GlobalPanesResized);
+        cx.emit(AgentBenchEvent::GlobalPanesResized);
     });
     cx.run_until_parked();
     // Away to another card and back: the sizes are the card's.
@@ -932,16 +932,16 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
         let t = cx.palette();
         assert_eq!(t.agent(), t.auxiliary());
-        assert!(!s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+        assert!(!s.agent.bench.read(cx).is_global_tabs());
     });
     assert!(cx.debug_bounds("agent-sidebar").is_none());
     assert!(cx.debug_bounds("workspace-view-switcher").is_none());
     assert!(cx.debug_bounds("header-changes").is_some());
 
     // Capture live entity IDs to prove kernels are shared and never recreated.
-    let (wb_id, explorer_id, editor_id, docs_id) = view.read_with(cx, |s, cx| {
+    let (wb_id, explorer_id, editor_id, docs_id) = view.read_with(cx, |s, _| {
         (
-            s.sidebar.read(cx).workbench.entity_id(),
+            s.agent.bench.entity_id(),
             s.explorer.view.entity_id(),
             s.editor.entity_id(),
             s.session.docs.entity_id(),
@@ -965,10 +965,10 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         assert_eq!(s.workspace_view(cx), WorkspaceView::Agent);
         let t = cx.palette();
         assert_eq!(t.agent(), t.canvas);
-        assert!(s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+        assert!(s.agent.bench.read(cx).is_global_tabs());
         assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
         assert!(s.files(cx).opened().is_some(), "open document survives switch");
-        assert_eq!(s.sidebar.read(cx).workbench.entity_id(), wb_id);
+        assert_eq!(s.agent.bench.entity_id(), wb_id);
         assert_eq!(s.explorer.view.entity_id(), explorer_id);
         assert_eq!(s.editor.entity_id(), editor_id);
         assert_eq!(s.session.docs.entity_id(), docs_id);
@@ -1007,9 +1007,9 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
         let t = cx.palette();
         assert_eq!(t.agent(), t.auxiliary());
-        assert!(!s.sidebar.read(cx).workbench.read(cx).is_global_tabs());
+        assert!(!s.agent.bench.read(cx).is_global_tabs());
         assert!(s.files(cx).opened().is_some(), "open document survives round-trip");
-        assert_eq!(s.sidebar.read(cx).workbench.entity_id(), wb_id);
+        assert_eq!(s.agent.bench.entity_id(), wb_id);
         assert_eq!(s.explorer.view.entity_id(), explorer_id);
         assert_eq!(s.editor.entity_id(), editor_id);
         assert_eq!(s.session.docs.entity_id(), docs_id);

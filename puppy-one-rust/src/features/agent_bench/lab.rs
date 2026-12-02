@@ -8,12 +8,12 @@ use super::*;
 /// scenario's own), then the launcher; `tabs-narrow` adds a second chat and a
 /// shell.
 pub struct LabTabs {
-    pub chat: Rc<dyn WorkbenchItem>,
-    pub terminal: Rc<dyn WorkbenchItem>,
-    pub narrow: Option<(Rc<dyn WorkbenchItem>, Rc<dyn WorkbenchItem>)>,
+    pub chat: Rc<dyn AgentBenchItem>,
+    pub terminal: Rc<dyn AgentBenchItem>,
+    pub narrow: Option<(Rc<dyn AgentBenchItem>, Rc<dyn AgentBenchItem>)>,
 }
 
-impl Workbench {
+impl AgentBench {
     /// A project at the lab root showing one launcher tab; its id.
     pub(crate) fn lab_launcher(&mut self, cx: &mut Context<Self>) -> Id {
         let root = PathBuf::from("/reference/project");
@@ -26,7 +26,7 @@ impl Workbench {
         id
     }
     /// One tab over `item` (the Agent panel's visual references).
-    pub(crate) fn lab_single(&mut self, item: Rc<dyn WorkbenchItem>, cx: &mut Context<Self>) {
+    pub(crate) fn lab_single(&mut self, item: Rc<dyn AgentBenchItem>, cx: &mut Context<Self>) {
         let root = PathBuf::from("/visual-reference-only");
         let mut project = Project::default();
         let id = project.layout.add(0);

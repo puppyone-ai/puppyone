@@ -2,7 +2,7 @@
 //! have their own states; they never share one set of switches ("running"
 //! meant an Agent at work for a chat but a live process for a terminal, so
 //! an idle shell could not close).
-use crate::features::workbench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
+use crate::features::agent_bench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
 
 /// A chat's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

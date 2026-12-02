@@ -14,7 +14,7 @@ use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::{Disableable as _, h_flex};
 use gpui_kit::component::Sizable as _;
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// The L1 hero composer card: the prompt over `[+] … [session trigger][send]`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_hero_composer(

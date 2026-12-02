@@ -62,7 +62,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
         dir.path().to_path_buf(),
         Box::new(|| {}),
     );
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     // The hosted contribution's chat, placed as its launcher would.
     let mut hosted = HostedChats::default();
     hosted.open_hub(hub);
@@ -150,7 +150,7 @@ fn project_switch_retains_tabs_without_starting_a_process(cx: &mut TestAppContex
     // This integration fixture includes real discovery/storage workers.
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(PathBuf::from("/project-a"), cx);
         s.add(0, cx);
@@ -183,7 +183,7 @@ fn project_switch_retains_tabs_without_starting_a_process(cx: &mut TestAppContex
 fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(PathBuf::from("/project"), cx);
         let p = s.project_mut().unwrap();
@@ -222,7 +222,7 @@ fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
 fn keyboard_move_splits_only_when_both_sides_fit(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(PathBuf::from("/project"), cx);
         s.add(0, cx);
@@ -253,7 +253,7 @@ fn split_move_and_overflow_keep_the_same_content_instance(cx: &mut TestAppContex
     // This integration fixture includes real discovery/storage workers.
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(PathBuf::from("/project"), cx);
         for _ in 0..12 {
@@ -287,7 +287,7 @@ fn native_history_read_failure_renders_retry_but_confirmed_missing_history_does_
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     // A failure belongs to the project shown when it happened.
     view.update(cx, |w, cx| w.show(root.path().to_path_buf(), cx));
     let retries = Rc::new(Cell::new(0));
@@ -343,7 +343,7 @@ fn a_new_launcher_cancels_pending_layout_restore_and_keeps_late_results_from_rep
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     // Install a pending read without starting a disk worker. The result channel
     // is the actual production path; no timing or user metadata is involved.
     view.update(cx, |s, cx| {
@@ -386,7 +386,7 @@ fn a_new_launcher_cancels_pending_layout_restore_and_keeps_late_results_from_rep
     });
 }
 
-/// A contribution's item that records what the Workbench tells it.
+/// A contribution's item that records what the AgentBench tells it.
 struct Probe {
     kind: ItemKind,
     view: Entity<ProbeView>,
@@ -402,7 +402,7 @@ impl Render for ProbeView {
         div().child(self.draft.clone())
     }
 }
-impl WorkbenchItem for Probe {
+impl AgentBenchItem for Probe {
     fn kind(&self) -> ItemKind {
         self.kind
     }
@@ -446,7 +446,7 @@ impl WorkbenchItem for Probe {
     fn set_presentation(&self, presented: bool, command_target: bool, _: &mut Window, _: &mut App) {
         *self.presentation.borrow_mut() = (presented, command_target);
     }
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         cx.observe(&self.view, |_, _, cx| cx.notify())
     }
 }
@@ -459,9 +459,9 @@ fn a_press_in_a_group_makes_its_item_the_command_target(cx: &mut TestAppContext)
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     let closes = Rc::new(Cell::new(0));
-    let probe = |s: &mut Workbench, cx: &mut Context<Workbench>| {
+    let probe = |s: &mut AgentBench, cx: &mut Context<AgentBench>| {
         let presentation = Rc::new(RefCell::new((false, false)));
         let item = Probe {
             kind: ItemKind::Terminal,
@@ -545,9 +545,9 @@ fn a_hidden_workbench_withdraws_presentation_and_keeps_its_items(cx: &mut TestAp
         // A project nothing was saved for: its stored layout cannot replace
         // the items under test.
         let root = tempfile::tempdir().unwrap();
-        let (view, cx) = cx.add_window_view(Workbench::new);
+        let (view, cx) = cx.add_window_view(AgentBench::new);
         let closes = Rc::new(Cell::new(0));
-        let probe = |s: &mut Workbench, cx: &mut Context<Workbench>| {
+        let probe = |s: &mut AgentBench, cx: &mut Context<AgentBench>| {
             let presentation = Rc::new(RefCell::new((false, false)));
             let item = Probe {
                 kind,
@@ -623,7 +623,7 @@ fn a_terminal_asks_before_closing_only_while_it_starts_or_runs(cx: &mut TestAppC
     use crate::platform::terminal::{Bridge, Event, Terminal};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     let bridges: Rc<RefCell<Vec<Bridge>>> = Rc::default();
     let (exits, fails, terminals) = view.update_in(cx, |s, w, cx| {
         s.attach(
@@ -705,7 +705,7 @@ fn plus_adds_independent_blank_tabs_and_an_item_fills_the_one_it_was_chosen_in(
     // Keep the `+` button stationary between synthetic mouse-down and mouse-up.
     cx.update(|cx| cx.set_reduce_motion(true));
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(root.path().to_path_buf(), cx);
         s.project_mut().unwrap().loading = false;
@@ -776,7 +776,7 @@ struct Releasing {
     running: Rc<Cell<bool>>,
     releases: Rc<RefCell<Vec<async_channel::Sender<bool>>>>,
 }
-impl WorkbenchItem for Releasing {
+impl AgentBenchItem for Releasing {
     fn kind(&self) -> ItemKind {
         ItemKind::Terminal
     }
@@ -819,12 +819,12 @@ impl WorkbenchItem for Releasing {
         self.releases.borrow_mut().push(release);
         Some(async move { released.recv().await.unwrap_or(false) }.boxed_local())
     }
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         cx.observe(&self.view, |_, _, cx| cx.notify())
     }
 }
 
-/// `Auxiliary Workbench close coordinator`: a close commits before the tab
+/// `Auxiliary AgentBench close coordinator`: a close commits before the tab
 /// leaves the topology, and the tab goes only once its item is released;
 /// a busy item waits for an explicit confirmation and a blocked one never
 /// commits; repeated requests while a release is pending commit once; a
@@ -836,7 +836,7 @@ fn closes_commit_first_wait_for_their_release_and_stay_apart(cx: &mut TestAppCon
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     struct Handle {
         tab: Id,
         decision: Rc<Cell<CloseDecision>>,
@@ -937,7 +937,7 @@ fn a_creation_failure_stays_with_its_project(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     let retries = Rc::new(Cell::new(0));
     let tab = view.update(cx, |s, cx| {
         s.show(a.path().to_path_buf(), cx);
@@ -980,7 +980,7 @@ fn a_creation_failure_stays_with_its_project(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |s, _| s.creation_failure_tab()), None);
 }
 
-/// `Auxiliary Workbench topology`: terminals and chats share one tab
+/// `Auxiliary AgentBench topology`: terminals and chats share one tab
 /// stack; either kind splits into its own group and moves back as one
 /// tab, its group folding away; a tab alone in its group cannot be split
 /// out of it; closing the last tab leaves a valid empty workbench.
@@ -989,7 +989,7 @@ fn mixed_kinds_share_a_bar_and_split_or_move_as_single_tabs(cx: &mut TestAppCont
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     view.update(cx, |s, cx| {
         s.show(root.path().to_path_buf(), cx);
         s.project_mut().unwrap().loading = false;
@@ -1048,12 +1048,12 @@ fn closing_last_tab_emits_closed_last_tab_and_folds_empty_secondary_splits(
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(Workbench::new);
+    let (view, cx) = cx.add_window_view(AgentBench::new);
     let closed_last = Rc::new(Cell::new(0usize));
     let closed_last_sub = closed_last.clone();
     let _sub = cx.update(|_, cx| {
         cx.subscribe(&view, move |_, event, _| {
-            if matches!(event, WorkbenchEvent::ClosedLastTab) {
+            if matches!(event, AgentBenchEvent::ClosedLastTab) {
                 closed_last_sub.set(closed_last_sub.get() + 1);
             }
         })

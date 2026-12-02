@@ -1,5 +1,5 @@
 //! `AuxiliaryWorkbenchLauncher` and `CloudAgentLauncher` with the
-//! contributions they create from: the shell's [`WorkbenchHost`].
+//! contributions they create from: the shell's [`AgentBenchHost`].
 //!
 //! Architecture:
 //! - [`state`] — Pure domain state (`AgentSelection`, deterministic active
@@ -14,6 +14,7 @@
 mod attachments;
 mod composer;
 mod history;
+mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
 mod place;
@@ -22,6 +23,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod view;
+pub(in crate::app) use kernel::AgentCore;
 pub(crate) use place::this_machine_label;
 #[cfg(test)]
 pub(crate) use view::HERO_COLUMN_MAX;
@@ -36,9 +38,9 @@ use crate::features::desktop_agent::{
 use crate::features::local_agents::agent_chat_runtime_id;
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 use crate::features::terminal::TerminalItem;
-use crate::features::workbench::{
-    Id, ItemKind, LauncherContext, RetainedItem, Workbench, WorkbenchHost, WorkbenchItem,
-    WorkbenchView,
+use crate::features::agent_bench::{
+    Id, ItemKind, LauncherContext, RetainedItem, AgentBench, AgentBenchHost, AgentBenchItem,
+    AgentBenchView,
 };
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
@@ -64,10 +66,10 @@ pub(crate) enum LauncherEvent {
     /// A hosted Agent run's changes were accepted (`onPublication`).
     CloudPublished,
 }
-impl EventEmitter<LauncherEvent> for WorkbenchLauncher {}
+impl EventEmitter<LauncherEvent> for AgentBenchLauncher {}
 
-pub(crate) struct WorkbenchLauncher {
-    workbench: WeakEntity<Workbench>,
+pub(crate) struct AgentBenchLauncher {
+    workbench: WeakEntity<AgentBench>,
     /// The Agent chat contribution: this window's Agent bridge and the
     /// projects' controllers.
     chats: AgentChats,
@@ -103,7 +105,7 @@ pub(crate) struct WorkbenchLauncher {
     cloud_published: Arc<AtomicBool>,
     wake: Wake,
     /// The shown project, as the workbench last reported it.
-    shown: WorkbenchView,
+    shown: AgentBenchView,
     /// The launcher page whose setup section was last used.
     setup_slot: Option<LauncherSlot>,
     /// Single source of truth for the L1 launcher's selected Agent.
@@ -132,9 +134,9 @@ pub(crate) struct WorkbenchLauncher {
     inspection_override: HashMap<String, RuntimeInspection>,
 }
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     pub fn new(
-        workbench: WeakEntity<Workbench>,
+        workbench: WeakEntity<AgentBench>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -176,7 +178,7 @@ impl WorkbenchLauncher {
             owner: crate::features::agent_presence::owner(window),
             cloud_published: Default::default(),
             wake,
-            shown: WorkbenchView::default(),
+            shown: AgentBenchView::default(),
             setup_slot: None,
             selection: AgentSelection::default(),
             routing: AgentRoutingPreferences::default(),
@@ -1480,7 +1482,7 @@ impl WorkbenchLauncher {
         session: Option<crate::workspace::cloud::agent::Session>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Rc<dyn WorkbenchItem>, String> {
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
         let item = self
             .hosted
             .chat(root, &format!("tab:{tab}"), session, window, cx)?;
@@ -1496,7 +1498,7 @@ impl WorkbenchLauncher {
         session_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Rc<dyn WorkbenchItem>, String> {
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
         let item = self
             .chats
             .prepare(root, runtime_id, session_id, window, cx)?;
@@ -1610,7 +1612,7 @@ impl WorkbenchLauncher {
         item: &RetainedItem,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Rc<dyn WorkbenchItem>, String> {
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
         match item {
             // The tab's saved receipts reopen its conversation.
             RetainedItem::Chat { .. } if self.hosted.is_open() => {
@@ -1652,9 +1654,9 @@ impl WorkbenchLauncher {
 pub(crate) fn compose(
     window: &mut Window,
     cx: &mut App,
-) -> (Entity<Workbench>, Entity<WorkbenchLauncher>) {
-    let workbench = cx.new(|cx| Workbench::new(window, cx));
-    let launcher = cx.new(|cx| WorkbenchLauncher::new(workbench.downgrade(), window, cx));
+) -> (Entity<AgentBench>, Entity<AgentBenchLauncher>) {
+    let workbench = cx.new(|cx| AgentBench::new(window, cx));
+    let launcher = cx.new(|cx| AgentBenchLauncher::new(workbench.downgrade(), window, cx));
     workbench.update(cx, |w, cx| {
         w.set_host(Rc::new(launcher.clone()));
         cx.observe(&launcher, |_, _, cx| cx.notify()).detach();
@@ -1662,7 +1664,7 @@ pub(crate) fn compose(
     (workbench, launcher)
 }
 
-impl WorkbenchHost for Entity<WorkbenchLauncher> {
+impl AgentBenchHost for Entity<AgentBenchLauncher> {
     fn launcher(&self, context: LauncherContext, window: &mut Window, cx: &mut App) -> AnyElement {
         self.update(cx, |l, cx| l.render_launcher(context, window, cx))
     }
@@ -1695,10 +1697,10 @@ impl WorkbenchHost for Entity<WorkbenchLauncher> {
         item: &RetainedItem,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<Rc<dyn WorkbenchItem>, String> {
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
         self.update(cx, |l, cx| l.reopen(root, tab, item, window, cx))
     }
-    fn changed(&self, view: WorkbenchView, cx: &mut App) {
+    fn changed(&self, view: AgentBenchView, cx: &mut App) {
         self.update(cx, |l, cx| {
             let root_changed = l.shown.root != view.root;
             if l.shown.roots != view.roots {

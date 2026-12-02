@@ -774,6 +774,7 @@ mod tests {
             prompt: "hi".into(),
             session_id: None,
             agent_id: None,
+            session_visibility: None,
         };
         let (ok, transport) = client(run("project-a"));
         assert_eq!(ok.submit(&input).unwrap().id, "run-1");
@@ -873,6 +874,7 @@ mod tests {
             prompt: "hi".into(),
             session_id: None,
             agent_id: None,
+            session_visibility: None,
         };
         let submitted = client.submit(&input).unwrap();
         assert_eq!(submitted.workbench_id.as_deref(), Some("wb-2"));

@@ -3,9 +3,9 @@
 use super::conversation::{CloudAgentConversation, ConversationEvent};
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::desktop_agent::{agent_chat_close_copy, present_agent_chat_workbench_item};
-use crate::features::workbench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, Workbench,
-    WorkbenchEvent, WorkbenchItem,
+use crate::features::agent_bench::{
+    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
+    AgentBenchEvent, AgentBenchItem,
 };
 use crate::localization::t as tr;
 use gpui::{AnyView, App, Context, Entity, Subscription, Window};
@@ -25,7 +25,7 @@ impl CloudAgentItem {
     }
 }
 
-impl WorkbenchItem for CloudAgentItem {
+impl AgentBenchItem for CloudAgentItem {
     fn kind(&self) -> ItemKind {
         ItemKind::Chat
     }
@@ -98,11 +98,11 @@ impl WorkbenchItem for CloudAgentItem {
             .update(cx, |c, cx| c.focus_composer(window, cx));
     }
 
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         let root = self.root.clone();
         cx.subscribe(&self.conversation, move |_, _, event, cx| match event {
             ConversationEvent::Presentation => cx.notify(),
-            ConversationEvent::OpenFile(path) => cx.emit(WorkbenchEvent::OpenAgentFile {
+            ConversationEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
                 root: root.clone(),
                 path: path.clone(),
             }),

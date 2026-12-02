@@ -165,6 +165,8 @@ pub struct FileWindow {
     docs: Entity<DocumentSession>,
     editor: Entity<EditorArea>,
     prefs: Entity<PreferencesStore>,
+    agent_bench: Entity<crate::features::agent_bench::AgentBench>,
+    agent_launcher: Entity<super::agent_bench::AgentBenchLauncher>,
     sidebar: Entity<RightSidebar>,
     panes: Entity<PaneLayout>,
     cloud: Entity<WindowCloud>,
@@ -182,6 +184,8 @@ impl FileWindow {
         docs: Entity<DocumentSession>,
         editor: Entity<EditorArea>,
         prefs: Entity<PreferencesStore>,
+        agent_bench: Entity<crate::features::agent_bench::AgentBench>,
+        agent_launcher: Entity<super::agent_bench::AgentBenchLauncher>,
         sidebar: Entity<RightSidebar>,
         panes: Entity<PaneLayout>,
         cloud: Entity<WindowCloud>,
@@ -208,6 +212,8 @@ impl FileWindow {
             docs,
             editor,
             prefs,
+            agent_bench,
+            agent_launcher,
             sidebar,
             panes,
             cloud,
@@ -380,10 +386,20 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> Option<Entity<crate::features::desktop_agent::AgentChatTabPanel>> {
         let root = self.target.root.clone();
-        self.sidebar.update(cx, |s, cx| s.enter_file_mode(root, cx));
+        self.agent_bench.update(cx, |b, cx| {
+            b.set_global_tabs(false);
+            b.set_top_chrome(None, cx);
+        });
+        self.agent_launcher
+            .update(cx, |l, cx| l.show_local(root, cx));
+        self.sidebar.update(cx, |s, cx| s.enter_file_mode(cx));
         self.panes.update(cx, |p, cx| p.set_right_open(true, cx));
-        let sidebar = self.sidebar.clone();
-        sidebar.update(cx, |s, cx| s.ensure_active_chat(window, cx))
+        super::agent_bench::AgentCore::ensure_active_chat(
+            &self.agent_bench,
+            &self.agent_launcher,
+            window,
+            cx,
+        )
     }
 
     pub fn open_and_stage_chat(

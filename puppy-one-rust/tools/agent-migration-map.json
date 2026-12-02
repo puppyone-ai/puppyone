@@ -139,9 +139,9 @@
       "targets": [
         "src/features/desktop_agent/workbench/item.rs",
         "src/features/desktop_agent/workbench/chats.rs",
-        "src/features/workbench/mod.rs",
-        "src/features/workbench/persistence.rs",
-        "src/app/right_sidebar/launcher/history.rs",
+        "src/features/agent_bench/mod.rs",
+        "src/features/agent_bench/persistence.rs",
+        "src/app/agent_bench/history.rs",
         "src/features/desktop_agent/infrastructure/host/agent_host_global.rs",
         "src/features/desktop_agent/ui/panel/mod.rs",
         "src/features/desktop_agent/ui/agent_conversation_history/mod.rs"
@@ -1051,7 +1051,7 @@
         "src/features/desktop_agent/ui/docks/mod.rs",
         "src/features/desktop_agent/ui/composer/mod.rs",
         "src/features/desktop_agent/ui/panel/fixture.rs",
-        "src/features/workbench/mod.rs",
+        "src/features/agent_bench/mod.rs",
         "src/features/desktop_agent/ui/panel/compute.rs",
         "src/features/desktop_agent/ui/panel/routing.rs",
         "src/features/settings/agent_routing_preferences.rs",
@@ -1129,7 +1129,7 @@
         "src/agent/contract/reference_input.rs",
         "src/features/desktop_agent/workbench/mod.rs",
         "src/features/desktop_agent/ui/panel/fixture.rs",
-        "src/features/workbench/lab.rs"
+        "src/features/agent_bench/lab.rs"
       ],
       "remaining": "The type modules are the Rust display and reference-input contracts; lazy.ts's preparation, restore, discard and close entry points are the Workbench's Agent chat contribution. The smoke harnesses are the dev-capture panel fixture and the pixel lab's chat scenarios (recorded events through Main's reducers); the render-stability harnesses' long-stream timing checks are not ported."
     },

@@ -1,0 +1,181 @@
+//! First-class Agent core owned by the window (`Shell`) as a peer of the
+//! Context core (`WindowSession`, `ExplorerPane`, `EditorArea`, `ContextTools`).
+//!
+//! Owns the multi-tab splittable [`AgentBench`], its [`AgentBenchLauncher`]
+//! (holding local `AgentChats` and hosted `HostedChats`), the Agent-view
+//! [`Sessions`] store, and the [`AgentSidebar`]. Outer layout shells only
+//! borrow these handles to place them in the active perspective.
+use super::{AgentBenchLauncher, compose};
+use crate::app::{agent_sidebar::AgentSidebar, sessions::Sessions};
+use crate::features::{
+    agent_bench::{AgentBench, ItemKind},
+    desktop_agent::AgentChatTabPanel,
+    settings::{AgentRoutingPreferences, PreferencesStore, WorkspaceView},
+};
+use crate::workspace::Workspace;
+use gpui::*;
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+/// Window-owned first-class Agent core.
+pub(in crate::app) struct AgentCore {
+    pub bench: Entity<AgentBench>,
+    pub launcher: Entity<AgentBenchLauncher>,
+    pub sessions: Entity<Sessions>,
+    pub sidebar: Entity<AgentSidebar>,
+    /// Whether the Agent-view main-canvas `AgentBench` currently displays its
+    /// Row-1 pane bar (tracked so `Shell` updates `agent_main_pane` on header
+    /// changes).
+    pub bench_has_header: bool,
+    /// Shared per-frame `(window_top, leading, captions, rail)` state read by
+    /// the Agent-view `AgentBench`'s Row-1 chrome provider.
+    pub bench_top_state: Rc<Cell<(bool, bool, bool, f32)>>,
+}
+
+impl AgentCore {
+    pub fn new(
+        preferences: &Entity<PreferencesStore>,
+        initial_view: WorkspaceView,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let is_agent = initial_view == WorkspaceView::Agent;
+        let (bench, launcher) = compose(window, cx);
+        bench.update(cx, |b, _| b.set_global_tabs(is_agent));
+        let store = preferences.clone();
+        launcher.update(cx, |l, cx| l.set_preference_store(store, cx));
+        let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
+        let sidebar = cx.new(|cx| AgentSidebar::new(sessions.clone(), cx));
+        Self {
+            bench,
+            launcher,
+            sessions,
+            sidebar,
+            bench_has_header: false,
+            bench_top_state: Rc::new(Cell::new((false, false, false, 0.))),
+        }
+    }
+
+    /// Applies Agent-specific preference slices (`hidden_agent_ids`, routing, payments).
+    pub fn apply_preferences(
+        &self,
+        hidden: Vec<String>,
+        routing: AgentRoutingPreferences,
+        payments: bool,
+        cx: &mut App,
+    ) {
+        self.launcher
+            .update(cx, |l, cx| l.set_preferences(hidden, routing, payments, cx));
+    }
+
+    /// Re-reads model connection configuration across all active Agent chats.
+    pub fn reload_configuration(&self, cx: &mut App) {
+        self.launcher
+            .update(cx, |l, cx| l.reload_model_connections(cx));
+    }
+
+    /// Switches `AgentBench` between project-scoped tabs (`Files` view) and
+    /// cross-project global tabs (`Agent` view) without interrupting sessions.
+    pub fn apply_workspace_view(
+        &self,
+        is_agent: bool,
+        workspace: Option<&Workspace>,
+        cx: &mut App,
+    ) {
+        self.bench.update(cx, |b, _| b.set_global_tabs(is_agent));
+        if is_agent {
+            if let Some(target) = workspace.and_then(|ws| ws.agent_target()) {
+                self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+            } else {
+                let root = workspace
+                    .and_then(|ws| ws.local_root())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(crate::platform::paths::home_dir);
+                self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+            }
+        } else if let Some(ws) = workspace {
+            if let Some(root) = ws.local_root() {
+                let root = root.to_owned();
+                self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+            } else if let Some(target) = ws.agent_target() {
+                self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+            }
+        }
+        self.bench.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Binds `AgentBench` to a newly entered local or hosted project.
+    pub fn enter_workspace(&self, workspace: &Workspace, cx: &mut App) {
+        if let Some(root) = workspace.local_root() {
+            let root = root.to_owned();
+            self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+        } else if let Some(target) = workspace.agent_target() {
+            self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+        }
+    }
+
+    /// Binds `AgentBench` to an HTML File Mode window's parent folder.
+    pub fn enter_file_mode(&self, root: PathBuf, cx: &mut App) {
+        self.bench.update(cx, |b, cx| {
+            b.set_global_tabs(false);
+            b.set_top_chrome(None, cx);
+        });
+        self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+    }
+
+    /// Ensures an active `ItemKind::Chat` tab is open and returns its panel.
+    pub fn ensure_active_chat(
+        bench: &Entity<AgentBench>,
+        launcher: &Entity<AgentBenchLauncher>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<AgentChatTabPanel>> {
+        let (existing, slot) = bench.update(cx, |b, cx| b.ensure_item_view(ItemKind::Chat, window, cx));
+        if let Some(view) = existing {
+            return view.downcast::<AgentChatTabPanel>().ok();
+        }
+        let (group, launcher_tab) = slot?;
+        launcher.update(cx, |l, cx| {
+            l.launch_preferred_chat(group, launcher_tab, window, cx)
+        });
+        bench
+            .read(cx)
+            .active_item_view(ItemKind::Chat)?
+            .downcast::<AgentChatTabPanel>()
+            .ok()
+    }
+
+    /// Launches a fresh local Agent chat tab on `runtime_id`.
+    pub fn launch_local_agent(&self, runtime_id: &str, window: &mut Window, cx: &mut App) {
+        if let Some((group, tab)) = self.bench.update(cx, |b, cx| b.prepare_launch_slot(cx)) {
+            self.launcher.update(cx, |l, cx| {
+                l.launch_runtime_chat(group, tab, runtime_id, window, cx)
+            });
+        }
+    }
+
+    /// Launches a seeded local Agent chat tab on `runtime_id`.
+    pub fn launch_agent_start(
+        &self,
+        runtime_id: &str,
+        prompt: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some((group, tab)) = self.bench.update(cx, |b, cx| b.prepare_launch_slot(cx)) {
+            self.launcher.update(cx, |l, cx| {
+                l.launch_seeded_runtime_chat(group, tab, runtime_id, prompt, window, cx)
+            });
+        }
+    }
+
+    /// Opens a hosted Cloud Agent conversation in `AgentBench`.
+    pub fn open_hosted_session(&self, session: String, window: &mut Window, cx: &mut App) {
+        self.launcher
+            .update(cx, |l, cx| l.open_hosted_session(session, window, cx));
+    }
+
+    /// Retires every live Agent / terminal session owned by this window.
+    pub fn shutdown(&self, cx: &mut App) {
+        self.bench.update(cx, |b, cx| b.shutdown(cx));
+    }
+}

@@ -592,7 +592,7 @@ mod tests {
         l.split(right, Axis::Vertical, true, Some(c));
         assert_eq!(a, l.groups[&0].tabs[0]);
         assert_eq!(Layout::min_size(&l.tree, &|_| (100., 80.)), (201., 161.));
-        let terminal = crate::features::workbench::ItemKind::Terminal.minimum_size();
+        let terminal = crate::features::agent_bench::ItemKind::Terminal.minimum_size();
         assert_eq!(terminal, (188., 196.));
         assert!(Layout::fits(
             Axis::Horizontal,
@@ -627,7 +627,7 @@ mod tests {
             (0.667, 0.667)
         );
     }
-    /// `Workbench split tree model`: taking a nested group's last tab folds
+    /// `AgentBench split tree model`: taking a nested group's last tab folds
     /// its parent; moving a lone tab keeps every unaffected split, and
     /// placing it beside its sibling where it already is changes nothing,
     /// ratio included; a resize changes only its own split.

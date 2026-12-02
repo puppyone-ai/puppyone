@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
+pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
 mod audience;
@@ -20,6 +21,7 @@ mod cloud_computer_ui;
 mod cloud_publish;
 pub(crate) mod coachmarks;
 mod command;
+mod context;
 mod create_space;
 mod dialogs;
 mod editor_area;
@@ -60,21 +62,21 @@ pub(super) fn fill() -> StyleRefinement {
 }
 
 pub struct Shell {
-    /// Documents runtime, project lifecycle, owner key and applied title.
+    /// First-class Context core: documents runtime, project lifecycle, owner key and applied title.
     session: session::WindowSession,
     /// Shared preferences and what the window projects of them.
     prefs: appearance::WindowPreferences,
     /// Explorer and right sidebar frames: open, width, edge drags and motion.
     panes: Entity<PaneLayout>,
-    /// Agent-view session store (machines → Spaces → cards → sessions).
-    sessions: Entity<sessions::Sessions>,
-    /// Agent-view left sidebar: draws sessions and sends their commands.
-    agent_sidebar: Entity<agent_sidebar::AgentSidebar>,
-    /// Per-project Explorer session and view (left in Files view, right Inspector in Agent view).
+    /// First-class Agent core: `AgentBench`, launcher, `Sessions` store, and Agent left sidebar.
+    agent: agent_bench::AgentCore,
+    /// First-class Context core: per-project Explorer session and view.
     explorer: explorer::ExplorerPane,
-    /// Editor area (main canvas in Files view, right Inspector Preview in Agent view).
+    /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
-    /// Right sidebar (Files shell: Agent/Git/History; Agent shell: Inspector Drawer).
+    /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
+    context: context::ContextTools,
+    /// Outer right-column coordinator rendering `FilesRightShell` (Files view) or `ContextDrawer` (Agent view).
     sidebar: Entity<right_sidebar::RightSidebar>,
     /// The Header, its popovers, the project rail and the introductions.
     chrome: Entity<chrome::WindowChrome>,
@@ -85,14 +87,8 @@ pub struct Shell {
     dialogs: Entity<DialogLayer>,
     /// A file window's own state (File Mode); `None` for a project window.
     pub(super) file: Option<Entity<file_mode::FileWindow>>,
-    /// Last outer shell view applied to `sidebar` and `workbench`.
+    /// Last outer shell view applied across Context and Agent cores.
     applied_view: WorkspaceView,
-    /// Whether the Agent-view main-canvas Workbench currently displays its Row-1
-    /// pane bar (tracked so `Shell` updates `agent_main_pane` on header changes).
-    workbench_has_header: bool,
-    /// Shared per-frame `(window_top, leading, captions, rail)` state read by
-    /// the Agent-view Workbench's Row-1 chrome provider.
-    workbench_top_state: std::rc::Rc<std::cell::Cell<(bool, bool, bool, f32)>>,
     /// The window's own focus and where everything sat last frame.
     frame: WindowFrame,
 }
@@ -192,6 +188,12 @@ impl Shell {
                 .with_presence_owner(key.clone())
         });
         let initial_view = preferences.read(cx).state.workspace_view;
+        let is_agent = initial_view == WorkspaceView::Agent;
+        explorer_view.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
+        editor.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
+        let context = context::ContextTools::new(window, cx);
+        let agent = agent_bench::AgentCore::new(&preferences, initial_view, window, cx);
+        let context_handles = context.handles(explorer_view.clone(), editor.clone(), docs.clone());
         let sidebar = cx.new(|cx| {
             right_sidebar::RightSidebar::new(
                 match std::env::var("PUPPYONE_CAPTURE_SURFACE").as_deref() {
@@ -202,24 +204,16 @@ impl Shell {
                 },
                 preferences.clone(),
                 panes.clone(),
-                explorer_view.clone(),
-                editor.clone(),
-                docs.clone(),
-                window,
+                agent.bench.clone(),
+                context_handles,
                 cx,
             )
         });
-        let (workbench, launcher) = {
-            let s = sidebar.read(cx);
-            (s.workbench.clone(), s.launcher.clone())
-        };
-        let sessions = cx.new(|cx| sessions::Sessions::new(workbench, launcher, window, cx));
-        let agent_sidebar = cx.new(|cx| agent_sidebar::AgentSidebar::new(sessions.clone(), cx));
         let cloud = cx.new(|cx| {
             window_cloud::WindowCloud::new(
                 preferences.clone(),
                 catalog,
-                sidebar.read(cx).source_control.clone(),
+                context.source_control.clone(),
                 &dialogs,
                 focus.clone(),
                 window,
@@ -230,6 +224,7 @@ impl Shell {
             coachmarks::HeaderCoachmarks::new(
                 preferences.clone(),
                 sidebar.clone(),
+                context.source_control.clone(),
                 dialogs.clone(),
                 window,
                 cx,
@@ -243,6 +238,8 @@ impl Shell {
                     project: project.clone(),
                     panes: panes.clone(),
                     sidebar: sidebar.clone(),
+                    source_control: context.source_control.clone(),
+                    host_tools: context.host_tools.clone(),
                     home: home.clone(),
                     cloud: cloud.clone(),
                     editor: editor.clone(),
@@ -268,12 +265,12 @@ impl Shell {
                 key: key.clone(),
                 title: None,
             },
-            sessions,
-            agent_sidebar,
+            agent,
             explorer: explorer::ExplorerPane {
                 view: explorer_view,
                 session: explorer_session,
             },
+            context,
             prefs: appearance::WindowPreferences::new(preferences),
             panes,
             editor,
@@ -284,8 +281,6 @@ impl Shell {
             dialogs,
             file: None,
             applied_view: initial_view,
-            workbench_has_header: false,
-            workbench_top_state: std::rc::Rc::new(std::cell::Cell::new((false, false, false, 0.))),
             frame: WindowFrame {
                 focus,
                 captured: false,
@@ -307,7 +302,14 @@ impl Shell {
         s.wire(&s.chrome.clone(), Self::chrome_event, window, cx);
         s.wire(&s.dialogs.clone(), Self::dialog_event, window, cx);
         s.wire(&s.sidebar.clone(), Self::sidebar_event, window, cx);
-        s.wire(&s.sessions.clone(), Self::sessions_event, window, cx);
+        s.wire(&s.agent.bench.clone(), Self::agent_bench_event, window, cx);
+        s.wire(
+            &s.agent.launcher.clone(),
+            Self::agent_launcher_event,
+            window,
+            cx,
+        );
+        s.wire(&s.agent.sessions.clone(), Self::sessions_event, window, cx);
         s.wire(&s.cloud.clone(), Self::cloud_event, window, cx);
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(
@@ -318,22 +320,23 @@ impl Shell {
         );
         s.wire(&s.explorer.view.clone(), Self::explorer_event, window, cx);
         s.wire(&s.prefs.store.clone(), Self::preferences_event, window, cx);
+        s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
             .detach();
-        let workbench = s.sidebar.read(cx).workbench.clone();
-        views::install_workbench_top_chrome(
-            &workbench,
+        let bench = s.agent.bench.clone();
+        views::install_agent_bench_top_chrome(
+            &bench,
             &s.chrome,
-            &s.workbench_top_state,
-            initial_view == WorkspaceView::Agent,
+            &s.agent.bench_top_state,
+            is_agent,
             cx,
         );
-        cx.observe_in(&workbench, window, |s, wb, w, cx| {
+        cx.observe_in(&bench, window, |s, bench, w, cx| {
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
-                let has_header = wb.read(cx).has_top_header();
-                if s.workbench_has_header != has_header {
-                    s.workbench_has_header = has_header;
+                let has_header = bench.read(cx).has_top_header();
+                if s.agent.bench_has_header != has_header {
+                    s.agent.bench_has_header = has_header;
                     cx.notify();
                 }
             }
@@ -342,14 +345,10 @@ impl Shell {
         cx.observe(&s.chrome, |s, _, cx| {
             let panes = s.panes.read(cx);
             if s.is_agent_view(cx)
-                && s.workbench_has_header
+                && s.agent.bench_has_header
                 && (!panes.explorer().open || !panes.right().open)
             {
-                s.sidebar
-                    .read(cx)
-                    .workbench
-                    .clone()
-                    .update(cx, |_, cx| cx.notify());
+                s.agent.bench.update(cx, |_, cx| cx.notify());
             }
         })
         .detach();
@@ -559,7 +558,7 @@ impl Shell {
     fn editor_gate(&self, cx: &App) -> editor_area::EditorGate {
         editor_area::EditorGate {
             modal: self.modal(cx)
-                || self.sidebar.read(cx).workbench.read(cx).dialog_open()
+                || self.agent.bench.read(cx).dialog_open()
                 || self.cloud.read(cx).screen_shown(cx)
                 || (!self.file_mode()
                     && self.is_agent_view(cx)
@@ -702,16 +701,17 @@ impl Render for Shell {
                     views::AgentShellHandles {
                         chrome: &self.chrome,
                         panes: &self.panes,
-                        agent_sidebar: &self.agent_sidebar,
+                        agent_sidebar: &self.agent.sidebar,
+                        agent_bench: &self.agent.bench,
                         sidebar: &self.sidebar,
                         cloud: &self.cloud,
-                        workbench_top_state: &self.workbench_top_state,
+                        bench_top_state: &self.agent.bench_top_state,
                     },
                     frame,
                     window,
                     cx,
                 );
-                self.workbench_has_header = has_header;
+                self.agent.bench_has_header = has_header;
                 el
             } else {
                 let footer = self.footer(cx);

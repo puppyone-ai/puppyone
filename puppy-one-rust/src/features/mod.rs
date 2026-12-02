@@ -18,4 +18,4 @@ pub mod telemetry;
 pub mod terminal;
 pub mod updates;
 
-pub mod workbench;
+pub mod agent_bench;

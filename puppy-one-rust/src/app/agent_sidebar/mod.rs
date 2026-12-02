@@ -15,7 +15,7 @@
 use super::fill;
 use super::sessions::{Archived, Card, Machine, Mark, Place, Sessions, Space};
 use crate::{
-    features::workbench::{CardDrag, Id, PaneDrag},
+    features::agent_bench::{CardDrag, Id, PaneDrag},
     localization::{Arg, t as tr, tf},
     theme::{self, Theme, metric},
     ui::{
@@ -412,7 +412,7 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(super::right_sidebar::launcher::this_machine_label()),
+                    .child(super::agent_bench::this_machine_label()),
             )
             .child(
                 div()

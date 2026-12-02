@@ -20,7 +20,7 @@ impl CloseCopy {
     }
 }
 
-impl Workbench {
+impl AgentBench {
     /// The dialog of the `confirm` (or, while refused, `blocked`) decision
     /// for `tab`'s item.
     pub(super) fn close_copy(&self, tab: Id, cx: &App) -> Option<CloseCopy> {

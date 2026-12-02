@@ -293,7 +293,7 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
             (false, 260., 400.)
         );
         assert!(s.sidebar.read(cx).is(Surface::Git));
-        assert!(s.sidebar.read(cx).source_control.read(cx).history_open());
+        assert!(s.context.source_control.read(cx).history_open());
     });
 
     // The remembered folder finishes opening and leaves the restoring state.

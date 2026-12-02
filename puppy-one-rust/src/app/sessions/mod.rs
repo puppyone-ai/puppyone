@@ -22,10 +22,10 @@ pub(in crate::app) use library::{
 };
 pub(in crate::app) use state::{ChatState, Mark, State};
 
-use super::right_sidebar::launcher::WorkbenchLauncher;
+use super::agent_bench::AgentBenchLauncher;
 use crate::{
-    features::workbench::{
-        Edge, GlobalTab, Id, ItemKind, RetainedItem, SHELL_MARK, Workbench, WorkbenchEvent,
+    features::agent_bench::{
+        Edge, GlobalTab, Id, ItemKind, RetainedItem, SHELL_MARK, AgentBench, AgentBenchEvent,
     },
     platform::ui_state_store::{self, ResultEvent},
     wake::Wake,
@@ -63,8 +63,8 @@ impl Live {
 }
 
 pub(in crate::app) struct Sessions {
-    workbench: Entity<Workbench>,
-    launcher: Entity<WorkbenchLauncher>,
+    workbench: Entity<AgentBench>,
+    launcher: Entity<AgentBenchLauncher>,
     library: Library,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
@@ -90,8 +90,8 @@ impl EventEmitter<SessionsEvent> for Sessions {}
 
 impl Sessions {
     pub fn new(
-        workbench: Entity<Workbench>,
-        launcher: Entity<WorkbenchLauncher>,
+        workbench: Entity<AgentBench>,
+        launcher: Entity<AgentBenchLauncher>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -495,13 +495,13 @@ impl Sessions {
     /// that went.
     fn workbench_event(
         &mut self,
-        event: &WorkbenchEvent,
+        event: &AgentBenchEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            WorkbenchEvent::GlobalTabClosed(tab) => self.tab_closed(*tab, cx),
-            WorkbenchEvent::PaneDropped { tab, target, edge } => {
+            AgentBenchEvent::GlobalTabClosed(tab) => self.tab_closed(*tab, cx),
+            AgentBenchEvent::PaneDropped { tab, target, edge } => {
                 let (Some(chat), Some(target)) =
                     (self.session_of_tab(*tab), self.session_of_tab(*target))
                 else {
@@ -514,7 +514,7 @@ impl Sessions {
                     self.show_card(&card, Some(chat), window, cx);
                 }
             }
-            WorkbenchEvent::CardDropped {
+            AgentBenchEvent::CardDropped {
                 card: source,
                 target,
                 edge,
@@ -534,8 +534,8 @@ impl Sessions {
                     self.show_card(&card, first, window, cx);
                 }
             }
-            WorkbenchEvent::GlobalPanesResized => self.keep_sizes(cx),
-            WorkbenchEvent::TakeOut(tab) => {
+            AgentBenchEvent::GlobalPanesResized => self.keep_sizes(cx),
+            AgentBenchEvent::TakeOut(tab) => {
                 let Some(chat) = self.session_of_tab(*tab).filter(|c| self.has_started(c)) else {
                     return;
                 };
@@ -546,8 +546,8 @@ impl Sessions {
                     self.show_card(&card, None, window, cx);
                 }
             }
-            WorkbenchEvent::NewBeside(tab) => self.new_beside(*tab, window, cx),
-            WorkbenchEvent::CloseTerminal(tab) => {
+            AgentBenchEvent::NewBeside(tab) => self.new_beside(*tab, window, cx),
+            AgentBenchEvent::CloseTerminal(tab) => {
                 if let Some(chat) = self.session_of_tab(*tab) {
                     self.close_terminal(&chat, cx);
                 }

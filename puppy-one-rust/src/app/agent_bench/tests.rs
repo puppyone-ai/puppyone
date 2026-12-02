@@ -8,17 +8,17 @@ use std::path::Path;
 fn compose(
     cx: &mut TestAppContext,
 ) -> (
-    Entity<Workbench>,
-    Entity<WorkbenchLauncher>,
+    Entity<AgentBench>,
+    Entity<AgentBenchLauncher>,
     &mut VisualTestContext,
 ) {
     // These fixtures include real discovery/storage workers.
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (workbench, cx) = cx.add_window_view(Workbench::new);
+    let (workbench, cx) = cx.add_window_view(AgentBench::new);
     let launcher = workbench.update_in(cx, |_, window, cx| {
         let weak = cx.weak_entity();
-        cx.new(|cx| WorkbenchLauncher::new(weak, window, cx))
+        cx.new(|cx| AgentBenchLauncher::new(weak, window, cx))
     });
     // Keep the same host notification wiring as the production composition.
     workbench.update(cx, |w, cx| {
@@ -379,7 +379,7 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
         agents::BUILT_IN_AGENT_LABEL,
     );
     let set = |cx: &mut VisualTestContext,
-               f: &dyn Fn(&mut WorkbenchLauncher, &mut Context<WorkbenchLauncher>)| {
+               f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
         launcher.update(cx, |l, cx| {
             l.discovery_override = true;
             f(l, cx);
@@ -645,7 +645,7 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
     }
 }
 
-/// `resolves Pi Workbench chrome through the same brand registry as Local
+/// `resolves Pi AgentBench chrome through the same brand registry as Local
 /// Agents settings`, `presents Codex Agent Chat with the ChatGPT mark while
 /// retaining its name`: every local Agent's row draws the brand its runtime
 /// names in the one catalog Settings also draws from, from an asset that
@@ -984,7 +984,7 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         agents::BUILT_IN_AGENT_LABEL,
     );
     let set = |cx: &mut VisualTestContext,
-               f: &dyn Fn(&mut WorkbenchLauncher, &mut Context<WorkbenchLauncher>)| {
+               f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
         launcher.update(cx, |l, cx| {
             l.discovery_override = true;
             f(l, cx);

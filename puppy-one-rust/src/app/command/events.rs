@@ -37,8 +37,50 @@ impl Shell {
         });
         true
     }
+    /// Observes the preference slices consumed by the first-class Context and
+    /// Agent cores (`hidden_agent_ids`, routing, payments, Git layout, icons).
+    pub(in crate::app) fn wire_core_preferences(&mut self, cx: &mut Context<Self>) {
+        use crate::features::settings::{
+            AgentRoutingPreferences, GitSidebarLayout, Preferences, observe_slice,
+        };
+        #[derive(Clone, PartialEq)]
+        struct CoreShown {
+            hidden: Vec<String>,
+            routing: AgentRoutingPreferences,
+            payments: bool,
+            layout: GitSidebarLayout,
+            icons: String,
+        }
+        impl CoreShown {
+            fn of(p: &Preferences) -> Self {
+                Self {
+                    hidden: p.local_agents.hidden_agent_ids.clone(),
+                    routing: p.agent_routing.clone(),
+                    payments: p.experimental.payments,
+                    layout: p.git_sidebar_layout,
+                    icons: p.file_icon_theme.clone(),
+                }
+            }
+        }
+        let apply = |s: &mut Self, shown: &CoreShown, cx: &mut Context<Self>| {
+            s.agent
+                .apply_preferences(shown.hidden.clone(), shown.routing.clone(), shown.payments, cx);
+            s.context
+                .apply_preferences(shown.layout, shown.icons.clone(), cx);
+            cx.notify();
+        };
+        let initial = CoreShown::of(&self.prefs.store.read(cx).state);
+        apply(self, &initial, cx);
+        observe_slice(
+            &self.prefs.store.clone(),
+            |store| CoreShown::of(&store.state),
+            apply,
+            cx,
+        )
+        .detach();
+    }
     /// Applies an outer workspace shell transition (`Files` ↔ `Agent`) cleanly
-    /// across theme, right sidebar, workbench, session store, and editor gates.
+    /// across theme, first-class Context/Agent cores, right shells, and editor gates.
     pub(in crate::app) fn apply_workspace_view(
         &mut self,
         view: WorkspaceView,
@@ -60,21 +102,34 @@ impl Shell {
             });
         }
         let workspace = self.files(cx).workspace.clone();
+        self.explorer
+            .view
+            .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
+        self.editor
+            .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
+        self.agent
+            .apply_workspace_view(is_agent, workspace.as_deref(), cx);
+        if !is_agent
+            && let Some(root) = workspace.as_deref().and_then(|ws| ws.local_root())
+        {
+            self.context.set_local_root(root.to_owned(), cx);
+        }
         self.sidebar
-            .update(cx, |s, cx| s.set_workspace_view(view, workspace.as_deref(), cx));
-        let workbench = self.sidebar.read(cx).workbench.clone();
-        views::install_workbench_top_chrome(
-            &workbench,
+            .update(cx, |s, cx| s.set_workspace_view(view, cx));
+        let bench = self.agent.bench.clone();
+        views::install_agent_bench_top_chrome(
+            &bench,
             &self.chrome,
-            &self.workbench_top_state,
+            &self.agent.bench_top_state,
             is_agent,
             cx,
         );
         if is_agent {
-            self.sessions
+            self.agent
+                .sessions
                 .update(cx, |s, cx| s.ensure_started(window, cx));
         } else {
-            self.workbench_has_header = false;
+            self.agent.bench_has_header = false;
         }
         let _ = self.prefs.changed(window, cx);
         self.gate_editors(window, cx);
@@ -494,8 +549,7 @@ impl Shell {
                 self.frame.focus.focus(window, cx);
             }
             DialogEvent::ModelConfigurationChanged => {
-                let sidebar = self.sidebar.clone();
-                sidebar.update(cx, |s, cx| s.reload_agent_configuration(cx));
+                self.agent.reload_configuration(cx);
             }
             DialogEvent::CloudSandboxChanged { project, sandbox } => {
                 let (project, sandbox) = (project.clone(), sandbox.clone());
@@ -637,7 +691,90 @@ impl Shell {
         }
         cx.notify();
     }
-    /// What the right sidebar's surfaces ask of the window.
+    /// Events emitted directly by the first-class `AgentBench` kernel.
+    pub(in crate::app) fn agent_bench_event(
+        &mut self,
+        event: &crate::features::agent_bench::AgentBenchEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::agent_bench::AgentBenchEvent;
+        use crate::features::settings::Page;
+        match event {
+            AgentBenchEvent::OpenModelConnections => {
+                self.open_settings(Page::ModelConnections, window, cx)
+            }
+            AgentBenchEvent::OpenAccount => self.open_settings(Page::Account, window, cx),
+            AgentBenchEvent::OpenAgentFile { root, path } => {
+                use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
+                if let Some(path) = resolve(&root.to_string_lossy(), path) {
+                    let path = root.join(path);
+                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                    self.session
+                        .docs
+                        .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                    if self.is_agent_view(cx) {
+                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                        self.receive(window, cx);
+                    }
+                }
+                cx.notify();
+            }
+            AgentBenchEvent::ClosedLastTab => {
+                if self.is_agent_view(cx) {
+                    // Main Agent canvas always keeps a fresh New thread composer ready.
+                    self.agent.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
+                } else {
+                    self.sidebar.update(cx, |s, cx| s.collapse(cx));
+                    self.frame.focus.focus(window, cx);
+                }
+                cx.notify();
+            }
+            AgentBenchEvent::ActiveProjectChanged(root) => {
+                if self.is_agent_view(cx)
+                    && self.hosted_project(cx).is_none()
+                    && *root != crate::platform::paths::home_dir()
+                {
+                    self.sync_local_workspace_silently(root.clone(), window, cx);
+                }
+                cx.notify();
+            }
+            // The Agent sidebar (`Sessions`) arranges panes and cards.
+            AgentBenchEvent::PaneDropped { .. }
+            | AgentBenchEvent::CardDropped { .. }
+            | AgentBenchEvent::TakeOut(_)
+            | AgentBenchEvent::NewBeside(_)
+            | AgentBenchEvent::CloseTerminal(_)
+            | AgentBenchEvent::GlobalTabClosed(_)
+            | AgentBenchEvent::GlobalPanesResized => {}
+        }
+    }
+    /// Events emitted directly by the first-class `AgentBenchLauncher`.
+    pub(in crate::app) fn agent_launcher_event(
+        &mut self,
+        event: &super::super::agent_bench::LauncherEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use super::super::agent_bench::LauncherEvent;
+        match event {
+            LauncherEvent::CloudPublished => {
+                if self.hosted_project(cx).is_none() {
+                    return;
+                }
+                self.explorer
+                    .session
+                    .update(cx, |e, cx| e.refresh_published(cx));
+                self.session.docs.update(cx, |d, _| d.observe_publication());
+                self.context
+                    .cloud_history
+                    .update(cx, |h, cx| h.refresh_published(cx));
+                self.receive(window, cx);
+                cx.notify();
+            }
+        }
+    }
+    /// What the right column's outer shells ask of the window.
     pub(in crate::app) fn sidebar_event(
         &mut self,
         event: &right_sidebar::SidebarEvent,
@@ -656,49 +793,12 @@ impl Shell {
                     self.sidebar.update(cx, |s, cx| s.open_preview(cx));
                 }
             }
-            // `handleAgentOpenFile`: a path inside the chat's project opens
-            // in the editor (or the Inspector Preview tab in Agent view).
-            SidebarEvent::OpenAgentFile { root, path } => {
-                use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
-                if let Some(path) = resolve(&root.to_string_lossy(), path) {
-                    let path = root.join(path);
-                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                    self.session
-                        .docs
-                        .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
-                    if self.is_agent_view(cx) {
-                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
-                        self.receive(window, cx);
-                    }
-                }
-                return cx.notify();
-            }
-            SidebarEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
-            // A hosted run's accepted changes: reread the Cloud tree and
-            // revalidate the open document (a draft is kept).
-            SidebarEvent::CloudPublished => {
-                if self.hosted_project(cx).is_none() {
-                    return;
-                }
-                self.explorer
-                    .session
-                    .update(cx, |e, cx| e.refresh_published(cx));
-                self.session.docs.update(cx, |d, _| d.observe_publication());
-                let history = self.sidebar.read(cx).cloud_history.clone();
-                history.update(cx, |h, cx| h.refresh_published(cx));
-            }
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),
             SidebarEvent::GitFailure => return self.git_failure(cx),
             // `handleStartCloudInitialization`: the first publication's
             // page, which asks for the organization before it uploads.
             SidebarEvent::BackUpToCloud => {
                 return self.cloud.update(cx, |c, cx| c.put_in_cloud(window, cx));
-            }
-            SidebarEvent::ActiveProjectChanged(root) => {
-                if self.is_agent_view(cx) && *root != crate::platform::paths::home_dir() {
-                    self.sync_local_workspace_silently(root.clone(), window, cx);
-                }
-                return cx.notify();
             }
         }
         self.receive(window, cx);
@@ -753,8 +853,7 @@ impl Shell {
         self.set_popover(None, cx);
         let shown = self.hosted_project(cx).as_deref() == Some(project.as_str());
         let entered = self
-            .sidebar
-            .read(cx)
+            .agent
             .launcher
             .read(cx)
             .hosted_project()
@@ -763,7 +862,8 @@ impl Shell {
         if shown && entered {
             if let Some(session) = session {
                 self.sidebar
-                    .update(cx, |s, cx| s.open_hosted_session(session, window, cx));
+                    .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
+                self.agent.open_hosted_session(session, window, cx);
             }
             return;
         }
@@ -877,7 +977,7 @@ impl Shell {
     /// `GitOperationErrorDialog` follows the Changes failure: shown while
     /// one is open, closed once it is dismissed or replaced by a new run.
     fn git_failure(&mut self, cx: &mut Context<Self>) {
-        let source_control = self.sidebar.read(cx).source_control.clone();
+        let source_control = self.context.source_control.clone();
         let open = source_control.read(cx).has_failure();
         self.dialogs.update(cx, |d, cx| {
             if !open {
@@ -956,8 +1056,7 @@ impl Shell {
         let local_agents = if hosted {
             Vec::new()
         } else {
-            self.sidebar
-                .read(cx)
+            self.agent
                 .launcher
                 .read(cx)
                 .visible_installations()
@@ -998,7 +1097,7 @@ impl Shell {
     /// Observes local Agent discovery, the Cloud Agents and chats, so the
     /// start view stays live.
     pub(in crate::app) fn wire_editor_start(&self, cx: &mut Context<Self>) {
-        let launcher = self.sidebar.read(cx).launcher.clone();
+        let launcher = self.agent.launcher.clone();
         cx.observe(&launcher, |s, _, cx| s.sync_editor_start(cx))
             .detach();
         let cloud_agents = self.cloud.read(cx).agents.clone();
@@ -1063,7 +1162,8 @@ impl Shell {
             editor_area::EditorEvent::LaunchLocalAgent(runtime_id) => {
                 let runtime_id = runtime_id.clone();
                 self.sidebar
-                    .update(cx, |s, cx| s.launch_local_agent(&runtime_id, window, cx));
+                    .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
+                self.agent.launch_local_agent(&runtime_id, window, cx);
             }
             editor_area::EditorEvent::AddAgent(target) => {
                 let target = *target;
@@ -1099,7 +1199,7 @@ impl Shell {
                 self.push_explorer_host(window, cx);
                 self.guard_cloud_history(cx);
             }
-            PaneEvent::PulledOut => self.sidebar.update(cx, |s, _| s.pulled_out()),
+            PaneEvent::PulledOut => self.sidebar.update(cx, |s, cx| s.pulled_out(cx)),
         }
     }
     /// What the Explorer's session needs from the workspace.
@@ -1168,11 +1268,13 @@ impl Shell {
             // `onWorkspaceActivity` → `invalidateGitStatus("working-tree")`;
             // in a hosted Project, History settles after the activity.
             SessionEvent::ContentChanged => {
-                let source_control = self.sidebar.read(cx).source_control.clone();
-                source_control.update(cx, |sc, cx| sc.working_tree_changed(cx));
+                self.context
+                    .source_control
+                    .update(cx, |sc, cx| sc.working_tree_changed(cx));
                 if self.hosted_project(cx).is_some() {
-                    let history = self.sidebar.read(cx).cloud_history.clone();
-                    history.update(cx, |h, cx| h.file_activity(cx));
+                    self.context
+                        .cloud_history
+                        .update(cx, |h, cx| h.file_activity(cx));
                 }
             }
         }
@@ -1255,12 +1357,8 @@ impl Shell {
         self.push_explorer_host(window, cx);
         self.sync_window_title(window, cx);
         self.chrome.update(cx, |_, cx| cx.notify());
-        if self.workbench_has_header && self.is_agent_view(cx) {
-            self.sidebar
-                .read(cx)
-                .workbench
-                .clone()
-                .update(cx, |_, cx| cx.notify());
+        if self.agent.bench_has_header && self.is_agent_view(cx) {
+            self.agent.bench.update(cx, |_, cx| cx.notify());
         }
         if let Some(file) = &self.file {
             file.update(cx, |_, cx| cx.notify());
@@ -1271,18 +1369,15 @@ impl Shell {
     pub(in crate::app) fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
         self.chrome.update(cx, |_, cx| cx.notify());
-        if self.workbench_has_header && self.is_agent_view(cx) {
-            self.sidebar
-                .read(cx)
-                .workbench
-                .clone()
-                .update(cx, |_, cx| cx.notify());
+        if self.agent.bench_has_header && self.is_agent_view(cx) {
+            self.agent.bench.update(cx, |_, cx| cx.notify());
         }
         if let Some(file) = &self.file {
             file.update(cx, |_, cx| cx.notify());
         }
-        let source_control = self.sidebar.read(cx).source_control.clone();
-        source_control.update(cx, |sc, cx| sc.set_focused(active, cx));
+        self.context
+            .source_control
+            .update(cx, |sc, cx| sc.set_focused(active, cx));
         if !active {
             self.session
                 .docs

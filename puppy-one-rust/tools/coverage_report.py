@@ -8,7 +8,7 @@ def domain(path):
         return 'editor'
     if path.startswith(('src/agent/', 'src/features/desktop_agent/')):
         return 'agent'
-    if path.startswith(('src/app/', 'src/features/workbench/', 'src/features/desktop_terminal/')):
+    if path.startswith(('src/app/', 'src/features/agent_bench/', 'src/features/desktop_terminal/')):
         return 'workbench'
     if path.startswith('src/workspace/'):
         return 'workspace'

@@ -38,7 +38,7 @@
     "src/features/session-transport",
     "src/features/build-info",
     "src/features/markdown",
-    "src/features/workbench-interactions",
+    "src/features/agent_bench-interactions",
     "electron/main/cloud-*",
     "electron/main/ipc/cloud-*",
     "electron/main/auth",
@@ -615,7 +615,7 @@
       ],
       "targets": [
         "src/features/local_agents/settings.rs",
-        "src/features/workbench/mod.rs",
+        "src/features/agent_bench/mod.rs",
         "src/agent/connections/local_agent_inventory.rs"
       ],
       "evidence": [
@@ -1052,7 +1052,7 @@
         "src/lib/terminalLaunchers.ts"
       ],
       "targets": [
-        "src/app/right_sidebar/launcher/view.rs",
+        "src/app/agent_bench/view.rs",
         "src/assets.rs",
         "assets/agents",
         "src/ui/agent_brand_mark.rs",
@@ -1108,13 +1108,13 @@
         "src/features/app-shell/project-sessions/useProjectSession.ts"
       ],
       "targets": [
-        "src/features/workbench/mod.rs",
-        "src/features/workbench/layout.rs",
-        "src/features/workbench/persistence.rs",
-        "src/features/workbench/header.rs",
-        "src/features/workbench/header_layout.rs",
-        "src/features/workbench/item.rs",
-        "src/features/workbench/drag.rs",
+        "src/features/agent_bench/mod.rs",
+        "src/features/agent_bench/layout.rs",
+        "src/features/agent_bench/persistence.rs",
+        "src/features/agent_bench/header.rs",
+        "src/features/agent_bench/header_layout.rs",
+        "src/features/agent_bench/item.rs",
+        "src/features/agent_bench/drag.rs",
         "src/app/right_sidebar/mod.rs"
       ],
       "evidence": [
@@ -1134,9 +1134,9 @@
         "src/features/app-shell/auxiliary-workbench/layout/AuxiliaryWorkbenchCreationFailure.tsx"
       ],
       "targets": [
-        "src/features/workbench/header.rs",
-        "src/features/workbench/header_layout.rs",
-        "src/features/workbench/mod.rs",
+        "src/features/agent_bench/header.rs",
+        "src/features/agent_bench/header_layout.rs",
+        "src/features/agent_bench/mod.rs",
         "src/ui/components/notice.rs"
       ],
       "evidence": [
@@ -1494,7 +1494,7 @@
         "src/features/editor-workbench/runtime/editorNodeIndex.ts",
         "src/features/editor-workbench/runtime/useEditorPaneSource.ts",
         "src/shared-ui/editor/workbench/*",
-        "src/features/workbench-interactions/useInteractionTermination.ts"
+        "src/features/agent_bench-interactions/useInteractionTermination.ts"
       ],
       "targets": [
         "src/documents/mod.rs",
@@ -1782,7 +1782,7 @@
         "src/features/app-shell/auxiliary-workbench/layout/useWorkbenchPaneContentHandleReveal.ts"
       ],
       "targets": [],
-      "reason": "Not reachable from the product entry at v0.4.0 (import walk from every non-test, non-harness module): the terminal-owned session header, overflow, tab moves, split groups and session hosts survive only for the visual-smoke harnesses. Production terminals are Auxiliary Workbench items (TerminalWorkbenchContribution), so their tabs, overflow, moves and splits are the shared workbench ones (src/features/workbench). useWorkbenchPaneContentHandleReveal is imported only by the unreachable useTerminalPaneContentHandleReveal re-export."
+      "reason": "Not reachable from the product entry at v0.4.0 (import walk from every non-test, non-harness module): the terminal-owned session header, overflow, tab moves, split groups and session hosts survive only for the visual-smoke harnesses. Production terminals are Auxiliary Workbench items (TerminalWorkbenchContribution), so their tabs, overflow, moves and splits are the shared workbench ones (src/features/agent_bench). useWorkbenchPaneContentHandleReveal is imported only by the unreachable useTerminalPaneContentHandleReveal re-export."
     },
     {
       "name": "Terminal workbench item",
@@ -1803,10 +1803,10 @@
         "src/features/desktop-terminal/ui/desktop-terminal.css"
       ],
       "targets": [
-        "src/features/workbench/mod.rs",
-        "src/features/workbench/menus.rs",
-        "src/features/workbench/close_dialog.rs",
-        "src/app/right_sidebar/launcher/view.rs",
+        "src/features/agent_bench/mod.rs",
+        "src/features/agent_bench/menus.rs",
+        "src/features/agent_bench/close_dialog.rs",
+        "src/app/agent_bench/view.rs",
         "src/features/terminal/view/mod.rs",
         "src/platform/terminal.rs"
       ],
@@ -1828,7 +1828,7 @@
       ],
       "targets": [
         "src/features/terminal/activity.rs",
-        "src/features/workbench/header.rs"
+        "src/features/agent_bench/header.rs"
       ],
       "evidence": [
         "test:titles_follow_the_product_protocols",
@@ -1945,7 +1945,7 @@
       "targets": [
         "src/workspace/cloud/agent.rs",
         "src/features/cloud/agent/controller.rs",
-        "src/features/workbench/mod.rs"
+        "src/features/agent_bench/mod.rs"
       ],
       "evidence": [
         "test:a_lost_receipt_is_queried_then_resubmitted_with_the_same_uuid",
@@ -3124,9 +3124,9 @@
         "src/shared-ui/workbench/auxiliary-workbench/auxiliaryWorkbenchModel.ts"
       ],
       "targets": [
-        "src/features/workbench/layout.rs",
-        "src/features/workbench/drag.rs",
-        "src/features/workbench/persistence.rs",
+        "src/features/agent_bench/layout.rs",
+        "src/features/agent_bench/drag.rs",
+        "src/features/agent_bench/persistence.rs",
         "src/editor/workbench/layout.rs"
       ],
       "evidence": [

@@ -8,9 +8,9 @@ use crate::features::desktop_agent::ui::panel::{
 };
 use crate::features::settings::AgentRoutingPreferences;
 use crate::features::settings::PreferencesStore;
-use crate::features::workbench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, Workbench,
-    WorkbenchEvent, WorkbenchItem,
+use crate::features::agent_bench::{
+    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
+    AgentBenchEvent, AgentBenchItem,
 };
 use crate::localization::{t as tr, tf};
 use futures_util::future::LocalBoxFuture;
@@ -149,7 +149,7 @@ impl AgentChatItem {
     }
 }
 
-impl WorkbenchItem for AgentChatItem {
+impl AgentBenchItem for AgentChatItem {
     fn kind(&self) -> ItemKind {
         ItemKind::Chat
     }
@@ -242,7 +242,7 @@ impl WorkbenchItem for AgentChatItem {
 
     /// The panel's `onPresentationChange`, `onOpenFile`, `onOpenAccount`,
     /// `onOpenModelConnections` and its routing preference writes.
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         let (root, preferences) = (self.root.clone(), self.preferences.clone());
         cx.subscribe(&self.panel, move |_, _, event: &AgentChatPanelEvent, cx| {
             let route = |cx: &mut App, edit: AgentRoutingEdit| {
@@ -255,9 +255,9 @@ impl WorkbenchItem for AgentChatItem {
             match event {
                 AgentChatPanelEvent::Presentation => cx.notify(),
                 AgentChatPanelEvent::OpenModelConnections => {
-                    cx.emit(WorkbenchEvent::OpenModelConnections)
+                    cx.emit(AgentBenchEvent::OpenModelConnections)
                 }
-                AgentChatPanelEvent::OpenAccount => cx.emit(WorkbenchEvent::OpenAccount),
+                AgentChatPanelEvent::OpenAccount => cx.emit(AgentBenchEvent::OpenAccount),
                 // `setAgentPreferredRuntime` / `setAgentPreferredRoute`.
                 AgentChatPanelEvent::PreferredRuntime(runtime) => {
                     let runtime = runtime.clone();
@@ -273,7 +273,7 @@ impl WorkbenchItem for AgentChatItem {
                         Box::new(move |routing| routing.set_preferred_route(&patch)),
                     )
                 }
-                AgentChatPanelEvent::OpenFile(path) => cx.emit(WorkbenchEvent::OpenAgentFile {
+                AgentChatPanelEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
                     root: root.clone(),
                     path: path.clone(),
                 }),
@@ -289,7 +289,7 @@ type AgentRoutingEdit = Box<dyn FnOnce(&AgentRoutingPreferences) -> AgentRouting
 mod tests {
     use super::present_agent_chat_workbench_item;
     use crate::features::desktop_agent::ui::panel::AgentChatTabPresentation;
-    use crate::features::workbench::ItemStatus;
+    use crate::features::agent_bench::ItemStatus;
 
     fn presentation(
         status: &str,

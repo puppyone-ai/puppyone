@@ -1,13 +1,13 @@
-//! `desktop-terminal/workbench`: the terminal's Workbench contribution. A
+//! `desktop-terminal/workbench`: the terminal's AgentBench contribution. A
 //! terminal tab is a [`TerminalView`] titled by its project folder; the CLI
 //! it launched shows as its mark (`TerminalWorkbenchContribution`,
 //! `TerminalSessionHeaderStatus`).
 use super::{SessionStatus, TerminalView, path_label};
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::features::workbench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, Workbench,
-    WorkbenchItem,
+use crate::features::agent_bench::{
+    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
+    AgentBenchItem,
 };
 use crate::localization::{t as tr, tf};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
@@ -110,7 +110,7 @@ impl TerminalItem {
     }
 }
 
-impl WorkbenchItem for TerminalItem {
+impl AgentBenchItem for TerminalItem {
     fn kind(&self) -> ItemKind {
         ItemKind::Terminal
     }
@@ -204,7 +204,7 @@ impl WorkbenchItem for TerminalItem {
         self.view.update(cx, |view, cx| view.restart(cx))
     }
 
-    fn watch(&self, cx: &mut Context<Workbench>) -> Subscription {
+    fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         cx.observe(&self.view, |_, _, cx| cx.notify())
     }
 }

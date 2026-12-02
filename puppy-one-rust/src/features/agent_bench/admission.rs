@@ -45,7 +45,7 @@ impl Preparations {
         })
     }
 }
-impl Workbench {
+impl AgentBench {
     /// Whether a click can still replace this launcher before allocating a runtime.
     pub fn launcher_available(&self, root: &std::path::Path, tab: Id) -> bool {
         self.is_launcher(root, tab) && self.project().is_some_and(|p| !p.preparing.has_tab(tab))
@@ -107,7 +107,7 @@ impl Workbench {
     pub fn commit_creation(
         &mut self,
         permit: CreationPermit,
-        item: Rc<dyn WorkbenchItem>,
+        item: Rc<dyn AgentBenchItem>,
         cx: &mut Context<Self>,
     ) -> Option<Id> {
         let valid = item.kind() == permit.kind && self.creation_is_current(&permit);

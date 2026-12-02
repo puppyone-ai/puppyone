@@ -134,7 +134,7 @@ fn discard(registry: Rc<AgentControllerRegistry>, item: String, cx: &mut App) {
         .detach();
 }
 
-/// The Agent chat contribution of one window's Workbench.
+/// The Agent chat contribution of one window's AgentBench.
 pub struct AgentChats {
     window_id: u64,
     window: Option<WindowAgent>,

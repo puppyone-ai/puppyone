@@ -94,7 +94,7 @@ fn visual_image_source(attachment: &StagedAttachment) -> Option<ImageSource> {
     }
 }
 
-impl WorkbenchLauncher {
+impl AgentBenchLauncher {
     /// Handles workspace entries dragged from the left Explorer onto the
     /// launcher page or composer card. Refuses drags from other workspaces or
     /// non-local/Cloud projects with the same localized status notices as an

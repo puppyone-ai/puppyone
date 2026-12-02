@@ -1,7 +1,7 @@
 //! JSON persistence & v1/conversation import for the Agent View's [`Library`].
 //! Isolated here so view and store modules never manipulate untyped JSON.
 use super::library::{Card, Chat, Library, Machine, VERSION, legacy};
-use crate::features::workbench::RetainedItem;
+use crate::features::agent_bench::RetainedItem;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 

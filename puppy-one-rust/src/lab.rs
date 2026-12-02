@@ -15,7 +15,7 @@
 //!   below a fixed entry, or a real shell on the empty Homepage of a packaged Stable build that still owes the analytics
 //!   notice (`tools/shell-scenarios.json`).
 use crate::features::settings::{Page, PreferencesStore, SettingsWorkspaceSurface};
-use crate::features::workbench::Workbench;
+use crate::features::agent_bench::AgentBench;
 use crate::theme;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ enum Surface {
     CloudHistory(Entity<crate::features::source_control::CloudHistory>),
     Editor(Entity<crate::editor::host::DocumentEditor>),
     Gallery(Entity<crate::ui::gallery::Gallery>),
-    Workbench(Entity<Workbench>),
+    AgentBench(Entity<AgentBench>),
     Settings(Entity<SettingsWorkspaceSurface>),
     Feedback(Entity<crate::features::feedback::Feedback>),
     Coachmark(crate::app::coachmarks::Coachmark),
@@ -266,10 +266,10 @@ impl Lab {
                 }
                 None => {
                     let (workbench, launcher) =
-                        crate::app::right_sidebar::launcher::compose(window, cx);
+                        crate::app::agent_bench::compose(window, cx);
                     launcher.update(cx, |l, cx| l.lab_fixture(&scenario, window, cx));
                     cx.observe(&workbench, |_, _, cx| cx.notify()).detach();
-                    Surface::Workbench(workbench)
+                    Surface::AgentBench(workbench)
                 }
             }
         };
@@ -377,7 +377,7 @@ impl Render for Lab {
             }
             Surface::Gallery(gallery) => root.child(gallery.clone()),
             Surface::Assets(gallery) => root.child(gallery.clone()),
-            Surface::Workbench(workbench) => root.bg(t.auxiliary()).child(workbench.clone()),
+            Surface::AgentBench(workbench) => root.bg(t.auxiliary()).child(workbench.clone()),
             Surface::CloudHistory(history) => root.bg(t.auxiliary()).child(history.clone()),
             Surface::Editor(editor) => root.bg(t.canvas).child(editor.clone()),
             // The dialog brings its own backdrop over the page body.
