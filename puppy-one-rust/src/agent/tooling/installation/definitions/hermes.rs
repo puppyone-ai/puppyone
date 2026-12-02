@@ -1,6 +1,6 @@
 //! `local-agent-installation/definitions/hermes.mjs`.
 use super::{executable_name, join};
-use crate::agent::installation::installation_definition::{CandidateSpec, InstallationDefinition};
+use crate::agent::tooling::installation::installation_definition::{CandidateSpec, InstallationDefinition};
 
 /// `hermesInstallationDefinition`.
 pub fn hermes_installation_definition() -> InstallationDefinition {

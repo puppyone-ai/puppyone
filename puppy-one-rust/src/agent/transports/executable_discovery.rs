@@ -1,20 +1,20 @@
 //! `transports/executable-discovery.mjs`: installation selection belongs to
 //! the platform; the runtime owns readiness probes.
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::discovery::bounded_process_probe::{
+use crate::agent::tooling::discovery::bounded_process_probe::{
     ProbeOptions, ProbeResult, ProbeRunner, default_probe_runner, node_platform,
 };
-use crate::agent::discovery::command_environment::{EnvMap, normalize_environment};
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::tooling::discovery::command_environment::{EnvMap, normalize_environment};
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
-use crate::agent::installation::executable_resolver::{
+use crate::agent::tooling::installation::executable_resolver::{
     AcceptCandidate, LocalAgentExecutableResolver, Observation, ObservationRequest,
     ResolutionContext, assert_executable_identity, resolve_executable_observation,
 };
-use crate::agent::installation::installation_definition::{CandidateSpec, NameSpec};
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::installation::installation_definition::{CandidateSpec, NameSpec};
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths;
 use futures_util::future::LocalBoxFuture;
 use regex::Regex;
@@ -361,7 +361,7 @@ pub async fn run_bounded(
     run_probe: Option<ProbeRunner>,
     run: BoundedRun,
 ) -> AgentResult<ProbeResult> {
-    use crate::agent::discovery::executable_fingerprint_cache::{
+    use crate::agent::tooling::discovery::executable_fingerprint_cache::{
         lookup_global_static_probe, store_global_static_probe,
     };
     let use_cache = run_probe.is_none();

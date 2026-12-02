@@ -1,6 +1,6 @@
 //! `runtimes/claude/claude-prompt-input.mjs`: authorized semantic
 //! references as Claude Agent SDK `MessageParam` content.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js;
 use crate::agent::domain::agent_reference_error::{agent_reference_error, codes};
 use crate::agent::security::authorized_workspace_reference_prompt::{

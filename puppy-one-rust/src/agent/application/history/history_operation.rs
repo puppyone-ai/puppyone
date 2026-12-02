@@ -1,6 +1,6 @@
 //! `application/history/history-operation.mjs`.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::{CancelSignal, until_cancelled};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::{CancelSignal, until_cancelled};
 use std::future::Future;
 
 /// `historyFailure(message, code, retryable)`.

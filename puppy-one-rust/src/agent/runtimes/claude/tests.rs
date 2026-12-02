@@ -16,13 +16,13 @@ use super::claude_prompt_input::{
     CLAUDE_NATIVE_IMAGE_MAX_BYTES, build_claude_user_message_content,
 };
 use super::claude_spawn::{ClaudeSpawn, ClaudeSpawnOptions};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtime::agent_runtime_port::{
     AgentRuntimeAdapter, is_agent_provider_session_unavailable_error,
 };
-use crate::agent::tasks::{CancelSignal, Canceller};
+use crate::agent::runtime::tasks::{CancelSignal, Canceller};
 use crate::agent::transports::jsonl_rpc_connection::{ConnectionOptions, ProcessIo, Spawner};
 use base64::Engine;
 use core::prelude::v1::test;
@@ -1803,4 +1803,78 @@ fn models_a_relay_serves_from_another_provider_are_that_providers() {
             .collect::<Vec<_>>(),
         [("Anthropic", 2), ("Antigravity", 2)]
     );
+}
+
+#[test]
+fn typed_claude_history_reader_returns_typed_normalized_events() {
+    use super::claude_history_reader::read_claude_history_typed;
+    use crate::agent::contract::dto::EventPayload;
+    use crate::agent::runtime::agent_history_read_result::HistoryCoverageKind;
+
+    struct HistorySdk(Vec<Value>);
+    impl ClaudeSdk for HistorySdk {
+        fn query(
+            &self,
+            _prompt: Rc<dyn PromptSource>,
+            _options: QueryOptions,
+        ) -> AgentResult<Rc<dyn ClaudeQuery>> {
+            Err(AgentError::new("unused"))
+        }
+        fn list_sessions(
+            &self,
+            _options: ListSessionsOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Vec<Value>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_session_info(
+            &self,
+            _session_id: &str,
+            _dir: Option<&str>,
+        ) -> LocalBoxFuture<'static, AgentResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn get_session_messages(
+            &self,
+            _session_id: &str,
+            _options: SessionMessagesOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Vec<Value>>> {
+            let messages = self.0.clone();
+            Box::pin(async move { Ok(messages) })
+        }
+        fn fork_session(
+            &self,
+            _session_id: &str,
+            _options: ForkSessionOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Value>> {
+            Box::pin(async { Err(AgentError::new("unused")) })
+        }
+    }
+
+    run_local(async {
+        let sdk = HistorySdk(vec![
+            json!({
+                "type": "user",
+                "uuid": "u-typed-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "Inspect repo" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "uuid": "a-typed-1",
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": "Done inspecting" }] }
+            }),
+        ]);
+        let result = read_claude_history_typed(&sdk, "/repo", Some("sess-typed-1"))
+            .await
+            .unwrap();
+        assert_eq!(result.provider_session_id, "sess-typed-1");
+        assert_eq!(result.coverage, HistoryCoverageKind::Complete);
+        assert!(matches!(
+            result.events.first().map(|e| &e.payload),
+            Some(EventPayload::TurnStarted(p)) if p.prompt == "Inspect repo"
+        ));
+        assert!(result.events.iter().any(|e| matches!(
+            &e.payload,
+            EventPayload::AssistantCompleted(p) if p.text == "Done inspecting"
+        )));
+    });
 }

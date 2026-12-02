@@ -3,8 +3,8 @@
 //! integration contract.
 use super::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
 use super::executable_candidates::assert_executable_identity;
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
 use crate::agent::transports::bounded_process_probe::ProbeOptions;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -42,7 +42,7 @@ pub async fn probe_versioned_local_agent(
     id: &str,
     display_name: &str,
     env: &EnvMap,
-    signal: Option<crate::agent::tasks::CancelSignal>,
+    signal: Option<crate::agent::runtime::tasks::CancelSignal>,
 ) -> Value {
     let base = json!({
         "id": id,

@@ -10,9 +10,9 @@ use super::{
     PromptSource, QueryOptions, SessionMessagesOptions, SpawnClaudeCodeProcess, SpawnOptions,
     SystemPrompt,
 };
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtimes::claude::claude_message_channel::ClaudeMessageChannel;
 use crate::agent::transports::jsonl_rpc_connection::{ConnectionOptions, ProcessIo, Spawner};
 use crate::agent::transports::test_support::{FakeChild, fake_spawner};
@@ -586,7 +586,7 @@ fn claude_agent_sdk_live_initialization_handshake() {
             .trim()
             .to_string()
         });
-        let controller = crate::agent::tasks::Canceller::new();
+        let controller = crate::agent::runtime::tasks::Canceller::new();
         let mut options = base_options();
         options.env = None;
         options.cwd = Some(std::env::temp_dir().to_string_lossy().into_owned());
@@ -615,7 +615,7 @@ fn claude_agent_sdk_live_initialization_handshake() {
                 .map(|a| a.keys().cloned().collect::<Vec<_>>())
         );
         assert!(models > 0);
-        controller.cancel(crate::agent::agent_error::AgentError::new("done"));
+        controller.cancel(crate::agent::domain::agent_error::AgentError::new("done"));
         query.close();
     });
 }

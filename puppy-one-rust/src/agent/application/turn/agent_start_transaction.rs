@@ -8,8 +8,8 @@ use super::super::session::agent_session_runtime::AgentSessionRuntime;
 use super::agent_command_outcome_policy::{
     agent_delivery_outcome_unknown_error, is_agent_delivery_outcome_unknown,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_session_model::SessionRef;
 use regex::Regex;

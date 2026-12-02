@@ -5,7 +5,7 @@
 use super::agent_session_history_port::{
     SessionHistoryPort, assert_agent_session_history_capabilities,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js;
 use crate::agent::contract::runtime_schema::{
     assert_agent_inspection, assert_agent_runtime_capabilities,

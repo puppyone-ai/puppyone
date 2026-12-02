@@ -3,8 +3,8 @@
 //! reaches its descendants.
 use crate::{
     agent::{
-        agent_error::{AgentError, AgentResult},
-        discovery::{
+        domain::agent_error::{AgentError, AgentResult},
+        tooling::discovery::{
             command_environment::EnvMap, windows::process_invocation::resolve_process_invocation,
         },
     },

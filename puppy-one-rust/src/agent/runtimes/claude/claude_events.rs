@@ -5,7 +5,8 @@ use super::wire::{
     ClaudeContentBlock, ClaudeHistoryEntry, ClaudeMessageContent, ClaudeToolResultContent,
     UserHistoryClassification, decode_message_body,
 };
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
@@ -105,6 +106,30 @@ fn event(
         "itemId": safe_id_str(item_id),
         "payload": payload,
     })
+}
+
+/// Typed equivalent of [`normalize_claude_message`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_claude_message_typed(
+    message: &Value,
+    state: &mut ClaudeEventState,
+) -> Vec<NormalizedAdapterEvent> {
+    normalize_claude_message(message, state)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
+}
+
+/// Typed equivalent of [`normalize_claude_history`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_claude_history_typed(
+    messages: &[Value],
+    provider_session_id: &str,
+) -> Vec<NormalizedAdapterEvent> {
+    normalize_claude_history(messages, provider_session_id)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
 }
 
 /// `normalizeClaudeMessage(message, state)`.

@@ -6,11 +6,11 @@ use super::bounded_process_probe::node_platform;
 use super::command_environment::{
     EnvMap, EnvironmentSnapshot, ReadEnvironmentOptions, read_user_command_environment,
 };
-use crate::agent::agent_error::AgentResult;
-use crate::agent::discovery::windows::registered_applications::{
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::tooling::discovery::windows::registered_applications::{
     RegisteredApplication, find_registered_applications,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use futures_util::future::LocalBoxFuture;
 use std::path::PathBuf;
 use std::rc::Rc;

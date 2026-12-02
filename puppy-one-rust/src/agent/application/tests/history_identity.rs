@@ -1,14 +1,14 @@
 //! Exact-open acceptance over the actual durable catalog and process-local
 //! repository, with an isolated scripted native runtime.
 use super::harness::{CODEX_MANIFEST, RecordingLogger, create_sender, run, settle};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::Pending;
-use crate::agent::cache::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
-use crate::agent::persistence::agent_conversation_catalog::{
+use crate::agent::storage::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
+use crate::agent::storage::agent_conversation_catalog::{
     AgentConversationCatalog, CatalogOptions,
 };
-use crate::agent::persistence::agent_session_repository::AgentSessionRepository;
+use crate::agent::storage::agent_session_repository::AgentSessionRepository;
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
 };
@@ -16,7 +16,7 @@ use crate::agent::runtime::agent_runtime_registry::{
     AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
 };
 use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};

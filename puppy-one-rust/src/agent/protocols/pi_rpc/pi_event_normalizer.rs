@@ -1,6 +1,6 @@
 //! `protocols/pi-rpc/pi-event-normalizer.mjs`: Pi's native session event
 //! stream in the shared adapter-event dialect.
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;

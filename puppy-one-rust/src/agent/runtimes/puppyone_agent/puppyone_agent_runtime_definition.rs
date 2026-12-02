@@ -5,7 +5,7 @@ use super::puppyone_agent_discovery::{PuppyOneDiscoveryOptions, create_puppyone_
 use super::puppyone_agent_identity::{
     PUPPYONE_AGENT_RUNTIME_DESCRIPTOR, PUPPYONE_AGENT_RUNTIME_MANIFEST,
 };
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::PiAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};

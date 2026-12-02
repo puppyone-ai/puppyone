@@ -8,8 +8,8 @@ use crate::agent::{
             AdapterOptions, AgentRuntimeAdapter, assert_agent_runtime_inspection,
         },
         agent_runtime_registry::RuntimeDefinition,
+        tasks::Canceller,
     },
-    tasks::Canceller,
 };
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -98,7 +98,7 @@ async fn completed(events: &Events, turn: &Value) {
         outcome["type"],
         "turn.completed",
         "{}",
-        crate::agent::agent_events::redact_secret_text(&outcome.to_string())
+        crate::agent::domain::agent_events::redact_secret_text(&outcome.to_string())
     );
 }
 async fn ready_to_interrupt(id: &str, events: &Events, turn: &Value) {
@@ -113,7 +113,7 @@ async fn ready_to_interrupt(id: &str, events: &Events, turn: &Value) {
             }) {
                 panic!(
                     "turn settled before the interruption probe: {}",
-                    crate::agent::agent_events::redact_secret_text(&terminal.to_string())
+                    crate::agent::domain::agent_events::redact_secret_text(&terminal.to_string())
                 );
             }
             if events.borrow().iter().any(|e| {

@@ -1,7 +1,7 @@
 //! `runtimes/codex/codex-events.mjs`: Codex app-server notifications as
 //! adapter events (`{ type, providerSessionId, turnId, itemId?, payload }`).
 use super::codex_native_values::{string_or_null, string_or_null_value, to_iso_from_seconds};
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;

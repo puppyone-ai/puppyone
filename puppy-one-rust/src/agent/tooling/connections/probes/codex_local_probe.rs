@@ -4,11 +4,11 @@
 use super::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
 use super::executable_candidates::assert_executable_identity;
 use super::versioned_local_agent_probe::normalize_probe_source;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::Obj;
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::{ProbeOptions, ProbeRunner};
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionEvent, ConnectionOptions, RequestOptions,

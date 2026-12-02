@@ -6,8 +6,8 @@ use super::acp_methods::{
     ACP_PROTOCOL_VERSION, MethodOverrides, SESSION_UPDATE_ALIASES, acp_method_candidates,
     request_aliases,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionEvent, RequestOptions, rpc_error_code,

@@ -3,7 +3,7 @@
 //!
 //! Caches ONLY static binary facts (`--version`, `--help`, `acp --help`,
 //! `acp --check`). Never caches authentication or account status probes.
-use crate::agent::discovery::bounded_process_probe::ProbeResult;
+use crate::agent::tooling::discovery::bounded_process_probe::ProbeResult;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

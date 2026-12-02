@@ -4,12 +4,12 @@ use super::super::agent_input_policy::{normalize_runtime_id, require_workspace_r
 use super::super::ports::HistoryCatalog;
 use super::history_operation::{history_failure, observe_history_operation};
 use super::native_conversation_indexer::NativeConversationIndexer;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_conversation_metadata::public_session_record;
-use crate::agent::migrations::legacy_session_format::resolve_persisted_runtime_id;
-use crate::agent::sender::Sender;
-use crate::agent::tasks::{Canceller, spawn_after};
+use crate::agent::storage::legacy_session_format::resolve_persisted_runtime_id;
+use crate::agent::runtime::sender::Sender;
+use crate::agent::runtime::tasks::{Canceller, spawn_after};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Duration;

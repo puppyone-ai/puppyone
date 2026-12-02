@@ -7,11 +7,11 @@ use super::installation_definition::InstallationDefinition;
 use super::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort,
 };
-use crate::agent::tasks::{CancelSignal, Canceller, SharedTask, shared};
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use futures_util::{FutureExt, StreamExt, future::LocalBoxFuture, stream::FuturesUnordered};
 use std::{
     cell::RefCell,

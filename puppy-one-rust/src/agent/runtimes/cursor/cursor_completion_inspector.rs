@@ -2,7 +2,7 @@
 //! its upstream HTTP/2 cancel both as a structured tool result and as the
 //! entire final assistant message. This exact compatibility signature stays
 //! at the provider boundary; generic ACP and Renderer code never parse prose.
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_runtime_adapter::CompletionInspector;
 use crate::text;
 use regex::Regex;

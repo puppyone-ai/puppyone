@@ -1,8 +1,8 @@
 //! `local-agent-installation/installation-definition.mjs`: one validated
 //! installation definition (names, candidate paths and identity policy).
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::discovery::windows::registered_applications::RegisteredApplication;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::windows::registered_applications::RegisteredApplication;
 use regex::Regex;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};

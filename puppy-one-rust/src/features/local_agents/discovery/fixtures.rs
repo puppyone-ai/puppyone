@@ -1,7 +1,7 @@
-use crate::agent::installation::installation_service::InstallationService;
+use crate::agent::tooling::installation::installation_service::InstallationService;
 use std::rc::Rc;
 pub(super) fn service() -> InstallationService {
-    use crate::agent::installation::{
+    use crate::agent::tooling::installation::{
         executable_resolver::{Observation, ResolutionContext, SearchContext},
         installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY,
     };

@@ -1,6 +1,6 @@
 //! `runtime/agent-runtime-resolution.mjs`.
-use crate::agent::agent_error::AgentError;
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::AgentError;
+use crate::agent::domain::agent_events::redact_secret_text;
 use serde_json::Value;
 
 const TRANSIENT_CODES: &[&str] = &[

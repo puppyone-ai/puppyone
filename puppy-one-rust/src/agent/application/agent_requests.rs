@@ -4,14 +4,14 @@
 //! the service sees it, turn references are authorized and leased here, and
 //! every answer is read against the operation's response contract before
 //! it leaves the host (a failure is the plain operation failure).
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_reference_authorization::{
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::security::agent_reference_authorization::{
     ReferenceBudget, ResolveResource, authorize_agent_references, workspace_draft_references,
 };
 use crate::agent::application::agent_input_policy::require_supported_agent_references;
 use crate::agent::application::agent_service::AgentService;
 use crate::agent::application::ports::Pending;
-use crate::agent::connections::local_agent_inventory::LocalAgentInventory;
+use crate::agent::tooling::connections::local_agent_inventory::LocalAgentInventory;
 use crate::agent::contract::dto::OperationFailure;
 use crate::agent::contract::js;
 use crate::agent::contract::protocol::{
@@ -19,9 +19,9 @@ use crate::agent::contract::protocol::{
 };
 #[cfg(test)]
 use crate::agent::contract::schema::{assert_agent_ipc_response, parse_agent_ipc_request};
-use crate::agent::infrastructure::attachments::agent_attachment_store::AgentAttachmentStore;
+use crate::agent::storage::agent_attachment_store::AgentAttachmentStore;
 use crate::agent::runtime::agent_operation_error::agent_operation_failure;
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use serde_json::{Value, json};
 use std::rc::Rc;
 

@@ -2,9 +2,9 @@
 use super::cursor_acp_adapter::cursor_acp_adapter;
 use super::cursor_discovery::{CursorDiscoveryOptions, discover_cursor_backend};
 use super::cursor_identity::CURSOR_RUNTIME_DESCRIPTOR;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
 use crate::agent::protocols::acp::acp_prompt_input::path_to_file_url;
 use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, AcpRuntimeAdapter};
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;

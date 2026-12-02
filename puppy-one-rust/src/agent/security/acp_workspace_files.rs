@@ -7,7 +7,7 @@
 //! additionally use exact files or directory scopes explicitly referenced in
 //! the current turn; writes may not.
 use super::authorized_project_instructions::open_no_follow;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js;
 use crate::platform::paths;
 use crate::text;

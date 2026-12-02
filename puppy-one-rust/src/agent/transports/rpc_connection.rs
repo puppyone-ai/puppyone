@@ -4,7 +4,7 @@
 use super::jsonl_rpc_connection::{
     ConnectionEvent, ConnectionOptions, JsonlRpcConnection, RequestOptions,
 };
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
 use std::rc::Rc;
@@ -101,7 +101,7 @@ impl RpcConnection for JsonlRpcConnection {
 #[cfg(test)]
 pub mod fake {
     use super::*;
-    use crate::agent::agent_error::AgentError;
+    use crate::agent::domain::agent_error::AgentError;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 

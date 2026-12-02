@@ -4,15 +4,15 @@ use super::claude_tool::claude_local_tool;
 use super::codex_tool::codex_local_tool;
 use super::cursor_tool::cursor_local_tool;
 use super::opencode_tool::opencode_local_tool;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
 #[cfg(test)]
-use crate::agent::installation::installation_definition::NameSpec;
-use crate::agent::installation::installation_registry::{
+use crate::agent::tooling::installation::installation_definition::NameSpec;
+use crate::agent::tooling::installation::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, get_local_agent_installation_definition,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use futures_util::future::LocalBoxFuture;
 use regex::Regex;
 use serde_json::Value;

@@ -14,7 +14,7 @@ use super::workbuddy_identity::{
     WORKBUDDY_CHINA_RUNTIME_DESCRIPTOR, WORKBUDDY_INTERNATIONAL_RUNTIME_DESCRIPTOR,
 };
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::protocols::acp::acp_runtime_adapter::AcpAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::transports::bounded_process_probe::ProbeResult;

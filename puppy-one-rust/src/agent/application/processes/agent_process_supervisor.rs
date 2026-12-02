@@ -1,7 +1,7 @@
 //! `application/processes/agent-process-supervisor.mjs`: a small fair
 //! semaphore for expensive native Agent process starts.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::CancelSignal;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -120,7 +120,7 @@ impl Default for AgentProcessSupervisor {
 mod tests {
     use super::*;
     use crate::agent::application::tests_support::run_local;
-    use crate::agent::tasks::Canceller;
+    use crate::agent::runtime::tasks::Canceller;
     use core::prelude::v1::test;
     use std::cell::Cell;
     use std::time::{Duration, Instant};

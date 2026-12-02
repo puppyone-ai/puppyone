@@ -2,7 +2,7 @@
 //! profile, extensions and sessions remain Pi-owned.
 use super::pi_history_source::pi_history_source;
 use super::pi_identity::PI_RUNTIME_DESCRIPTOR;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
     PI_CAPABILITIES, PiAdapterOptions, PiRpcRuntimeAdapter,
 };

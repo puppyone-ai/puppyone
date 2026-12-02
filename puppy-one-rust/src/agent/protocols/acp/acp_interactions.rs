@@ -2,8 +2,8 @@
 //! response serialization for the ACP adapter.
 use super::acp_native_values::{array, event, record, safe_id_value, text};
 use super::acp_runtime_adapter::Inner;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::js;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Map, Value, json};

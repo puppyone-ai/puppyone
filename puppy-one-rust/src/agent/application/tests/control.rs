@@ -2,7 +2,7 @@
 //! `tests/integration/agent/controls/electron.agent-session-control.test.mjs`
 //! and the request-isolation case of `electron.agent-display-contract.test.mjs`.
 use super::harness::{HarnessOptions, create_sender, create_service_harness, run, settle};
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::ports::SessionCache;
 use crate::agent::application::session::agent_session_feed::MAX_PENDING_FRAMES;
 use crate::agent::contract::schema::assert_agent_session_control;

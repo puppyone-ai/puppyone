@@ -1,14 +1,14 @@
 //! `application/session/agent-session-feed.mjs`: a versioned snapshot plus
 //! change feed for disposable Renderer replicas.
 use super::super::ports::Logger;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_frame;
 use crate::agent::domain::agent_control_view::project_agent_control_view;
 use crate::agent::domain::agent_session_actor::Commit;
 use crate::agent::domain::agent_session_model::{SessionRef, session_metadata, session_snapshot};
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;

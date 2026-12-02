@@ -17,13 +17,13 @@ use super::agent_command_policy::{
 };
 use super::agent_start_transaction::{StartContext, execute_agent_start_transaction};
 use super::agent_turn_queue::{AgentTurnQueue, MAX_QUEUED_TURNS};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_session_model::{
     SessionRef, require_connected_session, session_metadata,
 };
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use serde_json::{Value, json};
 use std::rc::Rc;
 

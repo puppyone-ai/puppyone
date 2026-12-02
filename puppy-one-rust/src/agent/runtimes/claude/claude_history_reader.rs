@@ -1,20 +1,21 @@
 //! `runtimes/claude/claude-history-reader.mjs`.
 use super::claude_agent_sdk::{ClaudeSdk, SessionMessagesOptions};
-use super::claude_events::normalize_claude_history;
-use crate::agent::agent_error::AgentResult;
-use crate::agent::runtime::agent_history_read_result::agent_history_read_result;
-use serde_json::json;
+use super::claude_events::normalize_claude_history_typed;
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::runtime::agent_history_read_result::{
+    HistoryCoverageKind, HistoryCoverageReason, TypedHistoryReadResult,
+};
 
 /// Maximum number of native transcript messages retained when hydrating a
 /// Claude Code session (newest tail is kept when a session exceeds this bound).
 pub const CLAUDE_HISTORY_READ_LIMIT: usize = 1_000;
 
-/// `readClaudeHistory({ sdk, workspaceRoot, providerSessionId })`.
-pub async fn read_claude_history(
+/// Typed native Claude history read returning [`TypedHistoryReadResult`].
+pub async fn read_claude_history_typed(
     sdk: &dyn ClaudeSdk,
     workspace_root: &str,
     provider_session_id: Option<&str>,
-) -> AgentResult<serde_json::Value> {
+) -> AgentResult<TypedHistoryReadResult> {
     let session_id = provider_session_id.unwrap_or("");
     let messages = sdk
         .get_session_messages(
@@ -33,10 +34,25 @@ pub async fn read_claude_history(
     } else {
         messages.as_slice()
     };
-    agent_history_read_result(&json!({
-        "providerSessionId": provider_session_id,
-        "events": normalize_claude_history(window, session_id),
-        "coverage": if partial { "partial" } else { "complete" },
-        "reason": if partial { Some("read-limit") } else { None },
-    }))
+    TypedHistoryReadResult::new(
+        provider_session_id,
+        normalize_claude_history_typed(window, session_id),
+        if partial {
+            HistoryCoverageKind::Partial
+        } else {
+            HistoryCoverageKind::Complete
+        },
+        partial.then_some(HistoryCoverageReason::ReadLimit),
+    )
+}
+
+/// `readClaudeHistory({ sdk, workspaceRoot, providerSessionId })`.
+pub async fn read_claude_history(
+    sdk: &dyn ClaudeSdk,
+    workspace_root: &str,
+    provider_session_id: Option<&str>,
+) -> AgentResult<serde_json::Value> {
+    Ok(read_claude_history_typed(sdk, workspace_root, provider_session_id)
+        .await?
+        .to_value())
 }

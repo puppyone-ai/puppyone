@@ -1,6 +1,6 @@
 //! `runtime/history-source-scope.mjs`: runtime-specific callers supply only
 //! storage/profile selectors, never credentials.
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 

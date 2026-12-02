@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::installation::executable_resolver::{ResolutionContext, SearchContext};
+use crate::agent::tooling::installation::executable_resolver::{ResolutionContext, SearchContext};
 use core::prelude::v1::test;
 use std::cell::{Cell, RefCell};
 fn context(signal: CancelSignal) -> ResolutionContext {
@@ -219,7 +219,7 @@ fn missing_failed_or_replaced_installations_cannot_be_launched_from_cached_visib
 #[cfg(unix)]
 fn launch_rereads_environment_and_real_files_then_rejects_deletion_or_identity_replacement() {
     run_local(async {
-        use crate::agent::discovery::command_environment::EnvironmentSnapshot;
+        use crate::agent::tooling::discovery::command_environment::EnvironmentSnapshot;
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("old codex");

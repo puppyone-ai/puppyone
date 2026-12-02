@@ -1,8 +1,8 @@
 //! Own the non-Send resolver on one cancellable Tokio local runtime; GPUI only
 //! exchanges immutable evidence. No window owns or joins the worker thread.
 use crate::agent::{
-    agent_error::AgentResult,
-    installation::installation_service::{InstallationService, Progress, Snapshot},
+    domain::agent_error::AgentResult,
+    tooling::installation::installation_service::{InstallationService, Progress, Snapshot},
 };
 use std::{rc::Rc, sync::Arc};
 pub enum InstallationEvent {
@@ -119,15 +119,15 @@ impl Drop for InstallationHost {
 /// install. Called on an activation worker, not on the UI thread.
 pub fn resolve_installation_now(
     id: &str,
-) -> AgentResult<crate::agent::installation::executable_resolver::Observation> {
-    use crate::agent::discovery::executable_discovery_port::{
+) -> AgentResult<crate::agent::tooling::installation::executable_resolver::Observation> {
+    use crate::agent::tooling::discovery::executable_discovery_port::{
         DiscoveryPortOptions, ExecutableDiscoveryPort,
     };
-    use crate::agent::installation::executable_resolver::LocalAgentExecutableResolver;
+    use crate::agent::tooling::installation::executable_resolver::LocalAgentExecutableResolver;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| crate::agent::agent_error::AgentError::new(e.to_string()))?;
+        .map_err(|e| crate::agent::domain::agent_error::AgentError::new(e.to_string()))?;
     tokio::task::LocalSet::new().block_on(&runtime, async {
         LocalAgentExecutableResolver::new(
             None,

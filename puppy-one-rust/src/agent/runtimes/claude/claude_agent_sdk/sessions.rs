@@ -4,7 +4,7 @@
 //! Every read is a lite head/tail scan or one bounded transcript parse,
 //! exactly as the SDK reads them.
 use super::{ForkSessionOptions, ListSessionsOptions, SessionMessagesOptions};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::clock;
 use crate::platform::paths;

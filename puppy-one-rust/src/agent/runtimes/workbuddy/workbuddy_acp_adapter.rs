@@ -9,7 +9,7 @@ use super::workbuddy_discovery::{
 };
 use super::workbuddy_environment::WORKBUDDY_HOST_ENVIRONMENT;
 use super::workbuddy_history_source::work_buddy_history_source;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_client::AcpClient;
 use crate::agent::protocols::acp::acp_runtime_adapter::{
     AcpAdapterOptions, AcpRuntimeAdapter, CompletionInspector,

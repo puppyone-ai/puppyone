@@ -1,7 +1,7 @@
 //! `protocols/acp/acp-native-values.mjs`: ACP values in their public
 //! shapes.
 use super::acp_session_config::ConfigState;
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::contract::native_session_id::native_session_id;
 use crate::clock;
 use crate::text;

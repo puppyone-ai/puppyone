@@ -1,7 +1,7 @@
 //! `connections/probes/bounded-probe-command.mjs`: a minimal probe
 //! environment that never forwards credential-shaped variables.
-use crate::agent::agent_error::AgentResult;
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::transports::bounded_process_probe::{
     ProbeOptions, ProbeResult, run_bounded_process_probe,
 };

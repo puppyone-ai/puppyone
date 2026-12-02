@@ -3,7 +3,7 @@ use super::harness::{
     HarnessOptions, create_sender, create_service_harness, run, run_paused,
     semantic_reference_capabilities, settle,
 };
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::ports::{AttachmentStore, Pending};
 use crate::agent::runtime::agent_runtime_port::agent_provider_session_unavailable_error;
 use core::prelude::v1::test;
@@ -1505,7 +1505,7 @@ fn keeps_archive_and_delete_workspace_and_ownership_checks() {
                 .await
                 .unwrap();
             let request = json!({"sessionId": created["session"]["id"]});
-            let call = |sender: crate::agent::sender::Sender, root: &'static str| {
+            let call = |sender: crate::agent::runtime::sender::Sender, root: &'static str| {
                 let service = harness.service.clone();
                 let request = request.clone();
                 async move {

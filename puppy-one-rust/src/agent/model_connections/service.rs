@@ -21,7 +21,7 @@ use super::managed::{
 };
 use super::schema::{connection_error, model_route, parse_model_route};
 use super::snapshot::{CatalogStatus, ConnectionCatalog, ModelConnectionSnapshot};
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use serde_json::{Value, json};
 use std::{

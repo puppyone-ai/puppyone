@@ -43,7 +43,7 @@ mod tests {
     use super::*;
     use crate::agent::{
         application::tests_support::run_local,
-        installation::{
+        tooling::installation::{
             executable_resolver::{
                 Observation, ObservationRequest, SearchContext, resolve_executable_observation,
             },

@@ -10,7 +10,7 @@ use super::codex_history_reader::{
 };
 use super::codex_reference_input::build_codex_turn_input;
 use super::codex_standby::CodexStandbyPool;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
 use crate::agent::runtime::agent_runtime_port::{
     AgentRuntimeAdapter, is_agent_provider_session_unavailable_error,
@@ -1263,8 +1263,8 @@ mod discovery {
         parse_codex_version,
     };
     use crate::agent::application::tests_support::{installed_shell_fixture, run_local};
-    use crate::agent::discovery::bounded_process_probe::{ProbeRunner, default_probe_runner};
-    use crate::agent::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
+    use crate::agent::tooling::discovery::bounded_process_probe::{ProbeRunner, default_probe_runner};
+    use crate::agent::tooling::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
     use crate::agent::transports::executable_discovery::compare_versions;
     use core::prelude::v1::test;
     use std::cell::RefCell;

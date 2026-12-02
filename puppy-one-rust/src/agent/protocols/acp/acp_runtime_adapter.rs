@@ -22,8 +22,8 @@ use super::acp_session_config::{
     resolve_requested_acp_mode,
 };
 use super::acp_standby::{AcpStandbyEntry, AcpStandbyPool, PrecreatedAcpSession};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::application::agent_input_policy::requires_runtime_setup;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
@@ -37,7 +37,7 @@ use crate::agent::security::acp_workspace_files::AcpWorkspaceFileSystem;
 use crate::agent::security::authorized_project_instructions::{
     format_authorized_project_instructions, load_authorized_project_instructions,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::jsonl_rpc_connection::{ConnectionEvent, ConnectionOptions};
 use crate::agent::transports::rpc_connection::{
     ConnectionFactory, RpcConnection, jsonl_rpc_connection_factory,

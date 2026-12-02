@@ -6,9 +6,9 @@ use super::claude::claude_discovery::{
 use super::cursor::cursor_discovery::{CursorDiscoveryOptions, discover_cursor_backend};
 use super::opencode_native::opencode_native_discovery::build_user_open_code_environment;
 use crate::agent::application::tests_support::{installed_shell_fixture, run_local};
-use crate::agent::discovery::bounded_process_probe::{ProbeRunner, default_probe_runner};
-use crate::agent::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::tooling::discovery::bounded_process_probe::{ProbeRunner, default_probe_runner};
+use crate::agent::tooling::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
 use crate::agent::runtime::agent_runtime_registry::{
     RuntimeCatalogEntry, public_runtime_readiness,
 };

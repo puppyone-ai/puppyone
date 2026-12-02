@@ -6,12 +6,12 @@ use super::puppyone_agent_kernel::{
     PUPPYONE_PI_KERNEL, PUPPYONE_PI_KERNEL_PROTOCOL, PUPPYONE_PI_KERNEL_VERSION,
 };
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
-use crate::agent::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
+use crate::agent::tooling::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::executable_discovery::{BoundedRun, RunBounded, run_bounded};
 use crate::platform::paths;
 use crate::text;
@@ -63,7 +63,7 @@ pub async fn discover_puppyone_agent_worker(
             .into_owned()
     });
     let platform = options.platform.clone().unwrap_or_else(|| {
-        crate::agent::discovery::bounded_process_probe::node_platform().to_string()
+        crate::agent::tooling::discovery::bounded_process_probe::node_platform().to_string()
     });
     let base_env = options
         .env

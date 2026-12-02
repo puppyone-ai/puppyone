@@ -1,9 +1,9 @@
 //! Authoritative runtime resolution through the public AgentService boundary.
 use super::harness::{FakePersistence, create_sender};
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::tests_support::run_local;
-use crate::agent::connections::runtime_discovery_cache::CachedRuntimeDiscovery;
+use crate::agent::tooling::connections::runtime_discovery_cache::CachedRuntimeDiscovery;
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
 };
@@ -11,7 +11,7 @@ use crate::agent::runtime::agent_runtime_registry::{
     AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
 };
 use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};

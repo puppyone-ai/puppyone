@@ -1,9 +1,9 @@
 //! `platform/windows/command-environment.mjs`: a new child of Desktop
 //! inherits its old PATH, so the persistent PATH is read afresh.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::bounded_process_probe::{ProbeOptions, ProbeRunner};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::bounded_process_probe::{ProbeOptions, ProbeRunner};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths::flavor::{win32_is_absolute, win32_join};
 use serde_json::Value;
 use std::path::Path;

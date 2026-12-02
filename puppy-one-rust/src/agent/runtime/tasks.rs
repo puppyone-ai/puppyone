@@ -2,7 +2,7 @@
 //! delay, results several callers await, and cancellation that carries its
 //! reason (a tokio [`CancellationToken`] plus the error the cancelled work
 //! fails with). Local tasks themselves are `tokio::task::spawn_local`.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, Shared};
 use std::cell::{Cell, RefCell};

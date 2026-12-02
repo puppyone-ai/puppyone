@@ -2,7 +2,7 @@
 use super::cursor_acp_adapter::cursor_acp_adapter;
 use super::cursor_discovery::{CursorDiscoveryOptions, create_cursor_discovery};
 use super::cursor_identity::{CURSOR_RUNTIME_DESCRIPTOR, CURSOR_RUNTIME_MANIFEST};
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, Logger};
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};

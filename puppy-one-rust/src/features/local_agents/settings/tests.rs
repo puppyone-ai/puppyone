@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::installation::{
+use crate::agent::tooling::installation::{
     executable_resolver::{Observation, ResolutionContext, ResolvedCandidate, SearchContext},
     installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY,
     installation_service::InstallationService,

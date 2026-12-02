@@ -9,11 +9,11 @@ use super::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry,
     get_local_agent_installation_definition,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::discovery::discovery_io_budget::run_discovery_io;
-use crate::agent::discovery::executable_discovery_port::ExecutableDiscoveryPort;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::discovery_io_budget::run_discovery_io;
+use crate::agent::tooling::discovery::executable_discovery_port::ExecutableDiscoveryPort;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths;
 use crate::text;
 use regex::Regex;

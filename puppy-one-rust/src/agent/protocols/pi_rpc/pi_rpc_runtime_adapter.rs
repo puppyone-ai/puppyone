@@ -7,8 +7,8 @@ use super::pi_prompt_input::{
 use super::pi_rpc_client::{
     PiClient, PiClientEvent, PiClientFactory, PiClientOptions, pi_rpc_client_factory,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::application::agent_input_policy::requires_runtime_setup;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::runtime::agent_history_read_result::agent_history_read_result;
@@ -17,7 +17,7 @@ use crate::agent::runtime::agent_runtime_port::{
 };
 use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
 use crate::agent::runtime::native_persistence_reporter::NativePersistenceReporter;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::jsonl_rpc_connection::{RequestOptions, Spawner};
 use crate::clock;
 use crate::text;

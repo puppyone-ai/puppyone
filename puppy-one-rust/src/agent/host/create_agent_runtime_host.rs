@@ -1,7 +1,7 @@
 //! `bootstrap/create-agent-runtime-host.mjs`: the only production
 //! composition root that imports concrete Agent runtimes.
-use crate::agent::agent_error::AgentResult;
-use crate::agent::discovery::command_environment::CachedCommandEnvironment;
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use crate::agent::protocols::acp::acp_runtime_adapter::Logger;
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_registry::{

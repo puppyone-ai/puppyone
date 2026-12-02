@@ -1,6 +1,6 @@
 //! `shared/model-connections/schema.mjs`: the model-connection error codes
 //! and model routes the Agent runtime shares with Settings.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::text;
 use regex::Regex;
 use std::sync::LazyLock;

@@ -2,7 +2,7 @@
 //! lease on one model connection, and the worker launch that receives the
 //! connection's private configuration over a dedicated pipe.
 use super::puppyone_agent_environment::strip_puppyone_provider_credentials;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::model_connections::schema::{connection_error, model_route, parse_model_route};
 use crate::agent::protocols::pi_rpc::pi_rpc_client::{PiClient, PiClientOptions, PiRpcClient};
 use crate::agent::transports::jsonl_rpc_connection::{
@@ -89,7 +89,7 @@ pub fn spawn_with_model_configuration(configuration: Value, spawn: Option<Spawne
     let payload = configuration.to_string().into_bytes();
     Rc::new(move |options: &ConnectionOptions| {
         let mut options = options.clone();
-        let env: crate::agent::discovery::command_environment::EnvMap = options
+        let env: crate::agent::tooling::discovery::command_environment::EnvMap = options
             .env
             .clone()
             .unwrap_or_default()
@@ -193,7 +193,7 @@ impl ModelConnectionBinding {
 
     /// `binding.createClient(options)`.
     pub fn create_client(&self, mut options: PiClientOptions) -> AgentResult<Rc<dyn PiClient>> {
-        let env: crate::agent::discovery::command_environment::EnvMap = options
+        let env: crate::agent::tooling::discovery::command_environment::EnvMap = options
             .env
             .clone()
             .unwrap_or_default()

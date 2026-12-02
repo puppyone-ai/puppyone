@@ -1,13 +1,13 @@
 //! `application/session/agent-history-hydration.mjs`: opening a
 //! conversation uses its existing Actor and its own adapter connection.
 use super::super::agent_event_journal::AgentEventJournal;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_session_model::SessionRef;
 use crate::agent::runtime::agent_history_read_result::assert_agent_history_read_result;
 use crate::agent::runtime::agent_runtime_port::is_agent_provider_session_unavailable_error;
 use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;

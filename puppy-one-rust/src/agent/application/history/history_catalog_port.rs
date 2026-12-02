@@ -3,7 +3,7 @@
 //! catalog trait itself ([`HistoryCatalog`]); a missing catalog answers
 //! every call with "History catalog is unavailable."
 use super::super::ports::{Guard, HistoryCatalog, Pending};
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use serde_json::Value;
 use std::rc::Rc;
 

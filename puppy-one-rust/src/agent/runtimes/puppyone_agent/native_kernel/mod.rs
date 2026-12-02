@@ -15,7 +15,7 @@ mod tests;
 pub use turn::{Complete, CompleteRequest};
 
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::transports::jsonl_rpc_connection::{ConnectionOptions, ProcessIo, Spawner};
 use crate::text;
 use serde_json::{Value, json};
@@ -565,8 +565,8 @@ pub fn native_kernel_readiness(user_data_path: &str, executable_path: &str) -> A
             "{BUILT_IN_AGENT_DISPLAY_NAME} launch paths are unavailable."
         )));
     }
-    let base: crate::agent::discovery::command_environment::EnvMap = std::env::vars().collect();
-    let platform = crate::agent::discovery::bounded_process_probe::node_platform();
+    let base: crate::agent::tooling::discovery::command_environment::EnvMap = std::env::vars().collect();
+    let platform = crate::agent::tooling::discovery::bounded_process_probe::node_platform();
     let environment = super::puppyone_agent_environment::build_puppyone_agent_environment(
         &base, &profile, platform,
     )?;
@@ -593,8 +593,8 @@ pub fn native_kernel_readiness(user_data_path: &str, executable_path: &str) -> A
 pub fn create_native_kernel_discovery(
     user_data_path: String,
     executable_path: String,
-) -> crate::agent::connections::runtime_discovery_cache::CachedRuntimeDiscovery {
-    crate::agent::connections::runtime_discovery_cache::CachedRuntimeDiscovery::new(
+) -> crate::agent::tooling::connections::runtime_discovery_cache::CachedRuntimeDiscovery {
+    crate::agent::tooling::connections::runtime_discovery_cache::CachedRuntimeDiscovery::new(
         Rc::new(move |_signal| {
             let readiness = native_kernel_readiness(&user_data_path, &executable_path);
             Box::pin(async move { readiness })

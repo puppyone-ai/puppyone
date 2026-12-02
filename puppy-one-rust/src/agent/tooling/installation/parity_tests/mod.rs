@@ -8,8 +8,8 @@ use super::installation_registry::{
     default_installation_definitions,
 };
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::tooling::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
 use std::os::unix::fs::{PermissionsExt, symlink};

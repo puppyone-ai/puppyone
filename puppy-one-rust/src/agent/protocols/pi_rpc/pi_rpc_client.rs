@@ -1,9 +1,9 @@
 //! `protocols/pi-rpc/pi-rpc-client.mjs`: a strict LF-delimited client for
 //! Pi's official, non-JSON-RPC RPC protocol.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js;
-use crate::agent::tasks::spawn_after;
+use crate::agent::runtime::tasks::spawn_after;
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionOptions, ProcessIo, RequestOptions, Spawner, spawn_managed_process,
 };

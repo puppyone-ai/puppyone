@@ -749,7 +749,7 @@ fn uses_the_same_native_id_rules_through_persistence_and_the_event_envelope() {
         let Fixture { catalog, .. } = fixture();
         let native_id = format!("profile/{}", "a".repeat(500));
         catalog.upsert_native(&record(&native_id)).await.unwrap();
-        use crate::agent::agent_error::AgentResult;
+        use crate::agent::domain::agent_error::AgentResult;
         use crate::agent::application::history::agent_history_queries::AgentHistoryQueries;
         use crate::agent::application::history::native_conversation_indexer::NativeConversationIndexer;
         use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
@@ -757,7 +757,7 @@ fn uses_the_same_native_id_rules_through_persistence_and_the_event_envelope() {
         use crate::agent::runtime::agent_runtime_registry::{
             AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
         };
-        use crate::agent::tasks::CancelSignal;
+        use crate::agent::runtime::tasks::CancelSignal;
         struct NoDiscovery;
         impl RuntimeDiscovery for NoDiscovery {
             fn discover(
@@ -809,8 +809,8 @@ fn uses_the_same_native_id_rules_through_persistence_and_the_event_envelope() {
             public["sessions"][0]["providerSessionId"],
             native_id.as_str()
         );
-        let envelope = crate::agent::agent_events::create_agent_event_envelope(
-            crate::agent::agent_events::EnvelopeInput {
+        let envelope = crate::agent::domain::agent_events::create_agent_event_envelope(
+            crate::agent::domain::agent_events::EnvelopeInput {
                 sequence: 1,
                 session_id: "product-id".into(),
                 runtime_id: "codex".into(),

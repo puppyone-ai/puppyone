@@ -1,10 +1,10 @@
 //! Both native pipe protocols obey the same cancellation and process lifetime contract.
 use super::jsonl_rpc_connection::{ConnectionOptions, JsonlRpcConnection, RequestOptions, Spawner};
 use super::test_support::fake_spawner;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::tests_support::run_local;
 use crate::agent::protocols::pi_rpc::pi_rpc_client::{PiClientOptions, PiRpcClient};
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -88,7 +88,7 @@ fn cancellation_before_dispatch_writes_nothing_and_after_dispatch_keeps_delivery
             let (spawner, child) = fake_spawner(true);
             let connection = Client::new(pi, spawner, None);
             let before = Canceller::new();
-            before.cancel(crate::agent::agent_error::AgentError::new("Cancelled"));
+            before.cancel(crate::agent::domain::agent_error::AgentError::new("Cancelled"));
             let error = connection
                 .request(RequestOptions {
                     signal: Some(before.signal()),
@@ -112,7 +112,7 @@ fn cancellation_before_dispatch_writes_nothing_and_after_dispatch_keeps_delivery
                 })
             };
             wait_until(|| !child.writes.borrow().is_empty()).await;
-            after.cancel(crate::agent::agent_error::AgentError::new("Cancelled"));
+            after.cancel(crate::agent::domain::agent_error::AgentError::new("Cancelled"));
             assert_eq!(
                 pending
                     .await
@@ -329,7 +329,7 @@ fn cancelled_waits_ignore_late_replies_beyond_the_retained_receipt_window() {
                     })
                 };
                 wait_until(|| child.messages().len() == index + 1).await;
-                controller.cancel(crate::agent::agent_error::AgentError::new("cancelled"));
+                controller.cancel(crate::agent::domain::agent_error::AgentError::new("cancelled"));
                 assert_eq!(
                     pending
                         .await

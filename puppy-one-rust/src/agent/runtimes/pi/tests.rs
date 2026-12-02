@@ -4,10 +4,10 @@
 use super::pi_discovery::{PiDiscoveryOptions, discover_pi_executable};
 use super::pi_identity::PI_RUNTIME_DESCRIPTOR;
 use super::pi_rpc_adapter::pi_rpc_adapter;
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::tests_support::run_local;
 #[cfg(unix)]
-use crate::agent::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
+use crate::agent::tooling::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
 use crate::agent::domain::agent_session_actor::{ActorOptions, AgentSessionActor, EventInput};
 use crate::agent::protocols::pi_rpc::pi_rpc_client::fake::FakePiClient;
 use crate::agent::protocols::pi_rpc::pi_rpc_client::{PiClient, PiClientFactory};
@@ -547,7 +547,7 @@ fn requires_the_installed_executable_to_expose_the_official_rpc_mode() {
         );
         let probes: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
         let recorded = probes.clone();
-        let real = crate::agent::discovery::bounded_process_probe::default_probe_runner();
+        let real = crate::agent::tooling::discovery::bounded_process_probe::default_probe_runner();
         let mut options = discovery_options(Some(executable.clone()));
         options.run_probe = Some(Rc::new(move |file, args, options| {
             recorded.borrow_mut().push(args.clone());

@@ -1,7 +1,7 @@
 //! `protocols/acp/acp-prompt-input.mjs`: a turn's prompt and references as
 //! ACP prompt content blocks.
 use super::acp_limits::ACP_INLINE_IMAGE_MAX_BYTES;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::reference_input::classify_agent_attachment;
 use crate::agent::domain::agent_reference_error::{agent_reference_error, codes};

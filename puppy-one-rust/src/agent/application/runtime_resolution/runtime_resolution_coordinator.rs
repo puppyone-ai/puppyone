@@ -4,8 +4,8 @@
 use super::super::agent_input_policy::readiness_with_account_state;
 use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::runtime_readiness_store::RuntimeReadinessStore;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::runtime_schema::{
     normalize_capability_snapshot, sanitize_agent_runtime_descriptor,
@@ -15,7 +15,7 @@ use crate::agent::runtime::agent_runtime_registry::{
     AgentRuntimeRegistry, RuntimeCatalogEntry, public_runtime_readiness,
 };
 use crate::agent::runtime::agent_runtime_resolution::agent_runtime_resolution_error;
-use crate::agent::tasks::{SharedTask, shared};
+use crate::agent::runtime::tasks::{SharedTask, shared};
 use crate::text;
 use regex::Regex;
 use serde_json::{Value, json};

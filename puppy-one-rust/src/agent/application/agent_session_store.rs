@@ -1,9 +1,9 @@
 //! `application/agent-session-store.mjs`: Main-owned application-session
 //! identity, window ownership and retirement.
 use super::agent_input_policy::{normalize_required_id, require_sender_id};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_model::SessionRef;
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;

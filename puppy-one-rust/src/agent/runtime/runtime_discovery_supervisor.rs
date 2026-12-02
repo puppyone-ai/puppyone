@@ -1,7 +1,7 @@
 //! `runtime/runtime-discovery-supervisor.mjs`: host-owned deadline and one
 //! outstanding native probe per runtime.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::{CancelSignal, Canceller, SharedTask, shared};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};

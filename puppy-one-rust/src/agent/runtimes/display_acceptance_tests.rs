@@ -1,6 +1,6 @@
 //! Native protocol acceptance from electron.agent-display-contract.test.mjs
 //! and provider-activity-routing.test.mjs at the frozen TS reference.
-use crate::agent::agent_events::{EnvelopeInput, create_agent_event_envelope};
+use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_types::AgentDisplay;
 use crate::agent::domain::agent_session_actor::{ActorOptions, EventInput, SessionActor};
@@ -360,7 +360,7 @@ fn session(runtime: &str) -> crate::agent::domain::agent_session_model::SessionR
     use crate::agent::domain::agent_session_model::{
         SessionRecordInput, create_agent_session_record,
     };
-    use crate::agent::sender::Sender;
+    use crate::agent::runtime::sender::Sender;
     use std::rc::Rc;
     create_agent_session_record(SessionRecordInput {
         id: "session".into(),
@@ -621,7 +621,7 @@ fn restored_and_live_file_change_paths_become_workspace_relative() {
     use crate::agent::domain::agent_session_model::{
         SessionRecordInput, create_agent_session_record,
     };
-    use crate::agent::sender::Sender;
+    use crate::agent::runtime::sender::Sender;
     use std::rc::Rc;
     run(async {
         let envelope = |path: &str| {

@@ -569,8 +569,8 @@ fn pi_envelope(
     item_id: Option<&str>,
     turn_id: Option<&str>,
 ) -> Result<Value, crate::agent::contract::ContractError> {
-    crate::agent::agent_events::create_agent_event_envelope(
-        crate::agent::agent_events::EnvelopeInput {
+    crate::agent::domain::agent_events::create_agent_event_envelope(
+        crate::agent::domain::agent_events::EnvelopeInput {
             sequence,
             session_id: "session".into(),
             runtime_id: "pi".into(),

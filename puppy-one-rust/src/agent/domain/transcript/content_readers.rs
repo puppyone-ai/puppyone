@@ -3,7 +3,7 @@
 use crate::agent::contract::dto::UsageMetrics;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
-use crate::agent::migrations::legacy_file_change_evidence::legacy_file_change_evidence;
+use crate::agent::storage::legacy_file_change_evidence::legacy_file_change_evidence;
 use crate::text;
 use serde_json::{Map, Value};
 

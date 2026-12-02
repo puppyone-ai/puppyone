@@ -9,7 +9,7 @@ use super::puppyone_agent_approval::parse_puppyone_agent_approval_request;
 use super::puppyone_agent_history_source::puppyone_agent_history_source;
 use super::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_DESCRIPTOR;
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::model_connections::schema::{connection_error, parse_model_route};
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
@@ -20,7 +20,7 @@ use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
 use crate::agent::security::authorized_project_instructions::{
     format_authorized_project_instructions, load_authorized_project_instructions,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

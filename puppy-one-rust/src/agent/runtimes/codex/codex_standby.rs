@@ -9,8 +9,8 @@
 //! - Authentication (`account/read`) is never cached here; only the normalized
 //!   model catalog is cached so slow upstream `model/list` network timeouts do
 //!   not stall session creation.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::spawn_after;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::spawn_after;
 use crate::agent::transports::jsonl_rpc_connection::ConnectionEvent;
 use crate::agent::transports::rpc_connection::RpcConnection;
 use futures_util::future::join_all;

@@ -2,9 +2,9 @@
 //! stream-json stdio, its arguments and environment, stdin writes and the
 //! exit observation.
 use super::{CLAUDE_AGENT_SDK_VERSION, QueryOptions, SpawnOptions};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::tasks::{CancelSignal, Canceller, spawn_after};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, spawn_after};
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionOptions, ProcessIo, spawn_managed_process,
 };
@@ -159,7 +159,7 @@ impl ProcessTransport {
         else {
             return Err(AgentError::new(format!(
                 "Native CLI binary for {}-{} not found. Reinstall @anthropic-ai/claude-agent-sdk without --omit=optional, or set options.pathToClaudeCodeExecutable.",
-                crate::agent::discovery::bounded_process_probe::node_platform(),
+                crate::agent::tooling::discovery::bounded_process_probe::node_platform(),
                 std::env::consts::ARCH,
             )));
         };

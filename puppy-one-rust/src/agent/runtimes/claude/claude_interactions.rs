@@ -2,8 +2,8 @@
 //! question requests correlated to the active turn, and their responses.
 use super::claude_agent_sdk::PermissionOptions;
 use super::claude_native_values::{as_array, bounded, humanize, safe_id};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::{bound_renderer_value, redact_secrets};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secrets};
 use crate::agent::contract::js;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Map, Value, json};

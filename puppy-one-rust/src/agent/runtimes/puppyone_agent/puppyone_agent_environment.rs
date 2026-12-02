@@ -1,8 +1,8 @@
 //! `runtimes/puppyone-agent/puppyone-agent-environment.mjs`: the narrow
 //! environment the product-owned worker inherits.
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::platform::paths;
 
 const EXACT_ENVIRONMENT_KEYS: &[&str] = &[

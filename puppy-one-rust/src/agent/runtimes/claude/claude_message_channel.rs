@@ -1,7 +1,7 @@
 //! `runtimes/claude/claude-message-channel.mjs`: the Agent SDK's async
 //! input channel that keeps one Claude Code query alive across turns.
 use super::claude_agent_sdk::PromptSource;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::text;
 use futures_util::future::LocalBoxFuture;
 use regex::Regex;

@@ -2,9 +2,9 @@
 //! bounded output, a hard deadline and cancellation. Runtime probes and
 //! platform environment acquisition share these budgets.
 use super::command_environment::EnvMap;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::windows::process_invocation::resolve_process_invocation;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::windows::process_invocation::resolve_process_invocation;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths::flavor::{posix_is_absolute, win32_is_absolute};
 use crate::text;
 use futures_util::future::LocalBoxFuture;

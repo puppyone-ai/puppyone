@@ -7,7 +7,7 @@ use super::hermes_discovery::{
 use super::hermes_history_source::hermes_history_source;
 use super::hermes_identity::HERMES_RUNTIME_DESCRIPTOR;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::protocols::acp::acp_runtime_adapter::AcpAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::transports::bounded_process_probe::ProbeResult;

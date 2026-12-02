@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::bounded_process_probe::ProbeResult;
-use crate::agent::tasks::Canceller;
+use crate::agent::tooling::discovery::bounded_process_probe::ProbeResult;
+use crate::agent::runtime::tasks::Canceller;
 use core::prelude::v1::test;
 use std::cell::Cell;
 use std::rc::Rc;

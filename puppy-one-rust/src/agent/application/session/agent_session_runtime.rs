@@ -13,8 +13,8 @@ use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::super::runtime_resolution::runtime_resolution_coordinator::{
     ResolvedRuntime, RuntimeResolutionCoordinator,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
@@ -29,7 +29,7 @@ use crate::agent::runtime::agent_runtime_port::{
 use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
 use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
 use crate::agent::runtime::history_source_scope::assert_history_source_scope;
-use crate::agent::tasks::{SharedTask, shared, spawn_after};
+use crate::agent::runtime::tasks::{SharedTask, shared, spawn_after};
 use crate::clock;
 use crate::text;
 use serde_json::{Value, json};
@@ -774,7 +774,7 @@ impl AgentSessionRuntime {
     /// `runtimeSession.requireOwnedSession(sender, id)`.
     pub fn require_owned_session(
         &self,
-        sender: &crate::agent::sender::Sender,
+        sender: &crate::agent::runtime::sender::Sender,
         id: Option<&Value>,
     ) -> AgentResult<SessionRef> {
         self.0.store.require_owned(sender, id)

@@ -4,8 +4,8 @@ use super::super::ports::{Guard, HistoryCatalog};
 use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::super::runtime_resolution::runtime_resolution_coordinator::RuntimeResolutionCoordinator;
 use super::history_operation::{history_failure, observe_history_operation};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::history_schema::{
     history_cursor, history_locators, history_page_size, limits,
 };
@@ -13,7 +13,7 @@ use crate::agent::contract::js::Obj;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};
 use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
 use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
-use crate::agent::tasks::{Canceller, SharedTask, shared};
+use crate::agent::runtime::tasks::{Canceller, SharedTask, shared};
 use crate::clock;
 use crate::text;
 use regex::Regex;
@@ -305,7 +305,7 @@ impl NativeConversationIndexer {
             .max(1) as u64;
         let timer = {
             let controller = controller.clone();
-            crate::agent::tasks::spawn_after(
+            crate::agent::runtime::tasks::spawn_after(
                 std::time::Duration::from_millis(remaining),
                 move || controller.cancel(history_failure("History query timed out.", None, None)),
             )

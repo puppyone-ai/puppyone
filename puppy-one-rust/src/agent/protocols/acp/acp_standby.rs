@@ -11,8 +11,8 @@
 //!   `OPENCODE_DB=":memory:"` metadata mode is never parked as a live session).
 use super::acp_client::AcpHandshakeState;
 use super::acp_native_values::SessionConfig;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::spawn_after;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::spawn_after;
 use crate::agent::transports::jsonl_rpc_connection::ConnectionEvent;
 use crate::agent::transports::rpc_connection::RpcConnection;
 use futures_util::future::join_all;

@@ -5,7 +5,7 @@ use crate::agent::agent_error::AgentError;
 use crate::agent::application::tests::harness::{
     Harness, HarnessOptions, create_service_harness, run, run_paused,
 };
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
 use crate::features::desktop_agent::application::agent_controller_state::{
     AgentControllerPhase, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy,

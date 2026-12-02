@@ -3,7 +3,7 @@
 use super::cursor_completion_inspector::CursorCompletionInspector;
 use super::cursor_history_source::cursor_history_source;
 use super::cursor_identity::CURSOR_RUNTIME_DESCRIPTOR;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_runtime_adapter::{
     AcpAdapterOptions, AcpRuntimeAdapter, CompletionInspector,
 };

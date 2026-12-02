@@ -2,7 +2,7 @@
 //! the shared first-party ACP runtime core.
 use super::hermes_history_source::hermes_history_source;
 use super::hermes_identity::HERMES_RUNTIME_DESCRIPTOR;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, AcpRuntimeAdapter};
 use serde_json::Value;
 use std::rc::Rc;

@@ -1,7 +1,7 @@
 //! A scripted native process for transport and adapter tests (the
 //! product's `createChild()` fakes).
 use super::jsonl_rpc_connection::{ConnectionOptions, ProcessIo, Spawner};
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use std::cell::RefCell;
 use std::rc::Rc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};

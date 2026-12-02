@@ -1,8 +1,8 @@
 //! `connections/runtime-discovery-cache.mjs`: a bounded, refreshable and
 //! single-flight cache for one runtime discovery.
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::agent_runtime_registry::RuntimeDiscovery;
-use crate::agent::tasks::{CancelSignal, SharedTask, shared};
+use crate::agent::runtime::tasks::{CancelSignal, SharedTask, shared};
 use crate::clock;
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;

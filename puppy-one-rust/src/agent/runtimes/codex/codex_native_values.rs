@@ -1,6 +1,6 @@
 //! `runtimes/codex/codex-native-values.mjs`: Codex app-server values read
 //! into the provider-neutral shapes.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::clock;
 use crate::text;

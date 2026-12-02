@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use core::prelude::v1::test;
 use futures_util::future::join_all;
 use std::sync::{Arc, Condvar, Mutex};

@@ -1,6 +1,6 @@
 //! `local-agent-installation/definitions/pi.mjs`.
 use super::{executable_name, join};
-use crate::agent::installation::installation_definition::{
+use crate::agent::tooling::installation::installation_definition::{
     CandidateSpec, IdentityPolicy, InstallationDefinition,
 };
 use std::path::Path;

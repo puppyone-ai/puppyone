@@ -1,13 +1,13 @@
 //! `runtimes/claude/claude-discovery.mjs`: the user's Claude Code CLI, its
 //! version and the streaming controls the Agent SDK requires.
 use super::claude_agent_sdk::{CLAUDE_AGENT_SDK_VERSION, ClaudeSdk, NativeClaudeSdk};
-use crate::agent::agent_error::AgentResult;
-use crate::agent::agent_events::redact_secret_text;
-use crate::agent::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::domain::agent_events::redact_secret_text;
+use crate::agent::tooling::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::discovery::executable_discovery_port::ReadEnvironment;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
     BoundedRun, DiscoverExecutableOptions, DiscoverFn, RunBounded, build_agent_environment,
@@ -93,7 +93,7 @@ pub async fn discover_claude_runtime(
             .clone()
             .unwrap_or_else(|| std::env::vars().collect());
         let platform = options.platform.clone().unwrap_or_else(|| {
-            crate::agent::discovery::bounded_process_probe::node_platform().to_string()
+            crate::agent::tooling::discovery::bounded_process_probe::node_platform().to_string()
         });
         let environment = build_agent_environment(&base, &EnvMap::new(), &platform);
         return Ok(Obj::new()

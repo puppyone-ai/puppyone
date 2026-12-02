@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::installation::installation_service::{
+use crate::agent::tooling::installation::installation_service::{
     CreateContext, InstallationService, Resolve, Source, Status,
 };
 
@@ -65,7 +65,7 @@ fn shell_environment(home: &Path) -> EnvMap {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_real_blocking_shell_profile_is_bounded_and_a_fixed_profile_is_read_again() {
-    use crate::agent::discovery::command_environment::{
+    use crate::agent::tooling::discovery::command_environment::{
         ReadEnvironmentOptions, read_user_command_environment,
     };
     run_local(async {
@@ -104,13 +104,13 @@ fn a_real_blocking_shell_profile_is_bounded_and_a_fixed_profile_is_read_again() 
 #[test]
 fn refreshed_shell_discovery_terminal_launch_and_runtime_readiness_use_the_same_fresh_environment()
 {
-    use crate::agent::discovery::bounded_process_probe::{ProbeOptions, run_bounded_process_probe};
-    use crate::agent::discovery::executable_discovery_port::default_read_environment;
+    use crate::agent::tooling::discovery::bounded_process_probe::{ProbeOptions, run_bounded_process_probe};
+    use crate::agent::tooling::discovery::executable_discovery_port::default_read_environment;
     use crate::agent::host::TerminalLaunchResolver;
     use crate::agent::runtimes::codex::codex_discovery::{
         CodexDiscoveryOptions, discover_codex_executable,
     };
-    use crate::agent::tasks::CancelSignal;
+    use crate::agent::runtime::tasks::CancelSignal;
     use crate::platform::terminal::shell::ShellHost;
     use std::cell::Cell;
     run_local(async {

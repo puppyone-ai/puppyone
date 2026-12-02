@@ -1,6 +1,6 @@
 //! `protocols/acp/acp-methods.mjs`: ACP method names and their legacy
 //! aliases.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use std::collections::HashMap;
 
 pub const ACP_PROTOCOL_VERSION: i64 = 1;

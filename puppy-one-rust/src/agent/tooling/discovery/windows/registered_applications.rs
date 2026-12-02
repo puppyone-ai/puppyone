@@ -1,8 +1,8 @@
 //! `platform/windows/registered-applications.mjs`: resolve Windows desktop
 //! applications from OS-owned registration instead of install-directory
 //! guesses.
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths::flavor::{win32_basename, win32_is_absolute, win32_join};
 use crate::text;
 use regex::Regex;
@@ -42,7 +42,7 @@ pub async fn find_registered_applications(
     environment: &EnvMap,
     application_names: &[String],
     signal: Option<&CancelSignal>,
-) -> crate::agent::agent_error::AgentResult<Vec<RegisteredApplication>> {
+) -> crate::agent::domain::agent_error::AgentResult<Vec<RegisteredApplication>> {
     if node_platform != "win32" {
         return Ok(Vec::new());
     }

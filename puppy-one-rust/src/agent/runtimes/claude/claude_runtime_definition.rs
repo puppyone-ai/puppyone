@@ -4,7 +4,7 @@ use super::claude_discovery::{
     ClaudeDiscoveryOptions, SdkLoader, create_claude_discovery, default_sdk_loader,
 };
 use super::claude_identity::CLAUDE_RUNTIME_MANIFEST;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
 use std::rc::Rc;

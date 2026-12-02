@@ -5,8 +5,8 @@ use super::agent_control_view::project_agent_control_view;
 use super::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use super::agent_session_actor::{ActorOptions, SessionActor};
 use super::agent_session_control::is_agent_idle_disconnect;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::is_agent_event_envelope;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::contract::dto::{
     AgentEvent, AgentProjection, Capabilities, Mode, Model, RuntimeDescriptor, SessionControl,
     SessionCursor,
@@ -18,8 +18,8 @@ use crate::agent::contract::runtime_schema::{
 };
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
-use crate::agent::sender::Sender;
-use crate::agent::tasks::SharedTask;
+use crate::agent::runtime::sender::Sender;
+use crate::agent::runtime::tasks::SharedTask;
 use crate::clock;
 use serde_json::Value;
 use std::cell::{Ref, RefCell, RefMut};

@@ -2,9 +2,9 @@
 //! command environment per scan. No completed environment cache.
 use super::bounded_process_probe::{ProbeOptions, ProbeRunner, default_probe_runner};
 use super::executable_discovery_port::ReadEnvironment;
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::windows::command_environment::read_windows_command_environment;
-use crate::agent::tasks::{CancelSignal, SharedTask, shared};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::windows::command_environment::read_windows_command_environment;
+use crate::agent::runtime::tasks::{CancelSignal, SharedTask, shared};
 use crate::clock;
 use crate::platform::paths::flavor::{posix_basename, posix_is_absolute};
 use futures_util::future::LocalBoxFuture;

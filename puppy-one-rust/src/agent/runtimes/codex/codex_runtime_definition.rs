@@ -3,7 +3,7 @@ use super::codex_app_server_adapter::{CodexAdapterOptions, CodexAppServerAdapter
 use super::codex_discovery::{CodexDiscoveryOptions, create_codex_discovery};
 use super::codex_identity::CODEX_RUNTIME_MANIFEST;
 use super::codex_standby::CodexStandbyPool;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
 use serde_json::Value;

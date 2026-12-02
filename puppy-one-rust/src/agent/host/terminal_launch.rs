@@ -1,20 +1,22 @@
 //! Launch-time authority for a trusted installation ID. Discovery snapshots
 //! only decide what to show; each process start resolves and verifies anew.
 use crate::agent::{
-    agent_error::{AgentError, AgentResult},
-    discovery::{
-        command_environment::EnvMap,
-        executable_discovery_port::{DiscoveryPortOptions, ExecutableDiscoveryPort},
-    },
-    installation::{
-        executable_resolver::{
-            LocalAgentExecutableResolver, Observation, ResolvedCandidate,
-            assert_executable_identity, safe_absolute_path,
+    domain::agent_error::{AgentError, AgentResult},
+    runtime::tasks::CancelSignal,
+    tooling::{
+        discovery::{
+            command_environment::EnvMap,
+            executable_discovery_port::{DiscoveryPortOptions, ExecutableDiscoveryPort},
         },
-        installation_registry::{DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry},
-        installation_service::{CreateContext, Resolve},
+        installation::{
+            executable_resolver::{
+                LocalAgentExecutableResolver, Observation, ResolvedCandidate,
+                assert_executable_identity, safe_absolute_path,
+            },
+            installation_registry::{DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry},
+            installation_service::{CreateContext, Resolve},
+        },
     },
-    tasks::CancelSignal,
 };
 use futures_util::future::LocalBoxFuture;
 use std::rc::Rc;

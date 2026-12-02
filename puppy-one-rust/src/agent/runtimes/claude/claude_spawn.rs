@@ -2,8 +2,8 @@
 //! Node-backed and native Claude Code installs. Every process is owned
 //! until it exits, so the adapter can wait for its own processes.
 use super::claude_agent_sdk::{SpawnClaudeCodeProcess, SpawnOptions};
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::{CancelSignal, spawn_after};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::{CancelSignal, spawn_after};
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionOptions, ProcessIo, Spawner, spawn_managed_process,
 };
@@ -287,7 +287,7 @@ impl ClaudeSpawn {
     fn resolve_node_executable(&self, path_value: Option<&str>) -> Option<String> {
         let options = &self.0.options;
         let platform = options.platform.clone().unwrap_or_else(|| {
-            crate::agent::discovery::bounded_process_probe::node_platform().to_string()
+            crate::agent::tooling::discovery::bounded_process_probe::node_platform().to_string()
         });
         let windows = platform == "win32";
         let separator = if windows { ';' } else { ':' };

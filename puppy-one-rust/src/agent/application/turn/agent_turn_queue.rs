@@ -3,7 +3,7 @@
 use super::super::agent_reference_policy::private_reference_lease_tokens;
 use super::super::ports::AttachmentStore;
 use super::agent_start_transaction::StartContext;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_session_model::SessionRef;
 use futures_util::future::LocalBoxFuture;

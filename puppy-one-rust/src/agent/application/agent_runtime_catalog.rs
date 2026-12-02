@@ -1,7 +1,7 @@
 //! `application/agent-runtime-catalog.mjs`: the renderer-safe catalog
 //! facade over the authoritative Main resolver.
 use super::runtime_resolution::runtime_resolution_coordinator::RuntimeResolutionCoordinator;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use serde_json::Value;
 
 #[derive(Clone)]

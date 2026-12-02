@@ -5,9 +5,9 @@
 use super::agent_conversation_catalog::AgentConversationCatalog;
 #[cfg(test)]
 use super::agent_conversation_catalog::ReconcileScope;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::ports::{HistoryCatalog, Pending, SessionCache};
-use crate::agent::cache::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
+use crate::agent::storage::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
 use crate::agent::contract::js::{self, Obj};
 use serde_json::Value;
 use std::rc::Rc;

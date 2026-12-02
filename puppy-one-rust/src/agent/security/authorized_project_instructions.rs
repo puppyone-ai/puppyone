@@ -3,7 +3,7 @@
 //! the narrow Main-owned replacement: one known filename, one canonical
 //! workspace, no external symlink target, and a strict byte limit. The
 //! backend's own system prompt remains authoritative.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::platform::paths;
 use regex::Regex;
 use serde_json::{Value, json};

@@ -2,7 +2,7 @@
 //! failures are either authoritative rejections or ambiguous delivery
 //! failures. Only the native boundary may mark delivery as unknown;
 //! message-text guessing would make protocol and mock behavior diverge.
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 
 /// `isAgentDeliveryOutcomeUnknown(error)`.
 pub fn is_agent_delivery_outcome_unknown(error: &AgentError) -> bool {

@@ -3,10 +3,10 @@
 //! snapshot's opaque grant is bound to its owner, workspace and draft
 //! epoch, leased by one turn at a time, expired after the TTL and swept
 //! with the staging of exited processes.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::ports::{AttachmentStore, Pending};
 use crate::agent::contract::js;
-use crate::agent::tasks::{SharedTask, shared};
+use crate::agent::runtime::tasks::{SharedTask, shared};
 use crate::clock;
 use crate::text;
 use base64::Engine;

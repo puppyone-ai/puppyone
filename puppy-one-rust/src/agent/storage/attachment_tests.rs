@@ -3,7 +3,7 @@
 use super::agent_attachment_store::{
     AgentAttachmentStore, AttachmentStoreOptions, FileSnapshot, limits,
 };
-use crate::agent::agent_reference_authorization::{
+use crate::agent::security::agent_reference_authorization::{
     ReferenceBudget, authorize_agent_references, limits as reference_limits,
     workspace_draft_references,
 };
@@ -54,7 +54,7 @@ fn entries(directory: &Path) -> Vec<String> {
 
 const PNG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-fn assert_rejected(error: crate::agent::agent_error::AgentError, pattern: &str) {
+fn assert_rejected(error: crate::agent::domain::agent_error::AgentError, pattern: &str) {
     assert!(
         regex::Regex::new(pattern).unwrap().is_match(&error.message),
         "expected {pattern:?}, received {:?}",

@@ -8,7 +8,7 @@ use super::acp_interactions::select_permission_option;
 use super::acp_prompt_input::{
     AcpReferenceProfile, build_acp_prompt_blocks, materialize_acp_references, path_to_file_url,
 };
-use crate::agent::agent_error::AgentError;
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::tests_support::run_local;
 use crate::agent::contract::js;
 use crate::agent::domain::transcript::display_projection::ProjectionOptions;

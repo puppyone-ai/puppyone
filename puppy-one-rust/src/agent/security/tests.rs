@@ -59,7 +59,7 @@ fn rejects_traversal_and_symlink_escapes_for_reads_parents_and_targets() {
     .unwrap();
     std::os::unix::fs::symlink(&outside, Path::new(&root).join("write-link")).unwrap();
     let delegate = AcpWorkspaceFileSystem::new(&root, None);
-    let message = |result: Result<Value, crate::agent::agent_error::AgentError>| {
+    let message = |result: Result<Value, crate::agent::domain::agent_error::AgentError>| {
         result.unwrap_err().message.to_lowercase()
     };
     assert!(

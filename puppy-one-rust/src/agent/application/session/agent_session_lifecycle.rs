@@ -8,16 +8,16 @@ use super::super::runtime_resolution::runtime_resolution_coordinator::ResolvedRu
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_open_errors::{classify_session_open_failure, session_open_failure};
 use super::agent_session_runtime::AgentSessionRuntime;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_model::{
     SessionRecordInput, SessionRef, apply_provider_session, create_agent_session_record,
     persisted_record_from_session, session_metadata, session_snapshot,
 };
-use crate::agent::migrations::legacy_session_format::resolve_persisted_runtime_id;
+use crate::agent::storage::legacy_session_format::resolve_persisted_runtime_id;
 use crate::agent::runtime::agent_operation_error::sanitize_agent_operation_error;
 use crate::agent::runtime::agent_runtime_port::is_agent_provider_session_unavailable_error;
-use crate::agent::sender::Sender;
-use crate::agent::tasks::shared;
+use crate::agent::runtime::sender::Sender;
+use crate::agent::runtime::tasks::shared;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::cell::RefCell;

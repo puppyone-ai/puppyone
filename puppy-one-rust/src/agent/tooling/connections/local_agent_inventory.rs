@@ -7,17 +7,17 @@ use super::tools::local_agent_tool_registry::{
     LocalAgentTool, LocalAgentToolDescriptor, LocalToolProbe, LocalToolProbeRequest,
     create_local_agent_tool_registry,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js;
 use crate::agent::contract::local_connection_schema::sanitize_agent_local_connections_snapshot;
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
-use crate::agent::installation::executable_resolver::{
+use crate::agent::tooling::installation::executable_resolver::{
     LocalAgentExecutableResolver, Observation, ResolutionContext, ResolvedCandidate,
 };
-use crate::agent::tasks::{CancelSignal, Canceller, SharedTask, shared};
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use crate::clock;
 use futures_util::future::{LocalBoxFuture, try_join_all};
 use serde_json::{Value, json};

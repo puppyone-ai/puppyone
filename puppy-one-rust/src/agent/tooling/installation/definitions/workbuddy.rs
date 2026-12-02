@@ -1,6 +1,6 @@
 //! `local-agent-installation/definitions/workbuddy.mjs`.
 use super::join;
-use crate::agent::installation::installation_definition::{
+use crate::agent::tooling::installation::installation_definition::{
     CandidateSpec, IdentityPolicy, InstallationDefinition, ManifestPolicy,
 };
 use crate::platform::paths::flavor::{win32_dirname, win32_join};

@@ -2,7 +2,7 @@
 //! TypeScript fixture, copied as is) runs through the Agent service with no
 //! branch on its name.
 use super::harness::{FakePersistence, RecordingLogger, create_sender, run};
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
@@ -10,7 +10,7 @@ use crate::agent::runtime::agent_runtime_port::{
 use crate::agent::runtime::agent_runtime_registry::{
     AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};

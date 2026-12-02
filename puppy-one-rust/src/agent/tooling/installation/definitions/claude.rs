@@ -1,6 +1,6 @@
 //! `local-agent-installation/definitions/claude.mjs`.
 use super::{executable_name, join};
-use crate::agent::installation::installation_definition::{CandidateSpec, InstallationDefinition};
+use crate::agent::tooling::installation::installation_definition::{CandidateSpec, InstallationDefinition};
 
 /// `claudeInstallationDefinition`.
 pub fn claude_installation_definition() -> InstallationDefinition {
@@ -34,7 +34,7 @@ pub fn claude_installation_definition() -> InstallationDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::installation::installation_definition::CandidateContext;
+    use crate::agent::tooling::installation::installation_definition::CandidateContext;
 
     /// v0.4.4 `9c136437f`: on macOS, Homebrew's Claude Code is found even
     /// when the app was not launched from a shell with it on PATH.

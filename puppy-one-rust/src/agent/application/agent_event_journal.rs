@@ -1,13 +1,14 @@
 //! `application/agent-event-journal.mjs`: commits canonical facts and
 //! schedules process-local recovery snapshots.
 use super::ports::{Logger, SessionCache};
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_events::redact_secret_text;
+use crate::agent::contract::dto::{AgentEvent, NormalizedAdapterEvent};
 use crate::agent::contract::js::Obj;
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use crate::agent::domain::agent_session_actor::EventInput;
 use crate::agent::domain::agent_session_model::{SessionRef, terminal_state_from_control};
-use crate::agent::tasks::spawn_after;
+use crate::agent::runtime::tasks::spawn_after;
 use crate::text;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -26,6 +27,17 @@ pub struct AgentEventJournal {
 impl AgentEventJournal {
     pub fn new(cache: Rc<dyn SessionCache>, logger: Rc<dyn Logger>) -> Self {
         Self { cache, logger }
+    }
+
+    /// Typed equivalent of [`Self::emit`] accepting a [`NormalizedAdapterEvent`]
+    /// and returning the committed typed [`AgentEvent`].
+    pub fn emit_typed(
+        &self,
+        session: &SessionRef,
+        adapter_event: NormalizedAdapterEvent,
+    ) -> Option<AgentEvent> {
+        self.emit(session, adapter_event.to_value())
+            .and_then(|committed| AgentEvent::from_value(&committed).ok())
     }
 
     /// `journal.emit(session, adapterEvent)`: the committed envelope.

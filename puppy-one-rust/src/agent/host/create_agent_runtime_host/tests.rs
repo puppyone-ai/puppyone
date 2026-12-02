@@ -2,10 +2,10 @@
 use super::{
     DEFAULT_AGENT_RUNTIME_ID, DefaultRuntimeHostOptions, create_default_agent_runtime_host,
 };
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
 use crate::agent::runtime::agent_runtime_registry::RuntimeDiscovery;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};

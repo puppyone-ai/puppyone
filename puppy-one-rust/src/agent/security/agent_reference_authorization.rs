@@ -1,7 +1,7 @@
 //! `agent-reference-authorization.mjs`: untrusted Renderer path hints as
 //! Main-authorized live workspace references. Files and directories are
 //! re-canonicalized for every turn.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
 use crate::agent::contract::workspace_resource_reference::{

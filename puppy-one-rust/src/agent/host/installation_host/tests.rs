@@ -18,7 +18,7 @@ fn factory_panic_reports_unavailable_and_rejects_future_requests() {
 
 #[test]
 fn closing_the_host_does_not_wait_for_an_uninterruptible_metadata_worker() {
-    use crate::agent::installation::installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY;
+    use crate::agent::tooling::installation::installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY;
     use std::{sync::mpsc, time::Instant};
     let (ready, started) = mpsc::channel();
     let (release, blocked) = mpsc::channel();

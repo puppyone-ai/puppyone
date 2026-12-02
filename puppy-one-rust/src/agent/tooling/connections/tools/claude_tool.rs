@@ -1,6 +1,6 @@
 //! `connections/tools/claude-tool.mjs`.
 use super::local_agent_tool_registry::LocalAgentToolDescriptor;
-use crate::agent::connections::probes::versioned_local_agent_probe::probe_versioned_local_agent;
+use crate::agent::tooling::connections::probes::versioned_local_agent_probe::probe_versioned_local_agent;
 use std::rc::Rc;
 
 /// `CLAUDE_LOCAL_TOOL`.

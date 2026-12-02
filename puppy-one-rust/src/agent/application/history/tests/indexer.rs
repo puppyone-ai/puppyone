@@ -7,7 +7,7 @@ use crate::agent::application::tests::harness::{CODEX_MANIFEST, run_paused, sett
 use crate::agent::runtime::agent_runtime_port::AdapterFuture;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
 use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
 use std::collections::VecDeque;

@@ -6,13 +6,13 @@ use super::super::agent_input_policy::{
 };
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_runtime::AgentSessionRuntime;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_session_model::{
     SessionRecordInput, apply_provider_session, create_agent_session_record,
     require_connected_session, session_metadata, session_snapshot,
 };
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use crate::clock;
 use serde_json::{Value, json};
 

@@ -2,8 +2,8 @@
 //! checks run off the host thread (libuv's pool in the product) under one
 //! shared budget. A timed-out request still occupies a slot until it really
 //! ends.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::CancelSignal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 

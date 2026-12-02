@@ -1,7 +1,7 @@
 //! `application/session/agent-session-open-errors.mjs`: provider-specific
 //! diagnostics stay behind one bounded product error contract.
-use crate::agent::agent_error::AgentError;
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::AgentError;
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::text;
 use regex::Regex;
 use serde_json::{Value, json};

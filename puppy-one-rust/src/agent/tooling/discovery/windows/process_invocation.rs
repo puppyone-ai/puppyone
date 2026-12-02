@@ -1,7 +1,7 @@
 //! `platform/windows/process-invocation.mjs`: Windows batch entrypoints
 //! need cmd.exe; native binaries keep argv semantics.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::discovery::command_environment::EnvMap;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::platform::paths::flavor::{win32_is_absolute, win32_join};
 
 /// A resolved launch: file, arguments and whether they are verbatim.

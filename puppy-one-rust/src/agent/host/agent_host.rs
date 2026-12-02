@@ -4,27 +4,27 @@
 //! through [`AgentHostHandle`], with typed requests ([`AgentRequest`]) and
 //! typed events ([`AgentEvent`]) — the product's IPC channels and preload
 //! have no counterpart here.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspaceRoot};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
-use crate::agent::bootstrap::create_agent_runtime_host::{
+use crate::agent::host::create_agent_runtime_host::{
     DefaultRuntimeHostOptions, create_default_agent_runtime_host,
 };
-use crate::agent::cache::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
-use crate::agent::connections::local_agent_inventory::{
+use crate::agent::storage::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
+use crate::agent::tooling::connections::local_agent_inventory::{
     LocalAgentInventoryOptions, create_local_agent_inventory,
 };
 use crate::agent::contract::dto::{OperationFailure, SessionFrame};
 use crate::agent::contract::protocol::{AgentEvent, AgentRequest, AgentResponse};
-use crate::agent::infrastructure::attachments::agent_attachment_store::{
+use crate::agent::storage::agent_attachment_store::{
     AgentAttachmentStore, AttachmentStoreOptions,
 };
-use crate::agent::persistence::agent_conversation_catalog::{
+use crate::agent::storage::agent_conversation_catalog::{
     AgentConversationCatalog, CatalogOptions,
 };
-use crate::agent::persistence::agent_session_repository::AgentSessionRepository;
-use crate::agent::sender::Sender;
+use crate::agent::storage::agent_session_repository::AgentSessionRepository;
+use crate::agent::runtime::sender::Sender;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -338,11 +338,11 @@ fn production_services(
     roots: WindowRoots,
 ) -> AgentResult<AgentHostServices> {
     let runtime_data = options.user_data_path.join("agent-runtime");
-    crate::agent::discovery::executable_fingerprint_cache::configure_global_fingerprint_cache(
+    crate::agent::tooling::discovery::executable_fingerprint_cache::configure_global_fingerprint_cache(
         runtime_data.join("executable-probe-cache.json"),
     );
     let command_environment =
-        crate::agent::discovery::command_environment::CachedCommandEnvironment::new(
+        crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment::new(
             None, None, None,
         );
     let event_cache = EphemeralAgentSessionCache::new(Some(&options.user_data_path), None, None);
@@ -406,7 +406,7 @@ fn production_services(
             let env = std::env::vars().collect();
             let home = crate::platform::paths::home_dir();
             let platform =
-                crate::agent::discovery::bounded_process_probe::node_platform().to_string();
+                crate::agent::tooling::discovery::bounded_process_probe::node_platform().to_string();
             let _ = warm_env.read(env, home, platform, None).await;
             let _ = warm_registry.discover(false, None).await;
         });

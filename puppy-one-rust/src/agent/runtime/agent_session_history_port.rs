@@ -1,9 +1,9 @@
 //! `runtime/agent-session-history-port.mjs`: the optional History method
 //! group of an adapter.
 use super::agent_runtime_port::{AdapterFuture, AgentRuntimeAdapter};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::native_session_id::native_session_id;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use serde_json::Value;
 use std::rc::Rc;
 

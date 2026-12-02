@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::application::tests_support::{installed_shell_fixture, run_local};
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use std::path::Path;
 
 async fn started_probe(

@@ -164,13 +164,13 @@ fn shutdown_waits_for_active_sessions_or_inspected_sidecars_and_coalesces_duplic
                     })
                         as futures_util::future::LocalBoxFuture<
                             'static,
-                            crate::agent::agent_error::AgentResult<()>,
+                            crate::agent::domain::agent_error::AgentResult<()>,
                         >
                 })
                     as Rc<
                         dyn Fn() -> futures_util::future::LocalBoxFuture<
                             'static,
-                            crate::agent::agent_error::AgentResult<()>,
+                            crate::agent::domain::agent_error::AgentResult<()>,
                         >,
                     >)
             } else {

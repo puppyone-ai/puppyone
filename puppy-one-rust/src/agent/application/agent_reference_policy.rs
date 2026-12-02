@@ -7,7 +7,7 @@ use super::agent_input_policy::{
     normalize_reference_displays, require_supported_agent_references,
 };
 use super::ports::AttachmentStore;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_session_model::{AgentSession, ReferenceClaim};
 use crate::clock;

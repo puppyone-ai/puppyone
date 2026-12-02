@@ -1,5 +1,5 @@
 //! Native history list acceptance: malformed pages must never become deletion evidence.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
 use crate::agent::protocols::acp::acp_client::AcpClient;
 use crate::agent::protocols::acp::acp_history_discovery::discover_acp_history;
@@ -10,7 +10,7 @@ use crate::agent::runtimes::claude::claude_agent_sdk::{
 use crate::agent::runtimes::claude::claude_history_discovery::discover_claude_history;
 use crate::agent::runtimes::codex::codex_history_discovery::discover_codex_history;
 use crate::agent::runtimes::codex::codex_history_reader::CodexRequest;
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use crate::agent::transports::rpc_connection::fake::FakeConnection;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;

@@ -958,6 +958,72 @@ impl EventPayload {
     }
 }
 
+/// Typed event produced by a provider runtime adapter before the session actor
+/// assigns `sequence`, `sessionId`, `runtimeId`, and `emittedAt`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NormalizedAdapterEvent {
+    pub kind: AgentEventKind,
+    pub provider_session_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub item_id: Option<String>,
+    pub payload: EventPayload,
+}
+
+impl NormalizedAdapterEvent {
+    pub fn new(
+        provider_session_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: Option<String>,
+        payload: EventPayload,
+    ) -> Self {
+        Self {
+            kind: payload.kind(),
+            provider_session_id,
+            turn_id,
+            item_id,
+            payload,
+        }
+    }
+
+    /// Decodes a raw adapter event JSON object into a typed [`NormalizedAdapterEvent`].
+    pub fn from_value(value: &Value) -> Result<Self, String> {
+        let raw_kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "NormalizedAdapterEvent is missing a string `type`".to_string())?;
+        let kind = AgentEventKind::parse(raw_kind)
+            .ok_or_else(|| format!("Unknown AgentEventKind: {raw_kind}"))?;
+        let opt = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let payload = EventPayload::from_kind_and_value(
+            kind,
+            value.get("payload").unwrap_or(&EMPTY_PAYLOAD),
+        );
+        Ok(Self {
+            kind,
+            provider_session_id: opt("providerSessionId"),
+            turn_id: opt("turnId"),
+            item_id: opt("itemId"),
+            payload,
+        })
+    }
+
+    /// Serializes this adapter event to the wire JSON shape accepted by the journal.
+    pub fn to_value(&self) -> Value {
+        Obj::new()
+            .set("type", self.kind.as_str())
+            .set("providerSessionId", self.provider_session_id.clone())
+            .set("turnId", self.turn_id.clone())
+            .set("itemId", self.item_id.clone())
+            .set("payload", self.payload.to_value())
+            .build()
+    }
+}
+
 /// Typed canonical Agent event envelope committed by the Agent session actor.
 ///
 /// Wire field order matches `create_agent_event_envelope` 1-to-1 so JSON
@@ -1309,5 +1375,25 @@ mod tests {
             }
             other => panic!("unexpected payload: {other:?}"),
         }
+
+        let adapter_event = NormalizedAdapterEvent::new(
+            Some("native-1".into()),
+            Some("turn-1".into()),
+            None,
+            EventPayload::TurnStarted(TurnStartedPayload {
+                prompt: "Hi".into(),
+                status: Some("running".into()),
+                restored: true,
+                ..Default::default()
+            }),
+        );
+        let wire = adapter_event.to_value();
+        let decoded = NormalizedAdapterEvent::from_value(&wire).unwrap();
+        assert_eq!(decoded.kind, AgentEventKind::TurnStarted);
+        assert_eq!(decoded.turn_id.as_deref(), Some("turn-1"));
+        assert!(matches!(
+            decoded.payload,
+            EventPayload::TurnStarted(ref p) if p.prompt == "Hi" && p.restored
+        ));
     }
 }

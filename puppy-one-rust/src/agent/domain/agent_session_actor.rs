@@ -13,7 +13,7 @@ use super::transcript::message_identity::associate_agent_user_message;
 use super::transcript::transcript_reducer::{
     apply_agent_event, apply_agent_events, create_agent_projection, project_agent_user_submission,
 };
-use crate::agent::agent_events::{EnvelopeInput, count_text_bytes, create_agent_event_envelope};
+use crate::agent::domain::agent_events::{EnvelopeInput, count_text_bytes, create_agent_event_envelope};
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::display_types::AgentDisplay;

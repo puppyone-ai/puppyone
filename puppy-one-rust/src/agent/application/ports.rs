@@ -3,7 +3,7 @@
 //! `attachmentStore`) and probes optional methods with
 //! `typeof x.method === "function"`; here each is a trait whose optional
 //! methods are named by `supports`.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
 use std::rc::Rc;

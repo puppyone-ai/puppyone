@@ -156,7 +156,7 @@ fn changing_native_coverage_remeasures_the_existing_first_message_row(cx: &mut T
 // `run-status.test.ts` and `reasoning.test.ts`: the live tail's one status.
 
 fn projected(events: Vec<serde_json::Value>) -> AgentProjection {
-    use crate::agent::agent_events::{EnvelopeInput, create_agent_event_envelope};
+    use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
     use crate::agent::domain::transcript::display_projection::ProjectionOptions;
     use crate::agent::domain::transcript::transcript_reducer::{
         apply_agent_events, create_agent_projection,

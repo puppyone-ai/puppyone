@@ -8,16 +8,16 @@ use super::executable_resolver::{
 };
 use super::installation_definition::NameSpec;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::discovery::bounded_process_probe::{
+use crate::agent::tooling::discovery::bounded_process_probe::{
     ProbeOptions, ProbeResult, run_bounded_process_probe,
 };
-use crate::agent::discovery::command_environment::{
+use crate::agent::tooling::discovery::command_environment::{
     EnvMap, EnvironmentSnapshot, ReadEnvironmentOptions, read_user_command_environment,
 };
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
-use crate::agent::tasks::Canceller;
+use crate::agent::runtime::tasks::Canceller;
 use core::prelude::v1::test;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -51,7 +51,7 @@ fn env(pairs: &[(&str, &str)]) -> EnvMap {
 }
 
 fn platform() -> String {
-    crate::agent::discovery::bounded_process_probe::node_platform().into()
+    crate::agent::tooling::discovery::bounded_process_probe::node_platform().into()
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn accepts_configured_paths_with_spaces_and_skips_broken_or_non_executable_candi
         assert_eq!(resolve_first_executable(request("")).await.unwrap(), None);
         // On PATH, the broken link is skipped and the plain file is evidence.
         assert_eq!(
-            crate::agent::installation::executable_resolver::resolve_executable_observation(
+            crate::agent::tooling::installation::executable_resolver::resolve_executable_observation(
                 request(&bin.to_string_lossy())
             )
             .await
@@ -291,7 +291,7 @@ fn kills_a_probe_that_exceeds_its_timeout_or_combined_output_budget() {
         .unwrap_err();
         assert!(overflow.message.contains("safety limit"));
         let controller = Canceller::new();
-        controller.cancel(crate::agent::agent_error::AgentError::new("stop"));
+        controller.cancel(crate::agent::domain::agent_error::AgentError::new("stop"));
         let cancelled = run_bounded_process_probe(
             "/bin/sleep",
             &["5".into()],
@@ -335,7 +335,7 @@ fn reads_the_login_shell_environment_between_private_markers() {
             ("PATH", "/usr/bin"),
             ("DISABLE_AUTO_UPDATE", "keep"),
         ]);
-        let framed: crate::agent::discovery::bounded_process_probe::ProbeRunner = Rc::new(
+        let framed: crate::agent::tooling::discovery::bounded_process_probe::ProbeRunner = Rc::new(
             |file, args, options| {
                 Box::pin(async move {
                     assert_eq!(file, "/bin/zsh");
@@ -379,7 +379,7 @@ fn reads_the_login_shell_environment_between_private_markers() {
                 ("DISABLE_AUTO_UPDATE", "keep")
             ])
         );
-        let failing: crate::agent::discovery::bounded_process_probe::ProbeRunner =
+        let failing: crate::agent::tooling::discovery::bounded_process_probe::ProbeRunner =
             Rc::new(|_, _, _| {
                 Box::pin(async {
                     Ok(ProbeResult {
@@ -497,7 +497,7 @@ fn cancellation_reaps_a_probe_after_its_output_pipes_close() {
             );
             tokio::task::yield_now().await;
         };
-        controller.cancel(crate::agent::agent_error::AgentError::new(
+        controller.cancel(crate::agent::domain::agent_error::AgentError::new(
             "inventory cancelled",
         ));
         let error = running.await.unwrap().unwrap_err();
@@ -521,7 +521,7 @@ fn an_already_cancelled_probe_never_spawns_the_native_executable() {
         let marker = home.join("started");
         let cli = executable(&home.join("probe"), "touch \"$1\"");
         let controller = Canceller::new();
-        controller.cancel(crate::agent::agent_error::AgentError::new(
+        controller.cancel(crate::agent::domain::agent_error::AgentError::new(
             "cancel before start",
         ));
         let error = run_bounded_process_probe(

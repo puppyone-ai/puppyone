@@ -5,9 +5,9 @@
 //! correlated by request id.
 use super::process_transport::{ProcessTransport, abort_error, is_abort_error};
 use super::{CanUseTool, ClaudeQuery, PermissionOptions, PromptSource, QueryOptions, SystemPrompt};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::tasks::{Canceller, SharedTask, shared};
+use crate::agent::runtime::tasks::{Canceller, SharedTask, shared};
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};

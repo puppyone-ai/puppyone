@@ -1,9 +1,118 @@
 //! `runtime/agent-history-read-result.mjs`: a native read describes content
 //! coverage; it never invents an execution outcome.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::Obj;
 use crate::agent::contract::native_session_id::native_session_id;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use serde_json::Value;
+
+/// Typed coverage classification for a native session history read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryCoverageKind {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+impl HistoryCoverageKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Typed missing-content reason when history coverage is not [`HistoryCoverageKind::Complete`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryCoverageReason {
+    ReadLimit,
+    ReplayUnverified,
+    Unsupported,
+    Unverified,
+}
+
+impl HistoryCoverageReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadLimit => "read-limit",
+            Self::ReplayUnverified => "replay-unverified",
+            Self::Unsupported => "unsupported",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
+/// Typed native history read result enforcing coverage and conversation invariants.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedHistoryReadResult {
+    pub provider_session_id: String,
+    pub events: Vec<NormalizedAdapterEvent>,
+    pub coverage: HistoryCoverageKind,
+    pub reason: Option<HistoryCoverageReason>,
+}
+
+impl TypedHistoryReadResult {
+    pub fn new(
+        provider_session_id: Option<&str>,
+        events: Vec<NormalizedAdapterEvent>,
+        coverage: HistoryCoverageKind,
+        reason: Option<HistoryCoverageReason>,
+    ) -> AgentResult<Self> {
+        let Some(provider_session_id) =
+            native_session_id(provider_session_id.map(Value::from).as_ref())
+        else {
+            return Err(type_error("Native history returned an invalid read result."));
+        };
+        if events.len() > 10_000 {
+            return Err(type_error("Native history returned an invalid read result."));
+        }
+        if coverage == HistoryCoverageKind::Complete && reason.is_some() {
+            return Err(type_error(
+                "Complete history cannot have a missing-content reason.",
+            ));
+        }
+        for event in &events {
+            if event
+                .provider_session_id
+                .as_deref()
+                .is_some_and(|id| id != provider_session_id.as_str())
+            {
+                return Err(type_error(
+                    "Native history returned content for a different conversation.",
+                ));
+            }
+        }
+        let reason = match coverage {
+            HistoryCoverageKind::Complete => None,
+            HistoryCoverageKind::Partial | HistoryCoverageKind::Unknown => {
+                Some(reason.unwrap_or(HistoryCoverageReason::Unverified))
+            }
+        };
+        Ok(Self {
+            provider_session_id,
+            events,
+            coverage,
+            reason,
+        })
+    }
+
+    pub fn to_value(&self) -> Value {
+        Obj::new()
+            .set("providerSessionId", self.provider_session_id.as_str())
+            .set(
+                "events",
+                self.events
+                    .iter()
+                    .map(NormalizedAdapterEvent::to_value)
+                    .collect::<Vec<_>>(),
+            )
+            .set("coverage", self.coverage.as_str())
+            .set("reason", self.reason.map(HistoryCoverageReason::as_str))
+            .build()
+    }
+}
 
 fn type_error(message: &str) -> AgentError {
     AgentError::new(message).with_name("TypeError")

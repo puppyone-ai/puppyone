@@ -4,8 +4,8 @@
 //! serialized RPC error payload in `_meta["codebuddy.ai/errorMessage"]`.
 //! Parsing that provider-specific envelope stays at the WorkBuddy boundary so
 //! generic ACP and Renderer code never depend on `codebuddy.ai/*` internals.
-use crate::agent::agent_error::AgentResult;
-use crate::agent::agent_events::redact_secret_text;
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::Obj;
 use crate::agent::protocols::acp::acp_runtime_adapter::CompletionInspector;
 use crate::text;

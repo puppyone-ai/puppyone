@@ -2,7 +2,7 @@
 //! discovery consumes a projection, never setup or runtime work.
 use super::definitions::{claude, codex, cursor, hermes, opencode, pi, workbuddy};
 use super::installation_definition::{InstallationDefinition, define_local_agent_installation};
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use std::sync::{Arc, LazyLock};
 
 /// A validated registry.

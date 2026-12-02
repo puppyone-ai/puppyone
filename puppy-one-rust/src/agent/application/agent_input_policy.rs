@@ -1,6 +1,6 @@
 //! `application/agent-input-policy.mjs`: normalizing and checking what a
 //! request asks of a session.
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::reference_identity::{
     agent_reference_mention_text, normalize_agent_workspace_relative_path,
@@ -9,7 +9,7 @@ use crate::agent::contract::reference_input::{
     accepts_agent_attachment, classify_agent_attachment,
 };
 use crate::agent::domain::agent_reference_error::{agent_reference_error, codes};
-use crate::agent::sender::Sender;
+use crate::agent::runtime::sender::Sender;
 use crate::text;
 use regex::Regex;
 use serde_json::Value;

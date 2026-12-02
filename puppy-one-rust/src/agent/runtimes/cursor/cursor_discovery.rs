@@ -1,17 +1,17 @@
 //! `runtimes/cursor/cursor-discovery.mjs`.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::agent_events::redact_secret_text;
-use crate::agent::connections::probes::cursor_local_probe::probe_cursor_local;
-use crate::agent::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
+use crate::agent::tooling::connections::probes::cursor_local_probe::probe_cursor_local;
+use crate::agent::tooling::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
 use crate::agent::contract::js::Obj;
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::discovery::executable_discovery_port::{
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
-use crate::agent::installation::executable_resolver::{
+use crate::agent::tooling::installation::executable_resolver::{
     LocalAgentExecutableResolver, Observation, ResolvedCandidate,
 };
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;

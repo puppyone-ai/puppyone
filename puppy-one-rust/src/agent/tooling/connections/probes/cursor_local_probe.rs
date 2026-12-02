@@ -4,11 +4,11 @@
 use super::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
 use super::executable_candidates::assert_executable_identity;
 use super::versioned_local_agent_probe::normalize_probe_source;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::Obj;
-use crate::agent::discovery::command_environment::EnvMap;
-use crate::agent::installation::executable_resolver::ResolvedCandidate;
-use crate::agent::tasks::CancelSignal;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::{ProbeOptions, ProbeResult, ProbeRunner};
 use crate::text;
 use regex::Regex;
@@ -129,7 +129,7 @@ pub async fn probe_cursor_local(
             if checked {
                 assert_executable_identity(&candidate).await
             } else {
-                Ok::<String, crate::agent::agent_error::AgentError>(
+                Ok::<String, crate::agent::domain::agent_error::AgentError>(
                     candidate.executable_path.clone(),
                 )
             }
@@ -142,7 +142,7 @@ pub async fn probe_cursor_local(
         command
     };
     let version_result: AgentResult<ProbeResult> = async {
-        use crate::agent::discovery::executable_fingerprint_cache::{
+        use crate::agent::tooling::discovery::executable_fingerprint_cache::{
             lookup_global_static_probe, store_global_static_probe,
         };
         let checked = run_command.is_none();

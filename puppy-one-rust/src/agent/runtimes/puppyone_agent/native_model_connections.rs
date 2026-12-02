@@ -5,7 +5,7 @@
 //! and model only: the native kernel resolves the credential itself, so no
 //! secret crosses the bootstrap envelope.
 use super::model_connection_binding::ModelConnectionPort;
-use crate::agent::agent_error::AgentResult;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::model_connections::configuration::{self, ModelConnection};
 use crate::agent::model_connections::schema::{connection_error, model_route, parse_model_route};
 use futures_util::future::LocalBoxFuture;
@@ -29,10 +29,10 @@ pub fn configured_connections(
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
                 configuration::agent_connections(account.as_ref())
-                    .map_err(crate::agent::agent_error::AgentError::new)
+                    .map_err(crate::agent::domain::agent_error::AgentError::new)
             })
             .await
-            .map_err(|error| crate::agent::agent_error::AgentError::new(error.to_string()))?
+            .map_err(|error| crate::agent::domain::agent_error::AgentError::new(error.to_string()))?
         })
     })
 }

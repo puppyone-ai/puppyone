@@ -2,8 +2,8 @@
 //! never the lifetime of the native process. Bounded late-receipt handlers
 //! are retained; issued ids outside that window are still recognized so an
 //! old reply cannot poison an otherwise healthy stream.
-use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::CancelSignal;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::CancelSignal;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};

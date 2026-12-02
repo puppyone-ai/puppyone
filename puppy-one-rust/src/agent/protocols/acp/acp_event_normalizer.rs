@@ -1,6 +1,6 @@
 //! `protocols/acp/acp-event-normalizer.mjs`: ACP `session/update`
 //! notifications as adapter events.
-use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;

@@ -1,6 +1,6 @@
 //! `application/turn/agent-command-policy.mjs`.
 use super::super::agent_session_store::project_session_error;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_session_model::AgentSession;
 use regex::Regex;

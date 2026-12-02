@@ -20,7 +20,7 @@ fn capabilities() -> Value {
     }})
 }
 
-fn code(result: crate::agent::agent_error::AgentResult<()>) -> Option<String> {
+fn code(result: crate::agent::domain::agent_error::AgentResult<()>) -> Option<String> {
     result.err().and_then(|error| error.code.clone())
 }
 

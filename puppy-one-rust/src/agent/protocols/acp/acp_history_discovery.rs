@@ -2,12 +2,12 @@
 //! Connection ownership remains with the querying adapter.
 use super::acp_client::AcpClient;
 use super::acp_native_values::normalize_date;
-use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::history_schema::{
     history_cursor, history_locators, history_native_id, limits,
 };
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::tasks::CancelSignal;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::clock;
 use crate::platform::paths;
 use serde_json::{Value, json};

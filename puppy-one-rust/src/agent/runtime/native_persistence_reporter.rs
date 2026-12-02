@@ -1,7 +1,7 @@
 //! `runtime/native-persistence-reporter.mjs`: coalesce provider-owned
 //! persistence checks. A native turn receipt is not sufficient.
-use crate::agent::agent_error::AgentResult;
-use crate::agent::tasks::{SharedTask, shared};
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::runtime::tasks::{SharedTask, shared};
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
