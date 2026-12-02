@@ -90,6 +90,9 @@ enum Step {
     HiddenHeader,
     /// The pointer moved to a window point.
     Move(f32, f32),
+    /// The pointer moves to (x, y) with the left button held (after
+    /// `press`), as a drag does.
+    Drag(f32, f32),
     /// The left button pressed / released at a window point (a drag is
     /// press, moves and release, each its own frame).
     Press(f32, f32),
@@ -218,7 +221,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "pack" => Step::Pack(arg.trim().to_owned()),
                 "mode" => Step::Mode(arg.trim() == "dark"),
                 "hidden-header" => Step::HiddenHeader,
-                "click" | "move" | "press" | "release" => {
+                "click" | "move" | "drag" | "press" | "release" => {
                     let n: Vec<f32> = arg
                         .split(',')
                         .map(|v| v.trim().parse().ok())
@@ -226,6 +229,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                     match (name, n.as_slice()) {
                         ("click", &[x, y]) => Step::Click(x, y),
                         ("move", &[x, y]) => Step::Move(x, y),
+                        ("drag", &[x, y]) => Step::Drag(x, y),
                         ("press", &[x, y]) => Step::Press(x, y),
                         ("release", &[x, y]) => Step::Release(x, y),
                         _ => return None,
@@ -484,6 +488,16 @@ impl Shell {
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position: point(px(*x), px(*y)),
                         pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+            }
+            Step::Drag(x, y) => {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: point(px(*x), px(*y)),
+                        pressed_button: Some(MouseButton::Left),
                         modifiers: Modifiers::default(),
                     }),
                     cx,

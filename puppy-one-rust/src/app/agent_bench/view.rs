@@ -601,12 +601,9 @@ impl AgentBenchLauncher {
             "puppytwo.launcher.titleLocal"
         });
         let heading_focus = self.heading_focus(slot, cx);
-        // The type table's title, one step down on a narrow stage.
-        let heading_size = if stage_width >= 440. {
-            theme::ty().ui.title
-        } else {
-            theme::ty().ui.body_large
-        };
+        // The type table's title at every width: a narrow stage truncates
+        // it, never shrinks it.
+        let heading_size = theme::ty().ui.title;
         let heading = div()
             .id(("launcher-heading", key_id))
             .debug_selector(|| "launcher-heading".into())

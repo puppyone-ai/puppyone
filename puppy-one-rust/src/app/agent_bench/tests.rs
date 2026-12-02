@@ -2011,3 +2011,29 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
         Some("plan")
     );
 }
+
+/// The first screen's title keeps one size at every width: a narrow stage
+/// truncates it, never shrinks it.
+#[gpui::test]
+fn the_launcher_title_keeps_its_size_on_a_narrow_stage(cx: &mut TestAppContext) {
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    launcher.update(cx, |l, cx| {
+        l.show_local(PathBuf::from("/project"), cx);
+        l.discovery_override = true;
+        l.scanning = false;
+        cx.notify();
+    });
+    workbench.update(cx, |w, cx| w.new_launcher_tab(0, cx)).unwrap();
+    let heading = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(size(px(width), px(700.)));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.debug_bounds("launcher-heading")
+            .expect("the title renders")
+            .size
+            .height
+    };
+    let wide = heading(cx, 1000.);
+    let narrow = heading(cx, 380.);
+    assert_eq!(wide, narrow, "the title is one size at every width");
+}

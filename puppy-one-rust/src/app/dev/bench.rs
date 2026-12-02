@@ -188,3 +188,130 @@ fn pane_motion_frame_cost() {
         renders(cx) - before,
     );
 }
+
+/// The same Markdown document resized in the IDE View (the editor is the
+/// main pane) and in the ADE View (the editor is the right Context
+/// Drawer's preview): window resizes and edge drags, frame by frame.
+#[test]
+#[ignore = "benchmark: compare ADE and IDE resize frames"]
+fn ade_and_ide_resize_frame_cost() {
+    use crate::app::explorer::ExplorerEvent;
+    let temp = tempfile::tempdir().unwrap();
+    let text = bench::markdown(bench::sections());
+    std::fs::write(temp.path().join("bench.md"), &text).unwrap();
+    let mut app = bench::app();
+    app.executor().allow_parking();
+    app.update(|cx| {
+        bind_keys(cx);
+        crate::ui::input::bind_keys(cx);
+        crate::editor::view::bind_keys(cx);
+        crate::editor::csv::bind_keys(cx);
+        crate::editor::host::bind_keys(cx);
+    });
+    let mut content = None;
+    let (_, cx) = app.add_window_view(|w, cx| {
+        let view = cx.new(|cx| Shell::new(w, cx));
+        content = Some(view.clone());
+        gpui_kit::base::Root::new(view, w, cx)
+    });
+    let view = content.unwrap();
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(crate::documents::Intent::OpenFolder(
+                temp.path().to_path_buf(),
+            ))
+        });
+        s.receive(w, cx);
+    });
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while view.read_with(cx, |s, cx| s.workspace_root(cx).is_none()) {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        bench::draw(cx);
+        assert!(Instant::now() < deadline, "folder failed to open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let open = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            s.explorer_event(
+                &ExplorerEvent::Open(std::path::PathBuf::from("bench.md")),
+                w,
+                cx,
+            )
+        });
+        for _ in 0..20 {
+            view.update_in(cx, |s, w, cx| s.receive(w, cx));
+            cx.run_until_parked();
+            bench::draw(cx);
+        }
+    };
+    let report = |label: &str, frames: &Samples| {
+        po_platform::outputln!(
+            "RESIZE {label:<18} frames {:3}  mean {:6.2}ms  p95 {:6.2}ms  max {:6.2}ms",
+            frames.0.len(),
+            frames.mean(),
+            frames.p95(),
+            frames.0.iter().cloned().fold(0., f64::max),
+        );
+    };
+    let resize = |cx: &mut VisualTestContext| {
+        let mut frames = Samples(Vec::new());
+        for i in 0..60 {
+            cx.simulate_resize(size(px(1280. - 4. * (i + 1) as f32), px(800.)));
+            frames.0.push(bench::draw(cx));
+        }
+        cx.simulate_resize(size(px(1280.), px(800.)));
+        for _ in 0..3 {
+            bench::draw(cx);
+        }
+        frames
+    };
+    let drag = |cx: &mut VisualTestContext, from: f32, step: f32| {
+        let at = |x: f32| point(px(x), px(400.));
+        cx.simulate_mouse_move(at(from), None, Modifiers::default());
+        bench::draw(cx);
+        cx.simulate_mouse_down(at(from), MouseButton::Left, Modifiers::default());
+        let mut frames = Samples(Vec::new());
+        for i in 1..=60 {
+            cx.simulate_mouse_move(
+                at(from + step * i as f32),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            frames.0.push(bench::draw(cx));
+        }
+        cx.simulate_mouse_up(
+            at(from + step * 60.),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        for _ in 0..3 {
+            bench::draw(cx);
+        }
+        frames
+    };
+    // IDE View: the document is the main pane.
+    open(cx);
+    report("ide window", &resize(cx));
+    let explorer_edge = view.read_with(cx, |s, _| s.frame.layout.editor.x);
+    report("ide explorer edge", &drag(cx, explorer_edge, -1.5));
+    // ADE View: the document is the Context Drawer's preview.
+    view.update_in(cx, |s, w, cx| {
+        s.command(
+            Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+            w,
+            cx,
+        )
+    });
+    for _ in 0..5 {
+        cx.run_until_parked();
+        bench::draw(cx);
+    }
+    open(cx);
+    let shown = view.read_with(cx, |s, cx| s.right_shows(Surface::Preview, cx));
+    po_platform::outputln!("RESIZE ade preview shown: {shown}");
+    report("ade window", &resize(cx));
+    let drawer_edge = view.read_with(cx, |s, _| s.frame.layout.editor.right());
+    report("ade drawer edge", &drag(cx, drawer_edge, -3.));
+}
