@@ -28,7 +28,7 @@ impl ProjectLifecycle {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let opening = self.opening(cx) && !self.file_window;
+        let opening = self.opening(cx) && !self.file_window && !self.silent_opening(cx);
         if opening && self.opening_focus.started.is_none() {
             let wait = self
                 .opening_focus

@@ -1497,9 +1497,15 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("ADE sidebar lists signed-in Cloud Project alongside This Mac");
 
-    // Clicking the Cloud Project opens its hosted workspace, binds AgentBench
-    // to its isolated Cloud container, and updates the right ContextDrawer.
+    // Clicking the Cloud Machine switches optimistically and connects quietly
+    // in the background without ever covering the ADE canvas with a full-window
+    // preparation loading screen.
     cx.simulate_click(cloud_row.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("project-preparation").is_none(),
+        "ADE sidebar Cloud Machine switch must not trigger full-window loading overlay"
+    );
     settle_cloud(&view, cx, "hosted Cloud Project entered in ADE view", &|s, cx| {
         s.hosted_project(cx).as_deref() == Some("project-a")
             && s.agent.launcher.read(cx).hosted_project().as_deref() == Some("project-a")
@@ -1587,8 +1593,27 @@ fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
     assert!(cx.debug_bounds("place-cloud-add-folder").is_some());
     let cloud_project = cx
         .debug_bounds("place-cloud-project:project-a")
-        .expect("Cloud project listed under Cloud computer");
+        .expect("Cloud Machine listed directly in place menu");
     cx.simulate_click(cloud_project.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("project-preparation").is_none(),
+        "switching to a Cloud Machine on ADE blank chat must not cover the window with loading"
+    );
+    assert!(
+        cx.debug_bounds("launcher-page").is_some(),
+        "ADE blank chat stays live and mounted while Cloud Machine connects silently"
+    );
+    assert!(
+        cx.debug_bounds("launcher-place-livery").is_some(),
+        "Cloud Machine livery tray paints optimistically on the click frame"
+    );
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.launcher.read(cx).effective_cloud_project().as_deref(),
+            Some("project-a")
+        );
+    });
     settle_cloud(&view, cx, "entered hosted Cloud project via place picker", &|s, cx| {
         s.hosted_project(cx).as_deref() == Some("project-a")
             && s.agent.launcher.read(cx).hosted_project().as_deref() == Some("project-a")

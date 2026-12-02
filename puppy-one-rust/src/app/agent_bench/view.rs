@@ -32,7 +32,7 @@ impl AgentBenchLauncher {
     /// background discovery is best-effort and manual refresh stays.
     pub(super) fn discovery_label(&self) -> Option<&'static str> {
         let shown = self.scanning
-            && !self.hosted.is_open()
+            && !self.is_cloud_target()
             && self
                 .scan_started
                 .is_some_and(|start| start.elapsed() >= FEEDBACK_DELAY);
@@ -48,7 +48,7 @@ impl AgentBenchLauncher {
     /// failed or found no Agent, which it never announces.
     pub(super) fn availability(&self) -> Option<&'static str> {
         use crate::platform::local_agent_setup::{ObservationFailure, ObservationStatus};
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return None;
         }
         if self.scanning {
@@ -393,7 +393,7 @@ impl AgentBenchLauncher {
         can_terminal: bool,
         cx: &App,
     ) -> Option<AnyElement> {
-        if self.hosted.is_open() || !can_terminal || self.history.contains_key(&tab) {
+        if self.is_cloud_target() || !can_terminal || self.history.contains_key(&tab) {
             return None;
         }
         let slot = LauncherSlot::of(group, Some(tab));
@@ -470,7 +470,7 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
         let t = cx.palette();
         let m = theme::ty();
-        let cloud = self.hosted.is_open();
+        let cloud = self.is_cloud_target();
         let visible = self.visible_installations();
         let active = self.active_installation();
         let (chats, terminals) = (context.can_chat, context.can_terminal);
@@ -615,7 +615,7 @@ impl AgentBenchLauncher {
             .line_height(px(heading_line))
             .font_weight(FontWeight::MEDIUM)
             .text_color(a.text)
-            .mb(px(24.))
+            .mb(px(if place_mode { 56. } else { 24. }))
             .child(heading_text);
         // Local folders keep the quiet plain trigger directly above the composer;
         // Cloud Computer projects wear their Space's procedural livery tray tucked
@@ -680,7 +680,7 @@ impl AgentBenchLauncher {
                     .px(px(6.))
                     .items_center()
                     .rounded_t(px(10.))
-                    .bg(theme::mix(a.text, a.canvas, if t.dark { 0.05 } else { 0.04 }))
+                    .bg(theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 }))
                     .child(parts.trigger)
                     .children(parts.menu)
                     .into_any_element()

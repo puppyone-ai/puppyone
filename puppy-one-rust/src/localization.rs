@@ -100,7 +100,8 @@ const SPACE_LIVERY_MESSAGES: &str = r#"{
     "cloud.presence.viewing": "Viewing {path}",
     "cloud.presence.awayCount": "{count} away",
     "cloud.presence.you": "You",
-    "cloud.presence.customizeLivery": "Customize livery…"
+    "cloud.presence.customizeLivery": "Customize livery…",
+    "puppytwo.place.newCloudMachine": "New cloud machine…"
   },
   "zh-Hans": {
     "settings.space.livery.title": "云电脑涂装",
@@ -121,7 +122,8 @@ const SPACE_LIVERY_MESSAGES: &str = r#"{
     "cloud.presence.viewing": "正在看 {path}",
     "cloud.presence.awayCount": "另有 {count} 人暂未在线",
     "cloud.presence.you": "你",
-    "cloud.presence.customizeLivery": "更换空间涂装…"
+    "cloud.presence.customizeLivery": "更换空间涂装…",
+    "puppytwo.place.newCloudMachine": "新建云端电脑…"
   },
   "ja": {
     "settings.space.livery.title": "スペースの装い",
@@ -142,7 +144,8 @@ const SPACE_LIVERY_MESSAGES: &str = r#"{
     "cloud.presence.viewing": "{path} を閲覧中",
     "cloud.presence.awayCount": "ほか {count} 人が離席中",
     "cloud.presence.you": "あなた",
-    "cloud.presence.customizeLivery": "装いを変更…"
+    "cloud.presence.customizeLivery": "装いを変更…",
+    "puppytwo.place.newCloudMachine": "新しいクラウドマシン…"
   },
   "ko": {
     "settings.space.livery.title": "스페이스 도장",
@@ -163,7 +166,8 @@ const SPACE_LIVERY_MESSAGES: &str = r#"{
     "cloud.presence.viewing": "{path} 보는 중",
     "cloud.presence.awayCount": "외 {count}명 자리 비움",
     "cloud.presence.you": "나",
-    "cloud.presence.customizeLivery": "도장 변경…"
+    "cloud.presence.customizeLivery": "도장 변경…",
+    "puppytwo.place.newCloudMachine": "새 클라우드 머신…"
   },
   "de": {
     "settings.space.livery.title": "Space-Design",

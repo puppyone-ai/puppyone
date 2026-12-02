@@ -86,6 +86,15 @@ pub(crate) struct AgentBenchLauncher {
     chats: AgentChats,
     /// The hosted Agent's contribution: its Hubs and the location shown.
     hosted: HostedChats,
+    /// Optimistic target Cloud Machine id selected in ADE View while its
+    /// hosted workspace is connecting quietly in the background.
+    pending_cloud_project: Option<String>,
+    /// Prompt submitted by the user in ADE's blank chat composer while
+    /// `pending_cloud_project` was still connecting (`(project_id, prompt, shared)`).
+    pending_cloud_prompt: Option<(String, String, bool)>,
+    /// Unsubmitted composer draft carried seamlessly when a silent Cloud
+    /// Machine connection finishes and swaps into the hosted launcher tab.
+    carried_draft: Option<String>,
     /// Whether new hosted Cloud chats started from this launcher open as
     /// project-shared Team Channels (`visibility = "project"`).
     hosted_shared: bool,
@@ -186,6 +195,9 @@ impl AgentBenchLauncher {
             workbench,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
             hosted: HostedChats::default(),
+            pending_cloud_project: None,
+            pending_cloud_prompt: None,
+            carried_draft: None,
             hosted_shared: false,
             hosted_watch: None,
             installations: found.installations,
@@ -366,9 +378,64 @@ impl AgentBenchLauncher {
         self.invalidate_inspections(cx);
     }
 
+    /// Optimistically targets a Cloud Machine in ADE View while its hosted
+    /// workspace connects silently in the background (zero full-page loading).
+    pub(crate) fn begin_cloud_switch(&mut self, project_id: String, cx: &mut Context<Self>) {
+        if self.hosted.project().as_deref() == Some(project_id.as_str()) {
+            self.pending_cloud_project = None;
+            cx.notify();
+            return;
+        }
+        self.pending_cloud_project = Some(project_id);
+        self.pending_cloud_prompt = None;
+        self.sync_placeholders(cx);
+        cx.notify();
+    }
+
+    /// Clears any optimistic Cloud Machine switch (e.g. after a failed or
+    /// cancelled background connection).
+    pub(crate) fn clear_pending_cloud(&mut self, cx: &mut Context<Self>) {
+        if self.pending_cloud_project.is_none() && self.pending_cloud_prompt.is_none() {
+            return;
+        }
+        self.pending_cloud_project = None;
+        self.pending_cloud_prompt = None;
+        self.sync_placeholders(cx);
+        self.ensure_active_inspection(cx);
+        cx.notify();
+    }
+
+    /// Dispatches a prompt that was submitted while the target Cloud Machine
+    /// was still finishing its silent background connection.
+    pub(crate) fn flush_pending_cloud_prompt(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pending_project, prompt, shared)) = self.pending_cloud_prompt.take() else {
+            return;
+        };
+        if pending_project != project_id || !self.hosted.is_open() {
+            return;
+        }
+        self.hosted_shared = shared;
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let Some((group, tab)) = workbench.update(cx, |w, cx| w.prepare_launch_slot(cx)) else {
+            return;
+        };
+        self.launch_hosted_with_prompt(group, tab, prompt, window, cx);
+    }
+
     /// A local folder's workbench: this machine's Agents and terminals.
     pub fn show_local(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let was_cloud = self.is_cloud_target();
         let was_hosted = self.hosted.is_open();
+        self.pending_cloud_project = None;
+        self.pending_cloud_prompt = None;
+        self.carried_draft = None;
         if let Some(unwatch) = self.hosted_watch.take() {
             unwatch();
         }
@@ -390,6 +457,11 @@ impl AgentBenchLauncher {
                     self.chats.set_roots(roots);
                 }
             }
+            if was_cloud {
+                self.sync_placeholders(cx);
+                self.ensure_active_inspection(cx);
+                cx.notify();
+            }
             self.ensure_recent_watch(cx);
             return;
         }
@@ -402,6 +474,22 @@ impl AgentBenchLauncher {
         target: crate::workspace::cloud::agent::AgentTarget,
         cx: &mut Context<Self>,
     ) {
+        if self.pending_cloud_project.as_deref() == Some(target.project.as_str()) {
+            self.pending_cloud_project = None;
+        } else {
+            self.pending_cloud_project = None;
+            self.pending_cloud_prompt = None;
+        }
+        // Preserve any unsubmitted draft the user started typing while the
+        // Cloud Machine connected quietly in the background.
+        let draft = self
+            .pages
+            .values()
+            .find_map(|p| p.input.as_ref().map(|i| i.read(cx).current_text(cx)))
+            .filter(|text| !text.is_empty());
+        if draft.is_some() {
+            self.carried_draft = draft;
+        }
         if let Some(unwatch) = self.hosted_watch.take() {
             unwatch();
         }
@@ -599,7 +687,7 @@ impl AgentBenchLauncher {
     /// Whether a background model/capability inspection for the active local
     /// provider is currently in flight.
     fn is_inspecting_active(&self) -> bool {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return false;
         }
         let Some(root) = self.shown.root.as_ref() else {
@@ -895,7 +983,7 @@ impl AgentBenchLauncher {
             &visible,
             &self.hidden_agents,
             self.scanning,
-            self.hosted.is_open(),
+            self.is_cloud_target(),
         )
     }
 
@@ -954,7 +1042,7 @@ impl AgentBenchLauncher {
     /// active local Agent so Act 1 can offer real `Model`, `Effort`, and `Mode`
     /// parameter pickers without creating a session or starting a turn.
     fn ensure_active_inspection(&mut self, cx: &mut Context<Self>) {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return;
         }
         let Some(root) = self.shown.root.clone().filter(|r| r.is_dir()) else {
@@ -1003,7 +1091,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() || !can_chat || !self.chat_mode {
+        if self.is_cloud_target() || !can_chat || !self.chat_mode {
             return;
         }
         let Some(root) = root
@@ -1022,7 +1110,7 @@ impl AgentBenchLauncher {
     /// Returns `(canonical_runtime_id, filtered_inspection)` for the active
     /// local Agent if an inspection has landed.
     fn active_inspection(&self, cx: &App) -> Option<(String, RuntimeInspection)> {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return None;
         }
         let installation = self.active_installation()?;
@@ -1160,10 +1248,14 @@ impl AgentBenchLauncher {
             return input;
         }
         let initial_placeholder = launcher_placeholder(self.active_installation().as_ref());
+        let initial_draft = self.carried_draft.take();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(initial_placeholder, true, 64_000, window, cx);
             crate::features::desktop_agent::session_menu::configure_prompt(&mut input, cx);
             input.token_renderer = Some(attachments::launcher_token_renderer());
+            if let Some(draft) = initial_draft {
+                input.set_text(draft, cx);
+            }
             input
         });
         cx.subscribe_in(
@@ -1216,8 +1308,23 @@ impl AgentBenchLauncher {
         }
         self.sync_page_attachments(slot, cx);
         let prompt = input.read(cx).current_text(cx);
-        let has_attachments = !self.hosted.is_open() && self.has_attachments(slot);
+        let has_attachments = !self.is_cloud_target() && self.has_attachments(slot);
         if prompt.trim().is_empty() && !has_attachments {
+            return;
+        }
+        // If a Cloud Machine is currently connecting silently in the background,
+        // queue the prompt for that Cloud Machine rather than dispatching it
+        // onto `This Mac`.
+        if let Some(pending_project) = self.pending_cloud_project.clone()
+            && self.hosted.project().as_deref() != Some(pending_project.as_str())
+        {
+            self.set_picker_open(slot, false, cx);
+            self.pending_cloud_prompt = Some((pending_project, prompt, self.hosted_shared));
+            self.set_notice(
+                slot,
+                crate::localization::t("cloud.loading.startingWorkspace"),
+                cx,
+            );
             return;
         }
         let Some(installation) = self.active_installation() else {
@@ -1326,12 +1433,32 @@ impl AgentBenchLauncher {
         self.hosted.project()
     }
     /// Whether the hosted Agent is shown.
+    #[cfg(test)]
     pub(crate) fn is_hosted(&self) -> bool {
         self.hosted.is_open()
     }
+    /// Optimistic Cloud Machine id while connecting silently in ADE View, else
+    /// the connected hosted Cloud Machine id.
+    pub(crate) fn effective_cloud_project(&self) -> Option<String> {
+        self.pending_cloud_project
+            .clone()
+            .or_else(|| self.hosted.project())
+    }
+    /// Whether a silent ADE Cloud Machine connection is currently in flight.
+    pub(crate) fn is_cloud_connecting(&self) -> bool {
+        self.pending_cloud_project.is_some()
+    }
+    /// Whether the launcher is targeting a Cloud Machine (either optimistically
+    /// connecting or already connected).
+    pub(crate) fn is_cloud_target(&self) -> bool {
+        self.pending_cloud_project.is_some() || self.hosted.is_open()
+    }
     /// Cached hosted Cloud sessions (Team Channels first, then private threads)
-    /// for the Agent-view sidebar.
+    /// for the currently connected Cloud Machine.
     pub(crate) fn hosted_sessions(&self) -> Vec<crate::workspace::cloud::agent::Session> {
+        if self.pending_cloud_project.is_some() {
+            return Vec::new();
+        }
         let Some(hub) = self.hosted.hub() else {
             return Vec::new();
         };
@@ -1388,7 +1515,7 @@ impl AgentBenchLauncher {
     /// hidden, then the bundled Built-in Agent (never hidden); in Cloud, the
     /// hosted Agent only.
     pub(crate) fn visible_installations(&self) -> Vec<Installation> {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return vec![hosted_installation()];
         }
         self.installations

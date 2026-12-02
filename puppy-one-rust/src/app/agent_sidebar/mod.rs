@@ -856,21 +856,20 @@ impl AgentSidebar {
         cx.notify();
     }
 
-    /// Cloud Projects from the shared `CloudCatalog`, rendered as peer computer
-    /// heads alongside `This Mac`. Clicking an inactive Cloud Project enters
-    /// its hosted workspace (Agent + right ContextDrawer); the active Cloud
-    /// Project expands its hosted Team Channels and private threads directly
-    /// beneath its header.
-    /// Renders one hosted Cloud Project row and (when expanded) its live Team
-    /// Channels / private chats under its owning Cloud Machine.
+    /// Renders one independent Cloud Machine (`CloudEntry`) at Level 1 (peer of
+    /// `This Mac`), wearing its owning Org's `MachineMark` livery patch, with
+    /// ONLY its Chat Sessions (`Space → Card → Session` + live hosted Team
+    /// Channels & private threads) directly beneath — never folders.
     #[allow(clippy::too_many_arguments)]
-    fn render_cloud_project_row(
+    fn render_cloud_machine_block(
         &self,
+        s: &Sessions,
         entry: &CloudEntry,
+        owning_org: Option<&CloudMachine>,
         project_idx: usize,
         active_hosted: Option<&str>,
         channels: &[crate::workspace::cloud::agent::Session],
-        under_machine: bool,
+        index: &mut usize,
         t: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -927,12 +926,17 @@ impl AgentSidebar {
         } else {
             t.hover
         };
-        let icon = if under_machine {
-            ProductIcon::Folder
-        } else {
-            ProductIcon::Cloud
+        let leading: AnyElement = match owning_org {
+            Some(org) => crate::features::cloud::machine_mark(org)
+                .size(MachineMarkSize::Medium)
+                .into_any_element(),
+            None => Icon::product(ProductIcon::Cloud)
+                .with_size(px(16.))
+                .stroke(1.7)
+                .color(if is_active { t.brand_blue } else { t.muted })
+                .into_any_element(),
         };
-        let mut block = v_flex().w_full().child(
+        let mut block = v_flex().w_full().when(project_idx > 0, |d| d.mt(px(4.))).child(
             h_flex()
                 .id(SharedString::from(format!(
                     "agent-sidebar-cloud-{}",
@@ -948,11 +952,7 @@ impl AgentSidebar {
                 .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .cursor(theme::clickable_cursor())
                 .text_size(px(theme::ty().left.content))
-                .font_weight(if under_machine {
-                    FontWeight::NORMAL
-                } else {
-                    FontWeight::MEDIUM
-                })
+                .font_weight(FontWeight::MEDIUM)
                 .when(is_active, |d| {
                     d.bg(selected_bg)
                         .text_color(t.text)
@@ -975,16 +975,24 @@ impl AgentSidebar {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            Icon::product(icon)
-                                .with_size(px(15.))
-                                .stroke(1.7)
-                                .color(if is_active { t.brand_blue } else { t.muted }),
-                        ),
+                        .child(leading),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
                 .child(trailing),
         );
+
+        let machine_id = Machine::Cloud(entry.id.clone());
+        let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
+        for space in &spaces {
+            block = block.child(self.render_space(s, space, index, t, cx));
+        }
+        let loose = Place::loose(machine_id);
+        let loose_cards = s.listed_rows(&loose);
+        for card in &loose_cards {
+            block = block.child(self.render_row(s, card, &loose, *index, t, cx));
+            *index += 1;
+        }
+
         if expanded {
             for (idx, session) in channels.iter().enumerate() {
                 let shared = session.is_shared();
@@ -1029,9 +1037,10 @@ impl AgentSidebar {
         block.into_any_element()
     }
 
-    /// Renders each Cloud Machine (`Personal Machine`, `<Team> Machine`) under
-    /// the same 4-level `Machine → Space → Card → Session` hierarchy as
-    /// `This Mac`, hosting its user Spaces, Cards, and Cloud Projects.
+    /// Renders each independent Cloud Machine directly at Level 1 (peer of
+    /// `This Mac`), with ONLY its Chat Sessions underneath — Personal/Team Org
+    /// sits above Machines as ownership & livery metadata, never as a parent
+    /// wrapper tier or folder list in ADE View.
     fn render_cloud_machines(
         &self,
         s: &Sessions,
@@ -1075,7 +1084,7 @@ impl AgentSidebar {
                 },
             );
         }
-        let cloud_machines: Vec<CloudMachine> = crate::features::cloud::global_machines_read(cx)
+        let cloud_orgs: Vec<CloudMachine> = crate::features::cloud::global_machines_read(cx)
             .map(|m| m.machines().to_vec())
             .unwrap_or_default();
         let mut section = v_flex()
@@ -1083,7 +1092,7 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-cloud-projects".into())
             .w_full()
             .mb(px(8.));
-        if entries.is_empty() && cloud_machines.is_empty() {
+        if entries.is_empty() {
             match &catalog.state {
                 CatalogState::Loading => {
                     section = section.child(
@@ -1160,122 +1169,22 @@ impl AgentSidebar {
         }
 
         let channels = s.hosted_sessions(cx);
-        let mut project_idx = 0usize;
-        let mut placed_entry_ids: HashSet<String> = HashSet::new();
-
-        for (m_idx, machine) in cloud_machines.iter().enumerate() {
-            let machine_id = machine.machine_id();
-            let owned_entries: Vec<&CloudEntry> = entries
-                .iter()
-                .filter(|e| e.org.as_deref() == Some(machine.id.as_str()))
-                .collect();
-            let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
-            let loose = Place::loose(machine_id.clone());
-            let loose_cards = s.listed_rows(&loose);
-            if !(cloud_on && signed_in)
-                && owned_entries.is_empty()
-                && spaces.is_empty()
-                && loose_cards.is_empty()
-            {
-                continue;
-            }
-            for e in &owned_entries {
-                placed_entry_ids.insert(e.id.clone());
-            }
-            let group_id = SharedString::from(format!("agent-sidebar-cloud-machine-{m_idx}"));
-            let new_space_machine = machine_id.clone();
-            let selector = format!("agent-sidebar-machine-cloud-{}", machine.id);
-            let machine_head = h_flex()
-                .id(SharedString::from(format!(
-                    "agent-sidebar-machine-cloud-{}",
-                    machine.id
-                )))
-                .debug_selector(move || selector.clone())
-                .group(group_id.clone())
-                .h(px(theme::control()))
-                .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
-                .pr(px(2.))
-                .gap(px(8.))
-                .items_center()
-                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-                .text_size(px(theme::ty().left.content))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.sidebar_text)
-                .when(m_idx > 0, |d| d.mt(px(4.)))
-                .child(
-                    div()
-                        .size(px(metric::SIDEBAR_ICON_SLOT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            crate::features::cloud::machine_mark(machine)
-                                .size(MachineMarkSize::Medium),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::features::cloud::machine_name(machine)),
-                )
-                .child(
-                    div()
-                        .invisible()
-                        .group_hover(group_id, |s| s.visible())
-                        .child(
-                            RowActionButton::new(
-                                SharedString::from(format!(
-                                    "agent-sidebar-new-space-cloud-{}",
-                                    machine.id
-                                )),
-                                Icon::new("plus").small().stroke(1.8),
-                            )
-                            .label(tr("puppytwo.sidebar.newSpace"))
-                            .on_click(cx.listener(move |s, _, window, cx| {
-                                cx.stop_propagation();
-                                s.new_space(new_space_machine.clone(), None, window, cx);
-                            })),
-                        ),
-                );
-            section = section.child(machine_head);
-            for space in &spaces {
-                section = section.child(self.render_space(s, space, index, t, cx));
-            }
-            for card in &loose_cards {
-                section = section.child(self.render_row(s, card, &loose, *index, t, cx));
-                *index += 1;
-            }
-            for entry in owned_entries {
-                section = section.child(self.render_cloud_project_row(
-                    entry,
-                    project_idx,
-                    active_hosted.as_deref(),
-                    &channels,
-                    true,
-                    t,
-                    cx,
-                ));
-                project_idx += 1;
-            }
-        }
-
-        // Fallback for cloud entries whose owning Cloud Machine is not loaded yet.
-        for entry in &entries {
-            if placed_entry_ids.contains(&entry.id) {
-                continue;
-            }
-            section = section.child(self.render_cloud_project_row(
+        for (project_idx, entry) in entries.iter().enumerate() {
+            let owning_org = entry
+                .org
+                .as_deref()
+                .and_then(|org_id| cloud_orgs.iter().find(|org| org.id == org_id));
+            section = section.child(self.render_cloud_machine_block(
+                s,
                 entry,
+                owning_org,
                 project_idx,
                 active_hosted.as_deref(),
                 &channels,
-                false,
+                index,
                 t,
                 cx,
             ));
-            project_idx += 1;
         }
 
         Some(section.into_any_element())

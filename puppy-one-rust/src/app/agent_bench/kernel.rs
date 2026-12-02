@@ -128,7 +128,7 @@ impl AgentCore {
     /// Leaves any hosted Cloud Agent container (e.g. when Cloud authority is
     /// revoked on sign-out) and falls back cleanly to the local home root.
     pub fn leave_hosted(&self, cx: &mut App) {
-        if self.launcher.read(cx).is_hosted() {
+        if self.launcher.read(cx).is_cloud_target() {
             let home = crate::platform::paths::home_dir();
             self.launcher.update(cx, |l, cx| l.show_local(home, cx));
         }

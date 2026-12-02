@@ -217,7 +217,7 @@ impl Sessions {
 
     /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.launcher.read(cx).is_hosted() {
+        if self.launcher.read(cx).is_cloud_target() {
             return;
         }
         let workbench = self.workbench.read(cx);
@@ -233,20 +233,23 @@ impl Sessions {
         &self.library
     }
 
-    /// Whether a hosted Cloud Project Agent is currently open in this window.
+    /// Whether a hosted Cloud Machine is currently open or silently connecting
+    /// in this window.
     pub fn hosted_open(&self, cx: &App) -> bool {
-        self.launcher.read(cx).is_hosted()
+        self.launcher.read(cx).is_cloud_target()
     }
 
-    /// The hosted Cloud Project id currently open in this window, if any.
+    /// The hosted Cloud Machine id currently active (or silently connecting) in
+    /// this window, if any.
     pub fn hosted_project(&self, cx: &App) -> Option<String> {
-        self.launcher.read(cx).hosted_project()
+        self.launcher.read(cx).effective_cloud_project()
     }
 
-    /// Switches the Agent bench back from an isolated hosted Cloud Project
-    /// container to this machine's global container when activating local work.
+    /// Switches the Agent bench back from a Cloud Machine (connected or
+    /// silently connecting) to this machine's global container when activating
+    /// local work.
     fn ensure_local_bench(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.launcher.read(cx).is_hosted() {
+        if self.launcher.read(cx).is_cloud_target() {
             self.launcher.update(cx, |l, cx| l.show_local(root, cx));
         }
     }

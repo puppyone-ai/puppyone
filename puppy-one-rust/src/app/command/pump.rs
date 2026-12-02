@@ -65,6 +65,9 @@ impl Shell {
                     p.record.pending_new_hosted_chat = None;
                 }
             });
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.clear_pending_cloud(cx));
             self.cloud
                 .update(cx, |c, cx| c.show_recovery(project, failure, cx));
         }
@@ -174,6 +177,10 @@ impl Shell {
                 self.agent
                     .sessions
                     .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
+            } else if let Some(open) = hosted.as_deref() {
+                self.agent.launcher.update(cx, |l, cx| {
+                    l.flush_pending_cloud_prompt(open, window, cx)
+                });
             }
             self.dialogs.update(cx, |d, cx| {
                 d.set_root(root, cx);

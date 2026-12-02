@@ -704,12 +704,20 @@ impl Shell {
             return;
         }
         if self.workspace_root(cx).as_deref() == Some(root.as_path()) {
+            let mut cancelled_cloud = false;
             self.session.project.update(cx, |p, cx| {
+                if p.files(cx).cloud_opening().is_some() || p.awaiting_session.is_some() {
+                    p.cancel_cloud_opening(cx);
+                    cancelled_cloud = true;
+                }
                 if p.home {
                     p.home = false;
                     cx.notify();
                 }
             });
+            if cancelled_cloud {
+                self.receive(window, cx);
+            }
             return;
         }
         let accepted = self
@@ -734,7 +742,10 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 if let Some(folder) = folder.clone() {
                     self.sync_local_workspace_silently(folder, window, cx);
-                } else if self.hosted_project(cx).is_some() {
+                } else if self.hosted_project(cx).is_some()
+                    || self.files(cx).cloud_opening().is_some()
+                    || self.session.project.read(cx).awaiting_session.is_some()
+                {
                     self.sync_local_workspace_silently(
                         crate::platform::paths::home_dir(),
                         window,
@@ -769,6 +780,23 @@ impl Shell {
                         .as_deref()
                         == Some(project_id.as_str());
                 if already_shown {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.clear_pending_cloud(cx));
+                    if *new_chat {
+                        self.agent
+                            .sessions
+                            .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
+                    }
+                    cx.notify();
+                    return;
+                }
+                if self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+                    && self.files(cx).cloud_opening().is_none()
+                    && let Some(ws) = self.files(cx).workspace.clone()
+                {
+                    self.agent
+                        .enter_workspace(&ws, self.is_agent_view(cx), cx);
                     if *new_chat {
                         self.agent
                             .sessions
@@ -781,7 +809,14 @@ impl Shell {
                     p.record.pending_new_hosted_chat =
                         new_chat.then(|| project_id.clone());
                 });
-                self.open_cloud(project_id.clone(), cx);
+                if self.is_agent_view(cx) {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                    self.open_cloud_silently(project_id.clone(), cx);
+                } else {
+                    self.open_cloud(project_id.clone(), cx);
+                }
                 self.receive(window, cx);
             }
             AgentSidebarEvent::RefreshCloudCatalog => {
@@ -889,10 +924,29 @@ impl Shell {
                         .as_deref()
                         == Some(project_id.as_str());
                 if already_shown {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.clear_pending_cloud(cx));
                     cx.notify();
                     return;
                 }
-                self.open_cloud(project_id.clone(), cx);
+                if self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+                    && self.files(cx).cloud_opening().is_none()
+                    && let Some(ws) = self.files(cx).workspace.clone()
+                {
+                    self.agent
+                        .enter_workspace(&ws, self.is_agent_view(cx), cx);
+                    cx.notify();
+                    return;
+                }
+                if self.is_agent_view(cx) {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                    self.open_cloud_silently(project_id.clone(), cx);
+                } else {
+                    self.open_cloud(project_id.clone(), cx);
+                }
                 self.receive(window, cx);
                 cx.notify();
             }
@@ -1046,6 +1100,30 @@ impl Shell {
                 p.record.pending_agent_session = None;
                 p.record.pending_new_hosted_chat = None;
             });
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.clear_pending_cloud(cx));
+            self.show_error(error, cx);
+        }
+        cx.notify();
+    }
+    pub(in crate::app) fn open_cloud_silently(
+        &mut self,
+        project: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self
+            .session
+            .project
+            .update(cx, |p, cx| p.open_cloud_silently(project, cx))
+        {
+            self.session.project.update(cx, |p, _| {
+                p.record.pending_agent_session = None;
+                p.record.pending_new_hosted_chat = None;
+            });
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.clear_pending_cloud(cx));
             self.show_error(error, cx);
         }
         cx.notify();
@@ -1072,6 +1150,9 @@ impl Shell {
                 p.record.pending_agent_session = None;
                 p.record.pending_new_hosted_chat = None;
             });
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.clear_pending_cloud(cx));
             self.show_error(error, cx);
         }
     }

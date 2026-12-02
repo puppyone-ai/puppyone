@@ -79,6 +79,11 @@ pub(super) struct WindowProject {
     /// workbench switches immediately while the file workspace reloads quietly
     /// in the background without a blocking full-window preparation overlay.
     pub silent_local_switch: Option<PathBuf>,
+    /// Cloud Machine switch triggered from ADE View (blank chat place menu or
+    /// Agent sidebar): the composer/sidebar update optimistically while the
+    /// hosted workspace connects quietly in the background without a blocking
+    /// full-window preparation overlay.
+    pub silent_cloud_switch: Option<String>,
 }
 
 /// What the picker found, later, and what the notices ask.
@@ -131,6 +136,8 @@ pub(super) struct ProjectLifecycle {
     /// A Cloud project chosen while the session was still being restored: it
     /// opens once the session is known, unless the person went elsewhere.
     pub awaiting_session: Option<String>,
+    /// Whether `awaiting_session` should open silently in ADE View.
+    awaiting_session_silent: bool,
     /// The keyboard while a project opens.
     opening_focus: opening_focus::OpeningFocus,
 }
@@ -183,6 +190,7 @@ impl ProjectLifecycle {
             reopened_at: None,
             reopen_declined: false,
             awaiting_session: None,
+            awaiting_session_silent: false,
             opening_focus: Default::default(),
         }
     }
@@ -222,14 +230,19 @@ impl ProjectLifecycle {
             || files.preparing_root().is_some()
             || files.preparing_device().is_some()
     }
-    /// A local project switch from the Agent sidebar is reloading files in the
+    /// A local folder or Cloud Machine switch from ADE View is loading in the
     /// background without blocking the live Agent canvas.
     pub fn silent_opening(&self, cx: &App) -> bool {
         let files = self.files(cx);
-        self.record.silent_local_switch.is_some()
+        let silent_local = self.record.silent_local_switch.is_some()
             && files.cloud_opening().is_none()
             && files.preparing_device().is_none()
-            && files.preparing_root().is_some()
+            && files.preparing_root().is_some();
+        let silent_cloud = self.record.silent_cloud_switch.is_some()
+            && files.preparing_root().is_none()
+            && files.preparing_device().is_none()
+            && files.cloud_opening().is_some();
+        silent_local || silent_cloud
     }
     /// `RestoringWorkspaceScreen`: while the launch reopens the last Project
     /// the window shows a quiet loading mark, never the Homepage.
@@ -258,11 +271,13 @@ impl ProjectLifecycle {
         if pumped.failure.is_some() {
             self.record.restoring_open = false;
             self.record.silent_local_switch = None;
+            self.record.silent_cloud_switch = None;
         }
         if self.record.restoring_open && self.files(cx).workspace.is_some() {
             self.record.restoring_open = false;
         }
         if let Some(failure) = self.docs.update(cx, |d, _| d.take_cloud_failure()) {
+            self.record.silent_cloud_switch = None;
             pumped.cloud_failure = Some((self.record.cloud.clone().unwrap_or_default(), failure));
         }
         if pumped.close_refused {
@@ -273,6 +288,7 @@ impl ProjectLifecycle {
             let ws = self.files(cx).workspace.clone().unwrap();
             self.record.name = ws.name().to_owned();
             self.record.silent_local_switch = None;
+            self.record.silent_cloud_switch = None;
             // A quiet reopen rebinds what shows; nothing was entered.
             if !reopened {
                 self.record.entries += 1;
@@ -418,9 +434,28 @@ impl ProjectLifecycle {
     pub fn open_project_silently(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
         self.open_project_inner(path, true, cx)
     }
+    /// Cancels any in-flight Cloud Machine open (for example when the user
+    /// switches back to `This Mac` in ADE View before Cloud finishes connecting).
+    pub fn cancel_cloud_opening(&mut self, cx: &mut Context<Self>) {
+        self.awaiting_session = None;
+        self.awaiting_session_silent = false;
+        self.record.silent_cloud_switch = None;
+        self.record.pending_agent_session = None;
+        self.record.pending_new_hosted_chat = None;
+        if self.files(cx).cloud_opening().is_some() {
+            self.docs.update(cx, |d, _| d.cancel_cloud());
+        }
+        cx.notify();
+    }
     fn open_project_inner(&mut self, path: PathBuf, silent: bool, cx: &mut Context<Self>) -> bool {
         self.awaiting_session = None;
+        self.awaiting_session_silent = false;
+        self.record.silent_cloud_switch = None;
         self.record.pending_agent_session = None;
+        self.record.pending_new_hosted_chat = None;
+        if self.files(cx).cloud_opening().is_some() {
+            self.docs.update(cx, |d, _| d.cancel_cloud());
+        }
         let files = self.files(cx);
         if files
             .workspace
@@ -452,6 +487,23 @@ impl ProjectLifecycle {
     /// Explicit Cloud opening of a hosted Project root in this window;
     /// `Err` with what to say when nobody is signed in.
     pub fn open_cloud(&mut self, project: String, cx: &mut Context<Self>) -> Result<(), String> {
+        self.open_cloud_inner(project, false, cx)
+    }
+    /// Connects a Cloud Machine quietly in the background for ADE View without
+    /// covering the live Agent canvas with a full-window preparation overlay.
+    pub fn open_cloud_silently(
+        &mut self,
+        project: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.open_cloud_inner(project, true, cx)
+    }
+    fn open_cloud_inner(
+        &mut self,
+        project: String,
+        silent: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         // A link's conversation belongs to the Project it named only.
         if self
             .record
@@ -469,16 +521,20 @@ impl ProjectLifecycle {
             && session_restoring(cx)
         {
             self.awaiting_session = Some(project);
+            self.awaiting_session_silent = silent;
             cx.notify();
             return Ok(());
         }
         self.awaiting_session = None;
+        self.awaiting_session_silent = false;
         let account = super::cloud_authority::account_key(cx);
         if self.files(cx).cloud_opening().is_some()
             && self.record.cloud.as_deref() == Some(project.as_str())
             && self.record.authority == account
             && account.is_some()
         {
+            self.record.silent_cloud_switch = silent.then(|| project);
+            cx.notify();
             return Ok(());
         }
         self.record.cloud = Some(project.clone());
@@ -487,8 +543,10 @@ impl ProjectLifecycle {
         self.record.authority = account;
         let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
         else {
+            self.record.silent_cloud_switch = None;
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
+        self.record.silent_cloud_switch = silent.then(|| project.clone());
         self.docs
             .update(cx, |d, _| d.open_cloud(broker, binding, project));
         cx.notify();
@@ -501,7 +559,8 @@ impl ProjectLifecycle {
             return None;
         }
         let project = self.awaiting_session.take()?;
-        Some(self.open_cloud(project, cx))
+        let silent = std::mem::take(&mut self.awaiting_session_silent);
+        Some(self.open_cloud_inner(project, silent, cx))
     }
     /// Another of the owner's computers' folder, in this window
     /// (`selectHostFolder`); `Err` with what to say when it cannot be
