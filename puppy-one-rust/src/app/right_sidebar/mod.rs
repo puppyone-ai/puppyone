@@ -3,14 +3,14 @@
 //! and Agent cores:
 //! - [`FilesRightShell`] (`WorkspaceView::Files` and HTML File Mode): renders
 //!   `AgentBench`, `SourceControl`, `CloudHistory`, and `HostTools`.
-//! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the segmented
-//!   `Files | Preview | Changes / History` Context drawer over `Explorer`,
-//!   `EditorArea`, `SourceControl`, `CloudHistory`, and `HostTools`.
+//! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the top-level
+//!   `Files | Screen | History` computer-resource drawer over `Explorer`,
+//!   `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, and `HostTools`.
 //!
 //! [`RightSidebar`] owns **no** kernel entities (`AgentBench`, `Explorer`,
-//! `EditorArea`, `SourceControl`, `CloudHistory`, `HostTools` all live as
-//! first-class cores on `Shell`). Whether the right column is open and how wide
-//! is owned by [`super::panes::PaneLayout`].
+//! `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, `HostTools`
+//! all live as first-class cores on `Shell`). Whether the right column is open
+//! and how wide is owned by [`super::panes::PaneLayout`].
 mod context_drawer;
 mod files_shell;
 
@@ -19,7 +19,7 @@ pub(in crate::app) use context_drawer::INSPECTOR_HEADER_HEIGHT;
 use super::{context::ContextHandles, panes::PaneLayout};
 use crate::features::{
     agent_bench::AgentBench,
-    settings::{PreferencesStore, RightSidebarSurface, WorkspaceView},
+    settings::{Page, PreferencesStore, RightSidebarSurface, WorkspaceView},
     source_control::{CloudHistoryEvent, SourceControlEvent},
 };
 use crate::ui::appearance::ActiveAppearance;
@@ -34,10 +34,12 @@ pub(super) enum Surface {
     /// `AgentBench`: Agent chats and terminals (`chat`, Files view & File Mode).
     #[default]
     Agent,
-    /// Cloud drive / local folder file tree (`Explorer`, Agent view Context Drawer).
+    /// Cloud drive / local folder file tree (`Explorer`, ADE View `Files` resource).
     Files,
-    /// Opened document preview & live editor (`EditorArea`, Agent view Context Drawer).
+    /// Opened document preview & live editor (`EditorArea`, nested inside ADE View `Files`).
     Preview,
+    /// Live Cloud Computer / local Computer Mode desktop (`CloudScreen`, ADE View `Screen` resource).
+    Screen,
     /// Changes, or History inside it (`changes` / `history`).
     Git,
     /// A hosted Project's History (`CloudWorkspaceHistorySidebar`).
@@ -46,10 +48,25 @@ pub(super) enum Surface {
     HostTools,
 }
 
+impl Surface {
+    /// Initial right-column surface from `PUPPYONE_CAPTURE_SURFACE` (defaults to `Agent`).
+    pub(super) fn from_capture_env() -> Self {
+        match std::env::var("PUPPYONE_CAPTURE_SURFACE").as_deref() {
+            Ok("changes") => Self::Git,
+            Ok("preview") => Self::Preview,
+            Ok("files") => Self::Files,
+            Ok("screen") => Self::Screen,
+            _ => Self::Agent,
+        }
+    }
+}
+
 /// What a right-column surface asks of the window.
 pub(super) enum SidebarEvent {
     /// Changes "Open file" (`onOpenFile`), a path in the project.
     OpenFile(PathBuf),
+    /// Open a Settings page (e.g. Cloud Computer from the Screen resource empty state).
+    OpenSettings(Page),
     /// A Changes operation failed, or its failure was dismissed.
     GitFailure,
     /// The backup card's Publish (`cloudBackup.start`).
@@ -121,8 +138,12 @@ impl RightSidebar {
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
-            ContextDrawerEvent::OpenPreview => s.open_preview(cx),
-            ContextDrawerEvent::OpenChangesOrHistory => s.open_changes_or_history(cx),
+            ContextDrawerEvent::OpenScreen => s.open_screen(cx),
+            ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
+            ContextDrawerEvent::OpenCloudComputerSettings => {
+                cx.emit(SidebarEvent::OpenSettings(Page::CloudComputer))
+            }
+            ContextDrawerEvent::BackUpToCloud => cx.emit(SidebarEvent::BackUpToCloud),
             ContextDrawerEvent::Collapse => {
                 s.collapse(cx);
                 cx.emit(SidebarEvent::Closed);
@@ -157,11 +178,15 @@ impl RightSidebar {
                     .update(cx, |git, cx| git.cancel_panel_resize(cx));
             }
             s.sync_bench_visibility(cx);
+            s.sync_screen_visibility(cx);
         })
         .detach();
         let this = cx.entity();
-        cx.observe(&this, |s, _, cx| s.sync_bench_visibility(cx))
-            .detach();
+        cx.observe(&this, |s, _, cx| {
+            s.sync_bench_visibility(cx);
+            s.sync_screen_visibility(cx);
+        })
+        .detach();
         // The surface the closed sidebar opens on, once the stored one loads.
         cx.observe(&preferences, |s, preferences, cx| {
             let store = preferences.read(cx);
@@ -235,7 +260,7 @@ impl RightSidebar {
             WorkspaceView::Files => {
                 self.files_right_open = currently_open;
                 self.files_surface = match self.surface {
-                    Surface::Files | Surface::Preview => Surface::Agent,
+                    Surface::Files | Surface::Preview | Surface::Screen => Surface::Agent,
                     other => other,
                 };
             }
@@ -245,6 +270,9 @@ impl RightSidebar {
                     Surface::Agent | Surface::HostTools => Surface::Files,
                     other => other,
                 };
+                if self.context.cloud_screen.read(cx).is_shown(cx) {
+                    self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+                }
             }
         }
         self.view = view;
@@ -256,13 +284,14 @@ impl RightSidebar {
             self.set_open(self.agent_right_open, cx);
         } else {
             self.surface = match self.files_surface {
-                Surface::Files | Surface::Preview => Surface::Agent,
+                Surface::Files | Surface::Preview | Surface::Screen => Surface::Agent,
                 other => other,
             };
             self.set_open(self.files_right_open, cx);
         }
         self.sync_shells(cx);
         self.sync_bench_visibility(cx);
+        self.sync_screen_visibility(cx);
         cx.notify();
     }
 
@@ -279,6 +308,7 @@ impl RightSidebar {
         if changed {
             self.sync_shells(cx);
             self.sync_bench_visibility(cx);
+            self.sync_screen_visibility(cx);
             cx.notify();
         }
     }
@@ -299,6 +329,23 @@ impl RightSidebar {
                 b.ensure_open_tab(cx);
             }
         });
+    }
+
+    /// Keeps the shared `CloudScreen` visibility aligned with the ADE View's
+    /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
+    fn sync_screen_visibility(&self, cx: &mut App) {
+        if !self.is_agent_shell() {
+            return;
+        }
+        let wants_screen = !self.home_visible && self.shows(Surface::Screen, cx);
+        let screen = self.context.cloud_screen.read(cx);
+        if wants_screen {
+            if screen.entry_available(cx) && !screen.is_shown(cx) {
+                self.context.cloud_screen.update(cx, |s, cx| s.show(cx));
+            }
+        } else if screen.is_shown(cx) {
+            self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+        }
     }
 
     /// Unified background ground for the right column so the Agent-view Context
@@ -340,6 +387,7 @@ impl RightSidebar {
         self.hosted_project = hosted_project;
         self.sync_shells(cx);
         self.sync_bench_visibility(cx);
+        self.sync_screen_visibility(cx);
         cx.notify();
     }
 
@@ -385,19 +433,28 @@ impl RightSidebar {
         self.open_files(cx);
     }
 
-    /// Opens the Agent-view right Context Drawer on Preview (`EditorArea`).
+    /// Opens the Agent-view right Context Drawer on Preview (`EditorArea`),
+    /// nested inside the `Files` resource tab.
     pub fn open_preview(&mut self, cx: &mut Context<Self>) {
         self.set_surface(Surface::Preview, cx);
         self.set_open(true, cx);
         cx.notify();
     }
 
-    /// Toggles the Agent-view right Context Drawer's Preview tab.
+    /// Toggles the Agent-view right Context Drawer's Preview view.
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         if self.open(cx) && self.surface == Surface::Preview {
             return self.set_open(false, cx);
         }
         self.open_preview(cx);
+    }
+
+    /// Opens the ADE View right Context Drawer on `Screen` (`CloudScreen`).
+    pub fn open_screen(&mut self, cx: &mut Context<Self>) {
+        self.set_surface(Surface::Screen, cx);
+        self.set_open(true, cx);
+        self.sync_screen_visibility(cx);
+        cx.notify();
     }
 
     /// Drawer Changes/History tab: switches to CloudHistory (hosted) or Git (local).
@@ -563,7 +620,11 @@ impl RightSidebar {
             }
         } else if matches!(
             self.surface,
-            Surface::CloudHistory | Surface::HostTools | Surface::Files | Surface::Preview
+            Surface::CloudHistory
+                | Surface::HostTools
+                | Surface::Files
+                | Surface::Preview
+                | Surface::Screen
         ) {
             self.surface = Surface::Agent;
         }
@@ -598,7 +659,7 @@ impl RightSidebar {
                 Some(RightSidebarSurface::History)
             }
             Surface::Git => Some(RightSidebarSurface::Changes),
-            Surface::CloudHistory | Surface::HostTools => None,
+            Surface::Screen | Surface::CloudHistory | Surface::HostTools => None,
         }
     }
 

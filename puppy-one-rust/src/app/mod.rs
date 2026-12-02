@@ -193,22 +193,6 @@ impl Shell {
         editor.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         let context = context::ContextTools::new(window, cx);
         let agent = agent_bench::AgentCore::new(&preferences, initial_view, window, cx);
-        let context_handles = context.handles(explorer_view.clone(), editor.clone(), docs.clone());
-        let sidebar = cx.new(|cx| {
-            right_sidebar::RightSidebar::new(
-                match std::env::var("PUPPYONE_CAPTURE_SURFACE").as_deref() {
-                    Ok("changes") => right_sidebar::Surface::Git,
-                    Ok("preview") => right_sidebar::Surface::Preview,
-                    Ok("files") => right_sidebar::Surface::Files,
-                    _ => right_sidebar::Surface::Agent,
-                },
-                preferences.clone(),
-                panes.clone(),
-                agent.bench.clone(),
-                context_handles,
-                cx,
-            )
-        });
         let cloud = cx.new(|cx| {
             window_cloud::WindowCloud::new(
                 preferences.clone(),
@@ -220,15 +204,19 @@ impl Shell {
                 cx,
             )
         });
-        let coachmarks = cx.new(|cx| {
-            coachmarks::HeaderCoachmarks::new(
+        let context_handles = context.handles(explorer_view.clone(), editor.clone(), docs.clone(), cloud.read(cx).screen.clone());
+        let sidebar = cx.new(|cx| {
+            right_sidebar::RightSidebar::new(
+                right_sidebar::Surface::from_capture_env(),
                 preferences.clone(),
-                sidebar.clone(),
-                context.source_control.clone(),
-                dialogs.clone(),
-                window,
+                panes.clone(),
+                agent.bench.clone(),
+                context_handles,
                 cx,
             )
+        });
+        let coachmarks = cx.new(|cx| {
+            coachmarks::HeaderCoachmarks::new(preferences.clone(), sidebar.clone(), context.source_control.clone(), dialogs.clone(), window, cx)
         });
         let chrome = cx.new(|cx| {
             chrome::WindowChrome::new(
@@ -303,34 +291,18 @@ impl Shell {
         s.wire(&s.dialogs.clone(), Self::dialog_event, window, cx);
         s.wire(&s.sidebar.clone(), Self::sidebar_event, window, cx);
         s.wire(&s.agent.bench.clone(), Self::agent_bench_event, window, cx);
-        s.wire(
-            &s.agent.launcher.clone(),
-            Self::agent_launcher_event,
-            window,
-            cx,
-        );
+        s.wire(&s.agent.launcher.clone(), Self::agent_launcher_event, window, cx);
         s.wire(&s.agent.sessions.clone(), Self::sessions_event, window, cx);
         s.wire(&s.cloud.clone(), Self::cloud_event, window, cx);
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
-        s.wire(
-            &s.explorer.session.clone(),
-            Self::explorer_session_event,
-            window,
-            cx,
-        );
+        s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);
         s.wire(&s.explorer.view.clone(), Self::explorer_event, window, cx);
         s.wire(&s.prefs.store.clone(), Self::preferences_event, window, cx);
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
             .detach();
         let bench = s.agent.bench.clone();
-        views::install_agent_bench_top_chrome(
-            &bench,
-            &s.chrome,
-            &s.agent.bench_top_state,
-            is_agent,
-            cx,
-        );
+        views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
@@ -651,10 +623,22 @@ impl Render for Shell {
             && self.opening(cx)
             && (!is_agent || !self.session.project.read(cx).silent_opening(cx));
         let editor_body = chrome::seam::editor_body(self.frame.layout.editor, headerless);
-        let screen = (!home && !file && !opening).then(|| {
-            let animate = !cfg!(test) && !cx.reduce_motion();
-            self.cloud.read(cx).screen_layout(editor_body, animate, cx)
-        });
+        let screen = (!home && !file && !opening)
+            .then(|| {
+                let stage = chrome::seam::screen_stage(
+                    is_agent,
+                    panes.end.is_some() && self.right_shows(Surface::Screen, cx),
+                    editor_body,
+                    self.frame.layout.auxiliary,
+                    headerless,
+                    right_sidebar::INSPECTOR_HEADER_HEIGHT,
+                    window,
+                    cx,
+                )?;
+                let animate = !cfg!(test) && !cx.reduce_motion();
+                Some(self.cloud.read(cx).screen_layout(stage, animate, cx))
+            })
+            .flatten();
         let crossing = screen.as_ref().is_some_and(|s| s.crossing());
         if panes.running || screen.as_ref().is_some_and(|s| s.moving()) {
             window.request_animation_frame();
@@ -704,7 +688,6 @@ impl Render for Shell {
                         agent_sidebar: &self.agent.sidebar,
                         agent_bench: &self.agent.bench,
                         sidebar: &self.sidebar,
-                        cloud: &self.cloud,
                         bench_top_state: &self.agent.bench_top_state,
                     },
                     frame,

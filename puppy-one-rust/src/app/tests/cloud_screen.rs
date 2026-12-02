@@ -950,3 +950,97 @@ fn settings_computer_page_loads_workbench_and_syncs_live_screen(cx: &mut TestApp
                 == ScreenAvailability::StreamOff
     });
 }
+
+#[gpui::test]
+fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut TestAppContext) {
+    let api: Responder = Arc::new(|req| {
+        let path = req.path.as_str();
+        Ok(if path.ends_with("/workbench/screen/session") {
+            json!({
+                "ticket": "tok-ade",
+                "protocol": "puppyone.screen.v1",
+                "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                "transport": "vnc",
+            })
+        } else if path.ends_with("/repository-context") {
+            repository_context_json()
+        } else if path.ends_with("/workbench/files") {
+            json!({"entries": [{"name": "cloud.md", "kind": "file", "size": 5}]})
+        } else if path.ends_with("/workbench") {
+            json!({
+                "workspace": {
+                    "id": "ws-a",
+                    "project_id": "project-a",
+                    "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                    "state": "running",
+                    "target_ref": "refs/heads/main",
+                    "sandbox": sandbox_json(true, true, true),
+                }
+            })
+        } else {
+            json!({})
+        })
+    });
+    let hold_open = Arc::new(AtomicBool::new(true));
+    let hold_ws = hold_open.clone();
+    let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        let (client_sock, server_sock) = ScreenSocket::pair();
+        spawn_rfb_frame_server(server_sock, hold_ws.clone());
+        Ok(client_sock)
+    });
+
+    let (view, cx) = open_cloud_project_window(cx, true, api, screen_ws);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+
+    // Switch to ADE View and open the right Context Drawer on Screen.
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+    assert!(cx.debug_bounds("inspector-tab-changes").is_some());
+
+    let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
+    cx.simulate_click(screen_tab, Modifiers::none());
+    settle_screen(&view, cx, "ADE View drawer CloudScreen", &|s, cx| {
+        s.right_shows(Surface::Screen, cx)
+            && s.cloud.read(cx).screen_shown(cx)
+            && s.cloud.read(cx).screen.read(cx).has_live_frame()
+    });
+
+    // CloudScreen renders inside the right Context Drawer rather than covering
+    // AgentBench on the main canvas.
+    let layout = view.read_with(cx, |s, _| s.frame.layout);
+    let stage = cx
+        .debug_bounds("cloud-screen-stage")
+        .expect("cloud-screen-stage mounts inside the right drawer");
+    assert!(
+        f32::from(stage.origin.x) >= layout.auxiliary.x - 1.0,
+        "CloudScreen stage x ({:?}) must stay inside right drawer ({:?})",
+        stage.origin.x,
+        layout.auxiliary
+    );
+    let live = cx
+        .debug_bounds("cloud-screen-live")
+        .expect("live CloudScreen frame renders inside the right drawer");
+    assert!(
+        f32::from(live.origin.x) >= layout.auxiliary.x - 1.0,
+        "live screen frame x ({:?}) must stay inside right drawer ({:?})",
+        live.origin.x,
+        layout.auxiliary
+    );
+
+    // Switching back to Files closes CloudScreen cleanly.
+    let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
+    cx.simulate_click(files_tab, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
+    hold_open.store(false, Ordering::Release);
+}

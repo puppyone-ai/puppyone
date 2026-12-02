@@ -224,6 +224,12 @@ impl Shell {
             }
             CloudEvent::WakeWorkspace => self.retry_workspace_surface(cx),
             CloudEvent::ScreenVisibilityChanged => {
+                if self.is_agent_view(cx)
+                    && self.cloud.read(cx).screen_shown(cx)
+                    && !self.right_shows(Surface::Screen, cx)
+                {
+                    self.sidebar.update(cx, |s, cx| s.open_screen(cx));
+                }
                 self.push_explorer_host(window, cx);
                 self.gate_editors(window, cx);
                 return cx.notify();
@@ -793,6 +799,7 @@ impl Shell {
                     self.sidebar.update(cx, |s, cx| s.open_preview(cx));
                 }
             }
+            SidebarEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),
             SidebarEvent::GitFailure => return self.git_failure(cx),
             // `handleStartCloudInitialization`: the first publication's

@@ -6,6 +6,7 @@
 //! kernel entity.
 use super::{editor_area::EditorArea, explorer::Explorer, session::DocumentSession};
 use crate::features::{
+    cloud::CloudScreen,
     hosts::HostTools,
     settings::GitSidebarLayout,
     source_control::{CloudHistory, SourceControl},
@@ -54,11 +55,13 @@ impl ContextTools {
         explorer: Entity<Explorer>,
         editor: Entity<EditorArea>,
         docs: Entity<DocumentSession>,
+        cloud_screen: Entity<CloudScreen>,
     ) -> ContextHandles {
         ContextHandles {
             explorer,
             editor,
             docs,
+            cloud_screen,
             source_control: self.source_control.clone(),
             cloud_history: self.cloud_history.clone(),
             host_tools: self.host_tools.clone(),
@@ -74,6 +77,7 @@ pub(super) struct ContextHandles {
     pub explorer: Entity<Explorer>,
     pub editor: Entity<EditorArea>,
     pub docs: Entity<DocumentSession>,
+    pub cloud_screen: Entity<CloudScreen>,
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
     pub host_tools: Entity<HostTools>,

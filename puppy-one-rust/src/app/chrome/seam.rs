@@ -508,6 +508,51 @@ impl<'a> PaneChrome<'a> {
     }
 }
 
+/// Resolves the live `CloudScreen` stage rectangle for this frame:
+/// - IDE View (`!is_agent`): covers `editor_body` on the main canvas.
+/// - ADE View (`is_agent`): lives inside the right `ContextDrawer` body only
+///   while the right drawer is visible on `Surface::Screen`.
+pub(in crate::app) fn screen_stage(
+    is_agent: bool,
+    screen_in_drawer: bool,
+    editor_body: Rect,
+    auxiliary: Rect,
+    headerless: bool,
+    drawer_header_h: f32,
+    window: &Window,
+    cx: &App,
+) -> Option<Rect> {
+    if !is_agent {
+        return Some(editor_body);
+    }
+    screen_in_drawer.then(|| {
+        end_drawer_body(auxiliary, headerless, drawer_header_h, window, cx)
+    })
+}
+
+/// The right Context Drawer body rect below any Windows/Linux headerless window
+/// controls bar and below the drawer's own top resource-tab bar (`drawer_header_h`).
+pub(in crate::app) fn end_drawer_body(
+    auxiliary: Rect,
+    headerless: bool,
+    drawer_header_h: f32,
+    window: &Window,
+    cx: &App,
+) -> Rect {
+    let caption_h = if headerless && window_controls::render(window, cx).is_some() {
+        theme::HEADER
+    } else {
+        0.
+    };
+    let top_inset = caption_h + drawer_header_h;
+    Rect::new(
+        auxiliary.x,
+        auxiliary.y + top_inset,
+        auxiliary.w,
+        (auxiliary.h - top_inset).max(0.),
+    )
+}
+
 /// The right sidebar's column. While a project opens its Agent and Git are
 /// not bound to it yet, so the column waits in its place in its own ground.
 pub(in crate::app) fn end_column(

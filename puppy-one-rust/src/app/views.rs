@@ -43,7 +43,6 @@ pub(super) struct AgentShellHandles<'a> {
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
-    pub cloud: &'a Entity<window_cloud::WindowCloud>,
     pub bench_top_state: &'a Rc<Cell<(bool, bool, bool, f32)>>,
 }
 
@@ -144,10 +143,10 @@ pub(super) fn render_files_view(
     stack.main(main).into_any_element()
 }
 
-/// Puppy Two's Agent-first outer shell:
+/// Puppy Two's Agent-first outer shell (ADE View):
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
-/// - Main: global `AgentBench` (cards & split panes, or `CloudScreen`)
-/// - End: `RightSidebar` rendering `ContextDrawer` (`Files` / `Preview` / `Changes`)
+/// - Main: global `AgentBench` (cards & split panes — never covered by `CloudScreen`)
+/// - End: `RightSidebar` rendering `ContextDrawer` (`Files | Screen | History`)
 ///
 /// Returns `(element, bench_has_header)`.
 pub(super) fn render_agent_view(
@@ -176,19 +175,16 @@ pub(super) fn render_agent_view(
         );
         stack = stack.end(frame.layout.auxiliary, end);
     }
-    let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
     let agent_bench = handles.agent_bench.clone();
-    let bench_has_header = !screen_shown && agent_bench.read(cx).has_top_header();
+    let bench_has_header = agent_bench.read(cx).has_top_header();
     let next_top_state = (
-        frame.headerless && !screen_shown,
+        frame.headerless,
         frame.plane.is_none(),
         frame.panes.end.is_none(),
         frame.rail,
     );
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
-    let main = if screen_shown {
-        handles.cloud.read(cx).screen.clone().into_any_element()
-    } else if top_changed && bench_has_header {
+    let main = if top_changed && bench_has_header {
         div().size_full().child(agent_bench).into_any_element()
     } else {
         agent_bench.cached(fill()).into_any_element()

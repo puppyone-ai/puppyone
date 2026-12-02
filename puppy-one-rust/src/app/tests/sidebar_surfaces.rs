@@ -188,6 +188,7 @@ fn the_right_sidebar_keeps_and_restores_its_surface(cx: &mut TestAppContext) {
             s.explorer.view.clone(),
             s.editor.clone(),
             s.session.docs.clone(),
+            s.cloud.read(cx).screen.clone(),
         );
         let bench = s.agent.bench.clone();
         let sidebar = cx.new(|cx| {

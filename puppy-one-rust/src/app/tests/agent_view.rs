@@ -104,36 +104,99 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         });
         s.receive(w, cx);
     });
-    cx.run_until_parked();
-    draw(cx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| s.workspace_root(cx).is_some()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "folder failed to open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
-    // Toggle Files drawer open and closed.
+    // Toggle Files drawer open and verify the three top-level computer resource
+    // tabs (Files | Screen | History) sit side by side without a separate Preview tab.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.update(cx, |s, cx| {
         assert!(s.right_shows(Surface::Files, cx));
     });
     assert!(cx.debug_bounds("inspector-drawer-header").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+    assert!(cx.debug_bounds("inspector-tab-changes").is_some());
+    assert!(
+        cx.debug_bounds("inspector-tab-preview").is_none(),
+        "Preview nests inside Files rather than occupying a top-level resource tab"
+    );
 
+    // Clicking Screen on a plain local folder shows the quiet empty state on
+    // canvas ground while keeping AgentBench on the main canvas.
+    let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
+    cx.simulate_click(screen_tab, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        use crate::ui::appearance::ActiveAppearance as _;
+        assert!(s.right_shows(Surface::Screen, cx));
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().canvas);
+    });
+    assert!(cx.debug_bounds("context-screen-empty").is_some());
+
+    // Return to Files via the Files resource tab, then close.
+    let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
+    cx.simulate_click(files_tab, Modifiers::none());
+    draw(cx);
+    view.update(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+    });
     command(&view, cx, Command::ToggleFiles);
     view.update(cx, |s, cx| {
         assert!(!s.panes.read(cx).right().open);
     });
 
-    // Opening a file via Explorer slides out the right drawer on Preview.
+    // Opening a file via Explorer slides out the right drawer on nested Preview
+    // inside Files, with a back-to-files breadcrumb bar.
     view.update_in(cx, |s, w, cx| {
-        s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
+        s.explorer_event(&ExplorerEvent::Open(PathBuf::from("hello.md")), w, cx);
     });
-    cx.run_until_parked();
-    draw(cx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("context-preview-bar").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nested file preview shows the Files breadcrumb return strip"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     view.update(cx, |s, cx| {
         assert!(
             s.right_shows(Surface::Preview, cx),
             "opening a file automatically slides out the right Preview inspector"
         );
     });
+    let back = cx.debug_bounds("context-preview-back").unwrap().center();
+    cx.simulate_click(back, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.right_shows(Surface::Files, cx),
+            "clicking the preview back breadcrumb returns to the Files tree"
+        );
+    });
 
-    // Switching to Changes and closing via Changes toggle.
+    // Re-open Preview, then switch to History and toggle closed.
+    view.update_in(cx, |s, w, cx| {
+        s.explorer_event(&ExplorerEvent::Open(PathBuf::from("hello.md")), w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
     command(&view, cx, Command::Changes);
     view.update(cx, |s, cx| {
         assert!(s.right_shows(Surface::Git, cx));

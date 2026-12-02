@@ -300,7 +300,7 @@ impl CloudScreen {
         self.show(cx);
     }
 
-    fn show(&mut self, cx: &mut Context<Self>) {
+    pub fn show(&mut self, cx: &mut Context<Self>) {
         if !self.entry_available(cx) {
             return;
         }

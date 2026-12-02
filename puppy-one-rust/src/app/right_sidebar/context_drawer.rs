@@ -1,9 +1,18 @@
-//! Outer right-sidebar Context Drawer for `WorkspaceView::Agent`
-//! (`Files | Preview | Changes / History`, plus `HostTools`).
+//! Outer right-sidebar Context Drawer for ADE View (`WorkspaceView::Agent`).
 //!
-//! Renders borrowed handles to the window's first-class Context core
-//! (`Explorer`, `EditorArea`, `DocumentSession`, `SourceControl`,
-//! `CloudHistory`, `HostTools`). Has zero coupling to `AgentBench`.
+//! Top-level navigation exposes the computer's three core resources side by side:
+//! **`Files` | `Screen` | `History`**.
+//! - **Files**: browses the workspace file tree (`Explorer`) and drills into an
+//!   opened document (`EditorArea`) with a compact back-to-files bar rather than
+//!   adding a separate top-level tab.
+//! - **Screen**: embeds the live Cloud Computer / local Computer Mode desktop
+//!   (`CloudScreen`) side-by-side with `AgentBench`, or shows a quiet setup cue
+//!   when the current folder has no live desktop screen.
+//! - **History**: unified version & change timeline (`CloudHistory` for hosted
+//!   Cloud projects, Git `SourceControl` for local folders).
+//!
+//! Renders **borrowed** handles to the window's first-class Context core and
+//! has zero coupling to `AgentBench`.
 use super::Surface;
 use crate::{
     app::{
@@ -12,7 +21,7 @@ use crate::{
         fill,
         header::GitTitlebarStatus,
     },
-    features::settings::PreferencesStore,
+    features::{cloud::ScreenState, settings::PreferencesStore},
     localization::t as tr,
     theme::{self, metric},
     ui::{
@@ -26,19 +35,24 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// Height of the right Context Drawer's top tab bar, matching `theme::HEADER`
-/// so it aligns flush with the window's top bar in headerless mode.
+/// Height of the right Context Drawer's top resource-tab bar, matching
+/// `theme::HEADER` so it aligns flush with the window's top bar in headerless mode.
 pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
 
-/// User actions emitted by the Agent-view Context Drawer header and empty state.
+/// Height of the nested file-preview breadcrumb bar inside the `Files` resource.
+const PREVIEW_SUBHEADER_HEIGHT: f32 = 32.;
+
+/// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
     OpenFiles,
-    OpenPreview,
-    OpenChangesOrHistory,
+    OpenScreen,
+    OpenHistory,
+    OpenCloudComputerSettings,
+    BackUpToCloud,
     Collapse,
 }
 
-/// Dedicated outer right-drawer view for `WorkspaceView::Agent`.
+/// Dedicated outer right-drawer view for `WorkspaceView::Agent` (ADE View).
 pub(super) struct ContextDrawer {
     context: ContextHandles,
     preferences: Entity<PreferencesStore>,
@@ -56,6 +70,8 @@ impl ContextDrawer {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&context.docs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&context.cloud_screen, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&context.host_tools, |_, _, cx| cx.notify())
@@ -83,11 +99,12 @@ impl ContextDrawer {
         }
     }
 
-    /// Background ground matching the drawer's active Context surface
-    /// (canvas for Preview, auxiliary ground for Files / Changes).
+    /// Background ground matching the drawer's active Context resource
+    /// (`canvas` for document preview and live Screen, `auxiliary` for Files
+    /// tree and History).
     pub fn surface_bg(&self, cx: &App) -> Rgba {
         let t = cx.palette();
-        if self.surface == Surface::Preview {
+        if matches!(self.surface, Surface::Preview | Surface::Screen) {
             t.canvas
         } else {
             t.auxiliary()
@@ -111,7 +128,10 @@ impl ContextDrawer {
         let t = cx.palette();
         let ty = theme::ty().header;
         let hosted = self.hosted_project.is_some();
-        let preview_name = self.preview_filename(cx);
+        let screen = self.context.cloud_screen.read(cx);
+        let screen_working = screen.entry_available(cx)
+            && screen.operator().is_some()
+            && screen.state(cx) == ScreenState::Running;
         let git_status = if hosted {
             GitTitlebarStatus::default()
         } else {
@@ -124,6 +144,7 @@ impl ContextDrawer {
                         selected: bool,
                         icon: AnyElement,
                         label: String,
+                        dot: Option<Rgba>,
                         badge: Option<String>| {
             let fg = if selected { t.text } else { t.muted };
             let bg = if selected {
@@ -149,6 +170,9 @@ impl ContextDrawer {
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
                 .child(icon)
                 .child(div().max_w(px(120.)).truncate().child(label))
+                .when_some(dot, |d, color| {
+                    d.child(div().size(px(6.)).flex_none().rounded_full().bg(color))
+                })
                 .when_some(badge, |d, count| {
                     d.child(
                         div()
@@ -162,9 +186,9 @@ impl ContextDrawer {
                 })
         };
 
-        let files_selected = self.surface == Surface::Files;
-        let preview_selected = self.surface == Surface::Preview;
-        let changes_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
+        let files_selected = matches!(self.surface, Surface::Files | Surface::Preview);
+        let screen_selected = self.surface == Surface::Screen;
+        let history_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
 
         let files_tab = tab_pill(
             "inspector-tab-files",
@@ -177,49 +201,46 @@ impl ContextDrawer {
                 .into_any_element(),
             tr("puppytwo.inspector.files").to_owned(),
             None,
+            None,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
 
-        let preview_tab = tab_pill(
-            "inspector-tab-preview",
-            "inspector-tab-preview",
-            preview_selected,
-            Icon::new("file-text")
+        let screen_tab = tab_pill(
+            "inspector-tab-screen",
+            "inspector-tab-screen",
+            screen_selected,
+            Icon::new("monitor")
                 .with_size(px(13.))
                 .stroke(1.7)
-                .color(if preview_selected { t.text } else { t.muted })
+                .color(if screen_selected { t.text } else { t.muted })
                 .into_any_element(),
-            preview_name.unwrap_or_else(|| tr("puppytwo.inspector.preview").to_owned()),
+            tr("puppytwo.inspector.screen").to_owned(),
+            screen_working.then_some(t.success),
             None,
         )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenPreview)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenScreen)));
 
-        let changes_label = if hosted {
-            tr("puppytwo.inspector.history").to_owned()
-        } else {
-            tr("puppytwo.inspector.changes").to_owned()
-        };
-        let changes_icon = if hosted { "history" } else { "version-control" };
-        let changes_badge = (!hosted && changes_count > 0).then(|| {
+        let history_badge = (!hosted && changes_count > 0).then(|| {
             if changes_count > 99 {
                 "99+".to_owned()
             } else {
                 changes_count.to_string()
             }
         });
-        let changes_tab = tab_pill(
+        let history_tab = tab_pill(
             "inspector-tab-changes",
             "inspector-tab-changes",
-            changes_selected,
-            Icon::new(changes_icon)
+            history_selected,
+            Icon::new("history")
                 .with_size(px(13.))
                 .stroke(1.7)
-                .color(if changes_selected { t.text } else { t.muted })
+                .color(if history_selected { t.text } else { t.muted })
                 .into_any_element(),
-            changes_label,
-            changes_badge,
+            tr("puppytwo.inspector.history").to_owned(),
+            None,
+            history_badge,
         )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenChangesOrHistory)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenHistory)));
 
         let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
         h_flex()
@@ -242,8 +263,8 @@ impl ContextDrawer {
                     .items_center()
                     .gap(px(2.))
                     .child(files_tab)
-                    .child(preview_tab)
-                    .child(changes_tab),
+                    .child(screen_tab)
+                    .child(history_tab),
             )
             .when(hidden_header, |d| {
                 d.child(
@@ -265,6 +286,64 @@ impl ContextDrawer {
             .into_any_element()
     }
 
+    /// Compact breadcrumb strip shown inside `Files` when a document is open,
+    /// returning to the file tree without adding a 4th outer resource tab.
+    fn render_preview_subheader(&self, filename: String, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
+        let ty = theme::ty().ui;
+        h_flex()
+            .id("context-preview-bar")
+            .debug_selector(|| "context-preview-bar".into())
+            .w_full()
+            .h(px(PREVIEW_SUBHEADER_HEIGHT))
+            .flex_shrink_0()
+            .px(px(8.))
+            .gap(px(4.))
+            .items_center()
+            .bg(t.canvas)
+            .border_b_1()
+            .border_color(t.sidebar_divider)
+            .child(
+                h_flex()
+                    .id("context-preview-back")
+                    .debug_selector(|| "context-preview-back".into())
+                    .h(px(22.))
+                    .px(px(6.))
+                    .gap(px(3.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .text_size(px(ty.meta))
+                    .text_color(t.muted)
+                    .cursor(theme::navigation_cursor())
+                    .hover(move |s| s.bg(t.hover).text_color(t.text))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)))
+                    .child(
+                        Icon::new("chevron-left")
+                            .with_size(px(13.))
+                            .stroke(1.75)
+                            .color(t.muted),
+                    )
+                    .child(tr("puppytwo.inspector.files")),
+            )
+            .child(
+                div()
+                    .text_size(px(ty.meta))
+                    .text_color(t.subtle)
+                    .child("/"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(ty.meta))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .child(filename),
+            )
+            .into_any_element()
+    }
+
     fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         v_flex()
@@ -276,12 +355,7 @@ impl ContextDrawer {
             .justify_center()
             .p(px(24.))
             .gap(px(12.))
-            .child(
-                Icon::new("file-text")
-                    .with_size(px(24.))
-                    .stroke(1.4)
-                    .color(theme::alpha(t.subtle, 0.65)),
-            )
+            .child(Icon::new("file-text").with_size(px(24.)).stroke(1.4).color(theme::alpha(t.subtle, 0.65)))
             .child(
                 div()
                     .max_w(px(260.))
@@ -300,50 +374,65 @@ impl ContextDrawer {
             )
             .into_any_element()
     }
+
+    fn render_empty_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
+        let action_button = if self.hosted_project.is_some() {
+            Button::new("context-screen-settings")
+                .variant(ButtonVariant::Outline)
+                .icon(Icon::new("monitor").with_size(px(13.5)))
+                .label(tr("puppytwo.inspector.cloudComputerSettings"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenCloudComputerSettings)))
+        } else {
+            Button::new("context-screen-publish")
+                .variant(ButtonVariant::Outline)
+                .icon(Icon::product(ProductIcon::Cloud).with_size(px(13.5)))
+                .label(tr("puppytwo.inspector.publishToCloud"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::BackUpToCloud)))
+        };
+        v_flex()
+            .id("context-screen-empty")
+            .debug_selector(|| "context-screen-empty".into())
+            .size_full()
+            .bg(t.canvas)
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .gap(px(10.))
+            .child(Icon::new("monitor").with_size(px(24.)).stroke(1.4).color(theme::alpha(t.subtle, 0.65)))
+            .child(div().text_center().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(tr("puppytwo.inspector.screenEmptyTitle")))
+            .child(div().max_w(px(270.)).text_center().text_size(px(12.5)).line_height(px(18.5)).text_color(t.muted).child(tr("puppytwo.inspector.screenEmptyDetail")))
+            .child(div().pt(px(4.)).child(action_button))
+            .into_any_element()
+    }
 }
 
 impl Render for ContextDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.surface == Surface::HostTools {
-            return v_flex()
-                .size_full()
-                .bg(cx.palette().auxiliary())
-                .child(self.context.host_tools.clone())
-                .into_any_element();
+            return v_flex().size_full().bg(cx.palette().auxiliary()).child(self.context.host_tools.clone()).into_any_element();
         }
-        let has_preview = self.preview_filename(cx).is_some();
         let body = match self.surface {
-            Surface::Files => self
-                .context
-                .explorer
-                .clone()
-                .cached(fill())
-                .into_any_element(),
-            Surface::Preview => {
-                if has_preview {
-                    self.context.editor.clone().into_any_element()
+            Surface::Files => self.context.explorer.clone().cached(fill()).into_any_element(),
+            Surface::Preview => match self.preview_filename(cx) {
+                Some(filename) => v_flex()
+                    .size_full()
+                    .bg(cx.palette().canvas)
+                    .child(self.render_preview_subheader(filename, cx))
+                    .child(div().relative().flex_1().min_h_0().w_full().child(self.context.editor.clone()))
+                    .into_any_element(),
+                None => self.render_empty_preview(cx),
+            },
+            Surface::Screen => {
+                if self.context.cloud_screen.read(cx).entry_available(cx) {
+                    self.context.cloud_screen.clone().into_any_element()
                 } else {
-                    self.render_empty_preview(cx)
+                    self.render_empty_screen(cx)
                 }
             }
-            Surface::Git => self
-                .context
-                .source_control
-                .clone()
-                .cached(fill())
-                .into_any_element(),
-            Surface::CloudHistory => self
-                .context
-                .cloud_history
-                .clone()
-                .cached(fill())
-                .into_any_element(),
-            Surface::Agent | Surface::HostTools => self
-                .context
-                .explorer
-                .clone()
-                .cached(fill())
-                .into_any_element(),
+            Surface::Git => self.context.source_control.clone().cached(fill()).into_any_element(),
+            Surface::CloudHistory => self.context.cloud_history.clone().cached(fill()).into_any_element(),
+            Surface::Agent | Surface::HostTools => self.context.explorer.clone().cached(fill()).into_any_element(),
         };
         v_flex()
             .id("inspector-drawer")
