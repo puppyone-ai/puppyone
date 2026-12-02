@@ -1,16 +1,19 @@
 //! Puppy Two's panes: the window's global tabs show one card at a time,
 //! each of its chats in a group of its own, side by side, under a name bar
-//! (its Agent's mark and its name) like a terminal's pane title. Only the
-//! mark moves the pane: hovered, it turns into a grip, and dragged by it the
-//! pane drops on another pane's half to move there, or on the sidebar to
-//! leave the card. The rest of the name bar is the window's title bar. A sidebar card
-//! dropped on a pane brings its chats in beside it. The shell's sidebar
+//! (its Agent's mark and its name) like a terminal's pane title. With the
+//! pointer in a pane, its bar offers, right to left, to close it, to open a
+//! new chat under it and one beside it. Only the mark moves the pane: with
+//! the pointer on the bar it turns into a grip, and dragged by it the pane
+//! drops on another pane's half to move there, or on the sidebar to leave
+//! the card. The rest of the name bar is the window's title bar. A sidebar
+//! card dropped on a pane brings its chats in beside it. The shell's sidebar
 //! keeps the order: the workbench only reports what was dropped where.
 use super::header::window_drag_area;
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::components::{Icon, IconButton};
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
 
 /// A pane picked up by its grip.
@@ -69,6 +72,15 @@ pub const SHELL_MARK: &str = "shell";
 /// The side of a pane's grip: its Agent's mark, a grip on hover.
 const GRIP: f32 = 22.;
 
+/// Panes one card shows at most.
+pub const MAX_PANES: usize = 6;
+
+/// The hover group of pane `group`, name bar and content alike: its
+/// actions show while the pointer is anywhere in it.
+pub(super) fn pane_hover(group: Id) -> SharedString {
+    format!("workbench-pane-{group}").into()
+}
+
 /// An Agent's product mark, the shell's (`LauncherIdentity::brand` reads
 /// any other key as the shell), or a chat bubble for none: the compact mark,
 /// the size the composer's model button shows, so a pane's name bar and
@@ -84,6 +96,44 @@ pub fn agent_mark(icon_key: Option<&str>, t: &Theme) -> AnyElement {
             .color(t.muted)
             .into_any_element(),
     }
+}
+
+/// What a pane's name bar offers while the pointer is in the pane.
+#[derive(Clone, Copy)]
+enum PaneAction {
+    SplitRight,
+    SplitDown,
+    Close,
+}
+impl PaneAction {
+    /// Its name in ids and debug selectors, its icon and its label.
+    fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::SplitRight => ("split-right", "columns-2", "puppytwo.pane.splitRight"),
+            Self::SplitDown => ("split-down", "rows-2", "puppytwo.pane.splitDown"),
+            Self::Close => ("close", "x", "puppytwo.pane.close"),
+        }
+    }
+}
+
+/// Pane `group`'s `action`, asking `event` (dimmed while it can't: the
+/// card is full, or the pane too small to halve).
+fn pane_action(
+    group: Id,
+    action: PaneAction,
+    event: Option<AgentBenchEvent>,
+    cx: &mut Context<AgentBench>,
+) -> IconButton {
+    let (name, icon, label) = action.parts();
+    IconButton::new((name, group), icon)
+        .debug_selector(move || format!("workbench-pane-{name}-{group}"))
+        .label(crate::localization::t(label))
+        .disabled(event.is_none())
+        .on_click(cx.listener(move |_, _, _, cx| {
+            if let Some(event) = event.clone() {
+                cx.emit(event);
+            }
+        }))
 }
 
 impl AgentBench {
@@ -119,9 +169,22 @@ impl AgentBench {
         }
     }
 
+    /// Whether pane `group` has room for a new chat on `edge`: the card is
+    /// not full and both halves keep their minimum size.
+    fn can_split_pane(&self, group: Id, edge: Edge) -> bool {
+        let panes = self.project().map_or(0, |p| p.layout.groups.len());
+        let (axis, _) = edge.split();
+        panes < MAX_PANES
+            && self.bounds.get(&group).is_none_or(|b| {
+                let size = (f32::from(b.size.width), f32::from(b.size.height));
+                let chat = ItemKind::Chat.minimum_size();
+                Layout::fits(axis, size, chat, self.group_minimum(group))
+            })
+    }
+
     /// The name bar over pane `group` (showing `tab`): its grip, then its
-    /// name over window drag space and, on hover, a new chat beside it and
-    /// (in a card of several) taking it out.
+    /// name over window drag space and, while the pointer is in the pane,
+    /// its actions.
     pub(super) fn render_pane_bar(
         &mut self,
         group: Id,
@@ -137,6 +200,7 @@ impl AgentBench {
             .project()
             .is_some_and(|p| p.layout.active_group == group && panes > 1);
         let hover = SharedString::from(format!("workbench-pane-bar-{group}"));
+        let window_controls = trailing.is_some();
         let mut bar = h_flex()
             .id(("pane-bar", group))
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
@@ -153,13 +217,13 @@ impl AgentBench {
         if let Some(tab) = tab {
             let (icon, title) = self.pane_identity(tab, cx);
             let content = self.project().and_then(|p| p.content.get(&tab));
-            // A new chat not started has nothing to move or take out.
+            // A new chat not started has nothing to move.
             let started = !matches!(content, Some(Content::Launcher) | None);
             // Only the grip moves the pane, as in a terminal's pane title:
-            // hovering the Agent's mark turns it into a grip to drag. The
-            // rest of the bar is the window's title bar (dragged, it moves
-            // the window; double-clicked, it zooms it), so a press there
-            // never picks the pane up.
+            // with the pointer on the bar the Agent's mark turns into a grip
+            // to drag. The rest of the bar is the window's title bar
+            // (dragged, it moves the window; double-clicked, it zooms it), so
+            // a press there never picks the pane up.
             let mark = agent_mark(icon.as_deref(), &t);
             let handle = if started {
                 let drag = PaneDrag {
@@ -168,11 +232,9 @@ impl AgentBench {
                     icon: icon.clone(),
                     grab: Point::default(),
                 };
-                let grip = SharedString::from(format!("workbench-pane-grip-{group}"));
                 div()
                     .id(("pane-grip", group))
                     .debug_selector(move || format!("workbench-pane-grip-{group}"))
-                    .group(grip.clone())
                     .relative()
                     .flex_shrink_0()
                     .size(px(GRIP))
@@ -182,10 +244,14 @@ impl AgentBench {
                     .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
                     .cursor(CursorStyle::OpenHand)
                     .hover(|s| s.bg(t.hover))
-                    .tooltip(crate::ui::components::tooltip(
-                        crate::localization::t("puppytwo.pane.dragToMove"),
-                    ))
-                    .child(div().group_hover(grip.clone(), |s| s.invisible()).child(mark))
+                    .tooltip(crate::ui::components::tooltip(crate::localization::t(
+                        "puppytwo.pane.dragToMove",
+                    )))
+                    .child(
+                        div()
+                            .group_hover(hover.clone(), |s| s.invisible())
+                            .child(mark),
+                    )
                     .child(
                         div()
                             .absolute()
@@ -194,7 +260,7 @@ impl AgentBench {
                             .items_center()
                             .justify_center()
                             .invisible()
-                            .group_hover(grip, |s| s.visible())
+                            .group_hover(hover.clone(), |s| s.visible())
                             .child(
                                 Icon::new("grip-vertical")
                                     .with_size(px(14.))
@@ -247,48 +313,11 @@ impl AgentBench {
                         .pl(px(4.))
                         .child(name),
                 );
-            let terminal = content.and_then(Content::kind) == Some(ItemKind::Terminal);
-            // An ended terminal offers to start again, without hovering.
             let restartable = match content {
                 Some(Content::Item { item, .. }) => item.restartable(cx),
                 _ => false,
             };
-            let mut actions = h_flex()
-                .flex_shrink_0()
-                .gap(px(2.))
-                .invisible()
-                .group_hover(hover, |s| s.visible())
-                .child(
-                    IconButton::new(("pane-new-beside", group), "plus")
-                        .debug_selector(move || format!("workbench-pane-new-{group}"))
-                        .label(crate::localization::t("puppytwo.pane.newBeside"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AgentBenchEvent::NewBeside(tab));
-                        })),
-                );
-            if panes > 1 && started {
-                actions = actions.child(
-                    IconButton::new(("pane-take-out", group), "arrow-up-right")
-                        .debug_selector(move || format!("workbench-pane-take-out-{group}"))
-                        .label(crate::localization::t("puppytwo.pane.takeOut"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AgentBenchEvent::TakeOut(tab));
-                        })),
-                );
-            }
-            // A terminal is a process, not a conversation: it closes (asking
-            // first while a command runs) instead of being archived.
-            if terminal {
-                actions = actions.child(
-                    IconButton::new(("pane-close", group), "x")
-                        .debug_selector(move || format!("workbench-pane-close-{group}"))
-                        .label(crate::localization::t("puppytwo.pane.closeTerminal"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AgentBenchEvent::CloseTerminal(tab));
-                        })),
-                );
-            }
-            bar = bar.child(actions);
+            // An ended terminal offers to start again, without hovering.
             if restartable {
                 bar = bar.child(
                     IconButton::new(("pane-restart", group), "rotate-ccw")
@@ -303,6 +332,27 @@ impl AgentBench {
                         })),
                 );
             }
+            // Right to left: close the pane, a new chat under it, one beside
+            // it. The new chat the window rests on has nothing to close.
+            let split = |edge| {
+                self.can_split_pane(group, edge)
+                    .then_some(AgentBenchEvent::Split { tab, edge })
+            };
+            let (beside, under) = (split(Edge::Right), split(Edge::Bottom));
+            let close = (started || panes > 1).then_some(AgentBenchEvent::Close(tab));
+            let actions = h_flex()
+                .flex_shrink_0()
+                .gap(px(2.))
+                .invisible()
+                .group_hover(pane_hover(group), |s| s.visible())
+                // Apart from the window's own controls after them.
+                .when(window_controls, |a| a.mr(px(6.)))
+                .child(pane_action(group, PaneAction::SplitRight, beside, cx))
+                .child(pane_action(group, PaneAction::SplitDown, under, cx))
+                .when_some(close, |a, close| {
+                    a.child(pane_action(group, PaneAction::Close, Some(close), cx))
+                });
+            bar = bar.child(actions);
         } else if window_top {
             bar = bar.child(
                 window_drag_area(("pane-bar-drag", group))

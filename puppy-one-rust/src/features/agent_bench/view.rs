@@ -137,6 +137,7 @@ impl AgentBench {
         };
         let group = v_flex()
             .id(("group", id))
+            .group(pane::pane_hover(id))
             .size_full()
             .min_w_0()
             .min_h_0()

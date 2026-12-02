@@ -4,7 +4,7 @@
 //! it shows side by side, left to right. A chat's folder is one of its own
 //! facts; it never decides where the chat sits.
 use super::arrangement::Arrangement;
-use crate::features::agent_bench::{Edge, RetainedItem};
+use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -13,8 +13,8 @@ pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 2;
 /// Archived entries kept; the oldest leave first.
 const ARCHIVE_LIMIT: usize = 200;
-/// Chats one card shows side by side.
-pub const CARD_CHATS: usize = 6;
+/// Chats one card shows side by side: as many as its panes.
+pub const CARD_CHATS: usize = MAX_PANES;
 
 /// The computer a chat runs on. Only this one for now; Cloud computers and
 /// other hosts join as their own machines.

@@ -28,7 +28,7 @@ pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, Age
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
-pub use pane::{CardDrag, PaneDrag, SHELL_MARK};
+pub use pane::{CardDrag, MAX_PANES, PaneDrag, SHELL_MARK};
 pub use persistence::RetainedItem;
 pub use store::GlobalTab;
 
@@ -199,12 +199,14 @@ pub enum AgentBenchEvent {
         target: Id,
         edge: Edge,
     },
-    /// Pane `tab` leaves its card for a card of its own.
-    TakeOut(Id),
-    /// A new chat beside pane `tab`.
-    NewBeside(Id),
-    /// Terminal pane `tab` closes (and leaves its card).
-    CloseTerminal(Id),
+    /// A new chat on pane `tab`'s `edge`: its right (side by side) or its
+    /// bottom (one above the other).
+    Split {
+        tab: Id,
+        edge: Edge,
+    },
+    /// Pane `tab` closes.
+    Close(Id),
     /// Tab `tab` of the global container is gone.
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).

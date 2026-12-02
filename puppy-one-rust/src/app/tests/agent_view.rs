@@ -637,7 +637,7 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
 
 /// Cards team up: one dropped on a pane's edge brings its chat in there,
 /// panes rearrange on any edge (beside or above and below one another), and
-/// a pane taken out gets a card of its own again (its chat keeps running,
+/// a pane closed gets a card of its own again (its chat keeps running,
 /// unseen).
 #[gpui::test]
 fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
@@ -725,9 +725,9 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
     let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
     assert_eq!(cards[0].1, ["Weekly report", "Fix login"], "{cards:?}");
 
-    // Taken out, Weekly report is a card of its own right after the one it
+    // Closed, Weekly report is a card of its own right after the one it
     // left, which shows Fix login alone; its tab keeps running unseen.
-    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::TakeOut(tabs[1])));
+    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Close(tabs[1])));
     cx.run_until_parked();
     draw(cx);
     let cards = sidebar.read_with(cx, |s, _| s.cards_for_test());
@@ -741,7 +741,7 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
     );
     assert_eq!(shown(cx), vec![tabs[0]]);
     let all = workbench.read_with(cx, |w, cx| w.global_tabs(cx).len());
-    assert_eq!(all, 2, "the chat taken out keeps its tab");
+    assert_eq!(all, 2, "the chat closed keeps its tab");
 }
 
 /// A terminal is a process: its pane's close button ends it (a shell at its
@@ -749,7 +749,6 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) {
     use crate::features::terminal::{TerminalItem, TerminalView};
-    use crate::features::agent_bench::AgentBenchEvent;
     use crate::platform::terminal::Terminal;
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -780,9 +779,10 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     let at = cx.debug_bounds(name).expect("the pane's name bar").center();
     cx.simulate_mouse_move(at, None, Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds(close).is_some(), "a terminal pane offers to close");
-
-    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::CloseTerminal(tab.tab)));
+    let close = cx
+        .debug_bounds(close)
+        .expect("a terminal pane offers to close");
+    cx.simulate_click(close.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
@@ -791,6 +791,158 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     assert!(tabs.iter().all(|t| t.tab != tab.tab), "{tabs:?}");
 }
 
+/// With the pointer anywhere in a pane, its bar offers, right to left, to
+/// close it, a new chat under it and a new chat beside it. Closed, a new
+/// chat never sent goes, and a conversation alone gives the window back to
+/// a new chat while it stays listed; a new chat alone has nothing to close.
+#[gpui::test]
+fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
+    use crate::features::agent_bench::{AgentBenchEvent, Axis, Edge, PaneTree};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_chat_for_test("Weekly report", None);
+        cx.notify();
+        id
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let weekly = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let group_of = |cx: &mut VisualTestContext, tab| {
+        workbench
+            .read_with(cx, |w, cx| w.global_tabs(cx))
+            .into_iter()
+            .find(|t| t.tab == tab)
+            .and_then(|t| t.group)
+            .expect("the tab shows")
+    };
+    let selector = |name: &str, group| -> &'static str {
+        Box::leak(format!("workbench-{name}-{group}").into_boxed_str())
+    };
+    let group = group_of(cx, weekly);
+    let content = cx
+        .debug_bounds(selector("group-content", group))
+        .expect("the chat");
+    cx.simulate_mouse_move(content.center(), None, Modifiers::none());
+    draw(cx);
+    let button = |cx: &mut VisualTestContext, name: &str| {
+        cx.debug_bounds(selector(&format!("pane-{name}"), group))
+            .unwrap_or_else(|| panic!("the pane offers {name}"))
+    };
+    let (right, down, close) = (
+        button(cx, "split-right"),
+        button(cx, "split-down"),
+        button(cx, "close"),
+    );
+    assert!(
+        right.origin.x < down.origin.x && down.origin.x < close.origin.x,
+        "right to left: close, split down, split right"
+    );
+
+    // Split right: a new chat beside it.
+    cx.simulate_click(right.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let tabs = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    let beside = *tabs.iter().find(|t| **t != weekly).unwrap();
+    let panes = workbench.read_with(cx, |w, _| w.shown_panes());
+    assert!(
+        panes.as_ref().is_some_and(|p| p.same(&PaneTree::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.5,
+            first: Box::new(PaneTree::Pane(weekly)),
+            second: Box::new(PaneTree::Pane(beside)),
+        })),
+        "{panes:?}"
+    );
+
+    // Split down, on the new chat: one under it.
+    workbench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::Split {
+            tab: beside,
+            edge: Edge::Bottom,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let tabs = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    let under = *tabs
+        .iter()
+        .find(|t| **t != weekly && **t != beside)
+        .expect("a third pane");
+    let panes = workbench.read_with(cx, |w, _| w.shown_panes());
+    assert!(
+        panes.as_ref().is_some_and(|p| p.same(&PaneTree::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.5,
+            first: Box::new(PaneTree::Pane(weekly)),
+            second: Box::new(PaneTree::Split {
+                axis: Axis::Vertical,
+                ratio: 0.5,
+                first: Box::new(PaneTree::Pane(beside)),
+                second: Box::new(PaneTree::Pane(under)),
+            }),
+        })),
+        "{panes:?}"
+    );
+
+    // The new chats never sent go when closed.
+    for tab in [under, beside] {
+        workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Close(tab)));
+        cx.run_until_parked();
+    }
+    draw(cx);
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.tabs_for_test(&card)),
+        [weekly]
+    );
+    assert_eq!(sessions.read_with(cx, |s, _| s.unsent_for_test()), 0);
+
+    // Alone, the conversation closed makes way for a new chat; it stays
+    // listed, its tab running unseen.
+    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Close(weekly)));
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sessions.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(
+        rows,
+        vec![(None, "Weekly report".into(), false)],
+        "{rows:?}"
+    );
+    assert_ne!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+    assert_eq!(sessions.read_with(cx, |s, _| s.unsent_for_test()), 1);
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.tabs_for_test(&card)),
+        [weekly]
+    );
+    let new = workbench
+        .read_with(cx, |w, cx| w.global_tabs(cx))
+        .into_iter()
+        .find(|t| t.group.is_some())
+        .expect("the new chat shows");
+    let group = new.group.unwrap();
+    let content = cx
+        .debug_bounds(selector("group-content", group))
+        .expect("the new chat");
+    cx.simulate_mouse_move(content.center(), None, Modifiers::none());
+    draw(cx);
+    let split = cx.debug_bounds(selector("pane-split-right", group));
+    assert!(split.is_some(), "a new chat alone still splits");
+    assert!(
+        cx.debug_bounds(selector("pane-close", group)).is_none(),
+        "a new chat alone has nothing to close"
+    );
+}
 
 /// When a tab goes, its session's kind says what that means: a chat that
 /// ran sleeps (still listed, reopened when its card shows again), while a

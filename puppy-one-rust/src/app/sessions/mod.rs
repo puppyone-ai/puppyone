@@ -506,9 +506,8 @@ impl Sessions {
         cx.notify();
     }
 
-    /// What the panes ask: a pane moved, a card dropped among them, a pane
-    /// taken out, a new chat beside one, a terminal closed; and the tabs
-    /// that went.
+    /// What the panes ask: a pane moved, a card dropped among them, a new
+    /// chat beside one, a pane closed; and the tabs that went.
     fn workbench_event(
         &mut self,
         event: &AgentBenchEvent,
@@ -551,23 +550,8 @@ impl Sessions {
                 }
             }
             AgentBenchEvent::GlobalPanesResized => self.keep_sizes(cx),
-            AgentBenchEvent::TakeOut(tab) => {
-                let Some(chat) = self.session_of_tab(*tab).filter(|c| self.has_started(c)) else {
-                    return;
-                };
-                let card = self.library.card_of(&chat).map(|c| c.id.clone());
-                if self.library.take_out(&chat, None).is_some()
-                    && let Some(card) = card
-                {
-                    self.show_card(&card, None, window, cx);
-                }
-            }
-            AgentBenchEvent::NewBeside(tab) => self.new_beside(*tab, window, cx),
-            AgentBenchEvent::CloseTerminal(tab) => {
-                if let Some(chat) = self.session_of_tab(*tab) {
-                    self.close_terminal(&chat, cx);
-                }
-            }
+            AgentBenchEvent::Split { tab, edge } => self.new_beside(*tab, *edge, window, cx),
+            AgentBenchEvent::Close(tab) => self.close_pane(*tab, window, cx),
             _ => {}
         }
     }
@@ -792,8 +776,8 @@ impl Sessions {
         }
     }
 
-    /// A new chat beside pane `tab`, in its card.
-    fn new_beside(&mut self, tab: Id, window: &mut Window, cx: &mut Context<Self>) {
+    /// A new chat on pane `tab`'s `edge`, in its card.
+    fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
         let Some((card, after)) = self.session_of_tab(tab).and_then(|chat| {
             let card = self.library.card_of(&chat)?.id.clone();
             Some((card, chat))
@@ -811,10 +795,7 @@ impl Sessions {
         self.make_room(&home, cx);
         let chat = Chat::draft(None);
         let chat_id = chat.id.clone();
-        if !self
-            .library
-            .add_chat(&card, chat, Some((&after, Edge::Right)))
-        {
+        if !self.library.add_chat(&card, chat, Some((&after, edge))) {
             return;
         }
         match self
@@ -832,6 +813,35 @@ impl Sessions {
                 self.library.remove_chat(&chat_id);
                 cx.notify();
             }
+        }
+    }
+
+    /// Pane `tab` closes. A terminal ends (asked about first while a command
+    /// runs) and a new chat never sent goes, both with their tabs. A
+    /// conversation stays listed: it leaves a card of several for a card of
+    /// its own, or, alone, gives the window back to a new chat.
+    fn close_pane(&mut self, tab: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.session_of_tab(tab) else {
+            return;
+        };
+        let Some((card, shared)) = self
+            .library
+            .card_of(&chat)
+            .map(|c| (c.id.clone(), c.chats.len() > 1))
+        else {
+            return;
+        };
+        if self.live.get(&chat).is_some_and(|l| l.state.is_terminal()) {
+            self.close_terminal(&chat, cx);
+        } else if !self.has_started(&chat) {
+            // The new chat the window rests on has nowhere to go.
+            if shared {
+                self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+            }
+        } else if !shared {
+            self.new_chat(None, window, cx);
+        } else if self.library.take_out(&chat, None).is_some() {
+            self.show_card(&card, None, window, cx);
         }
     }
 
