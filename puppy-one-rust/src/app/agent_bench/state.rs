@@ -185,7 +185,7 @@ pub(super) fn launcher_placeholder(active: Option<&Installation>) -> String {
 /// page`) so multiple `New tab` tabs never share draft input, popover state, or
 /// errors, and closing a tab destroys its page state cleanly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum LauncherSlot {
+pub(in crate::app) enum LauncherSlot {
     Tab(Id),
     EmptyGroup(Id),
 }
@@ -392,6 +392,10 @@ pub(super) struct LauncherPageState {
     pub attachments: Vec<StagedAttachment>,
     pub next_attachment_id: u64,
     pub scroll: ScrollHandle,
+    /// Target Machine for this blank launcher tab (`MachineId::Local` or
+    /// `MachineId::Cloud(project_id)`), updated in place without rebuilding the
+    /// tab or its `TextInput`.
+    pub draft_machine: crate::workspace::machine::MachineId,
     /// Whether the computer/folder place menu above the prompt is open.
     pub place_menu_open: bool,
     /// Measured screen bounds of the place trigger so its menu hangs flush-left
@@ -423,6 +427,7 @@ impl LauncherPageState {
             attachments: Vec::new(),
             next_attachment_id: 1,
             scroll: ScrollHandle::new(),
+            draft_machine: crate::workspace::machine::MachineId::Local,
             place_menu_open: false,
             place_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             place_menu_focus,

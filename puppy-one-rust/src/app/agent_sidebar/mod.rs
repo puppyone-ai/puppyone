@@ -12,6 +12,7 @@
 //! The sidebar only draws: what it lists and how each session stands come
 //! from the [`Sessions`] store, and what the user does here goes to the
 //! store as a command. Menus and names being edited are its own.
+use super::agent_bench::CloudConnectionState;
 use super::fill;
 use super::sessions::{Archived, Card, Machine, Mark, Place, Sessions, Space};
 use super::user_account::{self, UserAccountState};
@@ -64,11 +65,12 @@ const TILE_GLYPH: f32 = 14.;
 const STACK_STEP: f32 = 3.;
 const STACK_INSET: f32 = 2.;
 
-/// What a card's or a Space's menu acts on.
+/// What a card's, Space's, or Cloud Machine's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
 enum MenuTarget {
     Card(String),
     Space(String),
+    CloudMachine(String),
 }
 struct SidebarMenu {
     target: MenuTarget,
@@ -184,8 +186,13 @@ impl AgentSidebar {
 
     fn new_session(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        let machine = space
+            .as_deref()
+            .and_then(|id| self.sessions.read(cx).library().space(id))
+            .map(|sp| sp.machine.clone())
+            .unwrap_or(Machine::Local);
         self.sessions
-            .update(cx, |s, cx| s.new_session(space, window, cx));
+            .update(cx, |s, cx| s.new_session_on(machine, space, window, cx));
     }
 
     fn drop_pane(
@@ -313,7 +320,19 @@ impl AgentSidebar {
     /// more; every row's name starts at the same place.
     fn card_mark(s: &Sessions, card: &Card, t: &Theme, cx: &App) -> AnyElement {
         let front = s.focused(card).or(card.sessions.first());
-        let mark = Self::row_mark(front.and_then(|c| s.icon_key(c, cx)).as_deref(), t);
+        let mark = if front.is_some_and(|c| c.shared) {
+            Self::tile(t)
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("users")
+                        .with_size(px(12.))
+                        .stroke(1.8)
+                        .color(t.muted),
+                )
+        } else {
+            Self::row_mark(front.and_then(|c| s.icon_key(c, cx)).as_deref(), t)
+        };
         let behind = card.sessions.len().saturating_sub(1).min(2);
         if behind == 0 {
             return mark.into_any_element();
@@ -381,7 +400,7 @@ impl AgentSidebar {
             .title()
             .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
             .into();
-        let shown = !s.hosted_open(cx) && s.shown() == Some(id.as_str());
+        let shown = s.shown() == Some(id.as_str());
         let menu_open = self
             .menu
             .as_ref()
@@ -476,8 +495,17 @@ impl AgentSidebar {
     fn return_to_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.account_menu_open = false;
-        let shown = self.sessions.read(cx).shown().map(str::to_owned);
-        match shown {
+        let local_card = {
+            let s = self.sessions.read(cx);
+            s.shown()
+                .filter(|id| {
+                    s.library()
+                        .card(id)
+                        .is_some_and(|c| !c.is_draft() && c.machine == Machine::Local)
+                })
+                .map(str::to_owned)
+        };
+        match local_card {
             Some(id) => self.show_card(&id, None, window, cx),
             None => self.new_session(None, window, cx),
         }
@@ -816,36 +844,26 @@ impl AgentSidebar {
         )
     }
 
-    fn open_hosted_channel(
-        &mut self,
-        session: crate::workspace::cloud::agent::Session,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu = None;
-        self.sessions
-            .update(cx, |s, cx| s.open_hosted_channel(session, window, cx));
-    }
-
-    fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.sessions
-            .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
-    }
-
     fn open_cloud_project(
         &mut self,
         project_id: String,
         new_chat: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
         self.account_menu_open = false;
         self.collapsed_cloud.remove(&project_id);
-        cx.emit(AgentSidebarEvent::OpenCloudProject {
-            project_id,
-            new_chat,
+        let live = self.sessions.read(cx).is_cloud_live(&project_id, cx);
+        self.sessions.update(cx, |s, cx| {
+            s.activate_cloud_machine(project_id.clone(), new_chat, window, cx);
         });
+        if new_chat && !live {
+            cx.emit(AgentSidebarEvent::OpenCloudProject {
+                project_id,
+                new_chat: true,
+            });
+        }
         cx.notify();
     }
 
@@ -858,8 +876,8 @@ impl AgentSidebar {
 
     /// Renders one independent Cloud Machine (`CloudEntry`) at Level 1 (peer of
     /// `This Mac`), wearing its owning Org's `MachineMark` livery patch, with
-    /// ONLY its Chat Sessions (`Space → Card → Session` + live hosted Team
-    /// Channels & private threads) directly beneath — never folders.
+    /// ONLY its unified Chat Sessions (`Space → Card → Session`) directly
+    /// beneath — never folders.
     #[allow(clippy::too_many_arguments)]
     fn render_cloud_machine_block(
         &self,
@@ -868,19 +886,25 @@ impl AgentSidebar {
         owning_org: Option<&CloudMachine>,
         project_idx: usize,
         active_hosted: Option<&str>,
-        channels: &[crate::workspace::cloud::agent::Session],
         index: &mut usize,
         t: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
         let is_active = active_hosted == Some(entry.id.as_str());
-        let is_opening = self.opening_cloud.as_deref() == Some(entry.id.as_str());
-        let expanded = is_active && !self.collapsed_cloud.contains(&entry.id);
+        let is_live = s.is_cloud_live(&entry.id, cx);
+        let is_connecting = !is_live
+            && (self.opening_cloud.as_deref() == Some(entry.id.as_str())
+                || matches!(
+                    s.cloud_state(&entry.id, cx),
+                    CloudConnectionState::Connecting { .. }
+                ));
+        let expanded = !self.collapsed_cloud.contains(&entry.id);
         let group = SharedString::from(format!("agent-sidebar-cloud-project-{project_idx}"));
         let selector = format!("agent-sidebar-cloud-project-{}", entry.id);
         let click_id = entry.id.clone();
+        let right_id = entry.id.clone();
         let new_chat_id = entry.id.clone();
-        let trailing: AnyElement = if is_opening {
+        let trailing: AnyElement = if is_connecting {
             div()
                 .pr(px(6.))
                 .flex()
@@ -893,25 +917,36 @@ impl AgentSidebar {
                 ))
                 .into_any_element()
         } else {
-            div()
-                .when(!is_active, |d| {
-                    d.invisible()
-                        .group_hover(group.clone(), |s| s.visible())
+            h_flex()
+                .items_center()
+                .gap(px(4.))
+                .when(is_live, |d| {
+                    d.child(
+                        div()
+                            .size(px(10.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(dot(6., t.success)),
+                    )
                 })
                 .child(
-                    RowActionButton::new(
-                        SharedString::from(format!("agent-sidebar-cloud-new-{}", entry.id)),
-                        Icon::new("plus").small().stroke(1.8),
-                    )
-                    .label(tr("cloud.agent.sidebar.newTeamChat"))
-                    .on_click(cx.listener(move |s, _, window, cx| {
-                        cx.stop_propagation();
-                        if is_active {
-                            s.new_hosted_team_chat(window, cx);
-                        } else {
-                            s.open_cloud_project(new_chat_id.clone(), true, cx);
-                        }
-                    })),
+                    div()
+                        .when(!is_active, |d| {
+                            d.invisible()
+                                .group_hover(group.clone(), |s| s.visible())
+                        })
+                        .child(
+                            RowActionButton::new(
+                                SharedString::from(format!("agent-sidebar-cloud-new-{}", entry.id)),
+                                Icon::new("plus").small().stroke(1.8),
+                            )
+                            .label(tr("cloud.agent.sidebar.newTeamChat"))
+                            .on_click(cx.listener(move |s, _, window, cx| {
+                                cx.stop_propagation();
+                                s.open_cloud_project(new_chat_id.clone(), true, window, cx);
+                            })),
+                        ),
                 )
                 .into_any_element()
         };
@@ -962,11 +997,18 @@ impl AgentSidebar {
                     d.text_color(t.sidebar_text)
                         .hover(move |s| s.bg(idle_hover))
                 })
-                .on_click(cx.listener(move |s, _, _, cx| {
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.open_menu(MenuTarget::CloudMachine(right_id.clone()), e.position, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |s, _, window, cx| {
                     if is_active {
                         s.toggle_cloud_project_collapsed(click_id.clone(), cx);
                     } else {
-                        s.open_cloud_project(click_id.clone(), false, cx);
+                        s.open_cloud_project(click_id.clone(), false, window, cx);
                     }
                 }))
                 .child(
@@ -981,57 +1023,27 @@ impl AgentSidebar {
                 .child(trailing),
         );
 
-        let machine_id = Machine::Cloud(entry.id.clone());
-        let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
-        for space in &spaces {
-            block = block.child(self.render_space(s, space, index, t, cx));
-        }
-        let loose = Place::loose(machine_id);
-        let loose_cards = s.listed_rows(&loose);
-        for card in &loose_cards {
-            block = block.child(self.render_row(s, card, &loose, *index, t, cx));
-            *index += 1;
-        }
-
         if expanded {
-            for (idx, session) in channels.iter().enumerate() {
-                let shared = session.is_shared();
-                let title = session
-                    .title
-                    .clone()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| {
-                        tr(if shared {
-                            "cloud.agent.channel.team"
-                        } else {
-                            "agent.header.newChat"
-                        })
-                        .to_string()
-                    });
-                let icon_name = if shared { "users" } else { "message-square" };
-                let mark = Self::tile(t)
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new(icon_name)
-                            .with_size(px(12.))
-                            .stroke(1.8)
-                            .color(t.muted),
-                    )
-                    .into_any_element();
-                let click_session = session.clone();
-                block = block.child(
-                    SidebarRow::new(SharedString::from(format!(
-                        "agent-sidebar-cloud-ch-{project_idx}-{idx}"
-                    )))
-                    .debug_selector(move || format!("agent-sidebar-cloud-channel-{idx}"))
-                    .variant(RowVariant::Nav)
-                    .leading(mark)
-                    .label(title)
-                    .on_click(cx.listener(move |s, _, window, cx| {
-                        s.open_hosted_channel(click_session.clone(), window, cx);
-                    })),
-                );
+            let machine_id = Machine::Cloud(entry.id.clone());
+            let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
+            for space in &spaces {
+                block = block.child(self.render_space(s, space, index, t, cx));
+            }
+            let loose = Place::loose(machine_id);
+            let loose_cards = s.listed_rows(&loose);
+            if !spaces.is_empty() && !loose_cards.is_empty() {
+                block = block.child(self.render_heading(
+                    &format!("cloud-chats-{}", entry.id),
+                    tr("puppytwo.sidebar.chats").into(),
+                    loose.clone(),
+                    Vec::new(),
+                    t,
+                    cx,
+                ));
+            }
+            for card in &loose_cards {
+                block = block.child(self.render_row(s, card, &loose, *index, t, cx));
+                *index += 1;
             }
         }
         block.into_any_element()
@@ -1168,7 +1180,6 @@ impl AgentSidebar {
             }
         }
 
-        let channels = s.hosted_sessions(cx);
         for (project_idx, entry) in entries.iter().enumerate() {
             let owning_org = entry
                 .org
@@ -1180,7 +1191,6 @@ impl AgentSidebar {
                 owning_org,
                 project_idx,
                 active_hosted.as_deref(),
-                &channels,
                 index,
                 t,
                 cx,
@@ -1451,6 +1461,29 @@ impl AgentSidebar {
                     archive = archive.detail(tr("puppytwo.sidebar.stillRunning"));
                 }
                 menu = menu.separator().item(archive);
+            }
+            MenuTarget::CloudMachine(project_id) => {
+                menu = menu
+                    .item(
+                        MenuItem::new(tr("cloud.agent.sidebar.newTeamChat"))
+                            .icon("plus")
+                            .on_click(act(
+                                |s, window, cx, id| {
+                                    s.open_cloud_project(id.to_owned(), true, window, cx)
+                                },
+                                project_id.clone(),
+                            )),
+                    )
+                    .item(
+                        MenuItem::new(tr("puppytwo.sidebar.newSpace"))
+                            .icon("layers")
+                            .on_click(act(
+                                |s, window, cx, id| {
+                                    s.new_space(Machine::Cloud(id.to_owned()), None, window, cx)
+                                },
+                                project_id.clone(),
+                            )),
+                    );
             }
         }
         let (escape, dismiss) = (this.clone(), this.clone());

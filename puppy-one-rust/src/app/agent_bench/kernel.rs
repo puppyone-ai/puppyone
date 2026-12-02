@@ -82,7 +82,8 @@ impl AgentCore {
     }
 
     /// Switches `AgentBench` between project-scoped tabs (`Files` view) and
-    /// cross-project global tabs (`Agent` view) without interrupting sessions.
+    /// cross-project multi-machine global tabs (`Agent` view) without
+    /// interrupting sessions or tearing down warm Hubs in `MachinePool`.
     pub fn apply_workspace_view(
         &self,
         is_agent: bool,
@@ -91,16 +92,20 @@ impl AgentCore {
     ) {
         self.bench.update(cx, |b, _| b.set_global_tabs(is_agent));
         if is_agent {
+            let local_root = workspace
+                .and_then(|ws| ws.local_root())
+                .map(PathBuf::from)
+                .unwrap_or_else(crate::platform::paths::home_dir);
+            self.launcher
+                .update(cx, |l, cx| l.ensure_local_root(local_root, cx));
             if let Some(target) = workspace.and_then(|ws| ws.agent_target()) {
-                self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
-                self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
-            } else {
-                let root = workspace
-                    .and_then(|ws| ws.local_root())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(crate::platform::paths::home_dir);
-                self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+                let project_id = target.project.clone();
+                self.launcher.update(cx, |l, cx| {
+                    l.register_cloud_machine(target, cx);
+                    l.begin_cloud_switch(project_id, cx);
+                });
             }
+            self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
         } else if let Some(ws) = workspace {
             if let Some(root) = ws.local_root() {
                 let root = root.to_owned();
@@ -113,25 +118,33 @@ impl AgentCore {
     }
 
     /// Binds `AgentBench` to a newly entered local or hosted project.
+    /// In ADE View (`is_agent == true`), registers Cloud Machines into
+    /// `MachinePool` and authorizes local roots without tearing down or
+    /// switching away from active multi-machine tabs.
     pub fn enter_workspace(&self, workspace: &Workspace, is_agent: bool, cx: &mut App) {
+        if is_agent {
+            if let Some(root) = workspace.local_root() {
+                let root = root.to_owned();
+                self.launcher
+                    .update(cx, |l, cx| l.ensure_local_root(root, cx));
+            } else if let Some(target) = workspace.agent_target() {
+                self.launcher
+                    .update(cx, |l, cx| l.register_cloud_machine(target, cx));
+            }
+            return;
+        }
         if let Some(root) = workspace.local_root() {
             let root = root.to_owned();
             self.launcher.update(cx, |l, cx| l.show_local(root, cx));
         } else if let Some(target) = workspace.agent_target() {
             self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
-            if is_agent {
-                self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
-            }
         }
     }
 
-    /// Leaves any hosted Cloud Agent container (e.g. when Cloud authority is
-    /// revoked on sign-out) and falls back cleanly to the local home root.
+    /// Revokes every warm Cloud Hub in `MachinePool` (e.g. when Cloud authority
+    /// is revoked on sign-out) and closes open Cloud tabs cleanly.
     pub fn leave_hosted(&self, cx: &mut App) {
-        if self.launcher.read(cx).is_cloud_target() {
-            let home = crate::platform::paths::home_dir();
-            self.launcher.update(cx, |l, cx| l.show_local(home, cx));
-        }
+        self.launcher.update(cx, |l, cx| l.clear_cloud_pool(cx));
     }
 
     /// Binds `AgentBench` to an HTML File Mode window's parent folder.

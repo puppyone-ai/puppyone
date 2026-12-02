@@ -32,8 +32,12 @@ impl AgentBenchLauncher {
             return;
         }
         let discovery = self.history_discovery(cx);
+        let cloud_project = self.slot_cloud_project(LauncherSlot::Tab(tab), Some(&root));
         // `CloudAgentHistory` in Cloud, the project's Agent History here.
-        let browser = match self.hosted.history_browser(window, cx) {
+        let browser = match cloud_project
+            .as_deref()
+            .and_then(|pid| self.pool.history_browser_for_project(pid, window, cx))
+        {
             Some(browser) => Ok(browser),
             None => self.chats.history_browser(&root, discovery, window, cx),
         };
@@ -90,7 +94,8 @@ impl AgentBenchLauncher {
                     return;
                 };
                 if let Some(group) = workbench.read(cx).group_of(tab) {
-                    if self.hosted.is_open() {
+                    let root = workbench.read(cx).tab_root(tab).cloned();
+                    if self.is_slot_cloud(LauncherSlot::Tab(tab), root.as_deref()) {
                         self.open_hosted_history_target(group, tab, target.clone(), window, cx);
                     } else {
                         self.restore_history_target(group, tab, target.clone(), window, cx);
@@ -281,7 +286,13 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        let Some(session) = self.hosted.session(&target.id) else {
+        let cloud_project = self.slot_cloud_project(LauncherSlot::Tab(tab), Some(&root));
+        let Some(project_id) = cloud_project else {
+            workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
+            self.clear_history_opening(tab, cx);
+            return;
+        };
+        let Some(session) = self.pool.session_for_project(&project_id, &target.id) else {
             workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
             // Cache absence is not proof of deletion, and never means "new chat".
             self.history_restore_failed(
@@ -295,7 +306,7 @@ impl AgentBenchLauncher {
             );
             return;
         };
-        match self.hosted_chat(&root, tab, Some(session), window, cx) {
+        match self.hosted_chat_for(&project_id, &root, tab, Some(session), window, cx) {
             Ok(item) => {
                 self.history.remove(&tab);
                 self.remove_page(LauncherSlot::Tab(tab));

@@ -4,9 +4,10 @@
 //! Every workspace location and every ADE session library entry belongs to one
 //! [`MachineId`]:
 //! - [`MachineId::Local`]: the current physical computer (`This Mac` / `This computer`).
-//! - [`MachineId::Cloud`]: a hosted PuppyOne Cloud Machine (`Personal Machine`
-//!   or `<Team> Machine`, backed by a Cloud organization ID with its own
-//!   livery, members, billing plan, and Cloud projects).
+//! - [`MachineId::Cloud`]: an independent hosted PuppyOne Cloud Machine, keyed
+//!   by its Cloud project ID (each Cloud Project is its own isolated Cloud
+//!   computer with its own sandbox, files, and Chat Sessions; `Personal` / `Team`
+//!   organizations sit above Machines as ownership, billing, and Livery metadata).
 //! - [`MachineId::Remote`]: another physical computer signed into the same
 //!   account (`Other Computers`, backed by a host ID).
 //!
@@ -15,6 +16,11 @@
 //! deserialize losslessly without migration loss.
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// Synthetic workbench tab-root prefix identifying a hosted Cloud Machine tab
+/// inside ADE View's unified global `AgentBench` container.
+pub const CLOUD_TAB_ROOT_PREFIX: &str = "puppyone-cloud-machine://";
 
 /// Canonical identifier for a computer (local, hosted Cloud, or remote host)
 /// shared by IDE View, Homepage, Settings, and ADE View.
@@ -95,6 +101,27 @@ impl MachineId {
             None
         }
     }
+
+    /// Canonical synthetic tab root identifying a Cloud Machine (`project_id`)
+    /// inside ADE View's unified global `AgentBench` container.
+    pub fn cloud_tab_root(project_id: &str) -> PathBuf {
+        PathBuf::from(format!("{CLOUD_TAB_ROOT_PREFIX}{project_id}"))
+    }
+
+    /// Extracts the Cloud Machine `project_id` if `root` is a synthetic Cloud
+    /// Machine tab root; returns `None` for normal local filesystem paths.
+    pub fn cloud_project_from_tab_root(root: &Path) -> Option<&str> {
+        root.to_str()?
+            .strip_prefix(CLOUD_TAB_ROOT_PREFIX)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Resolves the [`MachineId`] owning an `AgentBench` global tab root.
+    pub fn from_tab_root(root: &Path) -> Self {
+        Self::cloud_project_from_tab_root(root)
+            .map(Self::cloud)
+            .unwrap_or(Self::Local)
+    }
 }
 
 impl fmt::Display for MachineId {
@@ -147,5 +174,23 @@ mod tests {
 
         assert!(serde_json::from_str::<MachineId>("\"cloud:\"").is_err());
         assert!(serde_json::from_str::<MachineId>("\"unknown\"").is_err());
+
+        let cloud_root = MachineId::cloud_tab_root("proj-alpha");
+        assert_eq!(
+            MachineId::cloud_project_from_tab_root(&cloud_root),
+            Some("proj-alpha")
+        );
+        assert_eq!(
+            MachineId::from_tab_root(&cloud_root),
+            MachineId::cloud("proj-alpha")
+        );
+        assert_eq!(
+            MachineId::cloud_project_from_tab_root(Path::new("/Users/me/repo")),
+            None
+        );
+        assert_eq!(
+            MachineId::from_tab_root(Path::new("/Users/me/repo")),
+            MachineId::Local
+        );
     }
 }

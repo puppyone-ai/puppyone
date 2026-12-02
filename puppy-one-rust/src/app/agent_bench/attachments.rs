@@ -108,7 +108,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_slot_cloud(slot, None) {
             self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
             return;
         }
@@ -149,7 +149,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_slot_cloud(slot, None) {
             return;
         }
         let Some(root) = self.shown.root.clone() else {
@@ -227,7 +227,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_slot_cloud(slot, None) {
             return;
         }
         let input = self.ensure_page_input(slot, group, tab, window, cx);
@@ -308,7 +308,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_slot_cloud(slot, None) {
             return;
         }
         self.clear_notice(slot);
@@ -363,7 +363,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_slot_cloud(slot, None) {
             return;
         }
         let prompt = cx.prompt_for_paths(PathPromptOptions {

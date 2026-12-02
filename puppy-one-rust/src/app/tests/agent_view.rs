@@ -1640,3 +1640,281 @@ fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
         assert!(s.hosted_project(cx).is_none());
     });
 }
+
+#[gpui::test]
+fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestAppContext) {
+    use crate::features::cloud::{CatalogState, account};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    // Record the initial blank launcher tab and its exact TextInput EntityId,
+    // and type a draft message before switching Machines.
+    let (initial_tab, initial_input_id) = view.update(cx, |s, cx| {
+        let (_, tab) = s
+            .agent
+            .bench
+            .read(cx)
+            .active_blank_launcher()
+            .expect("blank launcher mounted on This Mac");
+        let input = s
+            .agent
+            .launcher
+            .read(cx)
+            .tab_input(tab)
+            .expect("TextInput created on blank launcher");
+        input.update(cx, |ti, cx| ti.set_text("keep my draft alive", cx));
+        (tab, input.entity_id())
+    });
+    draw(cx);
+
+    // 1. Switch blank composer from This Mac -> Cloud Machine `project-a` via place picker.
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let cloud_row = cx
+        .debug_bounds("place-cloud-project:project-a")
+        .expect("project-a in place menu");
+    cx.simulate_click(cloud_row.center(), Modifiers::none());
+    draw(cx);
+
+    // Immediately on click frame (while connecting silently): ZERO tab/TextInput rebuild!
+    assert!(cx.debug_bounds("project-preparation").is_none());
+    assert!(cx.debug_bounds("launcher-place-livery").is_some());
+    view.read_with(cx, |s, cx| {
+        let (_, tab) = s
+            .agent
+            .bench
+            .read(cx)
+            .active_blank_launcher()
+            .expect("same blank launcher stays mounted while connecting");
+        let input = s.agent.launcher.read(cx).tab_input(tab).expect("TextInput");
+        assert_eq!(tab, initial_tab, "switching to Cloud must not recreate launcher tab");
+        assert_eq!(
+            input.entity_id(),
+            initial_input_id,
+            "switching to Cloud must not recreate TextInput"
+        );
+        assert_eq!(input.read(cx).text(), "keep my draft alive");
+    });
+
+    // Wait for `project-a` to reach `Live` in MachinePool.
+    settle_cloud(&view, cx, "project-a live in MachinePool", &|s, cx| {
+        s.agent.launcher.read(cx).is_cloud_live("project-a")
+            && s.hosted_project(cx).as_deref() == Some("project-a")
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
+        let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
+        assert_eq!(tab, initial_tab);
+        assert_eq!(
+            input.entity_id(),
+            initial_input_id,
+            "completing silent Cloud connect must not rebuild TextInput"
+        );
+        assert_eq!(input.read(cx).text(), "keep my draft alive");
+    });
+
+    // 2. Switch back to This Mac: TextInput & draft survive AND `project-a` stays Live in pool!
+    let this_mac = cx
+        .debug_bounds("agent-sidebar-machine")
+        .expect("This Mac header");
+    cx.simulate_click(this_mac.center(), Modifiers::none());
+    settle_cloud(&view, cx, "returned to This Mac", &|s, cx| {
+        !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
+        let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
+        assert_eq!(tab, initial_tab);
+        assert_eq!(input.entity_id(), initial_input_id);
+        assert_eq!(input.read(cx).text(), "keep my draft alive");
+        assert!(
+            s.agent.launcher.read(cx).is_cloud_live("project-a"),
+            "returning to This Mac must keep project-a hot in MachinePool"
+        );
+    });
+
+    // 3. Switch back to `project-a`: 0ms HOT HIT on frame 1 (before any settle_cloud)!
+    let cloud_sidebar_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a header in ADE sidebar");
+    cx.simulate_click(cloud_sidebar_row.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.agent.launcher.read(cx).is_cloud_live("project-a"),
+            "project-a stays Live on instant return"
+        );
+        assert_eq!(
+            s.agent.launcher.read(cx).hosted_project().as_deref(),
+            Some("project-a"),
+            "hot MachinePool hit activates Cloud Machine on frame 1 with zero reconnect wait"
+        );
+        let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
+        let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
+        assert_eq!(tab, initial_tab);
+        assert_eq!(input.entity_id(), initial_input_id);
+        assert_eq!(input.read(cx).text(), "keep my draft alive");
+    });
+}
+
+#[gpui::test]
+fn ade_cloud_sessions_unify_into_library_spaces_and_split_cards(cx: &mut TestAppContext) {
+    use crate::app::sessions::{Machine, Place};
+    use crate::features::cloud::{CatalogState, account};
+
+    let base = with_catalog(cloud_project_responder());
+    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+        if request.path.ends_with("/access/surfaces") {
+            return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
+        }
+        if request.path.ends_with("/agents/sessions") {
+            return Ok(serde_json::json!({"data": [
+                {
+                    "id": "cloud-team-1",
+                    "agent_id": "agent-a",
+                    "title": "Cloud Standup",
+                    "mode": "cloud_pi",
+                    "visibility": "project",
+                    "updated_at": "2026-12-03T02:00:00Z"
+                },
+                {
+                    "id": "cloud-priv-1",
+                    "agent_id": "agent-a",
+                    "title": "Cloud Investigation",
+                    "mode": "cloud_pi",
+                    "visibility": "private",
+                    "updated_at": "2026-12-03T01:00:00Z"
+                }
+            ]}));
+        }
+        base(request)
+    });
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a listed in ADE sidebar");
+    cx.simulate_click(cloud_row.center(), Modifiers::none());
+    settle_cloud(&view, cx, "cloud sessions reconciled into Sessions Library", &|s, cx| {
+        let machine = Machine::cloud("project-a");
+        s.agent
+            .sessions
+            .read(cx)
+            .listed_rows(&Place::loose(machine))
+            .len()
+            == 2
+    });
+    draw(cx);
+
+    // Both server-synced Cloud sessions live inside unified Sessions::Library under Machine::Cloud("project-a"),
+    // render as unified sidebar rows, and support user-created Cloud Spaces + multi-pane split Cards.
+    assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-row-1").is_some());
+
+    let (cloud_space_id, team_card_id) = view.update(cx, |s, cx| {
+        let machine = Machine::cloud("project-a");
+        let rows = s
+            .agent
+            .sessions
+            .read(cx)
+            .listed_rows(&Place::loose(machine.clone()));
+        assert_eq!(rows.len(), 2);
+        let team_card = rows
+            .iter()
+            .find(|c| c.sessions[0].thread_id() == Some("cloud-team-1"))
+            .expect("Team Channel reconciled")
+            .clone();
+        let priv_card = rows
+            .iter()
+            .find(|c| c.sessions[0].thread_id() == Some("cloud-priv-1"))
+            .expect("Private Cloud session reconciled")
+            .clone();
+        assert!(team_card.sessions[0].shared);
+        assert!(!priv_card.sessions[0].shared);
+        assert_eq!(
+            s.agent
+                .sessions
+                .read(cx)
+                .listed_rows(&Place::loose(Machine::Local))
+                .len(),
+            0,
+            "Cloud sessions never leak into This Mac"
+        );
+
+        let space_id = s.agent.sessions.update(cx, |sess, cx| {
+            sess.new_space(
+                machine.clone(),
+                "Cloud Ops".into(),
+                Some(team_card.id.clone()),
+                cx,
+            )
+        });
+        // Move private session card into the same Cloud Space and archive works cleanly.
+        s.agent.sessions.update(cx, |sess, cx| {
+            sess.move_card(
+                &priv_card.id,
+                Place {
+                    machine,
+                    space: Some(space_id.clone()),
+                },
+                None,
+                cx,
+            );
+        });
+        (space_id, team_card.id)
+    });
+    draw(cx);
+
+    // Space heading and both Cloud cards render under project-a's Cloud Space.
+    let heading_selector: &'static str =
+        Box::leak(format!("agent-sidebar-heading-{cloud_space_id}").into_boxed_str());
+    assert!(
+        cx.debug_bounds(heading_selector).is_some(),
+        "Cloud Machine Space renders in ADE sidebar"
+    );
+    view.read_with(cx, |s, cx| {
+        let in_space = s.agent.sessions.read(cx).listed_rows(&Place {
+            machine: Machine::cloud("project-a"),
+            space: Some(cloud_space_id.clone()),
+        });
+        assert_eq!(in_space.len(), 2);
+        assert!(in_space.iter().any(|c| c.id == team_card_id));
+    });
+}

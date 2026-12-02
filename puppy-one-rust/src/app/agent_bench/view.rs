@@ -238,7 +238,7 @@ impl AgentBenchLauncher {
                         }) else {
                             return;
                         };
-                        if s.hosted.is_open() {
+                        if s.is_slot_cloud(slot, None) {
                             s.open_hosted_history_target(group, target_tab, target.clone(), w, cx);
                         } else {
                             s.restore_history_target(group, target_tab, target.clone(), w, cx);
@@ -393,7 +393,10 @@ impl AgentBenchLauncher {
         can_terminal: bool,
         cx: &App,
     ) -> Option<AnyElement> {
-        if self.is_cloud_target() || !can_terminal || self.history.contains_key(&tab) {
+        if self.is_slot_cloud(LauncherSlot::Tab(tab), None)
+            || !can_terminal
+            || self.history.contains_key(&tab)
+        {
             return None;
         }
         let slot = LauncherSlot::of(group, Some(tab));
@@ -470,9 +473,18 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
         let t = cx.palette();
         let m = theme::ty();
-        let cloud = self.is_cloud_target();
-        let visible = self.visible_installations();
-        let active = self.active_installation();
+        let cloud = self.is_slot_cloud(slot, context.root.as_deref());
+        let visible = if cloud {
+            vec![hosted_installation()]
+        } else {
+            self.visible_installations()
+        };
+        let active = self.selection.resolve_active(
+            &visible,
+            &self.hidden_agents,
+            self.scanning,
+            cloud,
+        );
         let (chats, terminals) = (context.can_chat, context.can_terminal);
 
         let hero_card = self.render_hero_composer(

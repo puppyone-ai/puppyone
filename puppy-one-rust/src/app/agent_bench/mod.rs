@@ -17,6 +17,7 @@ mod history;
 mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
+mod machine_pool;
 mod place;
 mod provider_popover;
 mod state;
@@ -24,13 +25,16 @@ mod state;
 mod tests;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
+pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;
+pub(in crate::app) use state::LauncherSlot;
 pub(crate) use place::this_machine_label;
 #[cfg(test)]
 pub(crate) use view::HERO_COLUMN_MAX;
 
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::RuntimeInspection;
-use crate::features::cloud::{CloudCatalog, HostedChats, hosted_installation};
+use crate::features::cloud::{CloudCatalog, hosted_installation};
+use crate::workspace::machine::MachineId;
 use crate::features::desktop_agent::{
     AgentChats, AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent,
     SeededSubmission, SessionPickers, filter_launcher_inspection,
@@ -48,7 +52,7 @@ use crate::wake::Wake;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
-    AgentSelection, LauncherPageState, LauncherSlot, launcher_placeholder,
+    AgentSelection, LauncherPageState, launcher_placeholder,
     resolve_runtime_controls, route_patch_for_control,
 };
 use std::{
@@ -84,22 +88,18 @@ pub(crate) struct AgentBenchLauncher {
     /// The Agent chat contribution: this window's Agent bridge and the
     /// projects' controllers.
     chats: AgentChats,
-    /// The hosted Agent's contribution: its Hubs and the location shown.
-    hosted: HostedChats,
-    /// Optimistic target Cloud Machine id selected in ADE View while its
-    /// hosted workspace is connecting quietly in the background.
-    pending_cloud_project: Option<String>,
-    /// Prompt submitted by the user in ADE's blank chat composer while
-    /// `pending_cloud_project` was still connecting (`(project_id, prompt, shared)`).
-    pending_cloud_prompt: Option<(String, String, bool)>,
-    /// Unsubmitted composer draft carried seamlessly when a silent Cloud
-    /// Machine connection finishes and swaps into the hosted launcher tab.
-    carried_draft: Option<String>,
+    /// Multi-machine Cloud Hub runtime pool (`Cold -> Connecting -> Live | Failed`)
+    /// keeping multiple Cloud Machines warm concurrently across ADE & IDE views.
+    pool: machine_pool::MachinePool,
+    /// Cloud Machine `project_id` currently targeted by the active tab/composer
+    /// (whether still connecting silently or already live in `pool`).
+    active_cloud_target: Option<String>,
+    /// Prompt submitted by the user in ADE's blank chat composer while its
+    /// target Cloud Machine was still connecting (`(slot, tab, project_id, prompt, shared)`).
+    pending_cloud_prompt: Option<(LauncherSlot, Option<Id>, String, String, bool)>,
     /// Whether new hosted Cloud chats started from this launcher open as
     /// project-shared Team Channels (`visibility = "project"`).
     hosted_shared: bool,
-    /// Active history-watch deregistration closure for the current hosted Hub.
-    hosted_watch: Option<Box<dyn FnOnce()>>,
     installations: Vec<Installation>,
     /// Local agent ids hidden in Settings → Local Agents.
     hidden_agents: Vec<String>,
@@ -194,12 +194,10 @@ impl AgentBenchLauncher {
         Self {
             workbench,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
-            hosted: HostedChats::default(),
-            pending_cloud_project: None,
+            pool: machine_pool::MachinePool::default(),
+            active_cloud_target: None,
             pending_cloud_prompt: None,
-            carried_draft: None,
             hosted_shared: false,
-            hosted_watch: None,
             installations: found.installations,
             hidden_agents: vec![],
             observations: found.observations,
@@ -378,84 +376,315 @@ impl AgentBenchLauncher {
         self.invalidate_inspections(cx);
     }
 
-    /// Optimistically targets a Cloud Machine in ADE View while its hosted
-    /// workspace connects silently in the background (zero full-page loading).
-    pub(crate) fn begin_cloud_switch(&mut self, project_id: String, cx: &mut Context<Self>) {
-        if self.hosted.project().as_deref() == Some(project_id.as_str()) {
-            self.pending_cloud_project = None;
-            cx.notify();
-            return;
+    /// Filters synthetic Cloud Machine tab roots out of the local Agent host's
+    /// authorized filesystem roots.
+    fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+        roots
+            .into_iter()
+            .filter(|r| MachineId::cloud_project_from_tab_root(r).is_none())
+            .collect()
+    }
+
+    fn sync_local_roots(&mut self, roots: Vec<PathBuf>) {
+        let local = Self::local_only_roots(roots);
+        if self.shown.roots != local {
+            self.shown.roots = local.clone();
+            self.chats.set_roots(local);
         }
-        self.pending_cloud_project = Some(project_id);
-        self.pending_cloud_prompt = None;
+    }
+
+    /// Cloud Machine `project_id` targeted by launcher `(slot, root)`:
+    /// - In ADE global-tabs mode: derived from this tab's synthetic Cloud root
+    ///   or `pages[slot].draft_machine`.
+    /// - In IDE isolated mode: `self.pool.isolated_project()`.
+    pub(super) fn slot_cloud_project(
+        &self,
+        slot: LauncherSlot,
+        root: Option<&std::path::Path>,
+    ) -> Option<String> {
+        if let Some(id) = root.and_then(MachineId::cloud_project_from_tab_root) {
+            return Some(id.to_owned());
+        }
+        if let Some(id) = self
+            .pages
+            .get(&slot)
+            .and_then(|p| p.draft_machine.cloud_id())
+        {
+            return Some(id.to_owned());
+        }
+        self.pool.isolated_project()
+    }
+
+    pub(super) fn is_slot_cloud(
+        &self,
+        slot: LauncherSlot,
+        root: Option<&std::path::Path>,
+    ) -> bool {
+        self.slot_cloud_project(slot, root).is_some()
+    }
+
+    /// Marks `project_id` as connecting in `MachinePool` (unless already `Live`)
+    /// and points the active blank launcher tab in ADE View at `project_id` in
+    /// place — zero tab teardown, zero `TextInput` rebuild.
+    pub(crate) fn begin_cloud_switch(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.pool.begin_connect(&project_id);
+        self.active_cloud_target = Some(project_id.clone());
+        if let Some(workbench) = self.workbench.upgrade()
+            && workbench.read(cx).is_global_tabs()
+            && let Some((group, tab)) = workbench.read(cx).active_blank_launcher()
+        {
+            let slot = LauncherSlot::of(group, Some(tab));
+            self.page_mut(slot, cx).draft_machine = MachineId::cloud(project_id.clone());
+            let cloud_root = MachineId::cloud_tab_root(&project_id);
+            workbench.update(cx, |wb, cx| {
+                wb.set_launcher_root(tab, cloud_root, cx);
+            });
+        }
         self.sync_placeholders(cx);
         cx.notify();
     }
 
-    /// Clears any optimistic Cloud Machine switch (e.g. after a failed or
-    /// cancelled background connection).
-    pub(crate) fn clear_pending_cloud(&mut self, cx: &mut Context<Self>) {
-        if self.pending_cloud_project.is_none() && self.pending_cloud_prompt.is_none() {
-            return;
+    /// Marks `project_id` as failed in `MachinePool` and rolls back optimistic
+    /// targeting if the active composer was waiting on `project_id`.
+    pub(crate) fn fail_cloud_switch(
+        &mut self,
+        project_id: &str,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.pool.mark_failed(project_id, reason);
+        if self
+            .pending_cloud_prompt
+            .as_ref()
+            .is_some_and(|(_, _, pid, _, _)| pid == project_id)
+        {
+            self.pending_cloud_prompt = None;
         }
-        self.pending_cloud_project = None;
-        self.pending_cloud_prompt = None;
+        if self.active_cloud_target.as_deref() == Some(project_id) && !self.pool.is_live(project_id)
+        {
+            self.revert_cloud_draft_to_local(project_id, cx);
+        }
         self.sync_placeholders(cx);
         self.ensure_active_inspection(cx);
         cx.notify();
     }
 
-    /// Dispatches a prompt that was submitted while the target Cloud Machine
-    /// was still finishing its silent background connection.
+    /// Clears any in-flight optimistic Cloud connection (e.g. when a switch is
+    /// refused before starting or cancelled). Never tears down already-`Live`
+    /// Cloud Machines in `MachinePool`.
+    pub(crate) fn clear_pending_cloud(&mut self, cx: &mut Context<Self>) {
+        self.pool.cancel_all_connecting();
+        self.pending_cloud_prompt = None;
+        if let Some(active) = self.active_cloud_target.clone()
+            && !self.pool.is_live(&active)
+        {
+            self.revert_cloud_draft_to_local(&active, cx);
+        }
+        self.sync_placeholders(cx);
+        self.ensure_active_inspection(cx);
+        cx.notify();
+    }
+
+    fn revert_cloud_draft_to_local(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let home = crate::platform::paths::home_dir();
+        if self.active_cloud_target.as_deref() == Some(project_id) {
+            self.active_cloud_target = None;
+        }
+        for page in self.pages.values_mut() {
+            if page.draft_machine.cloud_id() == Some(project_id) {
+                page.draft_machine = MachineId::Local;
+            }
+        }
+        if let Some(workbench) = self.workbench.upgrade()
+            && workbench.read(cx).is_global_tabs()
+        {
+            let cloud_root = MachineId::cloud_tab_root(project_id);
+            let tabs_to_revert: Vec<Id> = workbench
+                .read(cx)
+                .global_tabs(cx)
+                .into_iter()
+                .filter(|t| t.launcher && t.root == cloud_root)
+                .map(|t| t.tab)
+                .collect();
+            if !tabs_to_revert.is_empty() {
+                workbench.update(cx, |wb, cx| {
+                    for tab in tabs_to_revert {
+                        wb.set_launcher_root(tab, home.clone(), cx);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Dispatches a prompt that was submitted while `project_id` was still
+    /// finishing its silent background connection.
     pub(crate) fn flush_pending_cloud_prompt(
         &mut self,
         project_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((pending_project, prompt, shared)) = self.pending_cloud_prompt.take() else {
+        let Some((slot, tab, pending_project, prompt, shared)) = self.pending_cloud_prompt.take()
+        else {
             return;
         };
-        if pending_project != project_id || !self.hosted.is_open() {
+        if pending_project != project_id || !self.pool.is_live(project_id) {
             return;
         }
         self.hosted_shared = shared;
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some((group, tab)) = workbench.update(cx, |w, cx| w.prepare_launch_slot(cx)) else {
+        let target_slot = tab
+            .and_then(|t| workbench.read(cx).group_of(t).map(|g| (g, Some(t))))
+            .or_else(|| workbench.update(cx, |w, cx| w.prepare_launch_slot(cx)));
+        let Some((group, tab)) = target_slot else {
             return;
         };
-        self.launch_hosted_with_prompt(group, tab, prompt, window, cx);
+        self.clear_notice(slot);
+        self.launch_hosted_with_prompt(project_id, group, tab, prompt, window, cx);
+    }
+
+    /// Registers a connected Cloud Machine in `MachinePool` for ADE View without
+    /// leaving the unified global container or rebuilding any blank composer.
+    pub(crate) fn register_cloud_machine(
+        &mut self,
+        target: crate::workspace::cloud::agent::AgentTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let (flag, wake) = (self.cloud_published.clone(), self.wake.clone());
+        let project_id = target.project.clone();
+        let (hub, _) = self.pool.mark_live(
+            target,
+            &self.wake,
+            Box::new(move || {
+                flag.store(true, Ordering::SeqCst);
+                wake.notify();
+            }),
+        );
+        // ADE View lists Cloud Machine sessions directly in the left sidebar.
+        hub.refresh_history();
+        if self.active_cloud_target.as_deref() == Some(project_id.as_str()) {
+            self.sync_placeholders(cx);
+        }
+        cx.notify();
+    }
+
+    /// Authorizes a local workspace root in ADE View without disturbing active
+    /// Cloud Machine tabs or warm Hubs in `MachinePool`.
+    pub(crate) fn ensure_local_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        if !workbench.read(cx).is_global_tabs() {
+            self.show_local(root, cx);
+            return;
+        }
+        let roots = workbench.update(cx, |w, cx| {
+            w.show(root.clone(), cx);
+            w.open_roots()
+        });
+        let mut roots = roots;
+        if !roots.contains(&root) {
+            roots.push(root);
+            roots.sort();
+        }
+        self.sync_local_roots(roots);
+        cx.notify();
+    }
+
+    /// Revokes every Cloud Hub in `MachinePool` (called on sign-out or account
+    /// switch) and closes any open Cloud tabs in `AgentBench`.
+    pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
+        let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
+        self.pool.clear_all();
+        self.active_cloud_target = None;
+        self.pending_cloud_prompt = None;
+        for page in self.pages.values_mut() {
+            page.draft_machine = MachineId::Local;
+        }
+        let home = crate::platform::paths::home_dir();
+        if let Some(workbench) = self.workbench.upgrade() {
+            if workbench.read(cx).is_global_tabs() {
+                let cloud_tabs: Vec<(Id, bool)> = workbench
+                    .read(cx)
+                    .global_tabs(cx)
+                    .into_iter()
+                    .filter(|t| MachineId::cloud_project_from_tab_root(&t.root).is_some())
+                    .map(|t| (t.tab, t.launcher))
+                    .collect();
+                workbench.update(cx, |wb, cx| {
+                    for (tab, is_launcher) in cloud_tabs {
+                        if is_launcher {
+                            wb.set_launcher_root(tab, home.clone(), cx);
+                        } else {
+                            wb.close_tab(tab, cx);
+                        }
+                    }
+                    wb.show(home.clone(), cx);
+                });
+            } else if was_cloud {
+                self.show_with_mode(home, false, cx);
+                return;
+            }
+        }
+        if was_cloud {
+            self.sync_placeholders(cx);
+            self.ensure_active_inspection(cx);
+            cx.notify();
+        }
     }
 
     /// A local folder's workbench: this machine's Agents and terminals.
+    /// In ADE global-tabs mode, switches focus cleanly back to local work while
+    /// keeping warm Cloud Hubs hot in `MachinePool`.
     pub fn show_local(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target();
-        let was_hosted = self.hosted.is_open();
-        self.pending_cloud_project = None;
+        let was_isolated = self.pool.is_isolated_hosted();
+        self.pool.close_isolated();
+        self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
-        self.carried_draft = None;
-        if let Some(unwatch) = self.hosted_watch.take() {
-            unwatch();
-        }
-        self.hosted.close();
         let is_global = self
             .workbench
             .upgrade()
             .is_some_and(|w| w.read(cx).is_global_tabs());
-        if !was_hosted && self.shown.root.as_ref() == Some(&root) {
+        if is_global {
+            if let Some(workbench) = self.workbench.upgrade() {
+                let (active_blank, roots) = workbench.update(cx, |w, cx| {
+                    w.show(root.clone(), cx);
+                    (w.active_blank_launcher(), w.open_roots())
+                });
+                if let Some((group, tab)) = active_blank {
+                    let slot = LauncherSlot::of(group, Some(tab));
+                    if let Some(page) = self.pages.get_mut(&slot) {
+                        page.draft_machine = MachineId::Local;
+                    }
+                    workbench.update(cx, |wb, cx| {
+                        wb.set_launcher_root(tab, root.clone(), cx);
+                    });
+                }
+                self.shown.root = Some(root);
+                self.sync_local_roots(roots);
+            } else {
+                self.shown.root = Some(root);
+            }
+            if was_cloud || was_isolated {
+                self.sync_placeholders(cx);
+                self.ensure_active_inspection(cx);
+            }
+            self.ensure_recent_watch(cx);
+            cx.notify();
+            return;
+        }
+        if !was_isolated && self.shown.root.as_ref() == Some(&root) {
             if let Some(workbench) = self.workbench.upgrade()
-                && (workbench.read(cx).root() != Some(&root) || is_global)
+                && workbench.read(cx).root() != Some(&root)
             {
                 let roots = workbench.update(cx, |w, cx| {
                     w.show(root, cx);
                     w.open_roots()
                 });
-                if self.shown.roots != roots {
-                    self.shown.roots = roots.clone();
-                    self.chats.set_roots(roots);
-                }
+                self.sync_local_roots(roots);
             }
             if was_cloud {
                 self.sync_placeholders(cx);
@@ -469,49 +698,73 @@ impl AgentBenchLauncher {
     }
 
     /// The hosted Project's Agent (`useCloudAgentWorkspace`).
+    ///
+    /// - In ADE View (`global_tabs == true`): registers the Hub into `MachinePool`
+    ///   without leaving the unified global container or rebuilding any composer.
+    /// - In IDE View (`global_tabs == false`): registers the Hub into `MachinePool`
+    ///   and attaches the project's isolated right-sidebar container.
     pub fn show_hosted(
         &mut self,
         target: crate::workspace::cloud::agent::AgentTarget,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_cloud_project.as_deref() == Some(target.project.as_str()) {
-            self.pending_cloud_project = None;
-        } else {
-            self.pending_cloud_project = None;
-            self.pending_cloud_prompt = None;
-        }
-        // Preserve any unsubmitted draft the user started typing while the
-        // Cloud Machine connected quietly in the background.
-        let draft = self
-            .pages
-            .values()
-            .find_map(|p| p.input.as_ref().map(|i| i.read(cx).current_text(cx)))
-            .filter(|text| !text.is_empty());
-        if draft.is_some() {
-            self.carried_draft = draft;
-        }
-        if let Some(unwatch) = self.hosted_watch.take() {
-            unwatch();
-        }
+        let project_id = target.project.clone();
         let (flag, wake) = (self.cloud_published.clone(), self.wake.clone());
-        let root = self.hosted.open(
+        let (hub, isolated_root) = self.pool.mark_live(
             target,
+            &self.wake,
             Box::new(move || {
                 flag.store(true, Ordering::SeqCst);
                 wake.notify();
             }),
         );
-        if let Some(hub) = self.hosted.hub() {
-            let id = hub.watch_history(self.wake.clone());
-            self.hosted_watch = Some(Box::new(move || hub.unwatch(id)));
+        let is_global = self
+            .workbench
+            .upgrade()
+            .is_some_and(|w| w.read(cx).is_global_tabs());
+        if is_global {
+            self.pool.close_isolated();
+            hub.refresh_history();
+            let home = crate::platform::paths::home_dir();
+            if let Some(workbench) = self.workbench.upgrade() {
+                workbench.update(cx, |w, cx| w.show(home, cx));
+            }
+            self.sync_placeholders(cx);
+            cx.notify();
+            return;
         }
-        self.show_with_mode(root, true, cx);
+        self.pool.focus_isolated(&project_id);
+        self.active_cloud_target = Some(project_id);
+        self.show_with_mode(isolated_root, true, cx);
     }
+
+    /// Registers a test `Hub` directly in `MachinePool` (unit tests).
+    #[cfg(test)]
+    pub(super) fn open_hub_for_test(&mut self, hub: Arc<crate::features::cloud::Hub>) {
+        self.active_cloud_target = Some(hub.project().to_owned());
+        self.pool.register_test_hub(hub, &self.wake);
+    }
+
     /// A hosted Agent conversation a link names (`?session=`): shown in a
     /// tab of its own once the Cloud confirms it is this person's. Unknown,
     /// foreign or unreachable ones open nothing and say nothing.
     pub fn open_hosted_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hub) = self.hosted.hub() else {
+        let Some(project_id) = self.hosted_project() else {
+            return;
+        };
+        self.open_hosted_session_on(project_id, id, window, cx);
+    }
+
+    /// Resolves and opens a hosted Agent conversation `id` on a specific warm
+    /// Cloud Machine `project_id`.
+    pub fn open_hosted_session_on(
+        &mut self,
+        project_id: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(hub) = self.pool.hub_for(&project_id) else {
             return;
         };
         let (found, resolved) = async_channel::bounded(1);
@@ -526,20 +779,21 @@ impl AgentBenchLauncher {
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Some(session)) = resolved.recv().await {
                 let _ = this.update_in(cx, |l, window, cx| {
-                    // The window moved on to another project meanwhile.
-                    if l.hosted
-                        .hub()
+                    if l.pool
+                        .hub_for(&project_id)
                         .is_some_and(|now| Arc::ptr_eq(&now, &hub_for_wake))
                     {
-                        l.place_hosted_session(session, window, cx);
+                        l.place_hosted_session(&project_id, session, window, cx);
                     }
                 });
             }
         })
         .detach();
     }
+
     fn place_hosted_session(
         &mut self,
+        project_id: &str,
         session: crate::workspace::cloud::agent::Session,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -547,23 +801,41 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(root) = workbench.read(cx).root().cloned() else {
-            return;
+        let is_global = workbench.read(cx).is_global_tabs();
+        let tab_root = if is_global {
+            MachineId::cloud_tab_root(project_id)
+        } else {
+            let Some(root) = self
+                .pool
+                .isolated_root_for(project_id)
+                .or_else(|| workbench.read(cx).root().cloned())
+            else {
+                return;
+            };
+            root
         };
-        if !workbench.read(cx).can_create(ItemKind::Chat) {
+        if !workbench.read(cx).can_create_for(&tab_root, ItemKind::Chat) {
             return;
         }
-        let Some((group, launcher)) = workbench.update(cx, |w, cx| w.prepare_launch_slot(cx))
-        else {
-            return;
-        };
-        let Some(tab) =
-            launcher.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
-        else {
+        let Some((group, tab)) = (if is_global {
+            workbench.update(cx, |w, cx| {
+                w.open_tab_for_project(tab_root.clone(), false, cx)
+            })
+        } else {
+            workbench
+                .update(cx, |w, cx| w.prepare_launch_slot(cx))
+                .and_then(|(g, launcher)| {
+                    let t = launcher.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(g, cx)))?;
+                    Some((g, t))
+                })
+        }) else {
             return;
         };
         // Already open in another tab: that tab shows it.
-        if let Ok(item) = self.hosted_chat(&root, tab, Some(session), window, cx) {
+        if let Ok(item) =
+            self.hosted_chat_for(project_id, &tab_root, tab, Some(session), window, cx)
+        {
+            self.active_cloud_target = Some(project_id.to_owned());
             workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
         }
         cx.notify();
@@ -593,10 +865,7 @@ impl AgentBenchLauncher {
                 (w.root().cloned(), w.open_roots())
             });
             self.shown.root = active_root.or(Some(root));
-            if self.shown.roots != roots {
-                self.shown.roots = roots.clone();
-                self.chats.set_roots(roots);
-            }
+            self.sync_local_roots(roots);
         } else {
             self.shown.root = Some(root);
         }
@@ -703,7 +972,7 @@ impl AgentBenchLauncher {
     /// Switches the active provider live while keeping the session menu open
     /// so its models and reasoning switch to the new provider at once.
     fn select_agent_live(&mut self, slot: LauncherSlot, id: String, cx: &mut Context<Self>) {
-        if !self.hosted.is_open() {
+        if !self.is_slot_cloud(slot, None) {
             let store_loaded = self
                 .preferences
                 .as_ref()
@@ -867,7 +1136,7 @@ impl AgentBenchLauncher {
             return;
         }
         let mut desired: HashSet<PathBuf> = HashSet::new();
-        if !self.hosted.is_open()
+        if !self.is_cloud_target()
             && let Some(root) = self.shown.root.as_ref()
             && root.is_dir()
         {
@@ -903,10 +1172,10 @@ impl AgentBenchLauncher {
         &self,
         cx: &App,
     ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        if self.hosted.is_open() {
+        if let Some(project_id) = self.hosted_project() {
             return self
-                .hosted
-                .cached_recent_sessions(&self.shown.open_chats, 3);
+                .pool
+                .cached_recent_sessions_for_project(&project_id, &self.shown.open_chats, 3);
         }
         if !self.history_discovery(cx) {
             return Vec::new();
@@ -960,7 +1229,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return;
         }
         let Some(workbench) = self.workbench.upgrade() else {
@@ -1000,7 +1269,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.hosted.is_open() {
+        if !self.is_slot_cloud(slot, None) {
             let store_loaded = self
                 .preferences
                 .as_ref()
@@ -1248,14 +1517,10 @@ impl AgentBenchLauncher {
             return input;
         }
         let initial_placeholder = launcher_placeholder(self.active_installation().as_ref());
-        let initial_draft = self.carried_draft.take();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(initial_placeholder, true, 64_000, window, cx);
             crate::features::desktop_agent::session_menu::configure_prompt(&mut input, cx);
             input.token_renderer = Some(attachments::launcher_token_renderer());
-            if let Some(draft) = initial_draft {
-                input.set_text(draft, cx);
-            }
             input
         });
         cx.subscribe_in(
@@ -1307,19 +1572,33 @@ impl AgentBenchLauncher {
             return;
         }
         self.sync_page_attachments(slot, cx);
+        let tab_root = tab
+            .and_then(|id| {
+                self.workbench
+                    .upgrade()
+                    .and_then(|wb| wb.read(cx).tab_root(id).cloned())
+            })
+            .or_else(|| self.shown.root.clone());
+        let target_cloud = self.slot_cloud_project(slot, tab_root.as_deref());
         let prompt = input.read(cx).current_text(cx);
-        let has_attachments = !self.is_cloud_target() && self.has_attachments(slot);
+        let has_attachments = target_cloud.is_none() && self.has_attachments(slot);
         if prompt.trim().is_empty() && !has_attachments {
             return;
         }
-        // If a Cloud Machine is currently connecting silently in the background,
-        // queue the prompt for that Cloud Machine rather than dispatching it
-        // onto `This Mac`.
-        if let Some(pending_project) = self.pending_cloud_project.clone()
-            && self.hosted.project().as_deref() != Some(pending_project.as_str())
+        // If this tab targets a Cloud Machine that is still connecting silently
+        // in the background, queue the prompt for that exact tab rather than
+        // dispatching it onto `This Mac`.
+        if let Some(cloud_project) = target_cloud.as_deref()
+            && !self.pool.is_live(cloud_project)
         {
             self.set_picker_open(slot, false, cx);
-            self.pending_cloud_prompt = Some((pending_project, prompt, self.hosted_shared));
+            self.pending_cloud_prompt = Some((
+                slot,
+                tab,
+                cloud_project.to_owned(),
+                prompt,
+                self.hosted_shared,
+            ));
             self.set_notice(
                 slot,
                 crate::localization::t("cloud.loading.startingWorkspace"),
@@ -1344,8 +1623,8 @@ impl AgentBenchLauncher {
             page.attachments.clear();
         }
         input.update(cx, |i, cx| i.set_text("", cx));
-        if self.hosted.is_open() {
-            self.launch_hosted_with_prompt(group, tab, prompt, window, cx);
+        if let Some(cloud_project) = target_cloud {
+            self.launch_hosted_with_prompt(&cloud_project, group, tab, prompt, window, cx);
         } else {
             let runtime_id = agent_chat_runtime_id(&installation);
             let store_loaded = self
@@ -1366,10 +1645,11 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Creates a hosted Cloud Agent chat tab with an initial prompt already
-    /// submitted.
+    /// Creates a hosted Cloud Agent chat tab on `project_id` with an initial
+    /// prompt already submitted.
     fn launch_hosted_with_prompt(
         &mut self,
+        project_id: &str,
         group: Id,
         tab: Option<Id>,
         prompt: String,
@@ -1379,17 +1659,28 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let (root, can_chat) = {
-            let w = workbench.read(cx);
-            let Some(root) = w.root().cloned() else {
+        let is_global = workbench.read(cx).is_global_tabs();
+        let tab_root = if is_global {
+            MachineId::cloud_tab_root(project_id)
+        } else {
+            let Some(root) = self
+                .pool
+                .isolated_root_for(project_id)
+                .or_else(|| workbench.read(cx).root().cloned())
+            else {
                 return;
             };
+            root
+        };
+        let can_chat = {
+            let w = workbench.read(cx);
             if let Some(tab) = tab
-                && !w.launcher_available(&root, tab)
+                && !is_global
+                && !w.launcher_available(&tab_root, tab)
             {
                 return;
             }
-            (root, w.can_create(ItemKind::Chat))
+            w.can_create_for(&tab_root, ItemKind::Chat)
         };
         if !can_chat {
             return;
@@ -1400,8 +1691,14 @@ impl AgentBenchLauncher {
         else {
             return;
         };
-        match self.hosted.chat_with_options(
-            &root,
+        if is_global {
+            workbench.update(cx, |w, cx| {
+                w.set_tab_root(id, tab_root.clone(), cx);
+            });
+        }
+        match self.pool.chat_for_project(
+            project_id,
+            &tab_root,
             &format!("tab:{id}"),
             None,
             Some(prompt),
@@ -1412,6 +1709,7 @@ impl AgentBenchLauncher {
             Ok(item) => {
                 self.remove_page(slot);
                 self.remove_page(LauncherSlot::Tab(id));
+                self.active_cloud_target = Some(project_id.to_owned());
                 workbench.update(cx, |w, cx| w.place(group, Some(id), Rc::new(item), cx));
             }
             Err(error) => {
@@ -1428,84 +1726,102 @@ impl AgentBenchLauncher {
             cx.notify();
         }
     }
-    /// The hosted Project whose Agent the launcher shows.
+    /// The live hosted Cloud Machine currently targeted by the active tab/slot.
     pub fn hosted_project(&self) -> Option<String> {
-        self.hosted.project()
+        self.effective_cloud_project()
+            .filter(|id| self.pool.is_live(id))
     }
-    /// Whether the hosted Agent is shown.
+    /// Whether the active tab/slot targets a live Cloud Machine.
     #[cfg(test)]
     pub(crate) fn is_hosted(&self) -> bool {
-        self.hosted.is_open()
+        self.hosted_project().is_some()
     }
-    /// Optimistic Cloud Machine id while connecting silently in ADE View, else
-    /// the connected hosted Cloud Machine id.
+    /// Cloud Machine id currently targeted by the active tab/slot (whether
+    /// still connecting silently or already live in `MachinePool`).
     pub(crate) fn effective_cloud_project(&self) -> Option<String> {
-        self.pending_cloud_project
+        self.active_cloud_target
             .clone()
-            .or_else(|| self.hosted.project())
+            .or_else(|| self.pool.isolated_project())
     }
-    /// Whether a silent ADE Cloud Machine connection is currently in flight.
-    pub(crate) fn is_cloud_connecting(&self) -> bool {
-        self.pending_cloud_project.is_some()
-    }
-    /// Whether the launcher is targeting a Cloud Machine (either optimistically
-    /// connecting or already connected).
+    /// Whether the active tab/slot targets a Cloud Machine (connecting or live).
     pub(crate) fn is_cloud_target(&self) -> bool {
-        self.pending_cloud_project.is_some() || self.hosted.is_open()
+        self.effective_cloud_project().is_some()
     }
-    /// Cached hosted Cloud sessions (Team Channels first, then private threads)
-    /// for the currently connected Cloud Machine.
-    pub(crate) fn hosted_sessions(&self) -> Vec<crate::workspace::cloud::agent::Session> {
-        if self.pending_cloud_project.is_some() {
-            return Vec::new();
-        }
-        let Some(hub) = self.hosted.hub() else {
-            return Vec::new();
-        };
-        let mut sessions = hub.history().sessions;
-        sessions.sort_by(|a, b| {
-            b.is_shared()
-                .cmp(&a.is_shared())
-                .then_with(|| b.updated_at.cmp(&a.updated_at))
-        });
-        sessions
+    /// Whether `project_id` has a live warm Hub in `MachinePool`.
+    pub(crate) fn is_cloud_live(&self, project_id: &str) -> bool {
+        self.pool.is_live(project_id)
     }
-    /// Opens an already-loaded hosted Cloud session directly in the workbench.
-    pub(crate) fn open_hosted_session_direct(
+    /// Explicit per-machine connection FSM state for `project_id`.
+    pub(crate) fn cloud_state(&self, project_id: &str) -> machine_pool::ConnectionState {
+        self.pool.state(project_id)
+    }
+    /// All Cloud Machine sessions across every warm Hub in `MachinePool`.
+    pub(crate) fn all_live_cloud_sessions(
+        &self,
+    ) -> Vec<(String, Vec<crate::workspace::cloud::agent::Session>)> {
+        self.pool.all_live_sessions()
+    }
+    /// Opens a fresh empty hosted Team Channel tab on `project_id` in the workbench.
+    pub(crate) fn new_hosted_team_chat(
         &mut self,
-        session: crate::workspace::cloud::agent::Session,
+        project_id: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.place_hosted_session(session, window, cx);
-    }
-    /// Opens a fresh empty hosted Team Channel tab in the workbench.
-    pub(crate) fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.hosted.is_open() {
+        let Some(project_id) = project_id
+            .map(str::to_owned)
+            .or_else(|| self.hosted_project())
+        else {
+            return;
+        };
+        if !self.pool.is_live(&project_id) {
             return;
         }
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(root) = workbench.read(cx).root().cloned() else {
-            return;
+        let is_global = workbench.read(cx).is_global_tabs();
+        let tab_root = if is_global {
+            MachineId::cloud_tab_root(&project_id)
+        } else {
+            let Some(root) = self
+                .pool
+                .isolated_root_for(&project_id)
+                .or_else(|| workbench.read(cx).root().cloned())
+            else {
+                return;
+            };
+            root
         };
-        if !workbench.read(cx).can_create(ItemKind::Chat) {
+        if !workbench.read(cx).can_create_for(&tab_root, ItemKind::Chat) {
             return;
         }
-        let Some((group, launcher)) = workbench.update(cx, |w, cx| w.prepare_launch_slot(cx))
-        else {
+        let Some((group, tab)) = (if is_global {
+            workbench.update(cx, |w, cx| {
+                w.open_tab_for_project(tab_root.clone(), false, cx)
+            })
+        } else {
+            workbench
+                .update(cx, |w, cx| w.prepare_launch_slot(cx))
+                .and_then(|(g, launcher)| {
+                    let t = launcher
+                        .or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(g, cx)))?;
+                    Some((g, t))
+                })
+        }) else {
             return;
         };
-        let Some(tab) =
-            launcher.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
-        else {
-            return;
-        };
-        if let Ok(item) =
-            self.hosted
-                .chat_with_options(&root, &format!("tab:{tab}"), None, None, true, window, cx)
-        {
+        if let Ok(item) = self.pool.chat_for_project(
+            &project_id,
+            &tab_root,
+            &format!("tab:{tab}"),
+            None,
+            None,
+            true,
+            window,
+            cx,
+        ) {
+            self.active_cloud_target = Some(project_id);
             workbench.update(cx, |w, cx| w.place(group, Some(tab), Rc::new(item), cx));
         }
         cx.notify();
@@ -1554,7 +1870,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.is_cloud_target() {
             return;
         }
         let Some(installation) = self
@@ -1603,7 +1919,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hosted.is_open() {
+        if self.pool.is_isolated_hosted() {
             return;
         }
         let Some(workbench) = self.workbench.upgrade() else {
@@ -1617,6 +1933,9 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
+            if MachineId::cloud_project_from_tab_root(&root).is_some() {
+                return;
+            }
             if let Some(tab) = tab
                 && !w.launcher_available(&root, tab)
             {
@@ -1627,10 +1946,7 @@ impl AgentBenchLauncher {
         if !can_chat {
             return;
         }
-        if self.shown.roots != roots {
-            self.shown.roots = roots.clone();
-            self.chats.set_roots(roots);
-        }
+        self.sync_local_roots(roots);
         let slot = LauncherSlot::of(group, tab);
         self.chat_mode = true;
         self.clear_launch_error(slot);
@@ -1657,20 +1973,28 @@ impl AgentBenchLauncher {
         self.invalidate_inspections(cx);
     }
 
-    /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat for `tab`
-    /// of `root`, its receipts persisted under the tab id; a History
+    /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat on `project_id`
+    /// for `tab` of `root`, its receipts persisted under the tab id; a History
     /// `session` opens it unless another tab has it open.
-    fn hosted_chat(
+    fn hosted_chat_for(
         &mut self,
+        project_id: &str,
         root: &std::path::Path,
         tab: Id,
         session: Option<crate::workspace::cloud::agent::Session>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let item = self
-            .hosted
-            .chat(root, &format!("tab:{tab}"), session, window, cx)?;
+        let item = self.pool.chat_for_project(
+            project_id,
+            root,
+            &format!("tab:{tab}"),
+            session,
+            None,
+            false,
+            window,
+            cx,
+        )?;
         Ok(Rc::new(item))
     }
 
@@ -1725,13 +2049,10 @@ impl AgentBenchLauncher {
                 w.can_create_for(&root, ItemKind::Terminal),
             )
         };
-        if self.shown.roots != roots {
-            self.shown.roots = roots.clone();
-            self.chats.set_roots(roots);
-        }
+        self.sync_local_roots(roots);
         let slot = LauncherSlot::of(group, tab);
         // Cloud: the hosted Agent only, no session lease of this machine.
-        if self.hosted.is_open() {
+        if let Some(project_id) = self.slot_cloud_project(slot, Some(&root)) {
             if !installation.as_ref().is_some_and(|i| i.chat) || !can_chat {
                 return;
             }
@@ -1741,10 +2062,11 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
-            match self.hosted_chat(&root, id, None, window, cx) {
+            match self.hosted_chat_for(&project_id, &root, id, None, window, cx) {
                 Ok(item) => {
                     self.remove_page(slot);
                     self.remove_page(LauncherSlot::Tab(id));
+                    self.active_cloud_target = Some(project_id);
                     workbench.update(cx, |w, cx| w.place(group, Some(id), item, cx));
                 }
                 Err(error) => {
@@ -1787,9 +2109,9 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
-    /// A saved tab of `root` reopens: the hosted location's chat from its
-    /// receipts, a chat's Agent session (`restoreAgentChatWorkbenchItem`),
-    /// or a new shell.
+    /// A saved tab of `root` reopens: a Cloud Machine session via `MachinePool`
+    /// (by `thread` or saved receipts), a local Agent session
+    /// (`restoreAgentChatWorkbenchItem`), or a new shell.
     fn reopen(
         &mut self,
         root: &std::path::Path,
@@ -1798,10 +2120,16 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
+        let cloud_project = MachineId::cloud_project_from_tab_root(root)
+            .map(str::to_owned)
+            .or_else(|| self.pool.isolated_project());
         match item {
-            // The tab's saved receipts reopen its conversation.
-            RetainedItem::Chat { .. } if self.hosted.is_open() => {
-                self.hosted_chat(root, tab, None, window, cx)
+            RetainedItem::Chat { thread, .. } if cloud_project.is_some() => {
+                let project_id = cloud_project.unwrap();
+                let session = thread
+                    .as_deref()
+                    .and_then(|id| self.pool.session_for_project(&project_id, id));
+                self.hosted_chat_for(&project_id, root, tab, session, window, cx)
             }
             RetainedItem::Chat {
                 runtime,
@@ -1898,10 +2226,15 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
     fn changed(&self, view: AgentBenchView, cx: &mut App) {
         self.update(cx, |l, cx| {
             let root_changed = l.shown.root != view.root;
-            if l.shown.roots != view.roots {
-                l.chats.set_roots(view.roots.clone());
-            }
-            l.shown = view;
+            l.sync_local_roots(view.roots.clone());
+            l.active_cloud_target = view
+                .root
+                .as_deref()
+                .and_then(MachineId::cloud_project_from_tab_root)
+                .map(str::to_owned)
+                .or_else(|| l.pool.isolated_project());
+            l.shown.root = view.root;
+            l.shown.open_chats = view.open_chats;
             l.sync_history(cx);
             if root_changed {
                 l.ensure_recent_watch(cx);

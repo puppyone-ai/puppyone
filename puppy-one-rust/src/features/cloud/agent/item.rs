@@ -57,7 +57,7 @@ impl AgentBenchItem for CloudAgentItem {
     fn retained(&self, cx: &App) -> RetainedItem {
         let presentation = self.conversation.read(cx).presentation().cloned();
         RetainedItem::Chat {
-            runtime_id: None,
+            runtime_id: Some(super::conversation::HOSTED_RUNTIME_ID.into()),
             runtime: presentation
                 .as_ref()
                 .and_then(|p| p.runtime_icon_key.as_deref())

@@ -27,20 +27,29 @@ pub fn hosted_installation() -> Installation {
     }
 }
 
-/// The hosted Agent's location in one window.
+/// The hosted Agent's multi-machine Hub pool in one window.
+///
+/// Retains one warm [`Hub`] per `(storage, account binding, workbench)` so
+/// multiple Cloud Machines stay live concurrently in ADE View while IDE View
+/// continues to focus one isolated project slot via [`Self::open`] / [`Self::close`].
 #[derive(Default)]
 pub struct HostedChats {
-    /// The hosted location shown, and the Hubs of the targets seen (by
-    /// storage, account binding and workbench).
+    /// The isolated hosted location shown in IDE View (single-project sidebar).
     hosted: Option<Arc<Hub>>,
+    /// All warm Hubs keyed by `(storage, binding instance/epoch, workbench)`.
     hubs: HashMap<String, Arc<Hub>>,
+    /// Latest live `(Hub, isolated_root)` indexed by Cloud Machine `project_id`.
+    by_project: HashMap<String, (Arc<Hub>, PathBuf)>,
 }
 
 impl HostedChats {
-    /// The hosted Project's Agent: tabs persist per API, account and
-    /// target; one Hub per binding and workbench. The Workbench location of
-    /// its tabs.
-    pub fn open(&mut self, target: AgentTarget, published: Box<dyn Fn() + Send + Sync>) -> PathBuf {
+    /// Registers (or reuses) a warm [`Hub`] for `target` in the multi-machine
+    /// pool without disturbing any other Cloud Machine's live Hub.
+    pub fn register(
+        &mut self,
+        target: AgentTarget,
+        published: Box<dyn Fn() + Send + Sync>,
+    ) -> (Arc<Hub>, PathBuf) {
         let identity = format!(
             "{}#{}#{}#{}",
             target.storage, target.binding.instance, target.binding.epoch, target.workbench
@@ -64,21 +73,81 @@ impl HostedChats {
                 )
             })
             .clone();
-        hub.refresh_history();
-        self.hosted = Some(hub);
-        PathBuf::from(format!(
+        let isolated_root = PathBuf::from(format!(
             "puppyone-cloud-agent-{}",
             blake3::hash(target.storage.as_bytes()).to_hex()
-        ))
+        ));
+        self.by_project
+            .insert(target.project, (hub.clone(), isolated_root.clone()));
+        (hub, isolated_root)
+    }
+
+    /// The hosted Project's Agent: tabs persist per API, account and
+    /// target; one Hub per binding and workbench. The Workbench location of
+    /// its tabs.
+    #[allow(dead_code)]
+    pub fn open(&mut self, target: AgentTarget, published: Box<dyn Fn() + Send + Sync>) -> PathBuf {
+        let (hub, isolated_root) = self.register(target, published);
+        self.hosted = Some(hub);
+        isolated_root
     }
 
     /// The hosted location over `hub`.
     #[cfg(test)]
     pub fn open_hub(&mut self, hub: Arc<Hub>) {
+        let root = PathBuf::from(format!("puppyone-cloud-agent-test-{}", hub.project()));
+        self.by_project
+            .insert(hub.project().to_owned(), (hub.clone(), root));
         self.hosted = Some(hub);
     }
 
+    /// Looks up a warm [`Hub`] in the multi-machine pool by Cloud Machine `project_id`.
+    pub fn hub_for(&self, project_id: &str) -> Option<Arc<Hub>> {
+        self.by_project
+            .get(project_id)
+            .map(|(hub, _)| hub.clone())
+            .or_else(|| {
+                self.hosted
+                    .as_ref()
+                    .filter(|h| h.project() == project_id)
+                    .cloned()
+            })
+    }
+
+    /// Returns the isolated IDE workbench root for a warm Cloud Machine, if present.
+    pub fn root_for(&self, project_id: &str) -> Option<PathBuf> {
+        self.by_project
+            .get(project_id)
+            .map(|(_, root)| root.clone())
+    }
+
+    /// Focuses an already-warm Cloud Machine as the active isolated IDE target.
+    pub fn focus_project(&mut self, project_id: &str) -> bool {
+        if let Some(hub) = self.hub_for(project_id) {
+            self.hosted = Some(hub);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// All Cloud Machine `project_id`s currently warm in this window's pool.
+    pub fn warm_projects(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.by_project.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    /// Drops every warm Hub in this window (used when Cloud authority is revoked
+    /// or the signed-in account changes).
+    pub fn clear_all(&mut self) {
+        self.hosted = None;
+        self.by_project.clear();
+        self.hubs.clear();
+    }
+
     /// The hosted location's Hub.
+    #[allow(dead_code)]
     pub fn hub(&self) -> Option<Arc<Hub>> {
         self.hosted.clone()
     }
@@ -88,14 +157,55 @@ impl HostedChats {
         self.hosted.as_ref().map(|hub| hub.project().to_owned())
     }
 
-    /// A local project is shown.
+    /// A local project is shown (leaves the isolated IDE slot while keeping
+    /// warm Cloud Hubs cached in `by_project` / `hubs`).
     pub fn close(&mut self) {
         self.hosted = None;
     }
 
-    /// Whether the hosted Agent is shown.
+    /// Whether the isolated hosted Agent slot is shown.
     pub fn is_open(&self) -> bool {
         self.hosted.is_some()
+    }
+
+    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
+    /// inside `tab_root` (used by ADE View's multi-machine global workbench).
+    #[allow(clippy::too_many_arguments)]
+    pub fn chat_for_project(
+        &self,
+        project_id: &str,
+        tab_root: &Path,
+        key: &str,
+        session: Option<Session>,
+        initial_prompt: Option<String>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<CloudAgentItem, String> {
+        let hub = self
+            .hub_for(project_id)
+            .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
+        Self::chat_with_hub(hub, tab_root, key, session, initial_prompt, shared, window, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn chat_with_hub(
+        hub: Arc<Hub>,
+        root: &Path,
+        key: &str,
+        session: Option<Session>,
+        initial_prompt: Option<String>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<CloudAgentItem, String> {
+        let (wake, changes) = Wake::channel();
+        let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
+        if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+            chat.submit(prompt);
+        }
+        let conversation = cx.new(|cx| CloudAgentConversation::new(chat, changes, window, cx));
+        Ok(CloudAgentItem::new(conversation, root.to_path_buf()))
     }
 
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
@@ -143,16 +253,11 @@ impl HostedChats {
             .hosted
             .clone()
             .ok_or_else(|| String::from("The hosted Agent is not open."))?;
-        let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
-        if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
-            chat.submit(prompt);
-        }
-        let conversation = cx.new(|cx| CloudAgentConversation::new(chat, changes, window, cx));
-        Ok(CloudAgentItem::new(conversation, root.to_path_buf()))
+        Self::chat_with_hub(hub, root, key, session, initial_prompt, shared, window, cx)
     }
 
-    /// The hosted History's conversation `id`.
+    /// The hosted History's conversation `id` on the focused isolated Hub.
+    #[allow(dead_code)]
     pub fn session(&self, id: &str) -> Option<Session> {
         self.hosted
             .as_ref()?
@@ -162,7 +267,32 @@ impl HostedChats {
             .find(|s| s.id == id)
     }
 
+    /// Looks up conversation `id` in a specific warm Cloud Machine's history.
+    pub fn session_for_project(&self, project_id: &str, id: &str) -> Option<Session> {
+        self.hub_for(project_id)?
+            .history()
+            .sessions
+            .into_iter()
+            .find(|s| s.id == id)
+    }
+
+    /// All cached sessions for a specific warm Cloud Machine (Team Channels
+    /// first, then newest `updated_at`).
+    pub fn sessions_for_project(&self, project_id: &str) -> Vec<Session> {
+        let Some(hub) = self.hub_for(project_id) else {
+            return Vec::new();
+        };
+        let mut sessions = hub.history().sessions;
+        sessions.sort_by(|a, b| {
+            b.is_shared()
+                .cmp(&a.is_shared())
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        sessions
+    }
+
     /// Cached hosted recent sessions (pure memory/disk read, no network calls).
+    #[allow(dead_code)]
     pub fn cached_recent_sessions(
         &self,
         excluded: &[String],
@@ -171,6 +301,27 @@ impl HostedChats {
         let Some(hub) = self.hosted.as_ref() else {
             return Vec::new();
         };
+        Self::recent_from_hub(hub, excluded, limit)
+    }
+
+    /// Cached hosted recent sessions for a specific warm Cloud Machine.
+    pub fn cached_recent_sessions_for_project(
+        &self,
+        project_id: &str,
+        excluded: &[String],
+        limit: usize,
+    ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
+        let Some(hub) = self.hub_for(project_id) else {
+            return Vec::new();
+        };
+        Self::recent_from_hub(&hub, excluded, limit)
+    }
+
+    fn recent_from_hub(
+        hub: &Hub,
+        excluded: &[String],
+        limit: usize,
+    ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
         hub.history()
             .sessions
             .into_iter()
@@ -189,12 +340,24 @@ impl HostedChats {
 
     /// `CloudAgentHistory`: the hosted target's locators, which need no
     /// discovery permission.
+    #[allow(dead_code)]
     pub fn history_browser(
         &self,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<HistoryBrowser>> {
         let hub = self.hosted.clone()?;
+        Some(cx.new(|cx| HistoryBrowser::new(Rc::new(HostedHistory(hub)), true, window, cx)))
+    }
+
+    /// `CloudAgentHistory` browser for a specific warm Cloud Machine.
+    pub fn history_browser_for_project(
+        &self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<HistoryBrowser>> {
+        let hub = self.hub_for(project_id)?;
         Some(cx.new(|cx| HistoryBrowser::new(Rc::new(HostedHistory(hub)), true, window, cx)))
     }
 }

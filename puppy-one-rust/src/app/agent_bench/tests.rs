@@ -294,7 +294,7 @@ fn missing_hosted_history_stays_on_the_launcher_instead_of_creating_a_new_chat(
     let receipts = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| {
         l.show_local(root.path().to_path_buf(), cx);
-        l.hosted.open_hub(empty_hosted_history(receipts.path()));
+        l.open_hub_for_test(empty_hosted_history(receipts.path()));
     });
     let tab = workbench
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
@@ -332,7 +332,7 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
     let receipts = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| {
         l.show_local(root.path().to_path_buf(), cx);
-        l.hosted.open_hub(empty_hosted_history(receipts.path()));
+        l.open_hub_for_test(empty_hosted_history(receipts.path()));
     });
     let tab = workbench.update(cx, |w, cx| {
         for n in 0..8 {
@@ -542,7 +542,7 @@ fn a_hosted_launcher_offers_its_agent_without_a_shell_or_local_discovery(cx: &mu
         Box::new(|| {}),
     );
     launcher.update(cx, |l, cx| {
-        l.hosted.open_hub(hub);
+        l.open_hub_for_test(hub);
         l.show(PathBuf::from("hosted-launcher"), cx);
         l.discovery_override = true;
         l.scanning = true;

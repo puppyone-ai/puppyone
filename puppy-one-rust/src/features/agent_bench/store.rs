@@ -186,6 +186,24 @@ impl AgentBench {
         Some((group, tab))
     }
 
+    /// Updates the project/machine root bound to `tab` in the global container
+    /// (works for both blank launchers and live tabs when switching targets in
+    /// place without recreating the tab).
+    pub fn set_tab_root(&mut self, tab: Id, root: PathBuf, cx: &mut Context<Self>) -> bool {
+        if !self.is_showing_global() {
+            return false;
+        }
+        let Some(p) = self.project_mut() else {
+            return false;
+        };
+        if !p.content.contains_key(&tab) || p.tab_roots.get(&tab) == Some(&root) {
+            return false;
+        }
+        p.tab_roots.insert(tab, root);
+        cx.notify();
+        true
+    }
+
     /// A launcher tab of the global container now starts its item in `root`.
     pub fn set_launcher_root(&mut self, tab: Id, root: PathBuf, cx: &mut Context<Self>) -> bool {
         if !self.is_showing_global() {
@@ -239,7 +257,17 @@ impl AgentBench {
     /// default to `root`, without replacing any open temporary tabs.
     fn ensure_global_container(&mut self, root: PathBuf) {
         let key = global_tab_store_key();
-        self.default_root = Some(root.clone());
+        let is_cloud =
+            crate::workspace::machine::MachineId::cloud_project_from_tab_root(&root).is_some();
+        if !is_cloud {
+            self.default_root = Some(root.clone());
+        } else if self.default_root.is_none() {
+            self.default_root = Some(crate::platform::paths::home_dir());
+        }
+        let fallback_root = self
+            .default_root
+            .clone()
+            .unwrap_or_else(crate::platform::paths::home_dir);
         let project = self.projects.entry(key.clone()).or_insert_with(|| Project {
             loading: false,
             ..Default::default()
@@ -253,7 +281,7 @@ impl AgentBench {
             .filter(|id| !project.tab_roots.contains_key(id))
             .collect();
         for id in unowned {
-            project.tab_roots.insert(id, root.clone());
+            project.tab_roots.insert(id, fallback_root.clone());
         }
         self.root = Some(key);
     }

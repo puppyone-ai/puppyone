@@ -40,6 +40,9 @@ pub struct Session {
     /// The Cloud project ID it works in when hosted on a Cloud Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project: Option<String>,
+    /// Whether this hosted Cloud session is a project-shared Team Channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     #[serde(default)]
     pub title: String,
     /// What it reopens as, once it has run. A new conversation has none and is
@@ -53,6 +56,7 @@ impl Session {
             id: new_id(),
             folder,
             cloud_project: None,
+            shared: false,
             title: String::new(),
             saved: None,
         }
@@ -62,8 +66,21 @@ impl Session {
             id: new_id(),
             folder: None,
             cloud_project: Some(project_id.into()),
+            shared: false,
             title: String::new(),
             saved: None,
+        }
+    }
+    pub fn machine(&self) -> Machine {
+        match &self.cloud_project {
+            Some(project_id) => Machine::cloud(project_id.clone()),
+            None => Machine::Local,
+        }
+    }
+    pub fn thread_id(&self) -> Option<&str> {
+        match &self.saved {
+            Some(RetainedItem::Chat { thread, .. }) => thread.as_deref(),
+            _ => None,
         }
     }
     pub fn is_draft(&self) -> bool {
@@ -350,6 +367,104 @@ impl Library {
         }
         true
     }
+    /// Moves a draft or newly started card onto `machine` (and optional `space`
+    /// belonging to `machine`), placing it first there. Used when a blank chat
+    /// switches its target Machine in place via the Place picker.
+    pub fn rehome_card(&mut self, id: &str, machine: Machine, space: Option<String>) -> bool {
+        let valid_space = space.filter(|s| {
+            self.space(s)
+                .is_some_and(|existing| existing.machine == machine)
+        });
+        let Some(mut card) = self.remove(id) else {
+            return false;
+        };
+        card.machine = machine;
+        card.space = valid_space;
+        self.insert_first(card);
+        true
+    }
+    /// Reconciles server-side Cloud Machine conversations (Team Channels and
+    /// private chats) into `Library` under `Machine::Cloud(project_id)`.
+    ///
+    /// - Sessions already tracked in any active Card (loose, inside a Space, or
+    ///   inside a multi-pane split Card) keep their user-chosen position and
+    ///   only refresh their `shared` flag and title.
+    /// - Sessions the user archived stay archived.
+    /// - New server sessions join as sleeping loose Cards under that Cloud Machine.
+    pub fn reconcile_cloud_sessions(
+        &mut self,
+        project_id: &str,
+        sessions: &[crate::workspace::cloud::agent::Session],
+    ) -> bool {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        let machine = Machine::cloud(project_id);
+        let mut changed = false;
+        for remote in sessions {
+            let remote_title = remote
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            let is_shared = remote.is_shared();
+            // 1. Update any existing active session in place without disturbing its Card/Space.
+            if let Some(existing) = self
+                .cards
+                .iter_mut()
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| {
+                    s.cloud_project.as_deref() == Some(project_id)
+                        && s.thread_id() == Some(remote.id.as_str())
+                })
+            {
+                if existing.shared != is_shared {
+                    existing.shared = is_shared;
+                    changed = true;
+                }
+                if let Some(title) = remote_title
+                    && existing.title != title
+                {
+                    existing.title = title.clone();
+                    if let Some(RetainedItem::Chat { title: saved_title, .. }) =
+                        &mut existing.saved
+                    {
+                        *saved_title = title;
+                    }
+                    changed = true;
+                }
+                continue;
+            }
+            // 2. Respect user archive decisions (do not zombie-reinsert).
+            let archived = self.archived.iter().any(|entry| match entry {
+                Archived::Card { card } => card.sessions.iter().any(|s| {
+                    s.cloud_project.as_deref() == Some(project_id)
+                        && s.thread_id() == Some(remote.id.as_str())
+                }),
+                Archived::Space { cards, .. } => cards.iter().flat_map(|c| &c.sessions).any(|s| {
+                    s.cloud_project.as_deref() == Some(project_id)
+                        && s.thread_id() == Some(remote.id.as_str())
+                }),
+            });
+            if archived {
+                continue;
+            }
+            // 3. Insert newly discovered server session as a sleeping Card.
+            let title = remote_title.unwrap_or_default();
+            let mut session = Session::cloud_draft(project_id);
+            session.shared = is_shared;
+            session.title = title.clone();
+            session.saved = Some(RetainedItem::Chat {
+                runtime: Runtime::PuppyOne,
+                thread: Some(remote.id.clone()),
+                title,
+                runtime_id: Some("cloud-pi".into()),
+            });
+            self.cards
+                .push(Card::of(machine.clone(), None, session));
+            changed = true;
+        }
+        changed
+    }
     pub fn rename_card(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
         let Some(card) = self.card_mut(id) else {
@@ -605,6 +720,7 @@ pub(super) mod legacy {
                     id: new_id(),
                     folder: self.folder,
                     cloud_project: None,
+                    shared: false,
                     title: self.title,
                     saved: self.chat,
                 },
@@ -918,5 +1034,105 @@ mod tests {
         assert!(l.move_to(&cloud_id, Place::loose(personal.clone()), None));
         assert_eq!(l.card(&cloud_id).unwrap().space, None);
         assert_eq!(l.card(&cloud_id).unwrap().machine, personal);
+    }
+
+    #[test]
+    fn reconcile_cloud_sessions_preserves_spaces_splits_and_archives() {
+        let mut l = Library::default();
+        let machine = Machine::cloud("project-a");
+        let server_sessions = vec![
+            crate::workspace::cloud::agent::Session {
+                id: "srv-team".into(),
+                agent_id: "agent-1".into(),
+                title: Some("Team Channel".into()),
+                mode: "cloud_pi".into(),
+                visibility: Some("project".into()),
+                owner_user_id: None,
+                owner_name: None,
+                updated_at: "2026-12-03T02:00:00Z".into(),
+            },
+            crate::workspace::cloud::agent::Session {
+                id: "srv-priv".into(),
+                agent_id: "agent-1".into(),
+                title: Some("Private Review".into()),
+                mode: "cloud_pi".into(),
+                visibility: Some("private".into()),
+                owner_user_id: None,
+                owner_name: None,
+                updated_at: "2026-12-03T01:00:00Z".into(),
+            },
+        ];
+
+        assert!(l.reconcile_cloud_sessions("project-a", &server_sessions));
+        let loose = Place::loose(machine.clone());
+        let rows: Vec<&Card> = l.rows(&loose).collect();
+        assert_eq!(rows.len(), 2);
+        let team_card_id = rows
+            .iter()
+            .find(|c| c.sessions[0].thread_id() == Some("srv-team"))
+            .unwrap()
+            .id
+            .clone();
+        let priv_card_id = rows
+            .iter()
+            .find(|c| c.sessions[0].thread_id() == Some("srv-priv"))
+            .unwrap()
+            .id
+            .clone();
+        assert!(l.card(&team_card_id).unwrap().sessions[0].shared);
+        assert!(!l.card(&priv_card_id).unwrap().sessions[0].shared);
+
+        // User creates a Cloud Space, files Team Channel into it, and merges Private Review as a split pane.
+        let space = l.add_space(machine.clone(), "Release Ops".into());
+        assert!(l.move_to(
+            &team_card_id,
+            Place {
+                machine: machine.clone(),
+                space: Some(space.clone()),
+            },
+            None,
+        ));
+        assert!(l.merge(&priv_card_id, &team_card_id, None));
+        assert_eq!(l.card(&team_card_id).unwrap().sessions.len(), 2);
+
+        // Reconciling again with an updated server title updates in place WITHOUT breaking the Space or split Card.
+        let mut updated = server_sessions.clone();
+        updated[0].title = Some("Team Channel v2".into());
+        assert!(l.reconcile_cloud_sessions("project-a", &updated));
+        assert_eq!(l.cards.len(), 1);
+        let card = l.card(&team_card_id).unwrap();
+        assert_eq!(card.space.as_deref(), Some(space.as_str()));
+        assert_eq!(card.sessions.len(), 2);
+        assert_eq!(card.sessions[0].title, "Team Channel v2");
+
+        // Archiving the Card suppresses zombie re-insertion on future server polls.
+        assert!(l.archive_card(&team_card_id));
+        assert!(l.cards.is_empty());
+        assert!(!l.reconcile_cloud_sessions("project-a", &updated));
+        assert!(l.cards.is_empty());
+    }
+
+    #[test]
+    fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
+        let mut l = Library::default();
+        let draft = Card::of(Machine::Local, None, Session::draft(None));
+        let id = draft.id.clone();
+        l.insert_first(draft);
+
+        let cloud = Machine::cloud("project-a");
+        let cloud_space = l.add_space(cloud.clone(), "Sprint".into());
+        assert!(l.rehome_card(&id, cloud.clone(), Some(cloud_space.clone())));
+        let moved = l.card(&id).unwrap();
+        assert_eq!(moved.machine, cloud);
+        assert_eq!(moved.space.as_deref(), Some(cloud_space.as_str()));
+        assert_eq!(l.rows(&Place::loose(Machine::Local)).count(), 0);
+        assert_eq!(
+            l.rows(&Place {
+                machine: cloud,
+                space: Some(cloud_space),
+            })
+            .count(),
+            1
+        );
     }
 }

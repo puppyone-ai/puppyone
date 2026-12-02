@@ -37,11 +37,19 @@ use std::{
     sync::mpsc,
 };
 
+/// The Machine (and optional local folder) of the session that just came to
+/// the front in ADE View, so the right ContextDrawer follows passively.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ActivationTarget {
+    Local(Option<PathBuf>),
+    Cloud(String),
+}
+
 /// What the store tells the window.
 pub(in crate::app) enum SessionsEvent {
-    /// A card came to the front; the window's files follow the folder of
-    /// the session focused in it.
-    Activated { folder: Option<PathBuf> },
+    /// A card came to the front; the window's files/ContextDrawer follow the
+    /// Machine (and local folder) of the focused session.
+    Activated { target: ActivationTarget },
 }
 
 /// The tab running a session, and how the session stands there.
@@ -82,6 +90,9 @@ pub(in crate::app) struct Sessions {
     shown: Option<String>,
     /// Each card's focused session, to focus it again.
     focus: HashMap<String, String>,
+    /// A sleeping Cloud Card clicked while its Cloud Machine was still Cold or
+    /// Connecting in `MachinePool`; automatically wakes once `Live`.
+    pending_cloud_card: Option<(String, String, Option<String>)>,
     /// Dev captures: sessions shown as running, waiting or unread.
     #[cfg(feature = "dev-capture")]
     lab: HashMap<String, Mark>,
@@ -109,7 +120,10 @@ impl Sessions {
         })
         .detach();
         cx.observe(&workbench, |s, _, cx| s.refresh(cx)).detach();
-        cx.observe(&launcher, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&launcher, window, |s, _, window, cx| {
+            s.on_launcher_changed(window, cx)
+        })
+        .detach();
         cx.subscribe_in(&workbench, window, |s, _, event, window, cx| {
             s.workbench_event(event, window, cx)
         })
@@ -138,6 +152,7 @@ impl Sessions {
             recent: Vec::new(),
             shown: None,
             focus: HashMap::new(),
+            pending_cloud_card: None,
             #[cfg(feature = "dev-capture")]
             lab: HashMap::new(),
         }
@@ -233,8 +248,8 @@ impl Sessions {
         &self.library
     }
 
-    /// Whether a hosted Cloud Machine is currently open or silently connecting
-    /// in this window.
+    /// Whether a hosted Cloud Machine is currently active (live or silently
+    /// connecting) on the focused tab/composer in this window.
     pub fn hosted_open(&self, cx: &App) -> bool {
         self.launcher.read(cx).is_cloud_target()
     }
@@ -245,37 +260,73 @@ impl Sessions {
         self.launcher.read(cx).effective_cloud_project()
     }
 
-    /// Switches the Agent bench back from a Cloud Machine (connected or
-    /// silently connecting) to this machine's global container when activating
-    /// local work.
-    fn ensure_local_bench(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.launcher.read(cx).is_cloud_target() {
-            self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+    /// Whether `project_id` has a live warm Hub in `MachinePool`.
+    pub fn is_cloud_live(&self, project_id: &str, cx: &App) -> bool {
+        self.launcher.read(cx).is_cloud_live(project_id)
+    }
+
+    /// Per-machine connection FSM state for `project_id` in `MachinePool`.
+    pub fn cloud_state(
+        &self,
+        project_id: &str,
+        cx: &App,
+    ) -> super::agent_bench::CloudConnectionState {
+        self.launcher.read(cx).cloud_state(project_id)
+    }
+
+    /// Reconciles live Cloud Machine sessions from `MachinePool` into `Library`
+    /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
+    fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Sync live workbench tabs first so any newly assigned server thread_id
+        // is already recorded in `self.library` before reconciling Hub history.
+        self.refresh(cx);
+        let live_sessions = self.launcher.read(cx).all_live_cloud_sessions();
+        let mut changed = false;
+        for (project_id, sessions) in live_sessions {
+            changed |= self.library.reconcile_cloud_sessions(&project_id, &sessions);
         }
+        if changed {
+            self.persist();
+        }
+        if let Some((pending_pid, card_id, focus)) = self.pending_cloud_card.clone()
+            && self.launcher.read(cx).is_cloud_live(&pending_pid)
+        {
+            self.pending_cloud_card = None;
+            self.show_card(&card_id, focus, window, cx);
+            return;
+        }
+        cx.notify();
     }
 
-    /// Hosted Cloud sessions (Team Channels first, then private threads) for
-    /// the current Cloud Project.
-    pub fn hosted_sessions(&self, cx: &App) -> Vec<crate::workspace::cloud::agent::Session> {
-        self.launcher.read(cx).hosted_sessions()
-    }
-
-    /// Opens a hosted Cloud session (Team Channel or private thread) in the
-    /// main workbench.
-    pub fn open_hosted_channel(
+    /// Opens a fresh empty hosted Team Channel tab on `project_id` (or the
+    /// active Cloud Machine) directly inside the unified global workbench.
+    pub fn new_hosted_team_chat(
         &mut self,
-        session: crate::workspace::cloud::agent::Session,
+        project_id: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.launcher
-            .update(cx, |l, cx| l.open_hosted_session_direct(session, window, cx));
+            .update(cx, |l, cx| l.new_hosted_team_chat(project_id, window, cx));
     }
 
-    /// Opens a fresh empty hosted Team Channel tab in the main workbench.
-    pub fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.launcher
-            .update(cx, |l, cx| l.new_hosted_team_chat(window, cx));
+    /// Activates a Cloud Machine from the ADE sidebar (either focusing/retargeting
+    /// a blank chat composer in place or starting a fresh Team Channel).
+    pub fn activate_cloud_machine(
+        &mut self,
+        project_id: String,
+        new_team_chat: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if new_team_chat && self.launcher.read(cx).is_cloud_live(&project_id) {
+            self.new_hosted_team_chat(Some(&project_id), window, cx);
+            cx.emit(SessionsEvent::Activated {
+                target: ActivationTarget::Cloud(project_id),
+            });
+            return;
+        }
+        self.new_session_on(Machine::cloud(project_id), None, window, cx);
     }
 
     /// The card shown on the right.
@@ -401,19 +452,23 @@ impl Sessions {
 
         let known: HashSet<Id> = self.live.values().map(|l| l.tab).collect();
         for tab in tabs.iter().filter(|t| !known.contains(&t.tab)) {
-            let mut session = Session::draft(None);
+            let machine = Machine::from_tab_root(&tab.root);
+            let mut session = match &machine {
+                Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
+                _ => Session::draft(None),
+            };
             follow_tab(&mut session, tab, &home);
             let id = session.id.clone();
             let beside = self.shown.clone().filter(|card| {
-                self.library
-                    .card(card)
-                    .is_some_and(|c| c.sessions.iter().any(|x| self.live.contains_key(&x.id)))
+                self.library.card(card).is_some_and(|c| {
+                    c.machine == machine && c.sessions.iter().any(|x| self.live.contains_key(&x.id))
+                })
             });
             let joined = tab.group.is_some()
                 && beside
                     .is_some_and(|card| self.library.add_session(&card, session.clone(), None));
             if !joined {
-                let card = Card::of(Machine::Local, None, session);
+                let card = Card::of(machine, None, session);
                 if tab.group.is_some() {
                     self.shown = Some(card.id.clone());
                 }
@@ -456,17 +511,44 @@ impl Sessions {
             live.state = state;
             live.seen = Some(tab.clone());
         }
+        // Keep unsent blank draft cards homed on whatever Machine the user
+        // targeted in place via the Place picker (This Mac <-> Cloud A <-> Cloud B).
+        let draft_rehomes: Vec<(String, Machine)> = self
+            .library
+            .cards
+            .iter()
+            .filter(|c| c.is_draft() && c.sessions.len() == 1)
+            .filter_map(|c| {
+                let target = c.sessions[0].machine();
+                (target != c.machine).then(|| (c.id.clone(), target))
+            })
+            .collect();
+        for (card, target_machine) in draft_rehomes {
+            changed |= self.library.rehome_card(&card, target_machine, None);
+        }
         // A card whose first session just started joins the list at the top
-        // of its place.
-        let started: Vec<(String, Place)> = self
+        // of its session's target Machine (handles blank drafts whose Machine
+        // was switched in place via the Place picker before sending).
+        let started: Vec<(String, Machine, Place)> = self
             .library
             .cards
             .iter()
             .filter(|c| !listed_before.contains(&c.id) && self.listed(c))
-            .map(|c| (c.id.clone(), c.place()))
+            .map(|c| {
+                let target_machine = c
+                    .sessions
+                    .first()
+                    .map(Session::machine)
+                    .unwrap_or_else(|| c.machine.clone());
+                (c.id.clone(), target_machine, c.place())
+            })
             .collect();
-        for (card, place) in started {
-            changed |= self.library.move_to(&card, place, None);
+        for (card, target_machine, place) in started {
+            if place.machine != target_machine {
+                changed |= self.library.rehome_card(&card, target_machine, None);
+            } else {
+                changed |= self.library.move_to(&card, place, None);
+            }
         }
         if let Some(session) = focused
             && let Some(card) = self.library.card_of(&session).map(|c| c.id.clone())
@@ -688,19 +770,8 @@ impl Sessions {
         let Some(card) = self.library.card(id).cloned() else {
             return;
         };
+        self.pending_cloud_card = None;
         let home = crate::platform::paths::home_dir();
-        let entry_root = focus
-            .as_ref()
-            .and_then(|c| card.sessions.iter().find(|x| &x.id == c))
-            .or_else(|| {
-                self.focus
-                    .get(&card.id)
-                    .and_then(|c| card.sessions.iter().find(|x| &x.id == c))
-            })
-            .or(card.sessions.first())
-            .and_then(|c| c.folder.clone())
-            .unwrap_or_else(|| home.clone());
-        self.ensure_local_bench(entry_root, cx);
         for session in &card.sessions {
             if self.live.contains_key(&session.id) {
                 continue;
@@ -710,16 +781,34 @@ impl Sessions {
                 self.library.remove_session(&session.id);
                 continue;
             };
-            let root = session.folder.clone().unwrap_or_else(|| home.clone());
-            self.make_room(&root, cx);
-            self.launcher
-                .update(cx, |l, cx| l.allow_root(root.clone(), cx));
-            let state = State::reopening(&item);
-            if let Some((_, tab)) = self
-                .workbench
-                .update(cx, |w, cx| w.open_retained(root, item, window, cx))
-            {
-                self.live.insert(session.id.clone(), Live::new(tab, state));
+            if let Some(project_id) = &session.cloud_project {
+                if !self.launcher.read(cx).is_cloud_live(project_id) {
+                    // Defer reopening until MachinePool marks this Cloud Machine Live.
+                    self.pending_cloud_card =
+                        Some((project_id.clone(), card.id.clone(), focus.clone()));
+                    continue;
+                }
+                let root = Machine::cloud_tab_root(project_id);
+                self.make_room(&root, cx);
+                let state = State::reopening(&item);
+                if let Some((_, tab)) = self
+                    .workbench
+                    .update(cx, |w, cx| w.open_retained(root, item, window, cx))
+                {
+                    self.live.insert(session.id.clone(), Live::new(tab, state));
+                }
+            } else {
+                let root = session.folder.clone().unwrap_or_else(|| home.clone());
+                self.make_room(&root, cx);
+                self.launcher
+                    .update(cx, |l, cx| l.allow_root(root.clone(), cx));
+                let state = State::reopening(&item);
+                if let Some((_, tab)) = self
+                    .workbench
+                    .update(cx, |w, cx| w.open_retained(root, item, window, cx))
+                {
+                    self.live.insert(session.id.clone(), Live::new(tab, state));
+                }
             }
         }
         let Some(card) = self.library.card(id).cloned() else {
@@ -738,48 +827,104 @@ impl Sessions {
         self.arrange(cx);
         self.workbench
             .update(cx, |w, cx| w.focus_active(window, cx));
-        let folder = self
+        let focused_session = self
             .focus
             .get(&card.id)
             .and_then(|c| self.library.session(c))
-            .or(card.sessions.first())
-            .and_then(|c| c.folder.clone());
-        cx.emit(SessionsEvent::Activated { folder });
+            .or(card.sessions.first());
+        let target = match focused_session.and_then(|s| s.cloud_project.clone()) {
+            Some(project_id) => ActivationTarget::Cloud(project_id),
+            None => match &card.machine {
+                Machine::Cloud(project_id) => ActivationTarget::Cloud(project_id.clone()),
+                _ => ActivationTarget::Local(focused_session.and_then(|s| s.folder.clone())),
+            },
+        };
+        cx.emit(SessionsEvent::Activated { target });
         self.persist();
         cx.notify();
     }
 
-    /// A new conversation, as a card of its own in its place (loose, or in `space`),
-    /// working in the home folder until the user picks one. The new conversation not
-    /// sent yet is shown instead, with whatever it holds, moved to that
-    /// place.
+    /// A new conversation on `This Mac`, as a card of its own in `space`.
     pub fn new_session(
         &mut self,
         space: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.new_session_on(Machine::Local, space, window, cx);
+    }
+
+    /// A new conversation on `machine` (`This Mac` or `Cloud(project_id)`),
+    /// reusing an untouched unsent blank launcher in place (zero tab/TextInput
+    /// rebuild) when one already exists.
+    pub fn new_session_on(
+        &mut self,
+        machine: Machine,
+        space: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let home = crate::platform::paths::home_dir();
-        self.ensure_local_bench(home.clone(), cx);
-        if let Some(card) = self.unsent() {
-            if self.library.card(&card).is_some_and(|c| c.space != space) {
-                let place = Place {
-                    machine: Machine::Local,
-                    space: space.clone(),
-                };
-                self.library.move_to(&card, place, None);
+        if let Some(card_id) = self.unsent() {
+            let needs_rehome = self
+                .library
+                .card(&card_id)
+                .is_some_and(|c| c.machine != machine || c.space != space);
+            if needs_rehome {
+                self.library
+                    .rehome_card(&card_id, machine.clone(), space.clone());
             }
-            return self.show_card(&card, None, window, cx);
+            if let Some(session_id) = self
+                .library
+                .card(&card_id)
+                .and_then(|c| c.sessions.first())
+                .map(|s| s.id.clone())
+                && let Some(tab) = self.live.get(&session_id).map(|l| l.tab)
+            {
+                let group = self
+                    .workbench
+                    .read(cx)
+                    .group_of(tab)
+                    .unwrap_or(0);
+                let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
+                match &machine {
+                    Machine::Cloud(project_id) => {
+                        if let Some(s) = self.library.session_mut(&session_id) {
+                            s.cloud_project = Some(project_id.clone());
+                            s.folder = None;
+                        }
+                        self.launcher.update(cx, |l, cx| {
+                            l.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
+                        });
+                    }
+                    _ => {
+                        if let Some(s) = self.library.session_mut(&session_id) {
+                            s.cloud_project = None;
+                        }
+                        self.launcher.update(cx, |l, cx| {
+                            l.set_draft_folder(slot, group, tab, home.clone(), window, cx);
+                        });
+                    }
+                }
+            }
+            return self.show_card(&card_id, None, window, cx);
         }
-        self.make_room(&home, cx);
-        let session = Session::draft(None);
+        let room_root = match &machine {
+            Machine::Cloud(project_id) => Machine::cloud_tab_root(project_id),
+            _ => home.clone(),
+        };
+        self.make_room(&room_root, cx);
+        let session = match &machine {
+            Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
+            _ => Session::draft(None),
+        };
         let session_id = session.id.clone();
-        let card = Card::of(Machine::Local, space, session);
+        let card = Card::of(machine.clone(), space, session);
         let card_id = card.id.clone();
         self.library.insert_first(card);
         match self
             .launcher
-            .update(cx, |l, cx| l.open_blank_chat(home, window, cx))
+            .update(cx, |l, cx| l.open_blank_chat_on(machine, home, window, cx))
         {
             Some((_, tab)) => {
                 self.live.insert(
@@ -795,11 +940,18 @@ impl Sessions {
         }
     }
 
-    /// A new conversation on pane `tab`'s `edge`, in its card.
+    /// A new conversation on pane `tab`'s `edge`, in its card, inheriting the
+    /// parent pane's Machine (`This Mac` or `Cloud(project_id)`).
     fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((card, after)) = self.session_of_tab(tab).and_then(|session| {
-            let card = self.library.card_of(&session)?.id.clone();
-            Some((card, session))
+        let Some((card, after, machine)) = self.session_of_tab(tab).and_then(|session| {
+            let c = self.library.card_of(&session)?;
+            let machine = c
+                .sessions
+                .iter()
+                .find(|x| x.id == session)
+                .map(Session::machine)
+                .unwrap_or_else(|| c.machine.clone());
+            Some((c.id.clone(), session, machine))
         }) else {
             return;
         };
@@ -811,8 +963,15 @@ impl Sessions {
             return;
         }
         let home = crate::platform::paths::home_dir();
-        self.make_room(&home, cx);
-        let session = Session::draft(None);
+        let room_root = match &machine {
+            Machine::Cloud(project_id) => Machine::cloud_tab_root(project_id),
+            _ => home.clone(),
+        };
+        self.make_room(&room_root, cx);
+        let session = match &machine {
+            Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
+            _ => Session::draft(None),
+        };
         let session_id = session.id.clone();
         if !self
             .library
@@ -822,7 +981,7 @@ impl Sessions {
         }
         match self
             .launcher
-            .update(cx, |l, cx| l.open_blank_chat(home, window, cx))
+            .update(cx, |l, cx| l.open_blank_chat_on(machine, home, window, cx))
         {
             Some((_, tab)) => {
                 self.live.insert(
@@ -1299,11 +1458,16 @@ impl Sessions {
     }
 }
 
-/// The session follows its tab: the folder it works in, its title and what
-/// it reopens as. Returns whether the session changed.
+/// The session follows its tab: the Machine / local folder it works in, its
+/// title and what it reopens as. Returns whether the session changed.
 fn follow_tab(session: &mut Session, tab: &GlobalTab, home: &Path) -> bool {
     let mut changed = false;
-    let folder = (tab.root != home).then(|| tab.root.clone());
+    let cloud_project = Machine::cloud_project_from_tab_root(&tab.root).map(str::to_owned);
+    if session.cloud_project != cloud_project {
+        session.cloud_project = cloud_project.clone();
+        changed = true;
+    }
+    let folder = (cloud_project.is_none() && tab.root != home).then(|| tab.root.clone());
     if session.folder != folder {
         session.folder = folder;
         changed = true;

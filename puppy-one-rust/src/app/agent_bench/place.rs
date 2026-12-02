@@ -337,39 +337,62 @@ fn status_dot(color: Rgba) -> Div {
 
 impl AgentBenchLauncher {
     /// A fresh launcher tab of the global container whose chat will work in
-    /// `root`, focused. Never reuses another launcher: each is its own row.
+    /// A fresh launcher tab of the global container whose chat will work in
+    /// `root` on `This Mac`, focused. Never reuses another launcher: each is its own row.
     pub(crate) fn open_blank_chat(
         &mut self,
         root: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(Id, Id)> {
-        self.hosted.close();
+        self.open_blank_chat_on(MachineId::Local, root, window, cx)
+    }
+
+    /// A fresh launcher tab of the global container targeting `machine`
+    /// (`Local` with folder `root`, or `Cloud(project_id)`), focused.
+    pub(crate) fn open_blank_chat_on(
+        &mut self,
+        machine: MachineId,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Id, Id)> {
+        self.pool.close_isolated();
+        let tab_root = match &machine {
+            MachineId::Cloud(project_id) => MachineId::cloud_tab_root(project_id),
+            _ => root.clone(),
+        };
         let workbench = self.workbench.upgrade()?;
         let (group, tab) = workbench.update(cx, |wb, cx| {
-            wb.open_tab_for_project(root.clone(), false, cx)
+            wb.open_tab_for_project(tab_root.clone(), false, cx)
         })?;
-        self.follow_root(root, cx);
-        self.focus_page(
-            LauncherSlot::of(group, Some(tab)),
-            group,
-            Some(tab),
-            window,
-            cx,
-        );
+        let slot = LauncherSlot::of(group, Some(tab));
+        self.page_mut(slot, cx).draft_machine = machine.clone();
+        match &machine {
+            MachineId::Cloud(project_id) => {
+                self.active_cloud_target = Some(project_id.clone());
+                self.pool.begin_connect(project_id);
+            }
+            _ => {
+                self.active_cloud_target = None;
+                self.follow_root(root, cx);
+            }
+        }
+        self.sync_placeholders(cx);
+        self.focus_page(slot, group, Some(tab), window, cx);
         cx.notify();
         Some((group, tab))
     }
 
     /// Switches back from a hosted Cloud Project to `This Mac` (or `root`),
-    /// reusing the active blank local launcher tab when one is already ready.
+    /// reusing the active blank launcher tab in place without rebuilding its
+    /// `TextInput` or tearing down warm Cloud Hubs in `MachinePool`.
     pub(crate) fn switch_to_local_folder(
         &mut self,
         root: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_local(root.clone(), cx);
         let blank = self
             .workbench
             .upgrade()
@@ -377,8 +400,34 @@ impl AgentBenchLauncher {
         if let Some((group, tab)) = blank {
             self.set_draft_folder(LauncherSlot::of(group, Some(tab)), group, tab, root, window, cx);
         } else {
+            self.show_local(root.clone(), cx);
             self.open_blank_chat(root, window, cx);
         }
+    }
+
+    /// Targets `project_id` on an existing blank launcher tab in place — zero
+    /// tab teardown, zero `TextInput` rebuild, zero focus loss.
+    pub(in crate::app) fn set_draft_cloud(
+        &mut self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Id,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return false;
+        };
+        let cloud_root = MachineId::cloud_tab_root(&project_id);
+        let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, cloud_root, cx));
+        self.page_mut(slot, cx).draft_machine = MachineId::cloud(project_id.clone());
+        self.active_cloud_target = Some(project_id.clone());
+        self.pool.begin_connect(&project_id);
+        self.sync_placeholders(cx);
+        self.focus_page(slot, group, Some(tab), window, cx);
+        cx.notify();
+        moved
     }
 
     /// The Agent a new chat starts on, as its product mark.
@@ -403,10 +452,7 @@ impl AgentBenchLauncher {
             roots.sort();
         }
         self.shown.root = Some(root);
-        if self.shown.roots != roots {
-            self.shown.roots = roots.clone();
-            self.chats.set_roots(roots);
-        }
+        self.sync_local_roots(roots);
         self.ensure_recent_watch(cx);
         self.ensure_active_inspection(cx);
     }
@@ -440,7 +486,7 @@ impl AgentBenchLauncher {
 
     /// The launcher `tab` will start its chat in `root`; a chosen folder is
     /// remembered among the recent ones. Whether the tab now works there.
-    pub(super) fn set_draft_folder(
+    pub(in crate::app) fn set_draft_folder(
         &mut self,
         slot: LauncherSlot,
         group: Id,
@@ -452,12 +498,18 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return false;
         };
+        let was_cloud = self.is_slot_cloud(slot, None) || self.active_cloud_target.is_some();
+        self.page_mut(slot, cx).draft_machine = MachineId::Local;
+        self.active_cloud_target = None;
+        self.pending_cloud_prompt = None;
         let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, root.clone(), cx));
-        if moved {
+        if moved || was_cloud {
             self.follow_root(root.clone(), cx);
+            self.sync_placeholders(cx);
         }
         self.remember_local_folder(&root, cx);
         self.focus_page(slot, group, Some(tab), window, cx);
+        cx.notify();
         moved
     }
 
@@ -484,12 +536,7 @@ impl AgentBenchLauncher {
             };
             let root = path.canonicalize().unwrap_or(path);
             let _ = this.update_in(cx, |s, window, cx| {
-                if s.hosted.is_open() {
-                    s.remember_local_folder(&root, cx);
-                    cx.emit(LauncherEvent::SelectLocalFolder { root });
-                } else if let Some(tab) = tab {
-                    s.set_draft_folder(slot, group, tab, root, window, cx);
-                }
+                s.select_local_place(slot, group, tab, root, window, cx);
             });
         })
         .detach();
@@ -670,17 +717,32 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_cloud = self.is_slot_cloud(slot, None) || self.is_cloud_target();
         self.close_place_menu(slot, cx);
-        if self.is_cloud_target() {
+        if let Some(tab) = tab {
+            self.set_draft_folder(slot, group, tab, root.clone(), window, cx);
+        }
+        if was_cloud {
             self.remember_local_folder(&root, cx);
             cx.emit(LauncherEvent::SelectLocalFolder { root });
-        } else if let Some(tab) = tab {
-            self.set_draft_folder(slot, group, tab, root, window, cx);
         }
     }
 
-    fn select_cloud_place(&mut self, slot: LauncherSlot, project_id: String, cx: &mut Context<Self>) {
+    fn select_cloud_place(
+        &mut self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_place_menu(slot, cx);
+        if let Some(tab) = tab {
+            self.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
+        } else {
+            self.begin_cloud_switch(project_id.clone(), cx);
+        }
         cx.emit(LauncherEvent::OpenCloudProject { project_id });
     }
 
@@ -738,8 +800,10 @@ impl AgentBenchLauncher {
         if !ade_view {
             return None;
         }
-        let active_cloud_id = self.effective_cloud_project();
-        let cloud_connecting = self.is_cloud_connecting();
+        let active_cloud_id = self.slot_cloud_project(slot, root);
+        let cloud_connecting = active_cloud_id
+            .as_deref()
+            .is_some_and(|id| !self.pool.is_live(id));
         let hosted = active_cloud_id.is_some();
         let t = cx.palette();
         let m = theme::ty();
@@ -1366,8 +1430,7 @@ impl AgentBenchLauncher {
                 let (spec, _org_label, org_opt) =
                     self.space_for_cloud_project(&entry.id, cloud_projects, cx);
                 let selected = active_cloud_id == Some(entry.id.as_str());
-                let connecting =
-                    self.pending_cloud_project.as_deref() == Some(entry.id.as_str());
+                let connecting = self.pool.is_connecting(&entry.id);
                 let project_id = entry.id.clone();
                 let selector = format!("place-cloud-project:{}", entry.id);
                 let leading: AnyElement = match org_opt.as_ref() {
@@ -1445,8 +1508,8 @@ impl AgentBenchLauncher {
                                     .color(ink),
                             ),
                     )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.select_cloud_place(slot, project_id.clone(), cx);
+                    .on_click(cx.listener(move |s, _, window, cx| {
+                        s.select_cloud_place(slot, group, tab, project_id.clone(), window, cx);
                     }));
                 cloud_list = cloud_list.child(machine_row);
             }
