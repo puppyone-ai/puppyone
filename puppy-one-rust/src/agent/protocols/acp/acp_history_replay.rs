@@ -5,7 +5,9 @@
 //! content update is still translated by the same [`AcpEventNormalizer`] used
 //! by live turns. This object is process-local and has no persistence path.
 use super::acp_event_normalizer::AcpEventNormalizer;
-use crate::agent::contract::js::{self, Obj};
+use super::wire::AcpContentWire;
+use crate::agent::contract::dto::NormalizedAdapterEvent;
+use crate::agent::contract::js::Obj;
 use crate::text;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -70,6 +72,18 @@ impl AcpHistoryReplay {
         let Some(turn) = turn else { return };
         let events = self.turns[turn].normalizer.normalize(notification);
         self.append_events(turn, events);
+    }
+
+    /// Typed equivalent of [`Self::events`], returning canonical
+    /// [`NormalizedAdapterEvent`] values directly.
+    pub fn events_typed(
+        &mut self,
+        provider_session_id: Option<&str>,
+    ) -> Vec<NormalizedAdapterEvent> {
+        self.events(provider_session_id)
+            .iter()
+            .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+            .collect()
     }
 
     /// `replay.events(providerSessionId)`.
@@ -190,33 +204,10 @@ impl AcpHistoryReplay {
 }
 
 fn content_text(content: Option<&Value>) -> String {
-    let Some(content) = content else {
-        return String::new();
-    };
-    match content.get("type").and_then(Value::as_str) {
-        Some("text") => content
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        Some("resource") => content
-            .get("resource")
-            .and_then(|r| r.get("text"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        Some("resource_link") => {
-            let value = ["title", "name", "uri"]
-                .iter()
-                .filter_map(|key| content.get(*key))
-                .find(|value| js::truthy(value));
-            value
-                .and_then(Value::as_str)
-                .map(|s| text::head16(s, 4_096).to_string())
-                .unwrap_or_default()
-        }
-        _ => String::new(),
-    }
+    content
+        .and_then(AcpContentWire::from_value)
+        .map(|decoded| decoded.render_text(None, false))
+        .unwrap_or_default()
 }
 
 fn unique_id(base: &str, used: &HashSet<String>) -> String {

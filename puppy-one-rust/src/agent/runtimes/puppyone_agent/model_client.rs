@@ -1,5 +1,6 @@
 //! Bounded OpenAI-compatible Chat Completions stream, with no redirect or hidden retry.
 use super::configuration::ModelConnection;
+use super::wire::{ChatCompletionChunk, StreamErrorPayload};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -346,30 +347,30 @@ impl Parser {
             if data.is_empty() {
                 continue;
             }
-            let v: Value =
-                serde_json::from_str(data).map_err(|_| "Malformed model stream event")?;
-            if let Some(error) = v.get("error").filter(|e| !e.is_null()) {
+            let mut chunk = ChatCompletionChunk::from_sse_json(data)
+                .map_err(|_| "Malformed model stream event")?;
+            if let Some(error) = chunk.error.as_ref() {
                 return Err(stream_error_message(error));
             }
-            if !v["usage"].is_null() {
-                self.result.usage = v["usage"].clone();
+            if let Some(usage) = chunk.usage.take() {
+                self.result.usage = usage;
             }
-            let d = &v["choices"][0]["delta"];
-            if let Some(t) = d["content"].as_str() {
-                self.result.text.push_str(t);
-                delta("text", t);
+            let Some(d) = chunk.first_delta() else {
+                continue;
+            };
+            if let Some(content) = d.content.as_ref() {
+                for segment in content.text_segments() {
+                    self.result.text.push_str(segment);
+                    delta("text", segment);
+                }
             }
             let mut streamed_reasoning = false;
-            if let Some(t) = d["reasoning_content"]
-                .as_str()
-                .or_else(|| d["reasoning"].as_str())
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(t) = d.reasoning_text() {
                 self.result.reasoning.push_str(t);
                 delta("reasoning", t);
                 streamed_reasoning = true;
             }
-            if let Some(details) = d["reasoning_details"].as_array() {
+            if let Some(details) = d.reasoning_details.as_deref() {
                 let target = self.result.reasoning_details.get_or_insert_with(Vec::new);
                 for item in details {
                     merge_reasoning_detail(target, item);
@@ -384,26 +385,35 @@ impl Parser {
                     }
                 }
             }
-            for call in d["tool_calls"].as_array().into_iter().flatten() {
-                let index = call["index"]
-                    .as_u64()
-                    .ok_or("Tool call has no stream index")? as usize;
+            for call in d.tool_calls.as_deref().into_iter().flatten() {
+                let index = call.index.ok_or("Tool call has no stream index")? as usize;
                 if index >= 32 {
                     return Err("Too many tool calls in one model response".into());
                 }
                 let entry = self.calls.entry(index).or_insert_with(
                     || json!({"id":"","type":"function","function":{"name":"","arguments":""}}),
                 );
-                if let Some(t) = call["id"].as_str() {
+                if let Some(t) = call.id.as_deref() {
                     let mut value = entry["id"].as_str().unwrap_or("").to_owned();
                     value.push_str(t);
                     entry["id"] = json!(value);
                 }
-                for key in ["name", "arguments"] {
-                    if let Some(t) = call["function"][key].as_str() {
-                        let mut value = entry["function"][key].as_str().unwrap_or("").to_owned();
+                if let Some(function) = call.function.as_ref() {
+                    if let Some(t) = function.name.as_deref() {
+                        let mut value = entry["function"]["name"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_owned();
                         value.push_str(t);
-                        entry["function"][key] = json!(value);
+                        entry["function"]["name"] = json!(value);
+                    }
+                    if let Some(t) = function.arguments.as_deref() {
+                        let mut value = entry["function"]["arguments"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_owned();
+                        value.push_str(t);
+                        entry["function"]["arguments"] = json!(value);
                     }
                 }
             }
@@ -429,8 +439,8 @@ impl Parser {
 }
 
 /// Formats an SSE `{"error": ...}` payload into a bounded user-readable error.
-fn stream_error_message(error: &Value) -> String {
-    if let Some(code) = error["code"].as_str() {
+fn stream_error_message(error: &StreamErrorPayload) -> String {
+    if let Some(code) = error.code() {
         let words = match code {
             "ai_usage_pending" => {
                 "The model request was interrupted. Balance will refresh after usage is reconciled."
@@ -446,12 +456,7 @@ fn stream_error_message(error: &Value) -> String {
             return words.to_owned();
         }
     }
-    if let Some(msg) = error
-        .as_str()
-        .or_else(|| error["message"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(msg) = error.message().map(str::trim).filter(|s| !s.is_empty()) {
         return crate::text::head16(msg, 300).to_owned();
     }
     "The model endpoint reported an inference error".into()

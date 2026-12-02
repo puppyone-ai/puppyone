@@ -1,8 +1,13 @@
 //! `protocols/acp/acp-event-normalizer.mjs`: ACP `session/update`
 //! notifications as adapter events.
-use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use super::wire::{
+    AcpContentWire, AcpPlanEntry, AcpPromptUsage, AcpSessionInfoUpdate,
+    AcpSessionUpdateNotification, AcpToolContentPart, AcpUsageUpdate,
+};
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;
 use regex::Regex;
@@ -135,52 +140,23 @@ fn last16(value: &str, limit: usize) -> &str {
     text::tail16(value, text::len16(value).saturating_sub(limit))
 }
 
-/// `value || fallback` over text properties.
-fn first_text(content: &Value, keys: &[&str], limit: usize) -> String {
-    let value = keys
-        .iter()
-        .filter_map(|key| content.get(*key))
-        .find(|value| js::truthy(value));
-    text(value, limit)
-}
-
 /// `renderContent(content, limit)`; `None` is unbounded.
 fn render_content(content: Option<&Value>, limit: Option<usize>) -> String {
-    let Some(content) = content.filter(|c| c.is_object() || c.is_array()) else {
-        return String::new();
-    };
-    let limit = limit.unwrap_or(usize::MAX);
-    match content.get("type").and_then(Value::as_str) {
-        Some("text") => text(content.get("text"), limit),
-        Some("resource")
-            if content
-                .get("resource")
-                .and_then(|r| r.get("text"))
-                .is_some_and(Value::is_string) =>
-        {
-            text(content["resource"].get("text"), limit)
-        }
-        Some("resource_link") => first_text(content, &["title", "name", "uri"], 4_096),
-        Some("image") => {
-            if js::truthy_opt(content.get("uri")) {
-                format!("[image: {}]", text(content.get("uri"), 4_096))
-            } else {
-                format!("[image: {}]", text(content.get("mimeType"), 160))
-            }
-        }
-        Some("audio") => format!("[audio: {}]", text(content.get("mimeType"), 160)),
-        _ => String::new(),
-    }
+    content
+        .and_then(AcpContentWire::from_value)
+        .map(|decoded| decoded.render_text(limit, true))
+        .unwrap_or_default()
 }
 
 fn render_tool_output(content: Option<&Value>, raw_output: Option<&Value>) -> String {
     let rendered = array(content)
         .iter()
-        .map(|part| match part.get("type").and_then(Value::as_str) {
-            Some("content") => render_content(part.get("content"), Some(128 * 1024)),
+        .filter_map(AcpToolContentPart::from_value)
+        .map(|part| match part.kind.as_deref() {
+            Some("content") => render_content(part.content.as_ref(), Some(128 * 1024)),
             // File evidence has its own canonical field; don't add a second path-only result.
             Some("diff") => String::new(),
-            Some("terminal") => format!("Terminal: {}", text(part.get("terminalId"), 512)),
+            Some("terminal") => format!("Terminal: {}", text(part.terminal_id.as_ref(), 512)),
             _ => String::new(),
         })
         .filter(|part| !part.is_empty())
@@ -301,8 +277,8 @@ fn tool_path(locations: &[Value], input: &Map<String, Value>) -> Value {
     }
 }
 
-fn normalize_plan_status(value: Option<&Value>) -> &'static str {
-    match value.and_then(Value::as_str) {
+fn normalize_plan_status_str(value: Option<&str>) -> &'static str {
+    match value {
         Some("completed") => "completed",
         Some("in_progress") => "in_progress",
         _ => "pending",
@@ -325,12 +301,23 @@ impl AcpEventNormalizer {
         self.turn_id.as_deref()
     }
 
+    /// Typed equivalent of [`Self::normalize`], returning canonical
+    /// [`NormalizedAdapterEvent`] values directly.
+    pub fn normalize_typed(&mut self, notification: &Value) -> Vec<NormalizedAdapterEvent> {
+        self.normalize(notification)
+            .iter()
+            .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+            .collect()
+    }
+
     /// `normalizer.normalize(notification)`.
     pub fn normalize(&mut self, notification: &Value) -> Vec<Value> {
+        let envelope = AcpSessionUpdateNotification::from_value(notification).unwrap_or_default();
         let session_id =
-            native_session_id(notification.get("sessionId")).map_or(Value::Null, Value::from);
-        let Some(update) = notification
-            .get("update")
+            native_session_id(envelope.session_id.as_ref()).map_or(Value::Null, Value::from);
+        let Some(update) = envelope
+            .update
+            .as_ref()
             .filter(|u| u.is_object() || u.is_array())
         else {
             return Vec::new();
@@ -344,11 +331,12 @@ impl AcpEventNormalizer {
                 let steps: Vec<Value> = array(update.get("entries"))
                     .iter()
                     .take(100)
-                    .map(|entry| {
+                    .map(|raw| {
+                        let entry = AcpPlanEntry::from_value(raw).unwrap_or_default();
                         json!({
-                            "step": text(entry.get("content"), 4_000),
-                            "status": normalize_plan_status(entry.get("status")),
-                            "priority": text(entry.get("priority"), 40),
+                            "step": text(entry.content.as_ref(), 4_000),
+                            "status": normalize_plan_status_str(entry.status.as_deref()),
+                            "priority": text(entry.priority.as_ref(), 40),
                         })
                     })
                     .filter(|entry| entry["step"].as_str().is_some_and(|s| !s.is_empty()))
@@ -361,23 +349,30 @@ impl AcpEventNormalizer {
                     json!({ "steps": steps }),
                 )]
             }
-            Some("usage_update") => vec![event(
-                "usage.updated",
-                &session_id,
-                self.turn(),
-                None,
-                bound_renderer_value(
-                    &Obj::new()
-                        .set(
-                            "contextWindow",
-                            json!({ "size": number(update.get("size")), "used": number(update.get("used")) }),
-                        )
-                        .opt("cost", update.get("cost").filter(|c| js::truthy(c)).cloned())
-                        .build(),
-                ),
-            )],
+            Some("usage_update") => {
+                let usage = AcpUsageUpdate::from_value(update).unwrap_or_default();
+                vec![event(
+                    "usage.updated",
+                    &session_id,
+                    self.turn(),
+                    None,
+                    bound_renderer_value(
+                        &Obj::new()
+                            .set(
+                                "contextWindow",
+                                json!({
+                                    "size": number(usage.size.as_ref()),
+                                    "used": number(usage.used.as_ref()),
+                                }),
+                            )
+                            .opt("cost", usage.cost.filter(|c| js::truthy(c)))
+                            .build(),
+                    ),
+                )]
+            }
             Some("session_info_update") => {
-                let title = text(update.get("title"), 300);
+                let info = AcpSessionInfoUpdate::from_value(update).unwrap_or_default();
+                let title = text(info.title.as_ref(), 300);
                 vec![event(
                     "session.updated",
                     &session_id,
@@ -385,12 +380,23 @@ impl AcpEventNormalizer {
                     None,
                     json!({
                         "title": if title.is_empty() { Value::Null } else { Value::from(title) },
-                        "updatedAt": super::acp_native_values::normalize_date(update.get("updatedAt")),
+                        "updatedAt": super::acp_native_values::normalize_date(info.updated_at.as_ref()),
                     }),
                 )]
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Typed equivalent of [`Self::complete_assistant`].
+    pub fn complete_assistant_typed(
+        &self,
+        session_id: Option<&str>,
+    ) -> Vec<NormalizedAdapterEvent> {
+        self.complete_assistant(session_id)
+            .iter()
+            .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+            .collect()
     }
 
     /// `normalizer.completeAssistant(sessionId)`.
@@ -517,22 +523,23 @@ impl AcpEventNormalizer {
         let changes = if has("content") {
             let entries: Vec<Value> = array(update.get("content"))
                 .iter()
-                .filter(|part| part.get("type").and_then(Value::as_str) == Some("diff"))
+                .filter_map(AcpToolContentPart::from_value)
+                .filter(|part| part.kind.as_deref() == Some("diff"))
                 .take(100)
                 .map(|part| {
-                    let added = part.get("oldText") == Some(&Value::Null);
+                    let added = part.old_text.as_ref() == Some(&Value::Null);
                     Obj::new()
-                        .opt("path", part.get("path").cloned())
+                        .opt("path", part.path)
                         .set("kind", if added { "add" } else { "update" })
                         .opt(
                             "before",
                             if added {
                                 Some(Value::from(""))
                             } else {
-                                part.get("oldText").cloned()
+                                part.old_text
                             },
                         )
-                        .opt("after", part.get("newText").cloned())
+                        .opt("after", part.new_text)
                         .set("basis", "native")
                         .build()
                 })
@@ -639,12 +646,13 @@ impl AcpEventNormalizer {
 /// `normalizeAcpPromptUsage(value)`.
 pub fn normalize_acp_prompt_usage(value: Option<&Value>) -> Option<Value> {
     let value = value.filter(|v| v.is_object() || v.is_array())?;
+    let usage = AcpPromptUsage::from_value(value).unwrap_or_default();
     Some(bound_renderer_value(&json!({
-        "inputTokens": number(value.get("inputTokens")),
-        "outputTokens": number(value.get("outputTokens")),
-        "totalTokens": number(value.get("totalTokens")),
-        "cachedReadTokens": number(value.get("cachedReadTokens")),
-        "cachedWriteTokens": number(value.get("cachedWriteTokens")),
-        "thoughtTokens": number(value.get("thoughtTokens")),
+        "inputTokens": number(usage.input_tokens.as_ref()),
+        "outputTokens": number(usage.output_tokens.as_ref()),
+        "totalTokens": number(usage.total_tokens.as_ref()),
+        "cachedReadTokens": number(usage.cached_read_tokens.as_ref()),
+        "cachedWriteTokens": number(usage.cached_write_tokens.as_ref()),
+        "thoughtTokens": number(usage.thought_tokens.as_ref()),
     })))
 }

@@ -1,7 +1,12 @@
 //! `protocols/pi-rpc/pi-event-normalizer.mjs`: Pi's native session event
 //! stream in the shared adapter-event dialect.
-use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use super::wire::{
+    PiAssistantMessageEvent, PiMessage, PiMessageContent, PiToolResultDetails, PiToolResultWire,
+    PiUsageWire,
+};
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;
 use regex::Regex;
@@ -138,6 +143,18 @@ fn event(kind: &str, state: &PiEventState, item_id: Option<&str>, payload: Value
     })
 }
 
+/// Typed equivalent of [`normalize_pi_rpc_event`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_pi_rpc_event_typed(
+    message: &Value,
+    state: &mut PiEventState,
+) -> Vec<NormalizedAdapterEvent> {
+    normalize_pi_rpc_event(message, state)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
+}
+
 /// `normalizePiRpcEvent(message, state)`.
 pub fn normalize_pi_rpc_event(message: &Value, state: &mut PiEventState) -> Vec<Value> {
     if !message.is_object() || state.terminal {
@@ -257,6 +274,20 @@ pub fn normalize_pi_rpc_event(message: &Value, state: &mut PiEventState) -> Vec<
     }
 }
 
+/// Typed equivalent of [`normalize_pi_history`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_pi_history_typed(
+    messages: &[Value],
+    provider_session_id: Option<&str>,
+    namespace: Option<&str>,
+    runtime_label: Option<&str>,
+) -> Vec<NormalizedAdapterEvent> {
+    normalize_pi_history(messages, provider_session_id, namespace, runtime_label)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
+}
+
 /// `normalizePiHistory(messages, providerSessionId, { namespace, runtimeLabel })`.
 pub fn normalize_pi_history(
     messages: &[Value],
@@ -360,23 +391,21 @@ pub fn normalize_pi_history(
 }
 
 fn normalize_message_update(message: &Value, state: &mut PiEventState) -> Vec<Value> {
-    let empty = json!({});
     let update = message
         .get("assistantMessageEvent")
         .filter(|u| !u.is_null())
-        .unwrap_or(&empty);
+        .and_then(PiAssistantMessageEvent::from_value)
+        .unwrap_or_default();
     let index = update
-        .get("contentIndex")
+        .content_index
+        .as_ref()
         .and_then(js::safe_integer)
         .unwrap_or(0);
-    let kind = update.get("type").and_then(Value::as_str).unwrap_or("");
+    let kind = update.kind.as_deref().unwrap_or("");
     let item_id = format!("{}:assistant:{}:{index}", state.namespace, state.turn());
     let mut result = Vec::new();
     if kind == "text_delta"
-        && let Some(delta) = update
-            .get("delta")
-            .and_then(Value::as_str)
-            .filter(|d| !d.is_empty())
+        && let Some(delta) = update.delta.as_deref().filter(|d| !d.is_empty())
     {
         result.push(event(
             "assistant.delta",
@@ -414,58 +443,72 @@ fn normalize_message_update(message: &Value, state: &mut PiEventState) -> Vec<Va
 }
 
 fn normalize_message_end(message: Option<&Value>, state: &mut PiEventState) -> Vec<Value> {
-    let Some(message) =
-        message.filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+    let Some(decoded) = message
+        .and_then(PiMessage::from_value)
+        .filter(|m| m.role.as_deref() == Some("assistant"))
     else {
         return Vec::new();
     };
     let mut result = Vec::new();
-    for (index, block) in as_array(message.get("content")).iter().enumerate() {
-        let index = index as i64;
-        match block.get("type").and_then(Value::as_str) {
-            Some("text") if !text(block.get("text")).is_empty() => {
-                result.push(event(
-                    "assistant.completed",
-                    state,
-                    Some(&format!(
-                        "{}:assistant:{}:{index}",
-                        state.namespace,
-                        state.turn()
-                    )),
-                    json!({ "text": block["text"] }),
-                ));
-            }
-            Some("thinking") if !state.reasoning_blocks.contains(&index) => {
-                state.reasoning_blocks.insert(index);
-                result.push(event(
-                    "reasoning.summary.delta",
-                    state,
-                    Some(&format!(
-                        "{}:reasoning:{}:{index}",
-                        state.namespace,
-                        state.turn()
-                    )),
-                    json!({ "delta": "", "boundary": true }),
-                ));
-            }
-            Some("toolCall") => result.extend(start_tool(
-                block.get("id").and_then(Value::as_str),
-                block.get("name"),
-                block.get("arguments"),
+    match decoded.content.as_ref() {
+        Some(PiMessageContent::Text(raw)) if !raw.is_empty() => {
+            result.push(event(
+                "assistant.completed",
                 state,
-            )),
-            _ => {}
+                Some(&format!("{}:assistant:{}:0", state.namespace, state.turn())),
+                json!({ "text": raw }),
+            ));
         }
+        Some(PiMessageContent::Blocks(blocks)) => {
+            for (index, block) in blocks.iter().enumerate() {
+                let index = index as i64;
+                match block.kind.as_deref() {
+                    Some("text") if !text(block.text.as_ref()).is_empty() => {
+                        result.push(event(
+                            "assistant.completed",
+                            state,
+                            Some(&format!(
+                                "{}:assistant:{}:{index}",
+                                state.namespace,
+                                state.turn()
+                            )),
+                            json!({ "text": block.text }),
+                        ));
+                    }
+                    Some("thinking") if !state.reasoning_blocks.contains(&index) => {
+                        state.reasoning_blocks.insert(index);
+                        result.push(event(
+                            "reasoning.summary.delta",
+                            state,
+                            Some(&format!(
+                                "{}:reasoning:{}:{index}",
+                                state.namespace,
+                                state.turn()
+                            )),
+                            json!({ "delta": "", "boundary": true }),
+                        ));
+                    }
+                    Some("toolCall") => result.extend(start_tool(
+                        block.id.as_deref(),
+                        block.name.as_ref(),
+                        block.arguments.as_ref(),
+                        state,
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
     }
-    if js::truthy_opt(message.get("usage")) {
+    if js::truthy_opt(decoded.usage.as_ref()) {
         result.push(event(
             "usage.updated",
             state,
             None,
-            normalize_usage(message.get("usage")),
+            normalize_usage(decoded.usage.as_ref()),
         ));
     }
-    remember_assistant_outcome(Some(message), state);
+    remember_assistant_outcome(message, state);
     result
 }
 
@@ -752,20 +795,20 @@ fn tool_payload(name: &str, args: &Map<String, Value>, status: &str) -> Value {
 /// line-number columns. Its native display format is decoded here, never in
 /// the common Renderer.
 fn pi_edit_patch(details: Option<&Value>) -> Option<String> {
-    let details = details?;
-    if let Some(patch) = details.get("patch").and_then(Value::as_str) {
-        return Some(patch.to_string());
+    let details = details.and_then(PiToolResultDetails::from_value)?;
+    if let Some(patch) = details.patch {
+        return Some(patch);
     }
-    let diff = details.get("diff").and_then(Value::as_str)?;
-    if HUNK_HEADER.is_match(diff) {
-        return Some(diff.to_string());
+    let diff = details.diff?;
+    if HUNK_HEADER.is_match(&diff) {
+        return Some(diff);
     }
     let lines: Vec<&str> = diff
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .collect();
     if !lines.iter().any(|line| NUMBERED_CHANGE.is_match(line)) {
-        return Some(diff.to_string());
+        return Some(diff);
     }
     Some(
         lines
@@ -835,37 +878,30 @@ fn tool_path(value: &Map<String, Value>) -> Option<String> {
 }
 
 fn result_text(value: Option<&Value>) -> String {
-    if let Some(Value::String(text_value)) = value {
-        return redact_secret_text(text_value);
-    }
-    let parts: Vec<String> = as_array(value.and_then(|v| v.get("content")))
-        .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|part| text(part.get("text")))
-        .collect();
-    redact_secret_text(&parts.join("\n"))
+    let raw = value
+        .and_then(PiToolResultWire::from_value)
+        .map(|decoded| decoded.raw_text())
+        .unwrap_or_default();
+    redact_secret_text(&raw)
 }
 
 fn message_text(message: &Value) -> String {
-    if let Some(Value::String(content)) = message.get("content") {
-        return text(Some(&Value::from(content.as_str())));
-    }
-    as_array(message.get("content"))
-        .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|part| text(part.get("text")))
-        .collect::<Vec<_>>()
-        .join("\n")
+    PiMessage::from_value(message)
+        .map(|decoded| decoded.text())
+        .unwrap_or_default()
 }
 
 fn normalize_usage(value: Option<&Value>) -> Value {
-    let field = |key: &str| value.and_then(|v| v.get(key));
+    let usage = value.and_then(PiUsageWire::from_value).unwrap_or_default();
     bound_renderer_value(&json!({
-        "inputTokens": js::number(non_negative_number(field("input"))),
-        "outputTokens": js::number(non_negative_number(field("output"))),
-        "cachedTokens": js::number(non_negative_number(field("cacheRead")) + non_negative_number(field("cacheWrite"))),
-        "totalTokens": js::number(non_negative_number(field("totalTokens"))),
-        "cost": field("cost").cloned().unwrap_or(Value::Null),
+        "inputTokens": js::number(non_negative_number(usage.input.as_ref())),
+        "outputTokens": js::number(non_negative_number(usage.output.as_ref())),
+        "cachedTokens": js::number(
+            non_negative_number(usage.cache_read.as_ref())
+                + non_negative_number(usage.cache_write.as_ref()),
+        ),
+        "totalTokens": js::number(non_negative_number(usage.total_tokens.as_ref())),
+        "cost": usage.cost.unwrap_or(Value::Null),
     }))
 }
 

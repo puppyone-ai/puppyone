@@ -1,8 +1,12 @@
 //! `runtimes/codex/codex-events.mjs`: Codex app-server notifications as
 //! adapter events (`{ type, providerSessionId, turnId, itemId?, payload }`).
 use super::codex_native_values::{string_or_null, string_or_null_value, to_iso_from_seconds};
-use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use super::wire::{
+    CodexFileChange, CodexNotification, CodexPlanEntry, CodexThreadWire, CodexUserMessageItem,
+};
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;
 use serde_json::{Value, json};
@@ -50,12 +54,23 @@ fn last16(value: &str, limit: usize) -> &str {
     text::tail16(value, text::len16(value).saturating_sub(limit))
 }
 
+/// Typed equivalent of [`normalize_codex_notification`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_codex_notification_typed(message: &Value) -> Vec<NormalizedAdapterEvent> {
+    normalize_codex_notification(message)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
+}
+
 /// `normalizeCodexNotification(message)`.
 pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
-    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+    let envelope = CodexNotification::from_value(message).unwrap_or_default();
+    let method = envelope.method.as_deref().unwrap_or("");
     let empty = json!({});
-    let params = message
-        .get("params")
+    let params = envelope
+        .params
+        .as_ref()
         .filter(|p| !p.is_null())
         .unwrap_or(&empty);
     let thread_id = string_or_null_value(params.get("threadId"));
@@ -78,20 +93,21 @@ pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
             let thread = params
                 .get("thread")
                 .filter(|t| !t.is_null())
-                .unwrap_or(&empty);
-            let title = ["name", "preview"]
-                .iter()
-                .filter_map(|key| thread.get(*key))
+                .and_then(CodexThreadWire::from_value)
+                .unwrap_or_default();
+            let title = [thread.name.as_ref(), thread.preview.as_ref()]
+                .into_iter()
+                .flatten()
                 .find(|v| js::truthy(v))
                 .cloned()
                 .unwrap_or_else(|| Value::from("Codex session"));
             vec![json!({
                 "type": "session.started",
-                "providerSessionId": string_or_null_value(thread.get("id")),
+                "providerSessionId": string_or_null_value(thread.id.as_ref()),
                 "payload": {
                     "title": title,
-                    "createdAt": to_iso_from_seconds(thread.get("createdAt")),
-                    "updatedAt": to_iso_from_seconds(thread.get("updatedAt")),
+                    "createdAt": to_iso_from_seconds(thread.created_at.as_ref()),
+                    "updatedAt": to_iso_from_seconds(thread.updated_at.as_ref()),
                 },
             })]
         }
@@ -448,19 +464,9 @@ pub fn normalize_item_lifecycle(
 
 /// `readCodexUserMessageText(item)`.
 pub fn read_codex_user_message_text(item: Option<&Value>) -> String {
-    let text = item
-        .and_then(|i| i.get("content"))
-        .and_then(Value::as_array)
-        .map(|content| {
-            content
-                .iter()
-                .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|c| c.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
-    text::head16(&text, 128 * 1024).to_string()
+    item.and_then(CodexUserMessageItem::from_value)
+        .map(|decoded| decoded.text())
+        .unwrap_or_default()
 }
 
 fn finite(value: Option<&Value>) -> Value {
@@ -573,15 +579,13 @@ pub fn summarize_file_changes(changes: Option<&Value>) -> Vec<Value> {
     let entries: Vec<Value> = changes
         .iter()
         .take(100)
-        .map(|change| {
-            let kind = match change.get("kind") {
-                Some(Value::String(kind)) => Value::from(kind.as_str()),
-                kind => or_value(kind.and_then(|k| k.get("type")), "update"),
-            };
+        .map(|raw| {
+            let decoded = CodexFileChange::from_value(raw).unwrap_or_default();
+            let (path, kind, diff) = decoded.kind_value();
             Obj::new()
-                .opt("path", change.get("path").cloned())
+                .opt("path", path)
                 .set("kind", kind)
-                .opt("diff", change.get("diff").cloned())
+                .opt("diff", diff)
                 .set("basis", "native")
                 .build()
         })
@@ -596,8 +600,9 @@ pub fn normalize_plan(plan: Option<&Value>) -> Vec<Value> {
     };
     plan.iter()
         .take(100)
-        .map(|entry| {
-            let status = entry.get("status");
+        .map(|raw| {
+            let entry = CodexPlanEntry::from_value(raw).unwrap_or_default();
+            let status = entry.status.as_ref();
             let status = match status.and_then(Value::as_str) {
                 Some(known @ ("pending" | "inProgress" | "completed")) => known.to_string(),
                 _ => match status.filter(|s| !s.is_null()) {
@@ -605,7 +610,7 @@ pub fn normalize_plan(plan: Option<&Value>) -> Vec<Value> {
                     None => "pending".into(),
                 },
             };
-            json!({ "step": js::string_or_empty(entry.get("step")), "status": status })
+            json!({ "step": js::string_or_empty(entry.step.as_ref()), "status": status })
         })
         .collect()
 }

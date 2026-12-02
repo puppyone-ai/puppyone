@@ -9,8 +9,9 @@ use super::puppyone_agent_approval::parse_puppyone_agent_approval_request;
 use super::puppyone_agent_history_source::puppyone_agent_history_source;
 use super::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_DESCRIPTOR;
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::model_connections::schema::{connection_error, parse_model_route};
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
     PI_CAPABILITIES, PiAdapterOptions, PiRpcRuntimeAdapter,
@@ -52,6 +53,17 @@ struct Inner {
 /// `PuppyOneAgentAdapter`.
 #[derive(Clone)]
 pub struct PuppyOneAgentAdapter(Rc<Inner>);
+
+/// Typed equivalent of [`without_unverified_cost`]: strips unverified SDK
+/// placeholder cost from `usage.updated` events.
+pub fn without_unverified_cost_typed(
+    mut event: NormalizedAdapterEvent,
+) -> NormalizedAdapterEvent {
+    if let EventPayload::UsageUpdated(ref mut metrics) = event.payload {
+        metrics.cost = None;
+    }
+    event
+}
 
 /// `withoutUnverifiedCost(event)`: the SDK's zero placeholder prices are
 /// not billing facts.

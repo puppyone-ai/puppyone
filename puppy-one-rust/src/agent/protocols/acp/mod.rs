@@ -11,5 +11,6 @@ pub mod acp_prompt_input;
 pub mod acp_runtime_adapter;
 pub mod acp_session_config;
 pub mod acp_standby;
+pub mod wire;
 #[cfg(test)]
 mod tests;

@@ -4,23 +4,33 @@ use super::codex_events::{
     normalize_item_lifecycle, normalize_turn_status, read_codex_user_message_text,
 };
 use super::codex_native_values::{string_or_null, string_or_null_value};
+use super::wire::CodexThreadWire;
+use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::Obj;
 use serde_json::{Value, json};
+
+/// Typed equivalent of [`normalize_historical_thread`], returning canonical
+/// [`NormalizedAdapterEvent`] values directly.
+pub fn normalize_historical_thread_typed(thread: &Value) -> Vec<NormalizedAdapterEvent> {
+    normalize_historical_thread(thread)
+        .iter()
+        .filter_map(|raw| NormalizedAdapterEvent::from_value(raw).ok())
+        .collect()
+}
 
 /// `normalizeHistoricalThread(thread)`.
 pub fn normalize_historical_thread(thread: &Value) -> Vec<Value> {
     let mut events = Vec::new();
-    let Some(turns) = thread.get("turns").and_then(Value::as_array) else {
+    let Some(decoded) = CodexThreadWire::from_value(thread) else {
         return events;
     };
-    let thread_id = thread.get("id").cloned().unwrap_or(Value::Null);
+    let Some(turns) = decoded.turns else {
+        return events;
+    };
+    let thread_id = decoded.id.unwrap_or(Value::Null);
     for turn in turns {
-        let turn_id = string_or_null_value(turn.get("id"));
-        let items = turn
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let turn_id = string_or_null_value(turn.id.as_ref());
+        let items = turn.items.unwrap_or_default();
         // turn.started retains the first prompt for older projection consumers.
         // Every native user item is also normalized below with its own identity;
         // follow-ups must never be flattened into the initial turn prompt.
@@ -48,7 +58,7 @@ pub fn normalize_historical_thread(thread: &Value) -> Vec<Value> {
                 &turn_id,
             ));
         }
-        let status = turn.get("status").and_then(Value::as_str);
+        let status = turn.status.as_deref();
         if let Some(kind) = historical_terminal_event_type(status) {
             events.push(json!({
                 "type": kind,
