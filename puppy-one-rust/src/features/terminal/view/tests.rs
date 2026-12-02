@@ -26,6 +26,20 @@ fn cells_follow_ghostty_for_menlo_at_one_and_two_device_pixels() {
     );
 }
 
+/// In the ADE View a terminal sits on the editor's canvas; in the IDE View
+/// it keeps the right sidebar's grey.
+#[test]
+fn an_ade_terminal_sits_on_the_editor_canvas() {
+    for dark in [false, true] {
+        let ide = crate::theme::pack_theme("default-neutral", dark);
+        let ade = ide.with_agent_stage(true);
+        assert_eq!(ground(&ade), ade.canvas, "dark: {dark}");
+        assert_eq!(ground(&ide), ide.terminal_bg, "dark: {dark}");
+    }
+    let ide = crate::theme::pack_theme("default-neutral", false);
+    assert_ne!(ground(&ide), ide.canvas);
+}
+
 #[test]
 fn the_grid_fits_inside_the_session_padding_like_fit_addon() {
     let grid = Grid {

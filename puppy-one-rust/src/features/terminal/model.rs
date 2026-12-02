@@ -49,6 +49,16 @@ pub(super) const THUMB_INSET: f32 = 2.;
 pub(super) const THUMB_MIN: f32 = 20.;
 /// `po-scrollbar-active` lingers this long after a scroll.
 pub(super) const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
+/// The terminal's ground: in the ADE View terminals sit in the stage beside
+/// chats and documents, on the canvas the editor's body uses; in the IDE
+/// View they live in the right sidebar on its grey.
+pub(super) fn ground(t: &crate::theme::Theme) -> Rgba {
+    if t.agent_stage {
+        t.canvas
+    } else {
+        t.terminal_bg
+    }
+}
 /// `scrollback`, `fontWeight` and `fontWeightBold` (terminalRuntime.ts).
 pub(super) const SCROLLBACK: usize = 6000;
 pub(super) const WEIGHT: FontWeight = FontWeight(450.);

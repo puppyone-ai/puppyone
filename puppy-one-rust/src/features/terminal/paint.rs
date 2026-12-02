@@ -36,7 +36,7 @@ impl CellPaint {
             font.style = FontStyle::Italic;
         }
         let fg = color(t, cell.fgcolor(), t.terminal_fg);
-        let bg = color(t, cell.bgcolor(), t.terminal_bg);
+        let bg = color(t, cell.bgcolor(), ground(&t));
         let (fg, bg) = if cell.inverse() { (bg, fg) } else { (fg, bg) };
         let bg = selection.unwrap_or(bg);
         let text = cell.contents();
@@ -46,7 +46,7 @@ impl CellPaint {
             text: if text.is_empty() { " ".into() } else { text },
             font,
             fg,
-            bg: (bg != t.terminal_bg).then_some(bg),
+            bg: (bg != ground(&t)).then_some(bg),
             // The hovered link is underlined (`WebLinksAddon` decoration).
             underline: cell.underline() || linked,
         })

@@ -554,7 +554,7 @@ impl Render for TerminalView {
             .relative()
             .size_full()
             .min_h_0()
-            .bg(t.terminal_bg)
+            .bg(ground(&t))
             .text_color(t.terminal_fg)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -686,7 +686,7 @@ impl Render for TerminalView {
                                         &t, &grid, screen, cursor_row, cursor_col, None, false,
                                     )
                                     .map(|cell| CellPaint {
-                                        fg: t.terminal_bg,
+                                        fg: ground(&t),
                                         bg: None,
                                         underline: false,
                                         ..cell
@@ -736,7 +736,7 @@ impl Render for TerminalView {
                                             len: marked.len(),
                                             font: grid.font.clone(),
                                             color: t.focus.into(),
-                                            background_color: Some(t.terminal_bg.into()),
+                                            background_color: Some(ground(&t).into()),
                                             underline: None,
                                             strikethrough: None,
                                         }],
@@ -787,7 +787,7 @@ impl Render for TerminalView {
                         .debug_selector(|| "terminal-startup-cover".into())
                         .absolute()
                         .inset_0()
-                        .bg(t.terminal_bg)
+                        .bg(ground(&t))
                         .flex()
                         .items_center()
                         .justify_center()

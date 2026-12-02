@@ -86,7 +86,7 @@ pub(super) fn default_colors(
     }
     crate::platform::terminal::environment::DefaultColors {
         foreground: channels(theme.terminal_fg),
-        background: channels(theme.terminal_bg),
+        background: channels(super::model::ground(theme)),
     }
 }
 
