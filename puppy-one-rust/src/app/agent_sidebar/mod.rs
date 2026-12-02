@@ -110,17 +110,23 @@ impl AgentSidebar {
     ) -> Self {
         cx.observe(&sessions, |_, _, cx| cx.notify()).detach();
         cx.observe(&catalog, |_, _, cx| cx.notify()).detach();
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+        cx.observe(&preferences, |s, _, cx| {
+            s.ensure_cloud_loaded(cx);
+            cx.notify();
+        })
+        .detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
         cx.observe(&cloud_machines, |_, _, cx| cx.notify()).detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
             if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
                 s.account_menu_open = false;
+            } else {
+                s.ensure_cloud_loaded(cx);
             }
             cx.notify();
         })
         .detach();
-        Self {
+        let sidebar = Self {
             sessions,
             catalog,
             preferences,
@@ -132,7 +138,19 @@ impl AgentSidebar {
             renaming: None,
             archived_open: false,
             scroll: ScrollHandle::new(),
+        };
+        sidebar.ensure_cloud_loaded(cx);
+        sidebar
+    }
+
+    fn ensure_cloud_loaded(&self, cx: &mut App) {
+        let enabled = crate::features::flags::cloud_enabled(&self.preferences, cx);
+        if !enabled || !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
+            return;
         }
+        self.catalog.update(cx, |c, cx| c.ensure(true, false, cx));
+        crate::features::cloud::global_machines(cx)
+            .update(cx, |m, cx| m.ensure(true, true, false, cx));
     }
 
     /// Updates the sidebar's view of any Cloud Project currently opening or
@@ -1154,7 +1172,11 @@ impl AgentSidebar {
             let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
             let loose = Place::loose(machine_id.clone());
             let loose_cards = s.listed_rows(&loose);
-            if owned_entries.is_empty() && spaces.is_empty() && loose_cards.is_empty() {
+            if !(cloud_on && signed_in)
+                && owned_entries.is_empty()
+                && spaces.is_empty()
+                && loose_cards.is_empty()
+            {
                 continue;
             }
             for e in &owned_entries {

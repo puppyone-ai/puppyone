@@ -1136,7 +1136,19 @@ impl AgentBenchLauncher {
         let t = cx.palette();
         let m = theme::ty();
         let hosted = self.hosted.is_open();
-        let cloud_ready = hosted || !cloud_projects.is_empty();
+        let cloud_on = self
+            .preferences
+            .as_ref()
+            .is_some_and(|prefs| crate::features::flags::cloud_enabled(prefs, cx));
+        let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let cloud_machines: Vec<CloudMachine> = if (cloud_on && signed_in) || hosted {
+            crate::features::cloud::global_machines_read(cx)
+                .map(|m| m.machines().to_vec())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let cloud_ready = hosted || !cloud_projects.is_empty() || !cloud_machines.is_empty();
 
         let ink = t.text;
         let ink_2 = theme::mix(t.text, t.muted, 0.58);
@@ -1341,9 +1353,6 @@ impl AgentBenchLauncher {
                 }));
             cloud_group = cloud_group.child(setup_row);
         } else {
-            let cloud_machines: Vec<CloudMachine> = crate::features::cloud::global_machines_read(cx)
-                .map(|m| m.machines().to_vec())
-                .unwrap_or_default();
             let active_in_list = active_cloud_id
                 .is_some_and(|id| cloud_projects.iter().any(|entry| entry.id == id));
             let active_machine_id = active_cloud_id.and_then(|pid| {
@@ -1427,9 +1436,6 @@ impl AgentBenchLauncher {
                     .collect();
                 let is_active_machine =
                     hosted && active_machine_id.as_deref() == Some(machine.id.as_str());
-                if owned.is_empty() && !machine.is_default && !is_active_machine {
-                    continue;
-                }
                 for e in &owned {
                     placed_project_ids.insert(e.id.clone());
                 }

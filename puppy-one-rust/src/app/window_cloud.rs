@@ -566,11 +566,14 @@ impl WindowCloud {
         #[cfg(not(feature = "dev-capture"))]
         false
     }
-    /// `useHomepageCloudProjects`: load or revalidate the account catalog.
+    /// `useHomepageCloudProjects`: load or revalidate the account catalog and
+    /// Cloud Machines (`Personal Machine` / `Team Machine`).
     pub fn refresh_catalog(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = self.cloud_enabled(cx);
         self.catalog
             .update(cx, |c, cx| c.ensure(enabled, retry, cx));
+        crate::features::cloud::global_machines(cx)
+            .update(cx, |m, cx| m.ensure(enabled, true, retry, cx));
     }
     /// Opens the Cloud publish activation dialog from a standalone HTML File
     /// Mode window's `Share` card, targeting the file's parent directory.
