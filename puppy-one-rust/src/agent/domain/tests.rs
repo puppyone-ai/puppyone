@@ -1071,3 +1071,74 @@ fn a_default_session_title_gives_way_to_the_first_prompt() {
     assert_eq!(long.chars().count(), 80);
     assert!(long.ends_with('…'));
 }
+
+#[test]
+fn session_exposes_typed_inspection_views_and_canonical_events() {
+    use super::agent_session_model::{SessionRecordInput, apply_inspection, create_agent_session_record};
+    use crate::agent::contract::dto::AgentEventKind;
+    use crate::agent::runtime::sender::Sender;
+    let session = create_agent_session_record(SessionRecordInput {
+        id: "session-typed-1".into(),
+        owner_id: 1,
+        sender: Sender::new(1, std::rc::Rc::new(|_| {})),
+        workspace_root: "/workspace".into(),
+        runtime_id: "claude".into(),
+        runtime: Some(json!({ "id": "claude", "displayName": "Claude Code" })),
+        model: None,
+        effort: None,
+        mode: None,
+        events: Vec::new(),
+        sequence: 0,
+        created_at: None,
+        title: None,
+        terminal_state: None,
+    })
+    .unwrap();
+    apply_inspection(
+        &session,
+        &json!({
+            "runtime": { "id": "claude", "displayName": "Claude Code", "version": "2.1.0" },
+            "capabilities": { "streamingText": true, "usage": true, "fork": true },
+            "models": [
+                {
+                    "id": "claude-sonnet",
+                    "model": "claude-sonnet",
+                    "displayName": "Sonnet",
+                    "isDefault": true,
+                    "variants": ["low", "medium", "high"],
+                    "defaultVariant": "high",
+                }
+            ],
+            "modes": [
+                { "id": "agent", "displayName": "Agent", "description": "Default", "isDefault": true },
+                { "id": "plan", "displayName": "Plan", "description": "Read-only", "isDefault": false },
+            ],
+        }),
+    );
+    assert_eq!(session.typed_runtime().display_name, "Claude Code");
+    assert_eq!(session.typed_runtime().version.as_deref(), Some("2.1.0"));
+    assert!(session.typed_capabilities().unwrap().fork);
+    assert_eq!(session.typed_models().len(), 1);
+    assert_eq!(session.typed_modes().len(), 2);
+    assert_eq!(session.state().selected_model.as_deref(), Some("claude-sonnet"));
+    assert_eq!(session.state().selected_effort.as_deref(), Some("high"));
+    assert_eq!(session.state().selected_mode.as_deref(), Some("agent"));
+
+    session
+        .actor
+        .append_event(EventInput {
+            session_id: "session-typed-1".into(),
+            runtime_id: "claude".into(),
+            provider_session_id: Some("native-1".into()),
+            event: json!({
+                "type": "turn.started",
+                "turnId": "turn-1",
+                "payload": { "prompt": "Hello typed world" },
+            }),
+        })
+        .unwrap();
+    let typed = session.typed_events();
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].kind, AgentEventKind::TurnStarted);
+    assert_eq!(typed[0].turn_id.as_deref(), Some("turn-1"));
+}

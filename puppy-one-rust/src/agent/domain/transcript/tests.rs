@@ -560,6 +560,70 @@ fn keeps_usage_metadata_out_of_visible_transcript_rows() {
 }
 
 #[test]
+fn preserves_total_tokens_and_structured_context_window_in_usage_projection() {
+    let claude = Fixture::new().apply_all(&[
+        event(
+            1,
+            "turn.started",
+            json!({"prompt": "Count tokens"}),
+            Some("turn-claude-usage"),
+            None,
+        ),
+        event(
+            2,
+            "usage.updated",
+            json!({
+                "inputTokens": 100,
+                "outputTokens": 25,
+                "totalTokens": 125,
+                "cachedTokens": 40,
+                "cost": 0.02,
+            }),
+            Some("turn-claude-usage"),
+            None,
+        ),
+    ]);
+    assert_eq!(
+        claude.display.get("usage").unwrap(),
+        &json!({
+            "inputTokens": 100,
+            "outputTokens": 25,
+            "totalTokens": 125,
+            "cachedTokens": 40,
+            "cost": 0.02,
+        })
+    );
+
+    let acp = Fixture::new().apply_all(&[
+        event(
+            1,
+            "turn.started",
+            json!({"prompt": "Check window"}),
+            Some("turn-acp-usage"),
+            None,
+        ),
+        event(
+            2,
+            "usage.updated",
+            json!({
+                "contextWindow": { "size": 200_000, "used": 12_500 },
+                "cost": 0.05,
+                "inputTokens": "not-a-number",
+            }),
+            Some("turn-acp-usage"),
+            None,
+        ),
+    ]);
+    assert_eq!(
+        acp.display.get("usage").unwrap(),
+        &json!({
+            "contextWindow": { "size": 200_000, "used": 12_500 },
+            "cost": 0.05,
+        })
+    );
+}
+
+#[test]
 fn ignores_duplicates_marks_gaps_and_keeps_partial_assistant_text_after_interruption() {
     let projection = Fixture::new()
         .apply(&event(

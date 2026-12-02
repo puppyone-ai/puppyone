@@ -134,6 +134,7 @@ fn payload_keys(event_type: &str) -> Vec<&'static str> {
             "cost",
             "contextWindow",
             "tokens",
+            "tokenUsage",
         ],
         "approval.requested" => blocker(&[
             "availableDecisions",

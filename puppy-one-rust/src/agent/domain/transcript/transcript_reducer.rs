@@ -21,6 +21,7 @@ use super::provider_notice_policy::{
 use super::transcript_indexes::{Projection, entry, revise};
 use super::turn_lifecycle::reconcile_terminal_agent_turn;
 use crate::agent::contract::display_types::AgentDisplay;
+use crate::agent::contract::dto::AgentEventKind;
 use crate::agent::contract::event_content_update::{
     UpdateMode, agent_event_content_update, apply_agent_event_content_update,
 };
@@ -177,13 +178,19 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
         seal_streaming_assistant_segments(next, event.turn_id());
     }
 
-    match event_type {
-        "session.started" | "session.resumed" => next.d.set("sessionState", "active"),
-        "session.closed" => {
+    let Some(event_kind) = AgentEventKind::parse(event_type) else {
+        return;
+    };
+    match event_kind {
+        AgentEventKind::SessionStarted | AgentEventKind::SessionResumed => {
+            next.d.set("sessionState", "active")
+        }
+        AgentEventKind::SessionUpdated => {}
+        AgentEventKind::SessionClosed => {
             next.d.set("sessionState", "closed");
             next.d.set("runningTurnId", Value::Null);
         }
-        "turn.started" => {
+        AgentEventKind::TurnStarted => {
             next.d.set("sessionState", "active");
             next.d.set("runningTurnId", event.turn_value());
             next.d.set("terminalState", Value::Null);
@@ -257,11 +264,17 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
         }
         // The typed turn record is updated before the shared terminal reconciler
         // settles every compatibility collection and semantic part exactly once.
-        "turn.completed" | "turn.failed" | "turn.interrupted" => {}
-        "user.message" => upsert_user_message(next, event),
-        "assistant.delta" => upsert_assistant(next, event, event.text("delta"), true, false),
-        "assistant.completed" => upsert_assistant(next, event, event.text("text"), false, true),
-        "reasoning.summary.delta" => {
+        AgentEventKind::TurnCompleted
+        | AgentEventKind::TurnFailed
+        | AgentEventKind::TurnInterrupted => {}
+        AgentEventKind::UserMessage => upsert_user_message(next, event),
+        AgentEventKind::AssistantDelta => {
+            upsert_assistant(next, event, event.text("delta"), true, false)
+        }
+        AgentEventKind::AssistantCompleted => {
+            upsert_assistant(next, event, event.text("text"), false, true)
+        }
+        AgentEventKind::ReasoningSummaryDelta => {
             let update = agent_event_content_update(event);
             let value = activity_value(
                 "reasoning",
@@ -276,7 +289,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             );
             upsert_activity(next, event, value, update.map(|u| u.field), event);
         }
-        "plan.updated" => {
+        AgentEventKind::PlanUpdated => {
             let update = agent_event_content_update(event);
             let value = activity_value(
                 "plan",
@@ -296,7 +309,9 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             };
             upsert_activity(next, &identified, value, update.map(|u| u.field), event);
         }
-        "tool.started" | "tool.progress" | "tool.completed" => {
+        AgentEventKind::ToolStarted
+        | AgentEventKind::ToolProgress
+        | AgentEventKind::ToolCompleted => {
             let kind = match event.field("kind").and_then(Value::as_str) {
                 Some("command") => "command",
                 Some("file-change") => "file-change",
@@ -305,7 +320,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             let label = event.text("label");
             let status = normalize_agent_activity_status(
                 event.field("status"),
-                if event_type == "tool.completed" {
+                if event_kind == AgentEventKind::ToolCompleted {
                     "completed"
                 } else {
                     "running"
@@ -320,7 +335,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             );
             upsert_activity(next, event, value, None, event);
         }
-        "command.output.delta" => {
+        AgentEventKind::CommandOutputDelta => {
             let id = activity_id(event);
             let delta = event.text("delta");
             let (d, indexes) = next.split();
@@ -360,7 +375,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 }
             }
         }
-        "file.change.updated" => {
+        AgentEventKind::FileChangeUpdated => {
             if !has_renderable_file_change(event.payload()) {
                 clear_projected_file_change(next, event);
                 return;
@@ -375,8 +390,8 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             );
             upsert_activity(next, event, value, None, event);
         }
-        "usage.updated" => next.d.set("usage", pick_usage(event.payload())),
-        "approval.requested" => {
+        AgentEventKind::UsageUpdated => next.d.set("usage", pick_usage(event.payload())),
+        AgentEventKind::ApprovalRequested => {
             let request_id = event.text("requestId");
             let turn_id = event.turn_id().filter(|t| !t.is_empty());
             if request_id.is_empty()
@@ -430,13 +445,13 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 .build();
             next.d.approvals.push(entry(approval));
         }
-        "approval.resolved" => {
+        AgentEventKind::ApprovalResolved => {
             let request_id = event.text("requestId").to_string();
             next.d
                 .approvals
                 .retain(|a| a["requestId"] != request_id.as_str());
         }
-        "question.requested" => {
+        AgentEventKind::QuestionRequested => {
             let request_id = event.text("requestId");
             let turn_id = event.turn_id().filter(|t| !t.is_empty());
             if request_id.is_empty()
@@ -458,18 +473,18 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 .build();
             next.d.questions.push(entry(question));
         }
-        "question.resolved" => {
+        AgentEventKind::QuestionResolved => {
             let request_id = event.text("requestId").to_string();
             next.d
                 .questions
                 .retain(|q| q["requestId"] != request_id.as_str());
         }
-        "provider.notification" | "provider.activity" => {
+        AgentEventKind::ProviderNotification | AgentEventKind::ProviderActivity => {
             let value = classify_provider_activity(event);
             upsert_activity(next, event, value, None, event);
         }
-        "provider.warning" | "provider.error" => {
-            let kind = if event_type == "provider.error" {
+        AgentEventKind::ProviderWarning | AgentEventKind::ProviderError => {
+            let kind = if event_kind == AgentEventKind::ProviderError {
                 "error"
             } else {
                 "warning"
@@ -546,7 +561,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 Some(index) => d.activities[index] = entry(activity),
             }
         }
-        _ => {}
+        AgentEventKind::ProviderConnectionUpdated => {}
     }
 }
 

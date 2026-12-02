@@ -3,6 +3,7 @@
 //! shared by live and hydration paths. It never performs I/O.
 use super::agent_recovery::reduce_agent_recoveries;
 use crate::agent::contract::constants::{AGENT_IDLE_DISCONNECT_REASON, limits};
+use crate::agent::contract::dto::AgentEventKind;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
 use crate::clock;
@@ -373,15 +374,18 @@ impl State {
         );
         self.set("recoveries", recoveries);
         let payload = event.payload();
-        match event.event_type() {
-            "session.started" | "session.resumed" => {
+        let Some(kind) = AgentEventKind::parse(event.event_type()) else {
+            return true;
+        };
+        match kind {
+            AgentEventKind::SessionStarted | AgentEventKind::SessionResumed => {
                 self.set(
                     "connection",
                     json!({ "status": "connected", "reason": null }),
                 );
                 true
             }
-            "session.closed" => {
+            AgentEventKind::SessionClosed => {
                 self.set(
                     "connection",
                     json!({ "status": "disconnected", "reason": "session-closed" }),
@@ -406,7 +410,7 @@ impl State {
                 self.settle_outstanding_commands("session-closed");
                 true
             }
-            "turn.started" => {
+            AgentEventKind::TurnStarted => {
                 let turn_id = event
                     .turn_id()
                     .filter(|t| !t.is_empty())
@@ -489,7 +493,9 @@ impl State {
                 self.set("pendingSubmission", Value::Null);
                 true
             }
-            "turn.completed" | "turn.failed" | "turn.interrupted" => {
+            AgentEventKind::TurnCompleted
+            | AgentEventKind::TurnFailed
+            | AgentEventKind::TurnInterrupted => {
                 let turn_id = event
                     .turn_id()
                     .filter(|t| !t.is_empty())
@@ -518,7 +524,7 @@ impl State {
                     if self.execution().get("activeTurnId") == Some(&turn)
                         || self.execution().get("uncertainTurnId") == Some(&turn)
                     {
-                        let outcome = &event.event_type()["turn.".len()..];
+                        let outcome = kind.turn_outcome().unwrap_or("completed");
                         self.set(
                             "execution",
                             execution(
@@ -535,11 +541,15 @@ impl State {
                 }
                 true
             }
-            "approval.requested" => self.upsert_blocker("approvals", event, payload),
-            "question.requested" => self.upsert_blocker("questions", event, payload),
-            "approval.resolved" => self.remove_blocker("approvals", payload.get("requestId")),
-            "question.resolved" => self.remove_blocker("questions", payload.get("requestId")),
-            "provider.connection.updated" => {
+            AgentEventKind::ApprovalRequested => self.upsert_blocker("approvals", event, payload),
+            AgentEventKind::QuestionRequested => self.upsert_blocker("questions", event, payload),
+            AgentEventKind::ApprovalResolved => {
+                self.remove_blocker("approvals", payload.get("requestId"))
+            }
+            AgentEventKind::QuestionResolved => {
+                self.remove_blocker("questions", payload.get("requestId"))
+            }
+            AgentEventKind::ProviderConnectionUpdated => {
                 if payload.get("scope") != Some(&Value::from("transport")) {
                     return true;
                 }
@@ -570,9 +580,24 @@ impl State {
                 );
                 true
             }
-            // Content events still advance the control revision, making feed cursors
-            // total-order every canonical fact even when control fields are unchanged.
-            _ => true,
+            // Content and non-control events still advance the control revision,
+            // total-ordering every canonical fact even when control fields stay unchanged.
+            AgentEventKind::SessionUpdated
+            | AgentEventKind::UserMessage
+            | AgentEventKind::AssistantDelta
+            | AgentEventKind::AssistantCompleted
+            | AgentEventKind::ReasoningSummaryDelta
+            | AgentEventKind::PlanUpdated
+            | AgentEventKind::ToolStarted
+            | AgentEventKind::ToolProgress
+            | AgentEventKind::ToolCompleted
+            | AgentEventKind::CommandOutputDelta
+            | AgentEventKind::FileChangeUpdated
+            | AgentEventKind::UsageUpdated
+            | AgentEventKind::ProviderNotification
+            | AgentEventKind::ProviderActivity
+            | AgentEventKind::ProviderWarning
+            | AgentEventKind::ProviderError => true,
         }
     }
 

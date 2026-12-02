@@ -1,5 +1,6 @@
 //! `transcript/content-readers.mjs`: bounded readers of native payload
 //! content.
+use crate::agent::contract::dto::UsageMetrics;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::migrations::legacy_file_change_evidence::legacy_file_change_evidence;
@@ -104,22 +105,9 @@ pub fn read_questions(value: Option<&Value>) -> Value {
     )
 }
 
-/// `pickUsage(payload)`.
+/// `pickUsage(payload)`: typed bounded extraction across Claude, Codex, ACP, and Pi.
 pub fn pick_usage(payload: &Value) -> Value {
-    let mut usage = Map::new();
-    for key in [
-        "inputTokens",
-        "outputTokens",
-        "cachedTokens",
-        "cost",
-        "contextWindow",
-        "tokens",
-    ] {
-        if let Some(value) = payload.get(key).filter(|v| js::finite_number(v).is_some()) {
-            usage.insert(key.into(), value.clone());
-        }
-    }
-    Value::Object(usage)
+    UsageMetrics::from_payload(payload).to_value()
 }
 
 const SAFE_DETAIL_KEYS: &[&str] = &[

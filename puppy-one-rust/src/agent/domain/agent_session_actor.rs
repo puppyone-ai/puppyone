@@ -17,6 +17,7 @@ use crate::agent::agent_events::{EnvelopeInput, count_text_bytes, create_agent_e
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::display_types::AgentDisplay;
+use crate::agent::contract::dto::AgentEvent;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_control;
 use crate::agent::contract::types::AgentEventView;
@@ -179,6 +180,13 @@ impl AgentSessionActor {
     }
     pub fn events(&self) -> Vec<Value> {
         self.events.iter().cloned().collect()
+    }
+    /// Committed replay events decoded into the typed canonical [`AgentEvent`] envelope.
+    pub fn typed_events(&self) -> Vec<AgentEvent> {
+        self.events
+            .iter()
+            .filter_map(|event| AgentEvent::from_value(event).ok())
+            .collect()
     }
     /// `actor.terminalOutcome(turnId)`.
     pub fn terminal_outcome(&self, turn_id: &str) -> Option<&str> {
@@ -538,6 +546,11 @@ impl SessionActor {
     /// `actor.events()`.
     pub fn events(&self) -> Vec<Value> {
         self.read(AgentSessionActor::events)
+    }
+
+    /// Typed canonical replay events owned by this actor.
+    pub fn typed_events(&self) -> Vec<AgentEvent> {
+        self.read(AgentSessionActor::typed_events)
     }
 
     /// `actor.snapshot()`.

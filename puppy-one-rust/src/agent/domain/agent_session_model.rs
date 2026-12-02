@@ -7,6 +7,9 @@ use super::agent_session_actor::{ActorOptions, SessionActor};
 use super::agent_session_control::is_agent_idle_disconnect;
 use crate::agent::agent_error::{AgentError, AgentResult};
 use crate::agent::agent_events::is_agent_event_envelope;
+use crate::agent::contract::dto::{
+    AgentEvent, Capabilities, Mode, Model, RuntimeDescriptor,
+};
 use crate::agent::contract::event_schema::sanitize_agent_event_envelope;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::runtime_schema::{
@@ -325,6 +328,29 @@ impl AgentSession {
     pub fn events(&self) -> Vec<Value> {
         self.actor.events()
     }
+    /// Typed canonical events retained by this session's actor.
+    pub fn typed_events(&self) -> Vec<AgentEvent> {
+        self.actor.typed_events()
+    }
+    /// Typed runtime descriptor view of `session.runtime`.
+    pub fn typed_runtime(&self) -> RuntimeDescriptor {
+        serde_json::from_value(self.state().runtime.clone()).unwrap_or_default()
+    }
+    /// Typed runtime capabilities view of `session.capabilities`.
+    pub fn typed_capabilities(&self) -> Option<Capabilities> {
+        self.state()
+            .capabilities
+            .as_ref()
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+    }
+    /// Typed model catalog view of `session.models`.
+    pub fn typed_models(&self) -> Vec<Model> {
+        decode_models(&self.state().models)
+    }
+    /// Typed mode catalog view of `session.modes`.
+    pub fn typed_modes(&self) -> Vec<Mode> {
+        decode_modes(&self.state().modes)
+    }
     /// `session.terminalState`.
     pub fn terminal_state(&self) -> String {
         terminal_state_from_control(&self.control())
@@ -449,19 +475,24 @@ pub fn apply_inspection(session: &AgentSession, inspection: &Value) {
     {
         state.runtime = Obj::from(&state.runtime).spread(&descriptor).build();
     }
-    let model_connections = js::truthy_opt(inspection["capabilities"].get("modelConnections"));
-    let has_model =
-        |state: &SessionState, model: &str| state.models.iter().any(|m| m["model"] == model);
+    let typed_models = decode_models(&state.models);
+    let typed_modes = decode_modes(&state.modes);
+    let model_connections = state
+        .capabilities
+        .as_ref()
+        .and_then(|caps| serde_json::from_value::<Capabilities>(caps.clone()).ok())
+        .is_some_and(|caps| caps.model_connections);
+    let has_model = |model: &str| typed_models.iter().any(|m| m.model == model);
     if !model_connections
         && let Some(model) = state.selected_model.clone()
-        && !has_model(&state, &model)
+        && !has_model(&model)
     {
         state.selected_model = None;
     }
     if state.selected_model.is_none() && !model_connections {
         let mut provider_ids: Vec<String> = Vec::new();
-        for model in &state.models {
-            if let Some(id) = model_provider_id(model)
+        for model in &typed_models {
+            if let Some(id) = typed_model_provider_id(model)
                 && !provider_ids.contains(&id)
             {
                 provider_ids.push(id);
@@ -469,52 +500,36 @@ pub fn apply_inspection(session: &AgentSession, inspection: &Value) {
         }
         if provider_ids.len() <= 1 {
             let provider = provider_ids.first().cloned();
-            let provider_models: Vec<&Value> = state
-                .models
+            let provider_models: Vec<&Model> = typed_models
                 .iter()
-                .filter(|m| provider.is_none() || model_provider_id(m) == provider)
+                .filter(|m| provider.is_none() || typed_model_provider_id(m) == provider)
                 .collect();
             state.selected_model = provider_models
                 .iter()
-                .find(|m| js::truthy_opt(m.get("isDefault")))
+                .find(|m| m.is_default)
                 .or(provider_models.first())
-                .and_then(|m| m["model"].as_str().map(str::to_string));
+                .filter(|m| !m.model.is_empty())
+                .map(|m| m.model.clone());
         }
     }
     if state.selected_model.is_none() && model_connections {
-        let defaults: Vec<&Value> = state
-            .models
-            .iter()
-            .filter(|m| js::truthy_opt(m.get("isDefault")))
-            .collect();
-        state.selected_model = (defaults.len() == 1)
-            .then(|| defaults[0]["model"].as_str().map(str::to_string))
-            .flatten();
+        let defaults: Vec<&Model> = typed_models.iter().filter(|m| m.is_default).collect();
+        state.selected_model = (defaults.len() == 1 && !defaults[0].model.is_empty())
+            .then(|| defaults[0].model.clone());
     }
     let selected = state
         .selected_model
-        .as_ref()
-        .and_then(|model| state.models.iter().find(|m| m["model"] == model.as_str()))
-        .cloned();
+        .as_deref()
+        .and_then(|model| typed_models.iter().find(|m| m.model == model));
     let efforts: Vec<String> = selected
-        .as_ref()
-        .and_then(|m| m["variants"].as_array())
-        .map(|v| {
-            v.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
+        .and_then(|m| m.variants.clone())
         .unwrap_or_default();
     if state
         .selected_effort
         .as_ref()
         .is_none_or(|effort| !efforts.contains(effort))
     {
-        let default_variant = selected
-            .as_ref()
-            .and_then(|m| m["defaultVariant"].as_str())
-            .map(str::to_string);
+        let default_variant = selected.and_then(|m| m.default_variant.clone());
         state.selected_effort = match default_variant {
             Some(variant) if efforts.contains(&variant) => Some(variant),
             _ if efforts.iter().any(|e| e == "medium") => Some("medium".into()),
@@ -522,12 +537,12 @@ pub fn apply_inspection(session: &AgentSession, inspection: &Value) {
         };
     }
     if state.selected_mode.is_none() {
-        state.selected_mode = state
-            .modes
+        state.selected_mode = typed_modes
             .iter()
-            .find(|m| js::truthy_opt(m.get("isDefault")))
-            .or(state.modes.first())
-            .and_then(|m| m["id"].as_str().map(str::to_string));
+            .find(|m| m.is_default)
+            .or(typed_modes.first())
+            .filter(|m| !m.id.is_empty())
+            .map(|m| m.id.clone());
     }
 }
 
@@ -623,13 +638,24 @@ pub fn terminal_state_from_control(control: &Value) -> String {
         .to_string()
 }
 
-fn model_provider_id(model: &Value) -> Option<String> {
-    if let Some(id) = model["providerId"].as_str().filter(|id| !id.is_empty()) {
+fn decode_models(raw: &[Value]) -> Vec<Model> {
+    raw.iter()
+        .filter_map(|value| serde_json::from_value(value.clone()).ok())
+        .collect()
+}
+
+fn decode_modes(raw: &[Value]) -> Vec<Mode> {
+    raw.iter()
+        .filter_map(|value| serde_json::from_value(value.clone()).ok())
+        .collect()
+}
+
+fn typed_model_provider_id(model: &Model) -> Option<String> {
+    if let Some(id) = model.provider_id.as_deref().filter(|id| !id.is_empty()) {
         return Some(id.to_string());
     }
-    let name = model["model"].as_str()?;
-    let slash = name.find('/')?;
-    (slash > 0).then(|| name[..slash].to_string())
+    let slash = model.model.find('/')?;
+    (slash > 0).then(|| model.model[..slash].to_string())
 }
 
 fn normalize_sequence(value: i64) -> i64 {
