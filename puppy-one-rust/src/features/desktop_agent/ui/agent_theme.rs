@@ -60,6 +60,7 @@ impl AgentTheme {
         let text_muted = t.sidebar_text;
         let border_subtle = t.divider;
         let control_surface = mix(t.header, t.panel_raised, 0.82);
+        let ade_composer_edge = alpha(text, if t.dark { 0.26 } else { 0.42 });
         Self {
             canvas,
             text,
@@ -73,17 +74,18 @@ impl AgentTheme {
             // border, stronger while focused; sent prompts are borderless.
             // In the ADE View the chat leads, so the eye goes to the
             // composer first, then the person's own messages, and only then
-            // the sidebar's selection: the strong border with a darker edge
-            // while focused, and prompts clearly filled, a step above the
-            // sidebar's selected row. The IDE View's side chat stays quiet.
+            // the sidebar's selection: the darker edge at rest as while
+            // focused (the strong border read too faint), and prompts
+            // clearly filled, a step above the sidebar's selected row. The
+            // IDE View's side chat stays quiet.
             composer_surface: t.panel_raised,
             composer_border: if t.agent_stage {
-                t.border_strong
+                ade_composer_edge
             } else {
                 t.border
             },
             composer_border_focus: if t.agent_stage {
-                alpha(text, if t.dark { 0.26 } else { 0.42 })
+                ade_composer_edge
             } else {
                 t.border_strong
             },
