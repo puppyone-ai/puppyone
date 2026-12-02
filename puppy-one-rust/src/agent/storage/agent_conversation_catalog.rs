@@ -6,7 +6,7 @@ use crate::agent::agent_error::{AgentError, AgentResult};
 use crate::agent::application::ports::{Guard, HistoryCatalog, Pending};
 use crate::agent::contract::history_schema::{history_date, history_native_id};
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::migrations::legacy_session_format::{
+use super::legacy_session_format::{
     migrated_runtime_descriptor, resolve_persisted_runtime_id,
 };
 use crate::agent::tasks::{SharedTask, shared};
@@ -57,10 +57,38 @@ const PRESERVED_ON_DISCOVERY: &[&str] = &[
 /// `logger.warn(message)`.
 pub type Logger = Rc<dyn Fn(&str)>;
 
-/// The catalog's file operations (`fs.promises.readFile` / `rename`).
+/// The catalog's file operations (`fs.promises.readFile` / `writeFile` / `rename`).
 pub trait CatalogFileSystem {
     fn read(&self, path: &Path) -> LocalBoxFuture<'static, std::io::Result<String>>;
+    fn write_temp(
+        &self,
+        parent: Option<&Path>,
+        temporary: &Path,
+        payload: Vec<u8>,
+    ) -> LocalBoxFuture<'static, std::io::Result<()>> {
+        let parent = parent.map(Path::to_path_buf);
+        let temporary = temporary.to_path_buf();
+        Box::pin(async move { write_private_temp(parent.as_deref(), &temporary, &payload) })
+    }
     fn rename(&self, from: &Path, to: &Path) -> LocalBoxFuture<'static, std::io::Result<()>>;
+    fn remove_temp(&self, path: &Path) -> LocalBoxFuture<'static, std::io::Result<()>> {
+        let path = path.to_path_buf();
+        Box::pin(async move { std::fs::remove_file(path) })
+    }
+}
+
+fn write_private_temp(
+    parent: Option<&Path>,
+    temporary: &Path,
+    payload: &[u8],
+) -> std::io::Result<()> {
+    if let Some(parent) = parent {
+        crate::platform::fs::create_private_dir_all(parent)?;
+    }
+    std::io::Write::write_all(
+        &mut crate::platform::fs::open_private_truncate(temporary)?,
+        payload,
+    )
 }
 
 struct NativeFileSystem;
@@ -68,11 +96,43 @@ struct NativeFileSystem;
 impl CatalogFileSystem for NativeFileSystem {
     fn read(&self, path: &Path) -> LocalBoxFuture<'static, std::io::Result<String>> {
         let path = path.to_path_buf();
-        Box::pin(async move { std::fs::read_to_string(path) })
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+        })
+    }
+    fn write_temp(
+        &self,
+        parent: Option<&Path>,
+        temporary: &Path,
+        payload: Vec<u8>,
+    ) -> LocalBoxFuture<'static, std::io::Result<()>> {
+        let parent = parent.map(Path::to_path_buf);
+        let temporary = temporary.to_path_buf();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                write_private_temp(parent.as_deref(), &temporary, &payload)
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+        })
     }
     fn rename(&self, from: &Path, to: &Path) -> LocalBoxFuture<'static, std::io::Result<()>> {
         let (from, to) = (from.to_path_buf(), to.to_path_buf());
-        Box::pin(async move { std::fs::rename(from, to) })
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || std::fs::rename(from, to))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+        })
+    }
+    fn remove_temp(&self, path: &Path) -> LocalBoxFuture<'static, std::io::Result<()>> {
+        let path = path.to_path_buf();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || std::fs::remove_file(path))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+        })
     }
 }
 
@@ -254,7 +314,8 @@ impl AgentConversationCatalog {
         error
     }
 
-    /// `persist(next, truncated, guard)`: an atomic owner-only replacement.
+    /// `persist(next, truncated, guard)`: an atomic owner-only replacement
+    /// offloaded from the single-threaded Agent host event loop on `NativeFileSystem`.
     async fn persist(
         &self,
         next: &[Value],
@@ -262,9 +323,6 @@ impl AgentConversationCatalog {
         guard: Option<&Guard>,
     ) -> AgentResult<()> {
         let path = &self.0.file_path;
-        if let Some(parent) = path.parent() {
-            crate::platform::fs::create_private_dir_all(parent)?;
-        }
         let temporary = PathBuf::from(format!(
             "{}.{}.{}.tmp",
             path.to_string_lossy(),
@@ -272,16 +330,17 @@ impl AgentConversationCatalog {
             uuid::Uuid::new_v4()
         ));
         let result = async {
-            let payload = serde_json::to_string_pretty(&json!({
+            let mut payload = serde_json::to_vec_pretty(&json!({
                 "version": CATALOG_VERSION,
                 "records": next,
                 "truncated": truncated,
             }))
             .map_err(|error| AgentError::new(error.to_string()))?;
-            std::io::Write::write_all(
-                &mut crate::platform::fs::open_private_truncate(&temporary)?,
-                format!("{payload}\n").as_bytes(),
-            )?;
+            payload.push(b'\n');
+            self.0
+                .file_system
+                .write_temp(path.parent(), &temporary, payload)
+                .await?;
             if let Some(guard) = guard {
                 guard()?;
             }
@@ -289,7 +348,9 @@ impl AgentConversationCatalog {
             Ok(())
         }
         .await;
-        let _ = std::fs::remove_file(&temporary);
+        if result.is_err() {
+            let _ = self.0.file_system.remove_temp(&temporary).await;
+        }
         result
     }
 

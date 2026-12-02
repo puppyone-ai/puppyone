@@ -6,7 +6,7 @@ use super::agent_conversation_catalog::{
 };
 use super::agent_session_repository::AgentSessionRepository;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::cache::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
+use super::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
 use crate::agent::contract::js;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
@@ -1123,5 +1123,66 @@ fn concurrent_reservation_and_discovery_share_an_identity_that_cannot_be_rebound
                 .unwrap()["providerSessionId"],
             "native-1"
         );
+    });
+}
+
+#[test]
+fn offloaded_catalog_writes_preserve_atomicity_and_clean_up_temp_files() {
+    run_local(async {
+        let Fixture {
+            _directory: dir,
+            file_path,
+            catalog,
+        } = fixture();
+        let first = json!({
+            "sessionId": "offload-1",
+            "workspaceRoot": "/workspace",
+            "runtimeId": "claude",
+            "runtime": { "id": "claude", "displayName": "Claude Code" },
+            "providerSessionId": "native-offload-1",
+            "title": "First",
+            "createdAt": "2026-09-01T00:00:00.000Z",
+            "updatedAt": "2026-09-01T00:00:01.000Z",
+        });
+        let second = json!({
+            "sessionId": "offload-2",
+            "workspaceRoot": "/workspace",
+            "runtimeId": "claude",
+            "runtime": { "id": "claude", "displayName": "Claude Code" },
+            "providerSessionId": "native-offload-2",
+            "title": "Second",
+            "createdAt": "2026-09-01T00:00:00.000Z",
+            "updatedAt": "2026-09-01T00:00:02.000Z",
+        });
+        let third = json!({
+            "sessionId": "offload-3",
+            "workspaceRoot": "/workspace",
+            "runtimeId": "claude",
+            "runtime": { "id": "claude", "displayName": "Claude Code" },
+            "providerSessionId": "native-offload-3",
+            "title": "Third",
+            "createdAt": "2026-09-01T00:00:00.000Z",
+            "updatedAt": "2026-09-01T00:00:03.000Z",
+        });
+        let (a, b, c) = futures_util::join!(
+            catalog.upsert_native(&first),
+            catalog.upsert_native(&second),
+            catalog.upsert_native(&third),
+        );
+        a.unwrap();
+        b.unwrap();
+        c.unwrap();
+
+        let reopened = open(&file_path);
+        let listed = reopened.list(Some("/workspace"), &json!({})).await.unwrap();
+        assert_eq!(listed.len(), 3);
+
+        // No stray `.tmp` files remain after atomic rename.
+        let tmp_files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(tmp_files.is_empty(), "leftover tmp files: {tmp_files:?}");
     });
 }
