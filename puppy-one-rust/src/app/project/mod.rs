@@ -61,6 +61,9 @@ pub(super) struct WindowProject {
     /// A hosted Agent conversation a link named, to show once its Project
     /// (the first) enters this window.
     pub pending_agent_session: Option<(String, String)>,
+    /// A hosted Cloud Project whose `+` button was clicked in the Agent sidebar
+    /// before that project was active; opens a fresh Team Channel once entered.
+    pub pending_new_hosted_chat: Option<String>,
     /// A published import remains owned by its dialog until opening succeeds.
     pub pending_import: Option<(PathBuf, Arc<std::sync::atomic::AtomicBool>)>,
     /// How many projects this window has entered (`workspaceEntryIntent`).

@@ -215,8 +215,11 @@ impl Sessions {
         }
     }
 
-    /// An empty Agent-view window starts on a new chat.
+    /// An empty Agent-view window starts on a new chat (unless showing a hosted Cloud Project).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.launcher.read(cx).is_hosted() {
+            return;
+        }
         let workbench = self.workbench.read(cx);
         if workbench.is_global_tabs() && workbench.global_tabs(cx).is_empty() {
             self.new_chat(None, window, cx);
@@ -233,6 +236,19 @@ impl Sessions {
     /// Whether a hosted Cloud Project Agent is currently open in this window.
     pub fn hosted_open(&self, cx: &App) -> bool {
         self.launcher.read(cx).is_hosted()
+    }
+
+    /// The hosted Cloud Project id currently open in this window, if any.
+    pub fn hosted_project(&self, cx: &App) -> Option<String> {
+        self.launcher.read(cx).hosted_project()
+    }
+
+    /// Switches the Agent bench back from an isolated hosted Cloud Project
+    /// container to this machine's global container when activating local work.
+    fn ensure_local_bench(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.launcher.read(cx).is_hosted() {
+            self.launcher.update(cx, |l, cx| l.show_local(root, cx));
+        }
     }
 
     /// Hosted Cloud sessions (Team Channels first, then private threads) for
@@ -675,6 +691,18 @@ impl Sessions {
             return;
         };
         let home = crate::platform::paths::home_dir();
+        let entry_root = focus
+            .as_ref()
+            .and_then(|c| card.chats.iter().find(|x| &x.id == c))
+            .or_else(|| {
+                self.focus
+                    .get(&card.id)
+                    .and_then(|c| card.chats.iter().find(|x| &x.id == c))
+            })
+            .or(card.chats.first())
+            .and_then(|c| c.folder.clone())
+            .unwrap_or_else(|| home.clone());
+        self.ensure_local_bench(entry_root, cx);
         for chat in &card.chats {
             if self.live.contains_key(&chat.id) {
                 continue;
@@ -728,6 +756,8 @@ impl Sessions {
     /// sent yet is shown instead, with whatever it holds, moved to that
     /// place.
     pub fn new_chat(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let home = crate::platform::paths::home_dir();
+        self.ensure_local_bench(home.clone(), cx);
         if let Some(card) = self.unsent() {
             if self.library.card(&card).is_some_and(|c| c.space != space) {
                 let place = Place {
@@ -738,7 +768,6 @@ impl Sessions {
             }
             return self.show_card(&card, None, window, cx);
         }
-        let home = crate::platform::paths::home_dir();
         self.make_room(&home, cx);
         let chat = Chat::draft(None);
         let chat_id = chat.id.clone();

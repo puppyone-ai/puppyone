@@ -32,22 +32,23 @@ pub(in crate::app) enum Navigate {
 
 /// `WindowAccountMenu`: whether the account rows show, and who is in.
 fn account(cx: &App) -> Option<bool> {
-    use crate::cloud::auth::Status;
-    let available = crate::features::flags::account_available(cx)
-        && crate::features::cloud::account::status(cx) != Some(Status::Restoring);
-    available.then(|| crate::features::cloud::account::has_account(cx))
+    match crate::app::user_account::state(cx) {
+        crate::app::user_account::UserAccountState::Unavailable => None,
+        crate::app::user_account::UserAccountState::SignedOut => Some(false),
+        crate::app::user_account::UserAccountState::SignedIn { .. } => Some(true),
+    }
 }
 
 /// `navigation.account`: the account rows show (the Homepage's brand then
 /// opens the menu even before anything is listed).
 pub(super) fn account_rows(cx: &App) -> bool {
-    account(cx).is_some()
+    crate::app::user_account::available(cx)
 }
 
 /// `windowNavigation.trailing`: Sign in at the Header's end, only while the
 /// account is available and no one is signed in.
 pub(super) fn signs_in(cx: &App) -> bool {
-    account(cx) == Some(false)
+    crate::app::user_account::signs_in(cx)
 }
 
 /// `WindowNavigationRows` into `menu`: `current` is the place the window

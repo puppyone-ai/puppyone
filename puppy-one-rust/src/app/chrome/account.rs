@@ -1,31 +1,18 @@
-//! The signed-in account at the Homepage Header's end: the person as a circle
-//! with their initial (a Space is a rounded square, a person a circle), which
-//! opens who is signed in, Account, Settings and Sign out. Signed out, the
-//! same place offers Sign in.
+//! The signed-in account at the Homepage / IDE Header's end, built over the
+//! shared [`crate::app::user_account`] facade.
 use super::*;
 use crate::{
+    app::user_account,
     localization::t as tr,
-    ui::{
-        appearance::ActiveAppearance as _,
-        components::{Menu, MenuItem, MenuVariant, PersonMark},
-    },
-    workspace::cloud::spaces::{mark_initial, mark_tone},
+    ui::components::Menu,
 };
 use gpui_kit::base::Selectable as _;
 
 const AVATAR: f32 = 22.;
-const MENU_WIDTH: f32 = 220.;
-
-/// The person's circle: one tone per email, its first letter.
-fn avatar(email: &str) -> PersonMark {
-    PersonMark::new(mark_tone(email) as usize, mark_initial(email)).side(AVATAR)
-}
 
 /// Who is signed in, when someone is.
 pub(super) fn email(cx: &App) -> Option<String> {
-    crate::features::cloud::account::snapshot(cx)?
-        .account
-        .map(|account| account.email)
+    user_account::email(cx)
 }
 
 impl WindowChrome {
@@ -35,7 +22,7 @@ impl WindowChrome {
         let trigger = Button::new("header-account")
             .debug_selector(|| "header-account".into())
             .variant(ButtonVariant::Titlebar)
-            .leading(avatar(email))
+            .leading(user_account::avatar(email, AVATAR))
             .accessibility_label(tr("settings.sidebar.account"))
             .tooltip(email.to_owned())
             .selected(open)
@@ -47,11 +34,11 @@ impl WindowChrome {
             .into_any_element()
     }
 
-    /// The account menu's rows: the email as a fact, then where the account
-    /// is managed, then Sign out.
+    /// The account menu's rows: delegated to the shared `user_account` kernel menu.
     pub(super) fn account_menu(&self, cx: &App) -> impl FnOnce(Menu) -> Menu + 'static {
+        use crate::ui::appearance::ActiveAppearance as _;
         let host = self.weak.clone();
-        let email = email(cx).unwrap_or_default();
+        let email = user_account::email(cx).unwrap_or_default();
         let muted = cx.palette().muted;
         let go = move |navigate: navigation::Navigate| {
             let host = host.clone();
@@ -62,23 +49,8 @@ impl WindowChrome {
                 });
             }
         };
-        move |menu| {
-            menu.variant(MenuVariant::Project)
-                .min_w(px(MENU_WIDTH))
-                .max_w(px(320.))
-                .item(MenuItem::new(email).fact(true).color(muted))
-                .separator()
-                .items([
-                    MenuItem::new(tr("settings.sidebar.account"))
-                        .on_click(go(navigation::Navigate::OpenAccount)),
-                    MenuItem::new(tr("shell.navigation.settings"))
-                        .on_click(go(navigation::Navigate::OpenSettings)),
-                ])
-                .separator()
-                .item(
-                    MenuItem::new(tr("settings.account.signOut"))
-                        .on_click(|_, cx| crate::features::cloud::account::sign_out(cx)),
-                )
-        }
+        let on_account = go(navigation::Navigate::OpenAccount);
+        let on_settings = go(navigation::Navigate::OpenSettings);
+        move |menu| user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
     }
 }

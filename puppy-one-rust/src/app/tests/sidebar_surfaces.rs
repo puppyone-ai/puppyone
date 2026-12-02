@@ -386,7 +386,7 @@ fn closing_last_workbench_tab_collapses_right_sidebar_and_reopening_creates_fres
         if let Some(root) = ws.local_root() {
             s.context.set_local_root(root.to_owned(), cx);
         }
-        s.agent.enter_workspace(&ws, cx);
+        s.agent.enter_workspace(&ws, false, cx);
         s.sidebar
             .update(cx, |b, cx| b.enter(ws.agent_target().map(|t| t.project.clone()), cx));
     });

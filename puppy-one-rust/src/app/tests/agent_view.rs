@@ -1081,3 +1081,153 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     assert!(cx.debug_bounds("workspace-view-switcher").is_none());
     assert!(cx.debug_bounds("header-changes").is_some());
 }
+
+#[gpui::test]
+fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
+    cx: &mut TestAppContext,
+) {
+    use crate::cloud::auth::{Status, sign_in_fixture};
+    use crate::features::cloud::account;
+
+    let (view, cx) = setup_agent_view(cx);
+    // 1. Signed-out state: ADE sidebar renders the shared Sign in footer row
+    //    and opens the shared CloudSignInDialog on click.
+    let (broker, browser, control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed-out account", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    draw(cx);
+    let sign_in_row = cx
+        .debug_bounds("agent-sidebar-sign-in")
+        .expect("ADE sidebar paints shared Sign in footer when signed out");
+    assert!(cx.debug_bounds("agent-sidebar-account").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-cloud-projects").is_none());
+
+    cx.simulate_click(sign_in_row.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(control.starts(), 0);
+    assert!(
+        cx.debug_bounds("cloud-sign-in-dialog").is_some(),
+        "clicking Sign in in ADE sidebar opens the shared Sign-In dialog"
+    );
+    command(&view, cx, Command::Escape);
+    draw(cx);
+
+    // 2. Signed-in state: footer switches to avatar + email and opens the
+    //    shared Account menu (email / Account / Settings / Sign out).
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed-in account", &|_, cx| {
+        account::has_account(cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-sign-in").is_none());
+    let account_row = cx
+        .debug_bounds("agent-sidebar-account")
+        .expect("ADE sidebar paints shared signed-in Account footer");
+    cx.simulate_click(account_row.center(), Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let email = cx
+        .update(|_, cx| account::snapshot(cx))
+        .and_then(|s| s.account)
+        .map(|a| a.email)
+        .expect("signed-in account email");
+    let email_row: &'static str = Box::leak(format!("menu-item:{email}").into_boxed_str());
+    let account_item: &'static str = Box::leak(
+        format!(
+            "menu-item:{}",
+            crate::localization::t("settings.sidebar.account")
+        )
+        .into_boxed_str(),
+    );
+    let settings_item: &'static str = Box::leak(
+        format!(
+            "menu-item:{}",
+            crate::localization::t("shell.navigation.settings")
+        )
+        .into_boxed_str(),
+    );
+    let sign_out_item: &'static str = Box::leak(
+        format!(
+            "menu-item:{}",
+            crate::localization::t("settings.account.signOut")
+        )
+        .into_boxed_str(),
+    );
+    assert!(cx.debug_bounds(email_row).is_some());
+    assert!(cx.debug_bounds(account_item).is_some());
+    assert!(cx.debug_bounds(settings_item).is_some());
+    let sign_out_bounds = cx
+        .debug_bounds(sign_out_item)
+        .expect("shared Account menu offers Sign out");
+    cx.simulate_click(sign_out_bounds.center(), Modifiers::none());
+    settle_cloud(&view, cx, "signed out via ADE sidebar menu", &|_, cx| {
+        !account::has_account(cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-account").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-sign-in").is_some());
+}
+
+#[gpui::test]
+fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{CatalogState, account};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog hydrated in ADE view", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    assert!(cx.debug_bounds("agent-sidebar-machine").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-cloud-projects").is_some());
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("ADE sidebar lists signed-in Cloud Project alongside This Mac");
+
+    // Clicking the Cloud Project opens its hosted workspace, binds AgentBench
+    // to its isolated Cloud container, and updates the right ContextDrawer.
+    cx.simulate_click(cloud_row.center(), Modifiers::none());
+    settle_cloud(&view, cx, "hosted Cloud Project entered in ADE view", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+            && s.agent.launcher.read(cx).hosted_project().as_deref() == Some("project-a")
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.launcher.read(cx).is_hosted());
+        assert_eq!(s.hosted_project(cx).as_deref(), Some("project-a"));
+    });
+
+    // Clicking This Mac directly returns cleanly from the hosted Cloud Project
+    // to local work (both AgentBench and the window workspace).
+    let this_mac = cx
+        .debug_bounds("agent-sidebar-machine")
+        .expect("This Mac machine header");
+    cx.simulate_click(this_mac.center(), Modifiers::none());
+    settle_cloud(&view, cx, "returned to local This Mac workspace", &|s, cx| {
+        !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.launcher.read(cx).is_hosted());
+        assert!(s.hosted_project(cx).is_none());
+    });
+}

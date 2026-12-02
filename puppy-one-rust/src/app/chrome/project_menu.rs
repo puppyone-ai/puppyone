@@ -480,19 +480,13 @@ impl WindowChrome {
 
         // 4. The person: Account and Settings, or Settings and Sign in.
         let mut person = vec![];
-        if let Some(email) =
-            super::account::email(cx).filter(|_| crate::features::cloud::account::has_account(cx))
+        if let crate::app::user_account::UserAccountState::SignedIn { email } =
+            crate::app::user_account::state(cx)
+            && !email.is_empty()
         {
-            use crate::workspace::cloud::spaces::{mark_initial, mark_tone};
             person.push(
                 MenuItem::new(tr("settings.sidebar.account"))
-                    .icon_element(
-                        crate::ui::components::PersonMark::new(
-                            mark_tone(&email) as usize,
-                            mark_initial(&email),
-                        )
-                        .side(16.),
-                    )
+                    .icon_element(crate::app::user_account::avatar(&email, 16.))
                     .detail_below(email)
                     .on_click(navigate(Navigate::OpenAccount)),
             );

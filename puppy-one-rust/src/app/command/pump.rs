@@ -61,6 +61,9 @@ impl Shell {
                 {
                     p.record.pending_agent_session = None;
                 }
+                if p.record.pending_new_hosted_chat.as_deref() == Some(project.as_str()) {
+                    p.record.pending_new_hosted_chat = None;
+                }
             });
             self.cloud
                 .update(cx, |c, cx| c.show_recovery(project, failure, cx));
@@ -99,7 +102,8 @@ impl Shell {
                 if let Some(root) = ws.local_root() {
                     self.context.set_local_root(root.to_owned(), cx);
                 }
-                self.agent.enter_workspace(&ws, cx);
+                self.agent
+                    .enter_workspace(&ws, self.is_agent_view(cx), cx);
                 self.sidebar.update(cx, |s, cx| s.enter(hosted, cx));
                 if let Some(entered_root) = ws.local_root() {
                     let entered_canon = entered_root
@@ -150,16 +154,26 @@ impl Shell {
             let hosted = self.hosted_project(cx);
             // A link's conversation opens in the Project it named, once that
             // Project is in.
-            let session = self.session.project.update(cx, |p, _| {
-                match (p.record.pending_agent_session.take(), hosted.as_deref()) {
+            let (session, start_team_chat) = self.session.project.update(cx, |p, _| {
+                let session = match (p.record.pending_agent_session.take(), hosted.as_deref()) {
                     (Some((project, session)), Some(open)) if project == open => Some(session),
                     _ => None,
-                }
+                };
+                let start_team_chat =
+                    match (p.record.pending_new_hosted_chat.take(), hosted.as_deref()) {
+                        (Some(project), Some(open)) if project == open => true,
+                        _ => false,
+                    };
+                (session, start_team_chat)
             });
             if let Some(session) = session {
                 self.sidebar
                     .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
                 self.agent.open_hosted_session(session, window, cx);
+            } else if start_team_chat {
+                self.agent
+                    .sessions
+                    .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
             }
             self.dialogs.update(cx, |d, cx| {
                 d.set_root(root, cx);
@@ -337,6 +351,17 @@ impl Shell {
         self.chrome
             .update(cx, |c, cx| c.set_session(view.clone(), cx));
         let hosted_id = view.hosted.clone();
+        let opening_cloud = view
+            .cloud_opening
+            .then(|| view.cloud_project.clone())
+            .flatten();
+        let active_cloud_name = hosted_id
+            .as_ref()
+            .map(|_| view.name.clone())
+            .filter(|n| !n.trim().is_empty());
+        self.agent.sidebar.update(cx, |s, cx| {
+            s.set_cloud_context(opening_cloud, active_cloud_name, cx)
+        });
         self.sidebar
             .update(cx, |s, cx| s.set_window_context(home, hosted_id, cx));
         let popover = self.chrome.read(cx).popover;

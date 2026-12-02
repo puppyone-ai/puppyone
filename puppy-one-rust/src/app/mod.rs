@@ -42,6 +42,7 @@ pub(crate) mod right_sidebar;
 mod session;
 mod sessions;
 mod sidebar;
+mod user_account;
 mod views;
 mod window_cloud;
 mod window_sync;
@@ -192,7 +193,8 @@ impl Shell {
         explorer_view.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         editor.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         let context = context::ContextTools::new(window, cx);
-        let agent = agent_bench::AgentCore::new(&preferences, initial_view, window, cx);
+        let agent =
+            agent_bench::AgentCore::new(&preferences, catalog.clone(), initial_view, window, cx);
         let cloud = cx.new(|cx| {
             window_cloud::WindowCloud::new(
                 preferences.clone(),
@@ -293,6 +295,7 @@ impl Shell {
         s.wire(&s.agent.bench.clone(), Self::agent_bench_event, window, cx);
         s.wire(&s.agent.launcher.clone(), Self::agent_launcher_event, window, cx);
         s.wire(&s.agent.sessions.clone(), Self::sessions_event, window, cx);
+        s.wire(&s.agent.sidebar.clone(), Self::agent_sidebar_event, window, cx);
         s.wire(&s.cloud.clone(), Self::cloud_event, window, cx);
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);

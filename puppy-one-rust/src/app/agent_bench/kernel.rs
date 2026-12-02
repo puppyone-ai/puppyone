@@ -9,6 +9,7 @@ use super::{AgentBenchLauncher, compose};
 use crate::app::{agent_sidebar::AgentSidebar, sessions::Sessions};
 use crate::features::{
     agent_bench::{AgentBench, ItemKind},
+    cloud::CloudCatalog,
     desktop_agent::AgentChatTabPanel,
     settings::{AgentRoutingPreferences, PreferencesStore, WorkspaceView},
 };
@@ -34,6 +35,7 @@ pub(in crate::app) struct AgentCore {
 impl AgentCore {
     pub fn new(
         preferences: &Entity<PreferencesStore>,
+        catalog: Entity<CloudCatalog>,
         initial_view: WorkspaceView,
         window: &mut Window,
         cx: &mut App,
@@ -44,7 +46,9 @@ impl AgentCore {
         let store = preferences.clone();
         launcher.update(cx, |l, cx| l.set_preference_store(store, cx));
         let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
-        let sidebar = cx.new(|cx| AgentSidebar::new(sessions.clone(), cx));
+        let sidebar = cx.new(|cx| {
+            AgentSidebar::new(sessions.clone(), catalog, preferences.clone(), window, cx)
+        });
         Self {
             bench,
             launcher,
@@ -85,6 +89,7 @@ impl AgentCore {
         if is_agent {
             if let Some(target) = workspace.and_then(|ws| ws.agent_target()) {
                 self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+                self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
             } else {
                 let root = workspace
                     .and_then(|ws| ws.local_root())
@@ -104,12 +109,24 @@ impl AgentCore {
     }
 
     /// Binds `AgentBench` to a newly entered local or hosted project.
-    pub fn enter_workspace(&self, workspace: &Workspace, cx: &mut App) {
+    pub fn enter_workspace(&self, workspace: &Workspace, is_agent: bool, cx: &mut App) {
         if let Some(root) = workspace.local_root() {
             let root = root.to_owned();
             self.launcher.update(cx, |l, cx| l.show_local(root, cx));
         } else if let Some(target) = workspace.agent_target() {
             self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+            if is_agent {
+                self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
+            }
+        }
+    }
+
+    /// Leaves any hosted Cloud Agent container (e.g. when Cloud authority is
+    /// revoked on sign-out) and falls back cleanly to the local home root.
+    pub fn leave_hosted(&self, cx: &mut App) {
+        if self.launcher.read(cx).is_hosted() {
+            let home = crate::platform::paths::home_dir();
+            self.launcher.update(cx, |l, cx| l.show_local(home, cx));
         }
     }
 

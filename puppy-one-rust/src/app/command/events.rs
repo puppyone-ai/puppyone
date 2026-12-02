@@ -125,6 +125,7 @@ impl Shell {
             cx,
         );
         if is_agent {
+            self.refresh_cloud_catalog(false, cx);
             self.agent
                 .sessions
                 .update(cx, |s, cx| s.ensure_started(window, cx));
@@ -275,6 +276,7 @@ impl Shell {
             return;
         };
         if hosted {
+            self.agent.leave_hosted(cx);
             self.dialogs
                 .update(cx, |d, cx| d.set_cloud_project(None, cx));
             self.close_workspace_sidebars(window, cx);
@@ -692,7 +694,65 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 if let Some(folder) = folder.clone() {
                     self.sync_local_workspace_silently(folder, window, cx);
+                } else if self.hosted_project(cx).is_some() {
+                    self.sync_local_workspace_silently(
+                        crate::platform::paths::home_dir(),
+                        window,
+                        cx,
+                    );
                 }
+            }
+        }
+        cx.notify();
+    }
+    /// What Puppy Two's left Agent sidebar asks of the window.
+    pub(in crate::app) fn agent_sidebar_event(
+        &mut self,
+        event: &agent_sidebar::AgentSidebarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use agent_sidebar::AgentSidebarEvent;
+        match event {
+            AgentSidebarEvent::OpenCloudProject {
+                project_id,
+                new_chat,
+            } => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                let already_shown = self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+                    && self
+                        .agent
+                        .launcher
+                        .read(cx)
+                        .hosted_project()
+                        .as_deref()
+                        == Some(project_id.as_str());
+                if already_shown {
+                    if *new_chat {
+                        self.agent
+                            .sessions
+                            .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
+                    }
+                    cx.notify();
+                    return;
+                }
+                self.session.project.update(cx, |p, _| {
+                    p.record.pending_new_hosted_chat =
+                        new_chat.then(|| project_id.clone());
+                });
+                self.open_cloud(project_id.clone(), cx);
+                self.receive(window, cx);
+            }
+            AgentSidebarEvent::RefreshCloudCatalog => {
+                self.refresh_cloud_catalog(true, cx);
+            }
+            AgentSidebarEvent::SignIn => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
+            }
+            AgentSidebarEvent::OpenSettings(page) => {
+                return self.open_settings(*page, window, cx);
             }
         }
         cx.notify();
@@ -889,9 +949,10 @@ impl Shell {
             .project
             .update(cx, |p, cx| p.open_cloud(project, cx))
         {
-            self.session
-                .project
-                .update(cx, |p, _| p.record.pending_agent_session = None);
+            self.session.project.update(cx, |p, _| {
+                p.record.pending_agent_session = None;
+                p.record.pending_new_hosted_chat = None;
+            });
             self.show_error(error, cx);
         }
         cx.notify();
@@ -914,9 +975,10 @@ impl Shell {
             .project
             .update(cx, |p, cx| p.session_settled(cx));
         if let Some(Err(error)) = settled {
-            self.session
-                .project
-                .update(cx, |p, _| p.record.pending_agent_session = None);
+            self.session.project.update(cx, |p, _| {
+                p.record.pending_agent_session = None;
+                p.record.pending_new_hosted_chat = None;
+            });
             self.show_error(error, cx);
         }
     }

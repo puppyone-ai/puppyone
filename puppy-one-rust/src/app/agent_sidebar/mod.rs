@@ -14,25 +14,46 @@
 //! store as a command. Menus and names being edited are its own.
 use super::fill;
 use super::sessions::{Archived, Card, Machine, Mark, Place, Sessions, Space};
+use super::user_account::{self, UserAccountState};
 use crate::{
-    features::agent_bench::{CardDrag, Id, PaneDrag},
+    features::{
+        agent_bench::{CardDrag, Id, PaneDrag},
+        cloud::{CatalogState, CloudCatalog},
+        settings::{Page, PreferencesStore},
+    },
     localization::{Arg, t as tr, tf},
     theme::{self, Theme, metric},
     ui::{
         agent_brand_mark::{LauncherIdentity, tile_glyph_at},
         appearance::ActiveAppearance,
         components::{
-            AnchoredMenu, Icon, Menu, MenuItem, MenuVariant, ProductIcon, RowActionButton,
-            RowVariant, SidebarRow, Spinner,
+            AnchoredMenu, Icon, Menu, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
+            RowActionButton, RowVariant, SidebarRow, Spinner,
         },
         form_input::{InputEvent, TextInput},
     },
+    workspace::cloud::catalog::CloudEntry,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Selectable as _, h_flex, v_flex},
     component::Sizable as _,
 };
+use std::collections::HashSet;
+
+/// What Puppy Two's Agent sidebar asks of the window shell.
+pub(in crate::app) enum AgentSidebarEvent {
+    /// Opens a hosted Cloud Project from the sidebar (optionally starting a
+    /// fresh hosted Team Channel once inside).
+    OpenCloudProject { project_id: String, new_chat: bool },
+    /// Retries loading the shared Cloud Project catalog after a failure.
+    RefreshCloudCatalog,
+    /// Opens the shared Sign-In dialog from the sidebar's account footer.
+    SignIn,
+    /// Opens a Settings page (Account or General) from the sidebar's account menu.
+    OpenSettings(Page),
+}
+impl EventEmitter<AgentSidebarEvent> for AgentSidebar {}
 
 /// A tile's edge.
 const HAIRLINE: f32 = 0.5;
@@ -63,6 +84,16 @@ enum Naming {
 
 pub(super) struct AgentSidebar {
     sessions: Entity<Sessions>,
+    catalog: Entity<CloudCatalog>,
+    preferences: Entity<PreferencesStore>,
+    /// Cloud Project id currently opening in this window (if any).
+    opening_cloud: Option<String>,
+    /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
+    active_cloud_name: Option<String>,
+    /// Cloud Project ids whose nested channel list is collapsed by the user.
+    collapsed_cloud: HashSet<String>,
+    /// Whether the shared bottom Account popover menu is open.
+    account_menu_open: bool,
     menu: Option<SidebarMenu>,
     renaming: Option<(Naming, Entity<TextInput>)>,
     archived_open: bool,
@@ -70,14 +101,50 @@ pub(super) struct AgentSidebar {
 }
 
 impl AgentSidebar {
-    pub fn new(sessions: Entity<Sessions>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        sessions: Entity<Sessions>,
+        catalog: Entity<CloudCatalog>,
+        preferences: Entity<PreferencesStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&sessions, |_, _, cx| cx.notify()).detach();
+        cx.observe(&catalog, |_, _, cx| cx.notify()).detach();
+        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+        crate::features::cloud::account::observe(window, cx, |s, _, cx| {
+            if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
+                s.account_menu_open = false;
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             sessions,
+            catalog,
+            preferences,
+            opening_cloud: None,
+            active_cloud_name: None,
+            collapsed_cloud: HashSet::new(),
+            account_menu_open: false,
             menu: None,
             renaming: None,
             archived_open: false,
             scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Updates the sidebar's view of any Cloud Project currently opening or
+    /// active in this window so loading spinners and fallback titles stay live.
+    pub fn set_cloud_context(
+        &mut self,
+        opening_cloud: Option<String>,
+        active_cloud_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opening_cloud != opening_cloud || self.active_cloud_name != active_cloud_name {
+            self.opening_cloud = opening_cloud;
+            self.active_cloud_name = active_cloud_name;
+            cx.notify();
         }
     }
 
@@ -288,7 +355,7 @@ impl AgentSidebar {
             .title()
             .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
             .into();
-        let shown = s.shown() == Some(id.as_str());
+        let shown = !s.hosted_open(cx) && s.shown() == Some(id.as_str());
         let menu_open = self
             .menu
             .as_ref()
@@ -380,8 +447,22 @@ impl AgentSidebar {
         row.into_any_element()
     }
 
+    fn return_to_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.account_menu_open = false;
+        let shown = self.sessions.read(cx).shown().map(str::to_owned);
+        match shown {
+            Some(id) => self.show_card(&id, None, window, cx),
+            None => self.new_chat(None, window, cx),
+        }
+    }
+
     /// The machine's head: its mark and name; hovering offers a new Space.
-    fn render_machine(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+    /// While a hosted Cloud Project is active, clicking This Mac returns to
+    /// local work.
+    fn render_machine(&self, s: &Sessions, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let hosted = s.hosted_open(cx);
+        let hover_bg = t.hover;
         h_flex()
             .id("agent-sidebar-machine")
             .debug_selector(|| "agent-sidebar-machine".into())
@@ -391,9 +472,15 @@ impl AgentSidebar {
             .pr(px(2.))
             .gap(px(8.))
             .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.content))
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.sidebar_text)
+            .when(hosted, |d| {
+                d.cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(|s, _, window, cx| s.return_to_local(window, cx)))
+            })
             .child(
                 div()
                     .size(px(metric::SIDEBAR_ICON_SLOT))
@@ -718,81 +805,385 @@ impl AgentSidebar {
             .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
     }
 
-    fn render_cloud_channels(
+    fn open_cloud_project(
+        &mut self,
+        project_id: String,
+        new_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.account_menu_open = false;
+        self.collapsed_cloud.remove(&project_id);
+        cx.emit(AgentSidebarEvent::OpenCloudProject {
+            project_id,
+            new_chat,
+        });
+        cx.notify();
+    }
+
+    fn toggle_cloud_project_collapsed(&mut self, project_id: String, cx: &mut Context<Self>) {
+        if !self.collapsed_cloud.remove(&project_id) {
+            self.collapsed_cloud.insert(project_id);
+        }
+        cx.notify();
+    }
+
+    /// Cloud Projects from the shared `CloudCatalog`, rendered as peer computer
+    /// heads alongside `This Mac`. Clicking an inactive Cloud Project enters
+    /// its hosted workspace (Agent + right ContextDrawer); the active Cloud
+    /// Project expands its hosted Team Channels and private threads directly
+    /// beneath its header.
+    fn render_cloud_projects(
         &self,
         s: &Sessions,
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if !s.hosted_open(cx) {
+        let cloud_on = crate::features::flags::cloud_enabled(&self.preferences, cx);
+        let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let active_hosted = s.hosted_project(cx);
+        if !(cloud_on && signed_in) && active_hosted.is_none() {
             return None;
         }
-        let channels = s.hosted_sessions(cx);
-        let heading = h_flex()
-            .w_full()
-            .h(px(26.))
-            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
-            .pr(px(4.))
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(theme::ty().left.meta))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.muted)
-                    .child(tr("cloud.agent.sidebar.channels")),
-            )
-            .child(
-                RowActionButton::new(
-                    "agent-sidebar-new-team-chat",
-                    Icon::new("plus").small().stroke(1.9),
-                )
-                .label(tr("cloud.agent.sidebar.newTeamChat"))
-                .on_click(cx.listener(|s, _, window, cx| {
-                    cx.stop_propagation();
-                    s.new_hosted_team_chat(window, cx);
-                })),
+        let catalog = self.catalog.read(cx);
+        let mut entries: Vec<CloudEntry> = match &catalog.state {
+            CatalogState::Ready(list) => list.clone(),
+            _ => Vec::new(),
+        };
+        entries.sort_by(|a, b| {
+            let at = catalog.activity.get(&a.id).copied().or(a.updated);
+            let bt = catalog.activity.get(&b.id).copied().or(b.updated);
+            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+        });
+        if let Some(active_id) = &active_hosted
+            && !entries.iter().any(|e| &e.id == active_id)
+        {
+            let name = self
+                .active_cloud_name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
+            entries.insert(
+                0,
+                CloudEntry {
+                    id: active_id.clone(),
+                    name,
+                    org: None,
+                    updated: None,
+                    can_rename: false,
+                    can_delete: false,
+                },
             );
+        }
         let mut section = v_flex()
+            .id("agent-sidebar-cloud-projects")
+            .debug_selector(|| "agent-sidebar-cloud-projects".into())
             .w_full()
             .mb(px(8.))
             .pb(px(8.))
             .border_b_1()
-            .border_color(t.sidebar_divider)
-            .child(heading);
-        for (idx, session) in channels.into_iter().enumerate() {
-            let shared = session.is_shared();
-            let title = session
-                .title
-                .clone()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| {
-                    tr(if shared {
-                        "cloud.agent.channel.team"
-                    } else {
-                        "agent.header.newChat"
+            .border_color(t.sidebar_divider);
+        if entries.is_empty() {
+            match &catalog.state {
+                CatalogState::Loading => {
+                    section = section.child(
+                        h_flex()
+                            .id("agent-sidebar-cloud-loading")
+                            .debug_selector(|| "agent-sidebar-cloud-loading".into())
+                            .h(px(theme::control()))
+                            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+                            .pr(px(6.))
+                            .gap(px(8.))
+                            .items_center()
+                            .text_size(px(theme::ty().left.meta))
+                            .text_color(t.subtle)
+                            .child(
+                                div()
+                                    .size(px(metric::SIDEBAR_ICON_SLOT))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::product(ProductIcon::Cloud)
+                                            .with_size(px(16.))
+                                            .stroke(1.7)
+                                            .color(t.muted),
+                                    ),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(tr("cloud.home.loading")))
+                            .child(Spinner::new(
+                                "agent-sidebar-cloud-loading-spinner",
+                                theme::alpha(t.muted, 0.35),
+                                t.muted,
+                            )),
+                    );
+                    return Some(section.into_any_element());
+                }
+                CatalogState::Failed => {
+                    section = section.child(
+                        SidebarRow::new("agent-sidebar-cloud-retry")
+                            .debug_selector(|| "agent-sidebar-cloud-retry".into())
+                            .variant(RowVariant::Launcher)
+                            .leading(
+                                div()
+                                    .size(px(metric::SIDEBAR_ICON_SLOT))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::product(ProductIcon::Cloud)
+                                            .with_size(px(16.))
+                                            .stroke(1.7)
+                                            .color(t.muted),
+                                    ),
+                            )
+                            .label(format!(
+                                "{} · {}",
+                                tr("cloud.home.location.cloud"),
+                                tr("common.action.retry")
+                            ))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.menu = None;
+                                cx.emit(AgentSidebarEvent::RefreshCloudCatalog);
+                            })),
+                    );
+                    return Some(section.into_any_element());
+                }
+                CatalogState::Idle | CatalogState::Ready(_) => return None,
+            }
+        }
+        let channels = s.hosted_sessions(cx);
+        for (project_idx, entry) in entries.into_iter().enumerate() {
+            let is_active = active_hosted.as_deref() == Some(entry.id.as_str());
+            let is_opening = self.opening_cloud.as_deref() == Some(entry.id.as_str());
+            let expanded = is_active && !self.collapsed_cloud.contains(&entry.id);
+            let group = SharedString::from(format!("agent-sidebar-cloud-project-{project_idx}"));
+            let selector = format!("agent-sidebar-cloud-project-{}", entry.id);
+            let click_id = entry.id.clone();
+            let new_chat_id = entry.id.clone();
+            let hover_bg = t.hover;
+            let trailing: AnyElement = if is_opening {
+                div()
+                    .pr(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Spinner::new(
+                        SharedString::from(format!("agent-sidebar-cloud-opening-{}", entry.id)),
+                        theme::alpha(t.muted, 0.35),
+                        t.text,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .when(!is_active, |d| {
+                        d.invisible()
+                            .group_hover(group.clone(), |s| s.visible())
                     })
-                    .to_string()
-                });
-            let icon_name = if shared { "users" } else { "message-square" };
-            let mark = Self::tile(t)
+                    .child(
+                        RowActionButton::new(
+                            SharedString::from(format!("agent-sidebar-cloud-new-{}", entry.id)),
+                            Icon::new("plus").small().stroke(1.8),
+                        )
+                        .label(tr("cloud.agent.sidebar.newTeamChat"))
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            cx.stop_propagation();
+                            if is_active {
+                                s.new_hosted_team_chat(window, cx);
+                            } else {
+                                s.open_cloud_project(new_chat_id.clone(), true, cx);
+                            }
+                        })),
+                    )
+                    .into_any_element()
+            };
+            let header = h_flex()
+                .id(SharedString::from(format!("agent-sidebar-cloud-{}", entry.id)))
+                .debug_selector(move || selector.clone())
+                .group(group)
+                .h(px(theme::control()))
+                .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+                .pr(px(2.))
+                .gap(px(8.))
                 .items_center()
-                .justify_center()
-                .child(Icon::new(icon_name).with_size(px(12.)).stroke(1.8).color(t.muted))
-                .into_any_element();
-            let click_session = session.clone();
-            section = section.child(
-                SidebarRow::new(SharedString::from(format!("agent-sidebar-cloud-{idx}")))
-                    .debug_selector(move || format!("agent-sidebar-cloud-channel-{idx}"))
-                    .variant(RowVariant::Nav)
-                    .leading(mark)
-                    .label(title)
-                    .on_click(cx.listener(move |s, _, window, cx| {
-                        s.open_hosted_channel(click_session.clone(), window, cx);
-                    })),
-            );
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .cursor(theme::clickable_cursor())
+                .text_size(px(theme::ty().left.content))
+                .font_weight(FontWeight::MEDIUM)
+                .when(is_active, |d| d.bg(t.selected).text_color(t.text))
+                .when(!is_active, |d| {
+                    d.text_color(t.sidebar_text)
+                        .hover(move |s| s.bg(hover_bg))
+                })
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if is_active {
+                        s.toggle_cloud_project_collapsed(click_id.clone(), cx);
+                    } else {
+                        s.open_cloud_project(click_id.clone(), false, cx);
+                    }
+                }))
+                .child(
+                    div()
+                        .size(px(metric::SIDEBAR_ICON_SLOT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::product(ProductIcon::Cloud)
+                                .with_size(px(16.))
+                                .stroke(1.7)
+                                .color(if is_active { t.brand_blue } else { t.muted }),
+                        ),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(entry.name))
+                .child(trailing);
+            section = section.child(header);
+            if expanded {
+                for (idx, session) in channels.iter().enumerate() {
+                    let shared = session.is_shared();
+                    let title = session
+                        .title
+                        .clone()
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| {
+                            tr(if shared {
+                                "cloud.agent.channel.team"
+                            } else {
+                                "agent.header.newChat"
+                            })
+                            .to_string()
+                        });
+                    let icon_name = if shared { "users" } else { "message-square" };
+                    let mark = Self::tile(t)
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(icon_name)
+                                .with_size(px(12.))
+                                .stroke(1.8)
+                                .color(t.muted),
+                        )
+                        .into_any_element();
+                    let click_session = session.clone();
+                    section = section.child(
+                        SidebarRow::new(SharedString::from(format!(
+                            "agent-sidebar-cloud-ch-{project_idx}-{idx}"
+                        )))
+                        .debug_selector(move || format!("agent-sidebar-cloud-channel-{idx}"))
+                        .variant(RowVariant::Nav)
+                        .leading(mark)
+                        .label(title)
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            s.open_hosted_channel(click_session.clone(), window, cx);
+                        })),
+                    );
+                }
+            }
         }
         Some(section.into_any_element())
+    }
+
+    /// Shared User / Account footer decoupled from IDE View's chrome and
+    /// powered by [`crate::app::user_account`].
+    fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let content: AnyElement = match user_account::state(cx) {
+            UserAccountState::Unavailable => return None,
+            UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
+                .debug_selector(|| "agent-sidebar-sign-in".into())
+                .variant(RowVariant::Launcher)
+                .icon(Icon::new("log-in").small().stroke(1.75))
+                .label(tr("cloud.auth.signIn"))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::SignIn);
+                }))
+                .into_any_element(),
+            UserAccountState::SignedIn { email } => {
+                let display_label = if email.is_empty() {
+                    tr("settings.sidebar.account").to_owned()
+                } else {
+                    email.clone()
+                };
+                let avatar = div()
+                    .size(px(metric::SIDEBAR_ICON_SLOT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(user_account::avatar(&email, 20.));
+                let trigger = SidebarRow::new("agent-sidebar-account")
+                    .debug_selector(|| "agent-sidebar-account".into())
+                    .variant(RowVariant::Launcher)
+                    .open(self.account_menu_open)
+                    .leading(avatar)
+                    .label(display_label)
+                    .child(
+                        Icon::new("chevrons-up-down")
+                            .with_size(px(13.))
+                            .stroke(1.7)
+                            .color(t.subtle),
+                    );
+                let host = cx.weak_entity();
+                let open = self.account_menu_open;
+                let muted = t.muted;
+                let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
+                    .w_full()
+                    .anchor(Anchor::BottomLeft)
+                    .offset(px(4.))
+                    .open(open)
+                    .on_open_change({
+                        let host = host.clone();
+                        move |opened, _, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                if s.account_menu_open != *opened {
+                                    s.menu = None;
+                                    s.account_menu_open = *opened;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .trigger(trigger);
+                if open {
+                    let on_account = {
+                        let host = host.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.account_menu_open = false;
+                                cx.emit(AgentSidebarEvent::OpenSettings(Page::Account));
+                                cx.notify();
+                            });
+                        }
+                    };
+                    let on_settings = {
+                        let host = host.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.account_menu_open = false;
+                                cx.emit(AgentSidebarEvent::OpenSettings(Page::General));
+                                cx.notify();
+                            });
+                        }
+                    };
+                    popover = popover.menu(move |menu, _, _| {
+                        user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
+                    });
+                }
+                popover.into_any_element()
+            }
+        };
+        Some(
+            div()
+                .id("agent-sidebar-account-footer")
+                .w_full()
+                .flex_shrink_0()
+                .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+                .py(px(6.))
+                .border_t_1()
+                .border_color(t.sidebar_divider)
+                .child(content)
+                .into_any_element(),
+        )
     }
 
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
@@ -978,8 +1369,8 @@ impl Render for AgentSidebar {
             .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
             .pt(px(8.))
             .pb(px(12.))
-            .children(self.render_cloud_channels(s, &t, cx))
-            .child(self.render_machine(&t, cx));
+            .children(self.render_cloud_projects(s, &t, cx))
+            .child(self.render_machine(s, &t, cx));
         // Cards are numbered in the order they show, for captures and tests.
         let mut index = 0;
         let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
@@ -1016,6 +1407,7 @@ impl Render for AgentSidebar {
                 s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
             }));
         let archived = self.render_archived(s, &t, cx);
+        let account_footer = self.render_account_footer(&t, cx);
         let menu = self.render_menu(s, cx);
         v_flex()
             .id("agent-sidebar")
@@ -1045,6 +1437,7 @@ impl Render for AgentSidebar {
                     )),
             )
             .children(archived)
+            .children(account_footer)
             .children(menu)
     }
 }
