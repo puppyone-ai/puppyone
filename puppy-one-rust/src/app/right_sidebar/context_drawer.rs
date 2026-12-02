@@ -39,9 +39,6 @@ use gpui_kit::{
 /// `theme::HEADER` so it aligns flush with the window's top bar in headerless mode.
 pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
 
-/// Height of the nested file-preview breadcrumb bar inside the `Files` resource.
-const PREVIEW_SUBHEADER_HEIGHT: f32 = 32.;
-
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
     OpenFiles,
@@ -111,7 +108,9 @@ impl ContextDrawer {
         }
     }
 
-    fn preview_filename(&self, cx: &App) -> Option<String> {
+    /// Workspace-relative path of the active document split into optional
+    /// parent segments (`"docs / guide / "`) and filename (`"README.md"`).
+    fn preview_path(&self, cx: &App) -> Option<(Option<String>, String)> {
         let docs = self.context.docs.read(cx);
         let relative = docs
             .loading_active_pane()
@@ -121,7 +120,21 @@ impl ContextDrawer {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| relative.to_string_lossy().into_owned());
-        (!name.is_empty()).then_some(name)
+        if name.is_empty() {
+            return None;
+        }
+        let parent = relative
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| {
+                let joined = p
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                format!("{joined} / ")
+            });
+        Some((parent, name))
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -157,7 +170,7 @@ impl ContextDrawer {
                 .id(id)
                 .debug_selector(move || selector.into())
                 .h(px(26.))
-                .px(px(8.))
+                .px(px(9.))
                 .gap(px(5.))
                 .items_center()
                 .rounded(px(7.))
@@ -196,7 +209,7 @@ impl ContextDrawer {
             files_selected,
             Icon::product(ProductIcon::Folder)
                 .with_size(px(13.))
-                .stroke(1.65)
+                .stroke(1.55)
                 .color(if files_selected { t.text } else { t.muted })
                 .into_any_element(),
             tr("puppytwo.inspector.files").to_owned(),
@@ -211,7 +224,7 @@ impl ContextDrawer {
             screen_selected,
             Icon::new("monitor")
                 .with_size(px(13.))
-                .stroke(1.7)
+                .stroke(1.55)
                 .color(if screen_selected { t.text } else { t.muted })
                 .into_any_element(),
             tr("puppytwo.inspector.screen").to_owned(),
@@ -233,7 +246,7 @@ impl ContextDrawer {
             history_selected,
             Icon::new("history")
                 .with_size(px(13.))
-                .stroke(1.7)
+                .stroke(1.55)
                 .color(if history_selected { t.text } else { t.muted })
                 .into_any_element(),
             tr("puppytwo.inspector.history").to_owned(),
@@ -249,7 +262,7 @@ impl ContextDrawer {
             .w_full()
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
-            .pl(px(8.))
+            .pl(px(10.))
             .pr(px(metric::TITLEBAR_CONTENT_END))
             .border_b_1()
             .border_color(t.sidebar_divider)
@@ -286,60 +299,62 @@ impl ContextDrawer {
             .into_any_element()
     }
 
-    /// Compact breadcrumb strip shown inside `Files` when a document is open,
-    /// returning to the file tree without adding a 4th outer resource tab.
-    fn render_preview_subheader(&self, filename: String, cx: &mut Context<Self>) -> AnyElement {
+    /// Quiet, borderless inline path caption above an opened document inside
+    /// `Files` (no second header bar or divider); clicking returns to the tree.
+    fn render_preview_path(
+        &self,
+        parent: Option<String>,
+        filename: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty().ui;
         h_flex()
             .id("context-preview-bar")
             .debug_selector(|| "context-preview-bar".into())
             .w_full()
-            .h(px(PREVIEW_SUBHEADER_HEIGHT))
             .flex_shrink_0()
-            .px(px(8.))
-            .gap(px(4.))
+            .px(px(14.))
+            .pt(px(10.))
+            .pb(px(2.))
             .items_center()
             .bg(t.canvas)
-            .border_b_1()
-            .border_color(t.sidebar_divider)
             .child(
                 h_flex()
                     .id("context-preview-back")
+                    .group("context-preview-back")
                     .debug_selector(|| "context-preview-back".into())
-                    .h(px(22.))
-                    .px(px(6.))
-                    .gap(px(3.))
+                    .min_w_0()
+                    .max_w_full()
+                    .gap(px(4.))
                     .items_center()
-                    .rounded(px(6.))
-                    .text_size(px(ty.meta))
-                    .text_color(t.muted)
+                    .text_size(px(ty.caption))
+                    .line_height(px(16.))
                     .cursor(theme::navigation_cursor())
-                    .hover(move |s| s.bg(t.hover).text_color(t.text))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)))
                     .child(
                         Icon::new("chevron-left")
-                            .with_size(px(13.))
-                            .stroke(1.75)
-                            .color(t.muted),
+                            .with_size(px(12.))
+                            .stroke(1.6)
+                            .color(t.subtle),
                     )
-                    .child(tr("puppytwo.inspector.files")),
-            )
-            .child(
-                div()
-                    .text_size(px(ty.meta))
-                    .text_color(t.subtle)
-                    .child("/"),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(ty.meta))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text)
-                    .child(filename),
+                    .when_some(parent, |d, prefix| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(t.subtle)
+                                .group_hover("context-preview-back", move |s| s.text_color(t.text))
+                                .child(prefix),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(t.muted)
+                            .group_hover("context-preview-back", move |s| s.text_color(t.text))
+                            .child(filename),
+                    ),
             )
             .into_any_element()
     }
@@ -414,11 +429,11 @@ impl Render for ContextDrawer {
         }
         let body = match self.surface {
             Surface::Files => self.context.explorer.clone().cached(fill()).into_any_element(),
-            Surface::Preview => match self.preview_filename(cx) {
-                Some(filename) => v_flex()
+            Surface::Preview => match self.preview_path(cx) {
+                Some((parent, filename)) => v_flex()
                     .size_full()
                     .bg(cx.palette().canvas)
-                    .child(self.render_preview_subheader(filename, cx))
+                    .child(self.render_preview_path(parent, filename, cx))
                     .child(div().relative().flex_1().min_h_0().w_full().child(self.context.editor.clone()))
                     .into_any_element(),
                 None => self.render_empty_preview(cx),
