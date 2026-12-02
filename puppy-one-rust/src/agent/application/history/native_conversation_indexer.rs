@@ -12,7 +12,9 @@ use crate::agent::contract::history_schema::{
 use crate::agent::contract::js::Obj;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};
 use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
-use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
+use crate::agent::runtime::agent_session_history_port::{
+    HistoryCapability, resolve_agent_session_history_port,
+};
 use crate::agent::runtime::tasks::{Canceller, SharedTask, shared};
 use crate::clock;
 use crate::text;
@@ -475,7 +477,7 @@ impl NativeConversationIndexer {
                             .create_adapter(&scan.runtime_id, AdapterOptions::detached(selected.readiness.clone(), &scan.workspace_root))?;
                         *resource.adapter.borrow_mut() = Some(adapter.clone());
                         let port = resolve_agent_session_history_port(adapter.as_ref())?;
-                        let Some(port) = port.filter(|p| p.implements("discover")) else {
+                        let Some(port) = port.filter(|p| p.supports(HistoryCapability::Discover)) else {
                             return Ok(None);
                         };
                         let expected_scope = scan.source_scope_id.borrow().clone();

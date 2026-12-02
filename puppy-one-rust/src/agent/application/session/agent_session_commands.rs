@@ -12,6 +12,7 @@ use crate::agent::domain::agent_session_model::{
     SessionRecordInput, apply_provider_session, create_agent_session_record,
     require_connected_session, session_metadata, session_snapshot,
 };
+use crate::agent::runtime::agent_runtime_port::AdapterCapability;
 use crate::agent::runtime::sender::Sender;
 use crate::clock;
 use serde_json::{Value, json};
@@ -45,7 +46,7 @@ impl AgentSessionCommands {
         }
         let adapter = source
             .adapter()
-            .filter(|a| source.capability("fork") && a.implements("forkSession"));
+            .filter(|a| source.capability("fork") && a.supports(AdapterCapability::ForkSession));
         let Some(adapter) = adapter else {
             return Err(AgentError::new(
                 "The active Agent runtime does not support session forking.",
@@ -156,7 +157,7 @@ impl AgentSessionCommands {
                 if js::truthy_opt(request.get("archiveNative"))
                     && let Some(adapter) = active
                         .adapter()
-                        .filter(|a| a.implements("archiveNativeSession"))
+                        .filter(|a| a.supports(AdapterCapability::ArchiveNativeSession))
                 {
                     adapter
                         .archive_native_session(json!({ "threadId": active.provider_session_id() }))
@@ -202,7 +203,7 @@ impl AgentSessionCommands {
                 if delete_native
                     && let Some(adapter) = active
                         .adapter()
-                        .filter(|a| a.implements("deleteNativeSession"))
+                        .filter(|a| a.supports(AdapterCapability::DeleteNativeSession))
                 {
                     adapter
                         .delete_native_session(json!({ "threadId": active.provider_session_id() }))
@@ -240,9 +241,9 @@ impl AgentSessionCommands {
                 "Stop the active turn before compacting this session.",
             ));
         }
-        let adapter = session
-            .adapter()
-            .filter(|a| session.capability("compaction") && a.implements("compactSession"));
+        let adapter = session.adapter().filter(|a| {
+            session.capability("compaction") && a.supports(AdapterCapability::CompactSession)
+        });
         let Some(adapter) = adapter else {
             return Err(AgentError::new(
                 "The active Agent runtime does not support session compaction.",

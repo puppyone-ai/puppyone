@@ -17,7 +17,7 @@ use crate::agent::contract::runtime_schema::{
     normalize_capability_snapshot, sanitize_agent_runtime_descriptor,
 };
 use crate::agent::contract::types::AgentEventView;
-use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
+use crate::agent::runtime::agent_runtime_port::{AdapterEventMessage, AgentRuntimeAdapter};
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::SharedTask;
 use crate::clock;
@@ -69,7 +69,7 @@ pub struct SessionState {
     pub history_coverage: Option<String>,
     pub model_binding_revision: Option<String>,
     pub native_persistence_confirmed: bool,
-    pub bootstrap_events: Option<Vec<Value>>,
+    pub bootstrap_events: Option<Vec<AdapterEventMessage>>,
     pub bootstrap_error: Option<AgentError>,
     pub close_promise: Option<SharedTask<AgentResult<()>>>,
 }

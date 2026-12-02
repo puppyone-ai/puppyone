@@ -23,6 +23,7 @@ use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_session_model::{
     SessionRef, require_connected_session, session_metadata,
 };
+use crate::agent::runtime::agent_runtime_port::AdapterCapability;
 use crate::agent::runtime::sender::Sender;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -36,11 +37,11 @@ pub struct AgentTurnCoordinator {
 fn delivery_for(session: &SessionRef) -> impl Fn(&Value) -> Option<&'static str> {
     let adapter = session
         .adapter()
-        .filter(|a| a.implements("referenceMentionDelivery"));
+        .filter(|a| a.supports(AdapterCapability::ReferenceMentionDelivery));
     move |reference: &Value| {
         adapter
             .as_ref()
-            .and_then(|a| a.reference_mention_delivery(reference))
+            .and_then(|a| a.reference_mention_delivery_kind(reference).map(|d| d.as_str()))
     }
 }
 
@@ -212,7 +213,7 @@ impl AgentTurnCoordinator {
         }
         let adapter = session
             .adapter()
-            .filter(|a| session.capability("steer") && a.implements("steerTurn"));
+            .filter(|a| session.capability("steer") && a.supports(AdapterCapability::SteerTurn));
         let Some(adapter) = adapter else {
             return Err(AgentError::new(
                 "The active Agent runtime does not support steering a running turn.",
@@ -423,7 +424,8 @@ impl AgentTurnCoordinator {
             ));
         }
         let adapter = session.adapter().filter(|a| {
-            session.capability("structuredQuestions") && a.implements("resolveQuestion")
+            session.capability("structuredQuestions")
+                && a.supports(AdapterCapability::ResolveQuestion)
         });
         let Some(adapter) = adapter else {
             return Err(AgentError::new(

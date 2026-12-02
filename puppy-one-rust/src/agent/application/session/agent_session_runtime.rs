@@ -13,18 +13,20 @@ use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::super::runtime_resolution::runtime_resolution_coordinator::{
     ResolvedRuntime, RuntimeResolutionCoordinator,
 };
+use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
+use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
+use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::redact_secret_text;
-use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
-use crate::agent::contract::js::{self, Obj};
-use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
     SessionRef, apply_inspection, apply_provider_session, is_placeholder_session_title,
     persisted_record_from_session, session_title_from_prompt,
 };
 use crate::agent::runtime::agent_runtime_port::{
-    AdapterOptions, AgentRuntimeAdapter, assert_agent_runtime_inspection,
+    AdapterCapability, AdapterEventMessage, AdapterExitInfo, AdapterOptions, AgentRuntimeAdapter,
+    BootstrapKind, PersistedSessionIdentity, SessionBootstrapRequest,
+    assert_agent_runtime_inspection,
 };
 use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
 use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
@@ -159,37 +161,35 @@ impl AgentSessionRuntime {
         let on_event = {
             let runtime = self.clone();
             let weak = weak.clone();
-            Rc::new(move |event: Value| {
+            Rc::new(move |event: AdapterEventMessage| {
                 if let Some(session) = weak.upgrade() {
                     runtime.handle_adapter_event(&session, generation, event);
                 }
-            }) as Rc<dyn Fn(Value)>
+            }) as Rc<dyn Fn(AdapterEventMessage)>
         };
         let on_exit = {
             let runtime = self.clone();
             let weak = weak.clone();
-            Rc::new(move |info: Value| {
+            Rc::new(move |info: AdapterExitInfo| {
                 if let Some(session) = weak.upgrade() {
                     runtime.handle_adapter_exit(&session, generation, &info);
                 }
-            }) as Rc<dyn Fn(Value)>
+            }) as Rc<dyn Fn(AdapterExitInfo)>
         };
         let on_session_persisted = {
             let runtime = self.clone();
-            Rc::new(move |identity: Value| {
+            Rc::new(move |identity: PersistedSessionIdentity| {
                 let Some(session) = weak.upgrade() else {
                     return;
                 };
-                let control_generation = session.actor.control()["adapterGeneration"]
-                    .as_i64()
-                    .unwrap_or(0);
+                let control_generation = session.actor.typed_control().adapter_generation;
                 let current = runtime.0.store.is_current(&session)
                     && !session.closing()
                     && control_generation == generation;
                 let state = session.state();
-                let matches = identity["providerSessionId"].as_str()
+                let matches = identity.provider_session_id.as_deref()
                     == state.provider_session_id.as_deref()
-                    && identity["sourceScopeId"].as_str() == state.source_scope_id.as_deref();
+                    && identity.source_scope_id.as_deref() == state.source_scope_id.as_deref();
                 drop(state);
                 if !current || !matches {
                     return;
@@ -197,20 +197,20 @@ impl AgentSessionRuntime {
                 session.state_mut().native_persistence_confirmed = true;
                 let journal = runtime.0.journal.clone();
                 spawn_local(async move { journal.persist_now(&session).await });
-            }) as Rc<dyn Fn(Value)>
+            }) as Rc<dyn Fn(PersistedSessionIdentity)>
         };
         let readiness = Obj::from(internal_readiness)
             .set("workspaceRoot", workspace_root.as_str())
             .build();
         let adapter = self.0.registry.create_adapter(
             &session.runtime_id(),
-            AdapterOptions {
+            AdapterOptions::with_typed_callbacks(
                 readiness,
                 workspace_root,
                 on_event,
                 on_exit,
-                on_session_persisted: Some(on_session_persisted),
-            },
+                Some(on_session_persisted),
+            ),
         )?;
         session
             .actor
@@ -237,36 +237,38 @@ impl AgentSessionRuntime {
             assert_history_source_scope(&source_scope_id, &existing)?;
         }
         session.state_mut().source_scope_id = Some(source_scope_id);
-        let selection = {
+        let (selected_model, selected_effort, selected_mode) = {
             let state = session.state();
-            Obj::new()
-                .set("model", state.selected_model.clone())
-                .opt("effort", state.selected_effort.clone())
-                .opt("mode", state.selected_mode.clone())
-                .build()
+            (
+                state.selected_model.clone(),
+                state.selected_effort.clone(),
+                state.selected_mode.clone(),
+            )
         };
+        let selection = Obj::new()
+            .set("model", selected_model.clone())
+            .opt("effort", selected_effort.clone())
+            .opt("mode", selected_mode.clone())
+            .build();
         let runtime_id = session.runtime_id();
-        let (inspection, mut provider_session) = if adapter.implements("bootstrapSession") {
-            let request = Obj::new()
-                .set("kind", kind)
-                .set("threadId", thread_id.clone())
-                .spread(&selection)
-                .build();
+        let bootstrap_kind = BootstrapKind::parse(kind).unwrap_or(BootstrapKind::Create);
+        let (inspection, mut provider_session) = if adapter.supports(AdapterCapability::BootstrapSession) {
+            let request = SessionBootstrapRequest {
+                kind: bootstrap_kind,
+                thread_id: thread_id.clone(),
+                model: selected_model,
+                effort: selected_effort,
+                mode: selected_mode,
+            };
             let result = self
-                .run_runtime_start(session, || adapter.bootstrap_session(request))
+                .run_runtime_start(session, || adapter.bootstrap_session_typed(request))
                 .await?;
             let inspection = assert_agent_runtime_inspection(
                 adapter.as_ref(),
-                &result["inspection"],
+                &result.inspection,
                 &runtime_id,
             )?;
-            (
-                inspection,
-                result
-                    .get("providerSession")
-                    .filter(|p| !p.is_null())
-                    .cloned(),
-            )
+            (inspection, result.provider_session)
         } else {
             let inspected = self
                 .run_runtime_start(session, || adapter.inspect())
@@ -371,12 +373,12 @@ impl AgentSessionRuntime {
         &self,
         session: &SessionRef,
         adapter_generation: i64,
-        adapter_event: Value,
+        adapter_event: AdapterEventMessage,
     ) {
         if !self.0.store.is_current(session)
             || session.closing()
             || session.provider_exited()
-            || session.actor.control()["adapterGeneration"].as_i64() != Some(adapter_generation)
+            || session.actor.typed_control().adapter_generation != adapter_generation
         {
             return;
         }
@@ -393,10 +395,36 @@ impl AgentSessionRuntime {
                 return;
             }
         }
+        let mut event = match adapter_event {
+            AdapterEventMessage::Typed(event) => event,
+            AdapterEventMessage::RawInvalid(mut raw) => {
+                if let (Some(native), Some(current)) = (
+                    raw.get("providerSessionId")
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.is_empty()),
+                    session.provider_session_id(),
+                ) && native != current
+                {
+                    self.retire_provider_session(
+                        session,
+                        Some("The native Agent changed conversation identity unexpectedly."),
+                        "Native conversation identity mismatch.",
+                        "provider-exited",
+                    );
+                    return;
+                }
+                let paths = session.state().private_reference_paths.clone();
+                if let Some(payload) = raw.get("payload") {
+                    raw["payload"] = scrub_private_reference_paths(payload, &paths);
+                }
+                self.emit(session, raw);
+                return;
+            }
+        };
         if let (Some(native), Some(current)) = (
-            adapter_event
-                .get("providerSessionId")
-                .and_then(Value::as_str)
+            event
+                .provider_session_id
+                .as_deref()
                 .filter(|v| !v.is_empty()),
             session.provider_session_id(),
         ) && native != current
@@ -409,126 +437,157 @@ impl AgentSessionRuntime {
             );
             return;
         }
-        let mut event = adapter_event;
         let paths = session.state().private_reference_paths.clone();
-        let payload =
-            scrub_private_reference_paths(event.get("payload").unwrap_or(&Value::Null), &paths);
-        if event.get("payload").is_some() {
-            event["payload"] = payload;
+        if !paths.is_empty() {
+            let scrubbed = scrub_private_reference_paths(&event.payload.to_value(), &paths);
+            event.payload = EventPayload::from_kind_and_value(event.kind, &scrubbed);
         }
-        let event_type = event.event_type().to_string();
-        if event_type == "session.started" || event_type == "session.resumed" {
-            if session.state().lifecycle_event_seen {
-                return;
-            }
-            let mut state = session.state_mut();
-            state.lifecycle_event_seen = true;
-            if let Some(id) = event
-                .get("providerSessionId")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-            {
-                state.provider_session_id = Some(id.to_string());
-            }
-            if let Some(title) = event["payload"]["title"].as_str() {
-                state.title = title.to_string();
-            }
-        }
-        if event_type == "session.updated"
-            && let Some(title) = event["payload"]["title"].as_str()
-        {
-            session.state_mut().title = text::head16(title, 200).to_string();
-        }
-        if event_type == "turn.started" {
-            let pending_prompt = session.pending_prompt();
-            // A conversation still on its default title is named by the
-            // prompt that starts its turn.
-            if let Some(title) = pending_prompt
-                .as_deref()
-                .and_then(session_title_from_prompt)
-            {
-                let display_name = session.runtime_display_name();
+        match &event.payload {
+            EventPayload::SessionStarted(p) | EventPayload::SessionResumed(p) => {
+                if session.state().lifecycle_event_seen {
+                    return;
+                }
                 let mut state = session.state_mut();
-                if is_placeholder_session_title(&state.title, &display_name) {
-                    state.title = title;
+                state.lifecycle_event_seen = true;
+                if let Some(id) = event
+                    .provider_session_id
+                    .as_deref()
+                    .filter(|v| !v.is_empty())
+                {
+                    state.provider_session_id = Some(id.to_string());
+                }
+                if let Some(title) = p.title.as_deref() {
+                    state.title = title.to_string();
                 }
             }
-            let pending_references = session.pending_reference_displays();
-            if pending_prompt.as_deref().is_some_and(|p| !p.is_empty())
-                || pending_references.as_array().is_some_and(|r| !r.is_empty())
-            {
-                let state = session.state();
-                let payload = Obj::from(&event["payload"])
-                    .set("prompt", pending_prompt)
-                    .set("promptMentions", session.pending_prompt_mentions())
-                    .set("model", state.selected_model.clone())
-                    .set("effort", state.selected_effort.clone())
-                    .set("referenceDisplays", pending_references)
-                    .build();
-                drop(state);
-                event["payload"] = payload;
+            EventPayload::SessionUpdated(p) => {
+                if let Some(title) = p.title.as_deref() {
+                    session.state_mut().title = text::head16(title, 200).to_string();
+                }
             }
-        }
-        if matches!(
-            event_type.as_str(),
-            "turn.completed" | "turn.failed" | "turn.interrupted"
-        ) {
-            let control = session.actor.control();
-            let turn = event
-                .turn_id()
-                .filter(|t| !t.is_empty())
-                .map(str::to_string);
-            let active_turn_ended = turn.as_deref().is_some_and(|turn| {
-                control["execution"]["activeTurnId"] == turn
-                    || control["execution"]["uncertainTurnId"] == turn
-            });
-            let started = if active_turn_ended {
-                session.active_turn_started_at_ms()
-            } else {
-                None
-            };
-            event["payload"] = with_turn_duration(&event["payload"], started);
-            self.fail_pending_for_turn(session, "approvals", turn.as_deref(), "turn-ended");
-            self.fail_pending_for_turn(session, "questions", turn.as_deref(), "turn-ended");
-            if active_turn_ended {
-                self.clear_interrupt_fallback(session);
-                session.state_mut().private_reference_paths.clear();
-                spawn_local(revoke_active_agent_references(
-                    session,
-                    self.0.attachments.as_ref(),
-                ));
+            EventPayload::TurnStarted(_) => {
+                let pending_prompt = session.pending_prompt();
+                // A conversation still on its default title is named by the
+                // prompt that starts its turn.
+                if let Some(title) = pending_prompt
+                    .as_deref()
+                    .and_then(session_title_from_prompt)
+                {
+                    let display_name = session.runtime_display_name();
+                    let mut state = session.state_mut();
+                    if is_placeholder_session_title(&state.title, &display_name) {
+                        state.title = title;
+                    }
+                }
+                let pending_references = session.pending_reference_displays();
+                if pending_prompt.as_deref().is_some_and(|p| !p.is_empty())
+                    || pending_references.as_array().is_some_and(|r| !r.is_empty())
+                {
+                    let state = session.state();
+                    let payload = Obj::from(&event.payload.to_value())
+                        .set("prompt", pending_prompt)
+                        .set("promptMentions", session.pending_prompt_mentions())
+                        .set("model", state.selected_model.clone())
+                        .set("effort", state.selected_effort.clone())
+                        .set("referenceDisplays", pending_references)
+                        .build();
+                    drop(state);
+                    event.payload = EventPayload::from_kind_and_value(event.kind, &payload);
+                }
             }
-        }
-        let request_id = event["payload"]["requestId"].as_str().map(str::to_string);
-        let pending = |key: &str| {
-            request_id.as_deref().is_some_and(|id| {
-                session
-                    .pending_blockers(key)
-                    .iter()
-                    .any(|b| b["requestId"] == id)
-            })
-        };
-        match event_type.as_str() {
-            "approval.requested" if request_id.is_none() || pending("approvals") => return,
-            "approval.resolved" if !pending("approvals") => return,
-            "question.requested"
-                if request_id.is_none()
-                    || event.turn_id().is_none_or(str::is_empty)
-                    || pending("questions") =>
-            {
-                return;
+            EventPayload::TurnCompleted(_)
+            | EventPayload::TurnFailed(_)
+            | EventPayload::TurnInterrupted(_) => {
+                let control = session.actor.typed_control();
+                let turn = event
+                    .turn_id
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string);
+                let active_turn_ended = turn.as_deref().is_some_and(|turn| {
+                    control.execution.active_turn_id.as_deref() == Some(turn)
+                        || control.execution.uncertain_turn_id.as_deref() == Some(turn)
+                });
+                let started = if active_turn_ended {
+                    session.active_turn_started_at_ms()
+                } else {
+                    None
+                };
+                let payload = with_turn_duration(&event.payload.to_value(), started);
+                event.payload = EventPayload::from_kind_and_value(event.kind, &payload);
+                self.fail_pending_for_turn(session, "approvals", turn.as_deref(), "turn-ended");
+                self.fail_pending_for_turn(session, "questions", turn.as_deref(), "turn-ended");
+                if active_turn_ended {
+                    self.clear_interrupt_fallback(session);
+                    session.state_mut().private_reference_paths.clear();
+                    spawn_local(revoke_active_agent_references(
+                        session,
+                        self.0.attachments.as_ref(),
+                    ));
+                }
             }
-            "question.resolved" if !pending("questions") => return,
+            EventPayload::ApprovalRequested(p) => {
+                let pending = !p.request_id.is_empty()
+                    && session
+                        .pending_blockers("approvals")
+                        .iter()
+                        .any(|b| b["requestId"] == p.request_id.as_str());
+                if p.request_id.is_empty() || pending {
+                    return;
+                }
+            }
+            EventPayload::ApprovalResolved(p) => {
+                let pending = !p.request_id.is_empty()
+                    && session
+                        .pending_blockers("approvals")
+                        .iter()
+                        .any(|b| b["requestId"] == p.request_id.as_str());
+                if !pending {
+                    return;
+                }
+            }
+            EventPayload::QuestionRequested(p) => {
+                let pending = !p.request_id.is_empty()
+                    && session
+                        .pending_blockers("questions")
+                        .iter()
+                        .any(|b| b["requestId"] == p.request_id.as_str());
+                if p.request_id.is_empty()
+                    || event.turn_id.as_deref().is_none_or(str::is_empty)
+                    || pending
+                {
+                    return;
+                }
+            }
+            EventPayload::QuestionResolved(p) => {
+                let pending = !p.request_id.is_empty()
+                    && session
+                        .pending_blockers("questions")
+                        .iter()
+                        .any(|b| b["requestId"] == p.request_id.as_str());
+                if !pending {
+                    return;
+                }
+            }
             _ => {}
         }
-        self.emit(session, event);
+        self.emit_typed(session, event);
     }
 
-    fn handle_adapter_exit(&self, session: &SessionRef, adapter_generation: i64, info: &Value) {
+    fn emit_typed(&self, session: &SessionRef, event: NormalizedAdapterEvent) {
+        self.0.journal.emit_typed(session, event);
+    }
+
+    fn handle_adapter_exit(
+        &self,
+        session: &SessionRef,
+        adapter_generation: i64,
+        info: &AdapterExitInfo,
+    ) {
         if !self.0.store.is_current(session)
             || session.closing()
             || session.provider_exited()
-            || js::truthy_opt(info.get("expected"))
+            || info.expected
             || session.provider_session_id().is_none()
         {
             return;
@@ -537,12 +596,7 @@ impl AgentSessionRuntime {
         if control["adapterGeneration"].as_i64() != Some(adapter_generation) {
             return;
         }
-        let diagnostic = info["diagnostics"]
-            .as_str()
-            .filter(|d| !d.is_empty())
-            .or(info["error"].as_str())
-            .unwrap_or("")
-            .to_string();
+        let diagnostic = info.diagnostic_text().to_string();
         if is_agent_execution_settled(&control) {
             self.retire_provider_session(session, None, &diagnostic, AGENT_IDLE_DISCONNECT_REASON);
             return;

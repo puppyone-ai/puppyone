@@ -22,6 +22,15 @@ impl HistoryCoverageKind {
             Self::Unknown => "unknown",
         }
     }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "complete" => Some(Self::Complete),
+            "partial" => Some(Self::Partial),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
 }
 
 /// Typed missing-content reason when history coverage is not [`HistoryCoverageKind::Complete`].
@@ -40,6 +49,16 @@ impl HistoryCoverageReason {
             Self::ReplayUnverified => "replay-unverified",
             Self::Unsupported => "unsupported",
             Self::Unverified => "unverified",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "read-limit" => Some(Self::ReadLimit),
+            "replay-unverified" => Some(Self::ReplayUnverified),
+            "unsupported" => Some(Self::Unsupported),
+            "unverified" => Some(Self::Unverified),
+            _ => None,
         }
     }
 }
@@ -90,6 +109,54 @@ impl TypedHistoryReadResult {
                 Some(reason.unwrap_or(HistoryCoverageReason::Unverified))
             }
         };
+        Ok(Self {
+            provider_session_id,
+            events,
+            coverage,
+            reason,
+        })
+    }
+
+    /// Empty history result when an adapter does not implement hydration.
+    pub fn unsupported(provider_session_id: Option<&str>) -> Self {
+        Self {
+            provider_session_id: provider_session_id.unwrap_or_default().to_string(),
+            events: Vec::new(),
+            coverage: HistoryCoverageKind::Unknown,
+            reason: Some(HistoryCoverageReason::Unsupported),
+        }
+    }
+
+    /// Validate a raw history read payload through
+    /// [`assert_agent_history_read_result`] and decode it into a typed
+    /// [`TypedHistoryReadResult`].
+    pub fn from_validated_value(
+        value: &Value,
+        expected_provider_session_id: Option<&str>,
+    ) -> AgentResult<Self> {
+        let validated = assert_agent_history_read_result(value, expected_provider_session_id)?;
+        let provider_session_id = validated["providerSessionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let coverage = validated["coverage"]
+            .as_str()
+            .and_then(HistoryCoverageKind::parse)
+            .ok_or_else(|| type_error("Native history returned an invalid coverage value."))?;
+        let reason = validated["reason"]
+            .as_str()
+            .and_then(HistoryCoverageReason::parse);
+        let events = validated["events"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|raw| {
+                NormalizedAdapterEvent::from_value(raw).map_err(|err| {
+                    type_error(&format!("Native history returned an invalid event: {err}"))
+                })
+            })
+            .collect::<AgentResult<Vec<_>>>()?;
         Ok(Self {
             provider_session_id,
             events,

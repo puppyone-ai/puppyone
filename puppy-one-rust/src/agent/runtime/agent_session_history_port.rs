@@ -1,11 +1,28 @@
 //! `runtime/agent-session-history-port.mjs`: the optional History method
 //! group of an adapter.
+use super::agent_history_read_result::TypedHistoryReadResult;
 use super::agent_runtime_port::{AdapterFuture, AgentRuntimeAdapter};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::native_session_id::native_session_id;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::tasks::CancelSignal;
 use serde_json::Value;
 use std::rc::Rc;
+
+/// Optional methods a [`SessionHistoryPort`] may support.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HistoryCapability {
+    Discover,
+    Hydrate,
+}
+
+impl HistoryCapability {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Discover => "discover",
+            Self::Hydrate => "hydrate",
+        }
+    }
+}
 
 /// `SessionHistoryPort`.
 pub trait SessionHistoryPort {
@@ -13,6 +30,12 @@ pub trait SessionHistoryPort {
     fn source_scope_id(&self) -> Option<String>;
     /// Whether `discover` or `hydrate` exists.
     fn implements(&self, method: &str) -> bool;
+
+    /// Strongly-typed capability check delegating to [`Self::implements`].
+    fn supports(&self, capability: HistoryCapability) -> bool {
+        self.implements(capability.as_str())
+    }
+
     /// `port.discover({ cursor, limit, signal })`.
     fn discover(
         &self,
@@ -25,6 +48,21 @@ pub trait SessionHistoryPort {
     /// `port.hydrate({ signal })`.
     fn hydrate(&self, _signal: CancelSignal) -> AdapterFuture<'_, Value> {
         Box::pin(async { Err(AgentError::new("History hydration is unsupported.")) })
+    }
+
+    /// Validated, strongly-typed history hydration returning [`TypedHistoryReadResult`].
+    fn hydrate_typed(
+        &self,
+        expected_provider_session_id: Option<String>,
+        signal: CancelSignal,
+    ) -> AdapterFuture<'_, TypedHistoryReadResult> {
+        Box::pin(async move {
+            let raw = self.hydrate(signal).await?;
+            TypedHistoryReadResult::from_validated_value(
+                &raw,
+                expected_provider_session_id.as_deref(),
+            )
+        })
     }
 }
 
@@ -77,8 +115,8 @@ pub fn assert_agent_session_history_capabilities(
         )));
     }
     let port = resolve_agent_session_history_port(adapter)?;
-    let has = |method: &str| port.as_ref().is_some_and(|p| p.implements(method));
-    if field("discovery") == "paged" && !has("discover") {
+    let has = |cap: HistoryCapability| port.as_ref().is_some_and(|p| p.supports(cap));
+    if field("discovery") == "paged" && !has(HistoryCapability::Discover) {
         return Err(type_error(format!(
             "Agent runtime {runtime_id} advertises paged History discovery but has no SessionHistoryPort.discover()."
         )));
@@ -88,7 +126,7 @@ pub fn assert_agent_session_history_capabilities(
             "Agent runtime {runtime_id} advertises exact History open without native resume support."
         )));
     }
-    if field("hydration") != "unsupported" && !has("hydrate") {
+    if field("hydration") != "unsupported" && !has(HistoryCapability::Hydrate) {
         return Err(type_error(format!(
             "Agent runtime {runtime_id} advertises History hydration but has no SessionHistoryPort.hydrate()."
         )));
