@@ -17,14 +17,16 @@ use crate::agent::agent_events::{EnvelopeInput, count_text_bytes, create_agent_e
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::display_types::AgentDisplay;
-use crate::agent::contract::dto::AgentEvent;
+use crate::agent::contract::dto::{
+    AgentEvent, AgentProjection, SessionControl, SessionCursor, TurnOutcome,
+};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_control;
 use crate::agent::contract::types::AgentEventView;
 use crate::clock;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 pub const MAX_REPLAY_EVENTS: usize = 1_000;
@@ -58,6 +60,13 @@ pub struct Commit {
     pub display_patch: Value,
 }
 
+impl Commit {
+    /// Decodes this commit's control state into the typed [`SessionControl`] DTO.
+    pub fn typed_control(&self) -> SessionControl {
+        serde_json::from_value(self.control.clone()).unwrap_or_default()
+    }
+}
+
 /// The result of a control input.
 #[derive(Clone, Debug)]
 pub struct ControlResult {
@@ -84,15 +93,27 @@ pub struct ActorSnapshot {
     pub timeline: Value,
 }
 
+impl ActorSnapshot {
+    pub fn typed_cursor(&self) -> SessionCursor {
+        serde_json::from_value(self.cursor.clone()).unwrap_or_default()
+    }
+    pub fn typed_control(&self) -> SessionControl {
+        serde_json::from_value(self.control.clone()).unwrap_or_default()
+    }
+    pub fn typed_projection(&self) -> AgentProjection {
+        AgentProjection::project(&self.display, None).unwrap_or_default()
+    }
+}
+
 pub struct AgentSessionActor {
     control: Value,
     display: AgentDisplay,
     clock: Box<dyn Fn() -> i64>,
-    events: VecDeque<Value>,
+    events: VecDeque<AgentEvent>,
     sequence: i64,
     replay_bytes: usize,
-    checkpoint_by_turn: Map<String, Value>,
-    terminal_outcome_by_turn: Map<String, Value>,
+    checkpoint_by_turn: HashMap<String, Vec<AgentEvent>>,
+    terminal_outcome_by_turn: VecDeque<(String, TurnOutcome)>,
 }
 
 /// `new AgentSessionActor({ events, sequence, terminalState, clock })`.
@@ -111,12 +132,17 @@ fn uuid() -> String {
 impl AgentSessionActor {
     pub fn new(options: ActorOptions) -> Result<Self, ActorError> {
         let clock = options.clock.unwrap_or_else(|| Box::new(clock::now_ms));
-        let events: VecDeque<Value> = options.events.into_iter().collect();
+        let raw_events = options.events;
+        let events: VecDeque<AgentEvent> = raw_events
+            .iter()
+            .map(AgentEvent::from_value)
+            .collect::<Result<VecDeque<_>, _>>()
+            .map_err(err)?;
         let sequence = events
             .iter()
-            .map(|e| e.sequence())
+            .map(AgentEvent::sequence)
             .fold(options.sequence.max(0), i64::max);
-        let replay_bytes = events.iter().map(count_text_bytes).sum();
+        let replay_bytes = raw_events.iter().map(count_text_bytes).sum();
         let mut control = create_agent_session_control(
             &uuid(),
             &uuid(),
@@ -130,14 +156,14 @@ impl AgentSessionActor {
             events,
             sequence,
             replay_bytes,
-            checkpoint_by_turn: Map::new(),
-            terminal_outcome_by_turn: Map::new(),
+            checkpoint_by_turn: HashMap::new(),
+            terminal_outcome_by_turn: VecDeque::new(),
         };
-        for event in actor.events.clone() {
-            actor.remember_terminal_outcome(&event);
+        for (typed, raw) in actor.events.clone().iter().zip(raw_events.iter()) {
+            actor.remember_terminal_outcome(typed);
             control = reduce_control(
                 &control,
-                &json!({ "type": "event.accepted", "event": event }),
+                &json!({ "type": "event.accepted", "event": raw }),
             )
             .map_err(err)?;
         }
@@ -150,7 +176,7 @@ impl AgentSessionActor {
         }
         let mut projection = apply_agent_events(
             &create_agent_projection(),
-            actor.events.make_contiguous(),
+            &raw_events,
             ProjectionOptions::default(),
         );
         // A new display starts at the persisted ledger position. Native history
@@ -175,24 +201,44 @@ impl AgentSessionActor {
     pub fn control(&self) -> &Value {
         &self.control
     }
+    /// Typed view of this actor's current [`SessionControl`] state.
+    pub fn typed_control(&self) -> SessionControl {
+        serde_json::from_value(self.control.clone()).unwrap_or_default()
+    }
+    /// Typed cursor `(streamId, revision)` of this actor.
+    pub fn typed_cursor(&self) -> SessionCursor {
+        let control = self.typed_control();
+        SessionCursor {
+            stream_id: control.stream_id,
+            revision: control.revision,
+        }
+    }
+    /// Typed projection view of the current display state.
+    pub fn typed_projection(&self) -> AgentProjection {
+        AgentProjection::project(&self.display, None).unwrap_or_default()
+    }
     pub fn sequence(&self) -> i64 {
         self.sequence
     }
     pub fn events(&self) -> Vec<Value> {
+        self.events.iter().map(AgentEvent::to_value).collect()
+    }
+    /// Committed replay events stored natively as typed [`AgentEvent`] envelopes.
+    pub fn typed_events(&self) -> Vec<AgentEvent> {
         self.events.iter().cloned().collect()
     }
-    /// Committed replay events decoded into the typed canonical [`AgentEvent`] envelope.
-    pub fn typed_events(&self) -> Vec<AgentEvent> {
-        self.events
+    /// Typed terminal outcome for `turn_id`.
+    pub fn terminal_outcome_typed(&self, turn_id: &str) -> Option<TurnOutcome> {
+        self.terminal_outcome_by_turn
             .iter()
-            .filter_map(|event| AgentEvent::from_value(event).ok())
-            .collect()
+            .rev()
+            .find(|(id, _)| id == turn_id)
+            .map(|(_, outcome)| *outcome)
     }
     /// `actor.terminalOutcome(turnId)`.
     pub fn terminal_outcome(&self, turn_id: &str) -> Option<&str> {
-        self.terminal_outcome_by_turn
-            .get(turn_id)
-            .and_then(Value::as_str)
+        self.terminal_outcome_typed(turn_id)
+            .map(TurnOutcome::as_str)
     }
 
     /// `actor.dispatch(input)` without notifying subscribers (see
@@ -212,19 +258,20 @@ impl AgentSessionActor {
     /// preserving non-turn lifecycle/diagnostic events and monotonic stream
     /// sequence/revision numbers.
     pub fn reset_turns_for_hydration(&mut self) -> Result<Commit, ActorError> {
-        let previous = self.control.clone();
-        let stream_id = js::str_or_empty(previous.get("streamId")).to_string();
-        let session_epoch = js::str_or_empty(previous.get("sessionEpoch")).to_string();
-        let prev_revision = previous["revision"].as_i64().unwrap_or(0);
-        let preserved: Vec<Value> = self
+        let previous = self.typed_control();
+        let stream_id = previous.stream_id;
+        let session_epoch = previous.session_epoch;
+        let prev_revision = previous.revision;
+        let preserved: Vec<AgentEvent> = self
             .events
             .iter()
             .filter(|event| event.turn_id().is_none())
             .cloned()
             .collect();
+        let preserved_raw: Vec<Value> = preserved.iter().map(AgentEvent::to_value).collect();
         let mut control =
             create_agent_session_control(&stream_id, &session_epoch, "idle", prev_revision);
-        for event in &preserved {
+        for event in &preserved_raw {
             control = reduce_control(
                 &control,
                 &json!({ "type": "event.accepted", "event": event }),
@@ -233,7 +280,7 @@ impl AgentSessionActor {
         }
         let mut projection = apply_agent_events(
             &create_agent_projection(),
-            &preserved,
+            &preserved_raw,
             ProjectionOptions::default(),
         );
         projection.set("lastSequence", self.sequence);
@@ -247,7 +294,7 @@ impl AgentSessionActor {
         self.display = display;
         self.control = control.clone();
         self.events = preserved.into_iter().collect();
-        self.replay_bytes = self.events.iter().map(count_text_bytes).sum();
+        self.replay_bytes = preserved_raw.iter().map(count_text_bytes).sum();
         self.checkpoint_by_turn.clear();
         self.terminal_outcome_by_turn.clear();
         Ok(Commit {
@@ -355,6 +402,7 @@ impl AgentSessionActor {
             payload: event.get("payload").cloned().unwrap_or_else(|| json!({})),
         })
         .map_err(err)?;
+        let typed_envelope = AgentEvent::from_value(&envelope).map_err(err)?;
         let previous = self.control.clone();
         let next = reduce_control(
             &previous,
@@ -367,10 +415,10 @@ impl AgentSessionActor {
         assert_display(&display).map_err(err)?;
         let display_patch = create_agent_display_patch(&self.display, &display);
         self.display = display;
-        self.remember_terminal_outcome(&envelope);
-        self.sequence = envelope.sequence();
+        self.remember_terminal_outcome(&typed_envelope);
+        self.sequence = typed_envelope.sequence();
         self.replay_bytes += count_text_bytes(&envelope);
-        self.events.push_back(envelope.clone());
+        self.events.push_back(typed_envelope.clone());
         self.control = next.clone();
         self.enforce_replay_limits();
         let commit = Commit {
@@ -378,11 +426,9 @@ impl AgentSessionActor {
             base_revision: previous["revision"].as_i64().unwrap_or(0),
             revision: next["revision"].as_i64().unwrap_or(0),
             control: next,
-            sequence: envelope.sequence(),
-            emitted_at: envelope
-                .get("emittedAt")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            sequence: typed_envelope.sequence(),
+            emitted_at: (!typed_envelope.emitted_at.is_empty())
+                .then(|| typed_envelope.emitted_at.clone()),
             display_patch,
         };
         Ok((envelope, commit))
@@ -391,11 +437,11 @@ impl AgentSessionActor {
     /// `actor.snapshot()`.
     pub fn snapshot(&self) -> ActorSnapshot {
         let events = self.events();
-        let retained: HashSet<i64> = events.iter().map(|e| e.sequence()).collect();
+        let retained: HashSet<i64> = self.events.iter().map(AgentEvent::sequence).collect();
         let materialized_prefix = self
             .checkpoint_by_turn
             .values()
-            .flat_map(|events| events.as_array().cloned().unwrap_or_default());
+            .flat_map(|events| events.iter().map(AgentEvent::to_value));
         let blockers = ["approvals", "questions"].iter().flat_map(|key| {
             self.control["interaction"][*key]
                 .as_array()
@@ -416,8 +462,8 @@ impl AgentSessionActor {
             }
         }
         checkpoint_events.sort_by_key(|e| e.sequence());
-        let first_available = events.first().map_or(self.sequence + 1, |e| e.sequence());
-        let partial = events.first().is_some_and(|e| e.sequence() > 1);
+        let first_available = self.events.front().map_or(self.sequence + 1, AgentEvent::sequence);
+        let partial = self.events.front().is_some_and(|e| e.sequence() > 1);
         ActorSnapshot {
             cursor: json!({ "streamId": self.control["streamId"], "revision": self.control["revision"] }),
             control: self.control.clone(),
@@ -432,25 +478,19 @@ impl AgentSessionActor {
         }
     }
 
-    fn remember_terminal_outcome(&mut self, event: &Value) {
+    fn remember_terminal_outcome(&mut self, event: &AgentEvent) {
         let Some(turn_id) = event.turn_id().filter(|t| !t.is_empty()) else {
             return;
         };
-        let Some(outcome) = event
-            .event_type()
-            .strip_prefix("turn.")
-            .filter(|o| matches!(*o, "completed" | "failed" | "interrupted"))
-        else {
+        let Some(outcome) = event.turn_outcome() else {
             return;
         };
-        self.terminal_outcome_by_turn.shift_remove(turn_id);
         self.terminal_outcome_by_turn
-            .insert(turn_id.to_string(), Value::from(outcome));
+            .retain(|(existing, _)| existing != turn_id);
+        self.terminal_outcome_by_turn
+            .push_back((turn_id.to_string(), outcome));
         while self.terminal_outcome_by_turn.len() > MAX_TERMINAL_TURNS {
-            let Some(oldest) = self.terminal_outcome_by_turn.keys().next().cloned() else {
-                break;
-            };
-            self.terminal_outcome_by_turn.shift_remove(&oldest);
+            self.terminal_outcome_by_turn.pop_front();
         }
     }
 
@@ -460,11 +500,13 @@ impl AgentSessionActor {
             .iter()
             .filter_map(|e| e.turn_id().filter(|t| !t.is_empty()).map(str::to_string))
             .collect();
-        if let Some(active) = self.control["execution"]["activeTurnId"]
-            .as_str()
+        if let Some(active) = self
+            .typed_control()
+            .execution
+            .active_turn_id
             .filter(|t| !t.is_empty())
         {
-            retained.insert(active.to_string());
+            retained.insert(active);
         }
         self.checkpoint_by_turn
             .retain(|turn, _| retained.contains(turn));
@@ -477,17 +519,21 @@ impl AgentSessionActor {
             let Some(removed) = self.events.pop_front() else {
                 break;
             };
-            self.replay_bytes = self.replay_bytes.saturating_sub(count_text_bytes(&removed));
+            let removed_raw = removed.to_value();
+            self.replay_bytes = self
+                .replay_bytes
+                .saturating_sub(count_text_bytes(&removed_raw));
             if let Some(turn) = removed.turn_id().filter(|t| !t.is_empty()) {
-                let previous = self
+                let previous: Vec<Value> = self
                     .checkpoint_by_turn
                     .get(turn)
-                    .and_then(Value::as_array)
-                    .cloned()
+                    .map(|list| list.iter().map(AgentEvent::to_value).collect())
                     .unwrap_or_default();
-                let folded = fold_agent_event_checkpoint(&previous, &removed);
-                self.checkpoint_by_turn
-                    .insert(turn.to_string(), Value::Array(folded));
+                let folded: Vec<AgentEvent> = fold_agent_event_checkpoint(&previous, &removed_raw)
+                    .iter()
+                    .filter_map(|e| AgentEvent::from_value(e).ok())
+                    .collect();
+                self.checkpoint_by_turn.insert(turn.to_string(), folded);
             }
         }
         self.discard_expired_checkpoints();
@@ -530,6 +576,21 @@ impl SessionActor {
     /// `actor.control`.
     pub fn control(&self) -> Value {
         self.read(|actor| actor.control().clone())
+    }
+
+    /// Typed [`SessionControl`] snapshot of this actor.
+    pub fn typed_control(&self) -> SessionControl {
+        self.read(AgentSessionActor::typed_control)
+    }
+
+    /// Typed [`SessionCursor`] of this actor.
+    pub fn typed_cursor(&self) -> SessionCursor {
+        self.read(AgentSessionActor::typed_cursor)
+    }
+
+    /// Typed [`AgentProjection`] of this actor's current display.
+    pub fn typed_projection(&self) -> AgentProjection {
+        self.read(AgentSessionActor::typed_projection)
     }
 
     /// `actor.display`.

@@ -8,7 +8,8 @@ use super::agent_session_control::is_agent_idle_disconnect;
 use crate::agent::agent_error::{AgentError, AgentResult};
 use crate::agent::agent_events::is_agent_event_envelope;
 use crate::agent::contract::dto::{
-    AgentEvent, Capabilities, Mode, Model, RuntimeDescriptor,
+    AgentEvent, AgentProjection, Capabilities, Mode, Model, RuntimeDescriptor, SessionControl,
+    SessionCursor,
 };
 use crate::agent::contract::event_schema::sanitize_agent_event_envelope;
 use crate::agent::contract::js::{self, Obj};
@@ -239,18 +240,25 @@ impl AgentSession {
     fn control(&self) -> Value {
         self.actor.control()
     }
+    /// Typed [`SessionControl`] view owned by this session's actor.
+    pub fn typed_control(&self) -> SessionControl {
+        self.actor.typed_control()
+    }
+    /// Typed [`SessionCursor`] of this session's actor.
+    pub fn typed_cursor(&self) -> SessionCursor {
+        self.actor.typed_cursor()
+    }
+    /// Typed [`AgentProjection`] of this session's display.
+    pub fn typed_projection(&self) -> AgentProjection {
+        self.actor.typed_projection()
+    }
     /// `session.activeTurnId`.
     pub fn active_turn_id(&self) -> Option<String> {
-        self.actor.read(|a| {
-            a.control()["execution"]["activeTurnId"]
-                .as_str()
-                .map(str::to_string)
-        })
+        self.actor.typed_control().execution.active_turn_id
     }
     /// `session.activeTurnStartedAtMs`.
     pub fn active_turn_started_at_ms(&self) -> Option<i64> {
-        self.actor
-            .read(|a| a.control()["execution"]["startedAtMs"].as_i64())
+        self.actor.typed_control().execution.started_at_ms
     }
     /// `session.lastStartedTurnId`.
     pub fn last_started_turn_id(&self) -> Option<String> {
@@ -284,19 +292,16 @@ impl AgentSession {
     }
     /// `session.turnStarting`.
     pub fn turn_starting(&self) -> bool {
-        self.actor
-            .read(|a| a.control()["execution"]["status"] == "starting")
+        self.actor.typed_control().execution.status == "starting"
     }
     /// `session.interruptingTurnId`.
     pub fn interrupting_turn_id(&self) -> Option<String> {
-        self.actor.read(|a| {
-            a.control()["commands"].as_array().and_then(|commands| {
-                commands
-                    .iter()
-                    .find(|c| c["kind"] == "interrupt" && c["status"] == "dispatching")
-                    .and_then(|c| c["targetTurnId"].as_str().map(str::to_string))
-            })
-        })
+        self.actor
+            .typed_control()
+            .commands
+            .into_iter()
+            .find(|c| c.kind == "interrupt" && c.status == "dispatching")
+            .and_then(|c| c.target_turn_id)
     }
     /// `session.pendingApprovals.get(requestId)`.
     pub fn pending_approval(&self, request_id: &str) -> Option<Value> {
@@ -357,8 +362,7 @@ impl AgentSession {
     }
     /// `session.providerExited`.
     pub fn provider_exited(&self) -> bool {
-        self.actor
-            .read(|a| a.control()["connection"]["status"] == "exited")
+        self.actor.typed_control().connection.status == "exited"
     }
     pub fn updated_at(&self) -> String {
         self.state().updated_at.clone()

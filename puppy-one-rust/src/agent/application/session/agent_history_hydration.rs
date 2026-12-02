@@ -48,14 +48,17 @@ pub async fn hydrate_agent_session(
             return Err(AgentError::new("The Agent session closed while opening history."));
         }
         let incoming = read["events"].as_array().cloned().unwrap_or_default();
-        let existing_events = session.actor.events();
-        let existing_turns = distinct_turn_ids(&existing_events);
+        let existing_turns: HashSet<String> = session
+            .actor
+            .typed_events()
+            .into_iter()
+            .filter_map(|event| event.turn_id.filter(|id| !id.is_empty()))
+            .collect();
         let incoming_turns = distinct_turn_ids(&incoming);
-        let control = session.actor.control();
-        let execution = &control["execution"];
-        let has_unconfirmed_or_active = execution["uncertainTurnId"].as_str().is_some()
-            || execution["activeTurnId"].as_str().is_some()
-            || execution["status"].as_str() == Some("starting");
+        let control = session.actor.typed_control();
+        let has_unconfirmed_or_active = control.execution.uncertain_turn_id.is_some()
+            || control.execution.active_turn_id.is_some()
+            || control.execution.status == "starting";
         let disjoint_snapshot = !existing_turns.is_empty()
             && !incoming_turns.is_empty()
             && existing_turns.is_disjoint(&incoming_turns);

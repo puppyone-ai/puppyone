@@ -1141,4 +1141,28 @@ fn session_exposes_typed_inspection_views_and_canonical_events() {
     assert_eq!(typed.len(), 1);
     assert_eq!(typed[0].kind, AgentEventKind::TurnStarted);
     assert_eq!(typed[0].turn_id.as_deref(), Some("turn-1"));
+    assert_eq!(session.active_turn_id().as_deref(), Some("turn-1"));
+    assert_eq!(session.typed_control().execution.status, "active");
+    assert_eq!(session.typed_projection().messages.len(), 1);
+    assert_eq!(session.typed_cursor().revision, session.typed_control().revision);
+
+    session
+        .actor
+        .append_event(EventInput {
+            session_id: "session-typed-1".into(),
+            runtime_id: "claude".into(),
+            provider_session_id: Some("native-1".into()),
+            event: json!({
+                "type": "turn.completed",
+                "turnId": "turn-1",
+                "payload": { "status": "completed" },
+            }),
+        })
+        .unwrap();
+    assert_eq!(session.active_turn_id(), None);
+    assert_eq!(session.terminal_state(), "completed");
+    assert_eq!(
+        session.actor.read(|a| a.terminal_outcome_typed("turn-1")),
+        Some(crate::agent::contract::dto::TurnOutcome::Completed)
+    );
 }
