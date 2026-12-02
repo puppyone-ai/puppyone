@@ -3,7 +3,7 @@
 //! shared by live and hydration paths. It never performs I/O.
 use super::agent_recovery::reduce_agent_recoveries;
 use crate::agent::contract::constants::{AGENT_IDLE_DISCONNECT_REASON, limits};
-use crate::agent::contract::dto::AgentEventKind;
+use crate::agent::contract::dto::{AgentEventKind, EventPayload};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::types::AgentEventView;
 use crate::clock;
@@ -377,15 +377,16 @@ impl State {
         let Some(kind) = AgentEventKind::parse(event.event_type()) else {
             return true;
         };
-        match kind {
-            AgentEventKind::SessionStarted | AgentEventKind::SessionResumed => {
+        let typed_payload = EventPayload::from_kind_and_value(kind, payload);
+        match typed_payload {
+            EventPayload::SessionStarted(_) | EventPayload::SessionResumed(_) => {
                 self.set(
                     "connection",
                     json!({ "status": "connected", "reason": null }),
                 );
                 true
             }
-            AgentEventKind::SessionClosed => {
+            EventPayload::SessionClosed(_) => {
                 self.set(
                     "connection",
                     json!({ "status": "disconnected", "reason": "session-closed" }),
@@ -410,23 +411,22 @@ impl State {
                 self.settle_outstanding_commands("session-closed");
                 true
             }
-            AgentEventKind::TurnStarted => {
+            EventPayload::TurnStarted(started) => {
                 let turn_id = event
                     .turn_id()
                     .filter(|t| !t.is_empty())
                     .map(str::to_string);
-                let restored = js::truthy_opt(payload.get("restored"));
                 // A correlated native start is a delivery receipt even if the RPC reply is lost.
                 if let Some(turn) = &turn_id
-                    && !restored
-                    && let Some(submission) = payload.get("submissionId").filter(|s| js::truthy(s))
+                    && !started.restored
+                    && let Some(submission) = started.submission_id.as_deref()
                 {
                     self.transition_command(
                         &Obj::new()
                             .set("type", "command.accepted")
-                            .set("commandId", submission.clone())
+                            .set("commandId", submission)
                             .set("turnId", turn.as_str())
-                            .opt("userMessageId", payload.get("userMessageId").cloned())
+                            .opt("userMessageId", started.user_message_id.clone())
                             .build(),
                     );
                 }
@@ -446,7 +446,7 @@ impl State {
                     .and_then(clock::date_parse)
                     .filter(|ms| *ms != 0)
                     .map_or(Value::Null, Value::from);
-                if payload.get("restored") == Some(&Value::Bool(true)) {
+                if started.raw.get("restored") == Some(&Value::Bool(true)) {
                     if self.execution().get("activeTurnId") != Some(&turn)
                         && self.execution().get("uncertainTurnId") != Some(&turn)
                     {
@@ -471,11 +471,11 @@ impl State {
                     let generation = self.i64("runGeneration") + 1;
                     self.set("runGeneration", generation);
                 }
-                let started = match self.execution().get("startedAtMs") {
-                    Some(started)
-                        if self.execution_status() == "starting" && !started.is_null() =>
+                let started_at = match self.execution().get("startedAtMs") {
+                    Some(started_at)
+                        if self.execution_status() == "starting" && !started_at.is_null() =>
                     {
-                        started.clone()
+                        started_at.clone()
                     }
                     _ => emitted_at,
                 };
@@ -485,7 +485,7 @@ impl State {
                         "active",
                         Some(turn),
                         None,
-                        started,
+                        started_at,
                         Value::Null,
                         "confirmed",
                     ),
@@ -493,9 +493,9 @@ impl State {
                 self.set("pendingSubmission", Value::Null);
                 true
             }
-            AgentEventKind::TurnCompleted
-            | AgentEventKind::TurnFailed
-            | AgentEventKind::TurnInterrupted => {
+            EventPayload::TurnCompleted(_)
+            | EventPayload::TurnFailed(_)
+            | EventPayload::TurnInterrupted(_) => {
                 let turn_id = event
                     .turn_id()
                     .filter(|t| !t.is_empty())
@@ -541,23 +541,23 @@ impl State {
                 }
                 true
             }
-            AgentEventKind::ApprovalRequested => self.upsert_blocker("approvals", event, payload),
-            AgentEventKind::QuestionRequested => self.upsert_blocker("questions", event, payload),
-            AgentEventKind::ApprovalResolved => {
-                self.remove_blocker("approvals", payload.get("requestId"))
+            EventPayload::ApprovalRequested(req) => {
+                self.upsert_blocker("approvals", event, &req.raw)
             }
-            AgentEventKind::QuestionResolved => {
-                self.remove_blocker("questions", payload.get("requestId"))
+            EventPayload::QuestionRequested(req) => {
+                self.upsert_blocker("questions", event, &req.raw)
             }
-            AgentEventKind::ProviderConnectionUpdated => {
-                if payload.get("scope") != Some(&Value::from("transport")) {
+            EventPayload::ApprovalResolved(resolved) => {
+                self.remove_blocker("approvals", resolved.raw.get("requestId"))
+            }
+            EventPayload::QuestionResolved(resolved) => {
+                self.remove_blocker("questions", resolved.raw.get("requestId"))
+            }
+            EventPayload::ProviderConnectionUpdated(conn) => {
+                if !conn.is_transport_scope() {
                     return true;
                 }
-                let state = js::str_or_empty(payload.get("state"));
-                let max = payload
-                    .get("maxAttempts")
-                    .filter(|v| !v.is_null())
-                    .or(payload.get("maxRetries"));
+                let state = conn.state.as_deref().unwrap_or("");
                 self.set(
                     "connection",
                     Obj::new()
@@ -569,35 +569,38 @@ impl State {
                                 "recovering"
                             },
                         )
-                        .set("reason", bounded_reason(payload.get("message")))
+                        .set("reason", bounded_reason(conn.raw.get("message")))
                         .set(
                             "recoveryState",
                             matches!(state, "reconnecting" | "fallback").then_some(state),
                         )
-                        .set("attempt", positive_integer_or_null(payload.get("attempt")))
-                        .set("maxAttempts", positive_integer_or_null(max))
+                        .set("attempt", positive_integer_or_null(conn.attempt.as_ref()))
+                        .set(
+                            "maxAttempts",
+                            positive_integer_or_null(conn.effective_max_attempts()),
+                        )
                         .build(),
                 );
                 true
             }
             // Content and non-control events still advance the control revision,
             // total-ordering every canonical fact even when control fields stay unchanged.
-            AgentEventKind::SessionUpdated
-            | AgentEventKind::UserMessage
-            | AgentEventKind::AssistantDelta
-            | AgentEventKind::AssistantCompleted
-            | AgentEventKind::ReasoningSummaryDelta
-            | AgentEventKind::PlanUpdated
-            | AgentEventKind::ToolStarted
-            | AgentEventKind::ToolProgress
-            | AgentEventKind::ToolCompleted
-            | AgentEventKind::CommandOutputDelta
-            | AgentEventKind::FileChangeUpdated
-            | AgentEventKind::UsageUpdated
-            | AgentEventKind::ProviderNotification
-            | AgentEventKind::ProviderActivity
-            | AgentEventKind::ProviderWarning
-            | AgentEventKind::ProviderError => true,
+            EventPayload::SessionUpdated(_)
+            | EventPayload::UserMessage(_)
+            | EventPayload::AssistantDelta(_)
+            | EventPayload::AssistantCompleted(_)
+            | EventPayload::ReasoningSummaryDelta(_)
+            | EventPayload::PlanUpdated(_)
+            | EventPayload::ToolStarted(_)
+            | EventPayload::ToolProgress(_)
+            | EventPayload::ToolCompleted(_)
+            | EventPayload::CommandOutputDelta(_)
+            | EventPayload::FileChangeUpdated(_)
+            | EventPayload::UsageUpdated(_)
+            | EventPayload::ProviderNotification(_)
+            | EventPayload::ProviderActivity(_)
+            | EventPayload::ProviderWarning(_)
+            | EventPayload::ProviderError(_) => true,
         }
     }
 

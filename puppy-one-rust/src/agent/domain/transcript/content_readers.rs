@@ -242,16 +242,6 @@ fn read_provider_message_at(value: Option<&Value>, depth: usize) -> String {
         .unwrap_or_default()
 }
 
-/// `nullableString(value)`.
-pub fn nullable_string(value: Option<&Value>) -> Value {
-    let text = js::str_or_empty(value);
-    if text.is_empty() {
-        Value::Null
-    } else {
-        Value::from(text)
-    }
-}
-
 /// `readRecordArray(value)`.
 pub fn read_record_array(value: Option<&Value>) -> Value {
     Value::Array(

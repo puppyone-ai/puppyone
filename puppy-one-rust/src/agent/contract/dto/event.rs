@@ -1,6 +1,7 @@
-//! Canonical Agent event envelope, exhaustive event kind enum, and typed usage
-//! metrics shared across `po-contracts`, `po-agent`, and presentation layers.
-use super::super::js;
+//! Canonical Agent event envelope, exhaustive event kind enum, typed
+//! [`EventPayload`] variants, and typed usage metrics shared across
+//! `po-contracts`, `po-agent`, and presentation layers.
+use super::super::js::{self, Obj};
 use super::super::types::AgentEventView;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -166,32 +167,828 @@ impl AgentEventKind {
     }
 }
 
+/// Terminal outcome of a turn, replacing raw string outcomes inside the actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TurnOutcome {
+    Completed,
+    Failed,
+    Interrupted,
+}
+
+impl TurnOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    pub const fn from_event_kind(kind: AgentEventKind) -> Option<Self> {
+        match kind {
+            AgentEventKind::TurnCompleted => Some(Self::Completed),
+            AgentEventKind::TurnFailed => Some(Self::Failed),
+            AgentEventKind::TurnInterrupted => Some(Self::Interrupted),
+            _ => None,
+        }
+    }
+}
+
+/// Typed payload for `session.started`, `session.resumed`, `session.updated`,
+/// and `session.closed`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionLifecyclePayload {
+    pub title: Option<String>,
+    pub status: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `turn.started`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnStartedPayload {
+    pub prompt: String,
+    pub recovery_of_turn_id: Option<String>,
+    pub user_message_id: Option<String>,
+    pub submission_id: Option<String>,
+    pub status: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+    pub restored: bool,
+    /// Preserved raw payload for reference displays / prompt mentions projection.
+    pub raw: Value,
+}
+
+/// Typed payload for `turn.completed`, `turn.failed`, and `turn.interrupted`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnTerminalPayload {
+    pub status: Option<String>,
+    pub message: Option<String>,
+    pub duration_ms: Option<Value>,
+    pub restored: bool,
+    pub completion_quality: Option<String>,
+    pub failure_scope: Option<String>,
+    pub failure_code: Option<String>,
+    pub retryable: Option<bool>,
+    pub transport_health: Option<String>,
+    pub diagnostic: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `user.message`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserMessagePayload {
+    pub text: String,
+    pub client_user_message_id: Option<String>,
+    pub user_message_id: Option<String>,
+    pub submission_id: Option<String>,
+    pub restored: bool,
+    pub raw: Value,
+}
+
+/// Typed payload for `assistant.delta` and `assistant.completed`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AssistantTextPayload {
+    pub delta: String,
+    pub text: String,
+    pub streaming: Option<bool>,
+    pub update_mode: Option<String>,
+    pub truncated: bool,
+    pub restored: bool,
+    pub raw: Value,
+}
+
+/// Typed payload for `reasoning.summary.delta`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReasoningSummaryPayload {
+    pub delta: String,
+    pub text: String,
+    pub summary_index: Option<i64>,
+    pub completed: bool,
+    pub boundary: bool,
+    pub update_mode: Option<String>,
+    pub truncated: bool,
+    pub restored: bool,
+    pub raw: Value,
+}
+
+/// Typed payload for `plan.updated`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanUpdatedPayload {
+    pub text: String,
+    pub explanation: Option<String>,
+    pub completed: bool,
+    pub streaming: Option<bool>,
+    pub update_mode: Option<String>,
+    pub truncated: bool,
+    pub restored: bool,
+    pub raw: Value,
+}
+
+/// Typed payload for `tool.started`, `tool.progress`, and `tool.completed`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolActivityPayload {
+    pub kind: Option<String>,
+    pub tool: Option<String>,
+    pub label: String,
+    pub status: Option<String>,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub path: Option<String>,
+    pub input: Option<Value>,
+    pub result: Option<Value>,
+    pub output_preview: Option<String>,
+    pub restored: bool,
+    pub raw: Value,
+}
+
+impl ToolActivityPayload {
+    /// Canonical display activity kind (`"command"`, `"file-change"`, or `"tool"`).
+    pub fn display_kind(&self) -> &'static str {
+        match self.kind.as_deref() {
+            Some("command") => "command",
+            Some("file-change") => "file-change",
+            _ => "tool",
+        }
+    }
+}
+
+/// Typed payload for `command.output.delta`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommandOutputPayload {
+    pub delta: String,
+    pub update_mode: Option<String>,
+    pub raw: Value,
+}
+
+impl CommandOutputPayload {
+    pub fn is_replace(&self) -> bool {
+        self.update_mode.as_deref() == Some("replace")
+    }
+}
+
+/// Typed payload for `file.change.updated`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileChangePayload {
+    pub status: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `approval.requested`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalRequestedPayload {
+    pub request_id: String,
+    pub kind: Option<String>,
+    pub title: String,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub grant_root: Option<String>,
+    pub reason: Option<String>,
+    pub policy_change_requested: bool,
+    pub raw: Value,
+}
+
+impl ApprovalRequestedPayload {
+    pub fn display_kind(&self) -> &'static str {
+        if self.kind.as_deref() == Some("file-change") {
+            "file-change"
+        } else {
+            "command"
+        }
+    }
+}
+
+/// Typed payload for `approval.resolved`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalResolvedPayload {
+    pub request_id: String,
+    pub decision: Option<String>,
+    pub reason: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `question.requested`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestionRequestedPayload {
+    pub request_id: String,
+    pub raw: Value,
+}
+
+/// Typed payload for `question.resolved`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestionResolvedPayload {
+    pub request_id: String,
+    pub rejected: Option<bool>,
+    pub reason: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `provider.notification` and `provider.activity`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProviderActivityPayload {
+    pub category: Option<String>,
+    pub severity: Option<String>,
+    pub source: Option<String>,
+    pub label: Option<String>,
+    pub status: Option<String>,
+    pub raw: Value,
+}
+
+/// Typed payload for `provider.connection.updated`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProviderConnectionPayload {
+    pub scope: Option<String>,
+    pub request_id: Option<String>,
+    pub recovery_id: Option<String>,
+    pub state: Option<String>,
+    pub message: Option<String>,
+    pub attempt: Option<Value>,
+    pub max_attempts: Option<Value>,
+    pub max_retries: Option<Value>,
+    pub raw: Value,
+}
+
+impl ProviderConnectionPayload {
+    pub fn is_transport_scope(&self) -> bool {
+        self.scope.as_deref() == Some("transport")
+    }
+
+    pub fn effective_max_attempts(&self) -> Option<&Value> {
+        self.max_attempts
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .or(self.max_retries.as_ref())
+    }
+}
+
+/// Typed payload for `provider.warning` and `provider.error`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProviderDiagnosticPayload {
+    pub code: Option<String>,
+    pub stage: Option<String>,
+    pub source: Option<String>,
+    pub recoverable: Option<bool>,
+    pub diagnostic: Option<String>,
+    pub raw: Value,
+}
+
+/// Exhaustive strongly-typed payload enum matching every [`AgentEventKind`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum EventPayload {
+    SessionStarted(SessionLifecyclePayload),
+    SessionResumed(SessionLifecyclePayload),
+    SessionUpdated(SessionLifecyclePayload),
+    SessionClosed(SessionLifecyclePayload),
+    TurnStarted(TurnStartedPayload),
+    TurnCompleted(TurnTerminalPayload),
+    TurnFailed(TurnTerminalPayload),
+    TurnInterrupted(TurnTerminalPayload),
+    UserMessage(UserMessagePayload),
+    AssistantDelta(AssistantTextPayload),
+    AssistantCompleted(AssistantTextPayload),
+    ReasoningSummaryDelta(ReasoningSummaryPayload),
+    PlanUpdated(PlanUpdatedPayload),
+    ToolStarted(ToolActivityPayload),
+    ToolProgress(ToolActivityPayload),
+    ToolCompleted(ToolActivityPayload),
+    CommandOutputDelta(CommandOutputPayload),
+    FileChangeUpdated(FileChangePayload),
+    UsageUpdated(UsageMetrics),
+    ApprovalRequested(ApprovalRequestedPayload),
+    ApprovalResolved(ApprovalResolvedPayload),
+    QuestionRequested(QuestionRequestedPayload),
+    QuestionResolved(QuestionResolvedPayload),
+    ProviderNotification(ProviderActivityPayload),
+    ProviderActivity(ProviderActivityPayload),
+    ProviderConnectionUpdated(ProviderConnectionPayload),
+    ProviderWarning(ProviderDiagnosticPayload),
+    ProviderError(ProviderDiagnosticPayload),
+}
+
+fn opt_str(payload: &Value, key: &str) -> Option<String> {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn opt_non_empty_str(payload: &Value, key: &str) -> Option<String> {
+    opt_str(payload, key).filter(|s| !s.is_empty())
+}
+
+fn str_or_empty(payload: &Value, key: &str) -> String {
+    js::str_or_empty(payload.get(key)).to_string()
+}
+
+fn object_or_empty(payload: &Value) -> Value {
+    if payload.is_object() {
+        payload.clone()
+    } else {
+        Value::Object(Map::new())
+    }
+}
+
+impl EventPayload {
+    /// Returns the canonical [`AgentEventKind`] corresponding to this payload variant.
+    pub const fn kind(&self) -> AgentEventKind {
+        match self {
+            Self::SessionStarted(_) => AgentEventKind::SessionStarted,
+            Self::SessionResumed(_) => AgentEventKind::SessionResumed,
+            Self::SessionUpdated(_) => AgentEventKind::SessionUpdated,
+            Self::SessionClosed(_) => AgentEventKind::SessionClosed,
+            Self::TurnStarted(_) => AgentEventKind::TurnStarted,
+            Self::TurnCompleted(_) => AgentEventKind::TurnCompleted,
+            Self::TurnFailed(_) => AgentEventKind::TurnFailed,
+            Self::TurnInterrupted(_) => AgentEventKind::TurnInterrupted,
+            Self::UserMessage(_) => AgentEventKind::UserMessage,
+            Self::AssistantDelta(_) => AgentEventKind::AssistantDelta,
+            Self::AssistantCompleted(_) => AgentEventKind::AssistantCompleted,
+            Self::ReasoningSummaryDelta(_) => AgentEventKind::ReasoningSummaryDelta,
+            Self::PlanUpdated(_) => AgentEventKind::PlanUpdated,
+            Self::ToolStarted(_) => AgentEventKind::ToolStarted,
+            Self::ToolProgress(_) => AgentEventKind::ToolProgress,
+            Self::ToolCompleted(_) => AgentEventKind::ToolCompleted,
+            Self::CommandOutputDelta(_) => AgentEventKind::CommandOutputDelta,
+            Self::FileChangeUpdated(_) => AgentEventKind::FileChangeUpdated,
+            Self::UsageUpdated(_) => AgentEventKind::UsageUpdated,
+            Self::ApprovalRequested(_) => AgentEventKind::ApprovalRequested,
+            Self::ApprovalResolved(_) => AgentEventKind::ApprovalResolved,
+            Self::QuestionRequested(_) => AgentEventKind::QuestionRequested,
+            Self::QuestionResolved(_) => AgentEventKind::QuestionResolved,
+            Self::ProviderNotification(_) => AgentEventKind::ProviderNotification,
+            Self::ProviderActivity(_) => AgentEventKind::ProviderActivity,
+            Self::ProviderConnectionUpdated(_) => AgentEventKind::ProviderConnectionUpdated,
+            Self::ProviderWarning(_) => AgentEventKind::ProviderWarning,
+            Self::ProviderError(_) => AgentEventKind::ProviderError,
+        }
+    }
+
+    /// Decodes a raw JSON payload into its strongly-typed [`EventPayload`] variant.
+    pub fn from_kind_and_value(kind: AgentEventKind, payload: &Value) -> Self {
+        let raw = object_or_empty(payload);
+        let session_lifecycle = || SessionLifecyclePayload {
+            title: opt_non_empty_str(&raw, "title"),
+            status: opt_non_empty_str(&raw, "status"),
+            raw: raw.clone(),
+        };
+        let turn_terminal = || TurnTerminalPayload {
+            status: opt_non_empty_str(&raw, "status"),
+            message: opt_non_empty_str(&raw, "message"),
+            duration_ms: raw.get("durationMs").filter(|v| !v.is_null()).cloned(),
+            restored: js::truthy_opt(raw.get("restored")),
+            completion_quality: opt_non_empty_str(&raw, "completionQuality"),
+            failure_scope: opt_non_empty_str(&raw, "failureScope"),
+            failure_code: opt_non_empty_str(&raw, "failureCode"),
+            retryable: raw.get("retryable").and_then(Value::as_bool),
+            transport_health: opt_non_empty_str(&raw, "transportHealth"),
+            diagnostic: opt_non_empty_str(&raw, "diagnostic"),
+            raw: raw.clone(),
+        };
+        let assistant_text = || AssistantTextPayload {
+            delta: str_or_empty(&raw, "delta"),
+            text: str_or_empty(&raw, "text"),
+            streaming: raw.get("streaming").and_then(Value::as_bool),
+            update_mode: opt_non_empty_str(&raw, "updateMode"),
+            truncated: js::truthy_opt(raw.get("truncated")),
+            restored: js::truthy_opt(raw.get("restored")),
+            raw: raw.clone(),
+        };
+        let tool_activity = || ToolActivityPayload {
+            kind: opt_non_empty_str(&raw, "kind"),
+            tool: opt_non_empty_str(&raw, "tool"),
+            label: str_or_empty(&raw, "label"),
+            status: opt_non_empty_str(&raw, "status"),
+            command: opt_non_empty_str(&raw, "command"),
+            cwd: opt_non_empty_str(&raw, "cwd"),
+            path: opt_non_empty_str(&raw, "path"),
+            input: raw.get("input").cloned(),
+            result: raw.get("result").cloned(),
+            output_preview: opt_str(&raw, "outputPreview"),
+            restored: js::truthy_opt(raw.get("restored")),
+            raw: raw.clone(),
+        };
+        let provider_activity = || ProviderActivityPayload {
+            category: opt_non_empty_str(&raw, "category"),
+            severity: opt_non_empty_str(&raw, "severity"),
+            source: opt_non_empty_str(&raw, "source"),
+            label: opt_non_empty_str(&raw, "label"),
+            status: opt_non_empty_str(&raw, "status"),
+            raw: raw.clone(),
+        };
+        let provider_diagnostic = || ProviderDiagnosticPayload {
+            code: opt_non_empty_str(&raw, "code"),
+            stage: opt_non_empty_str(&raw, "stage"),
+            source: opt_non_empty_str(&raw, "source"),
+            recoverable: raw.get("recoverable").and_then(Value::as_bool),
+            diagnostic: opt_non_empty_str(&raw, "diagnostic"),
+            raw: raw.clone(),
+        };
+        match kind {
+            AgentEventKind::SessionStarted => Self::SessionStarted(session_lifecycle()),
+            AgentEventKind::SessionResumed => Self::SessionResumed(session_lifecycle()),
+            AgentEventKind::SessionUpdated => Self::SessionUpdated(session_lifecycle()),
+            AgentEventKind::SessionClosed => Self::SessionClosed(session_lifecycle()),
+            AgentEventKind::TurnStarted => Self::TurnStarted(TurnStartedPayload {
+                prompt: str_or_empty(&raw, "prompt"),
+                recovery_of_turn_id: opt_non_empty_str(&raw, "recoveryOfTurnId"),
+                user_message_id: opt_str(&raw, "userMessageId"),
+                submission_id: opt_non_empty_str(&raw, "submissionId"),
+                status: opt_non_empty_str(&raw, "status"),
+                model: opt_non_empty_str(&raw, "model"),
+                effort: opt_non_empty_str(&raw, "effort"),
+                mode: opt_non_empty_str(&raw, "mode"),
+                restored: js::truthy_opt(raw.get("restored")),
+                raw,
+            }),
+            AgentEventKind::TurnCompleted => Self::TurnCompleted(turn_terminal()),
+            AgentEventKind::TurnFailed => Self::TurnFailed(turn_terminal()),
+            AgentEventKind::TurnInterrupted => Self::TurnInterrupted(turn_terminal()),
+            AgentEventKind::UserMessage => Self::UserMessage(UserMessagePayload {
+                text: str_or_empty(&raw, "text"),
+                client_user_message_id: opt_str(&raw, "clientUserMessageId"),
+                user_message_id: opt_str(&raw, "userMessageId"),
+                submission_id: opt_non_empty_str(&raw, "submissionId"),
+                restored: js::truthy_opt(raw.get("restored")),
+                raw,
+            }),
+            AgentEventKind::AssistantDelta => Self::AssistantDelta(assistant_text()),
+            AgentEventKind::AssistantCompleted => Self::AssistantCompleted(assistant_text()),
+            AgentEventKind::ReasoningSummaryDelta => {
+                Self::ReasoningSummaryDelta(ReasoningSummaryPayload {
+                    delta: str_or_empty(&raw, "delta"),
+                    text: str_or_empty(&raw, "text"),
+                    summary_index: raw.get("summaryIndex").and_then(js::safe_integer),
+                    completed: js::truthy_opt(raw.get("completed")),
+                    boundary: js::truthy_opt(raw.get("boundary")),
+                    update_mode: opt_non_empty_str(&raw, "updateMode"),
+                    truncated: js::truthy_opt(raw.get("truncated")),
+                    restored: js::truthy_opt(raw.get("restored")),
+                    raw,
+                })
+            }
+            AgentEventKind::PlanUpdated => Self::PlanUpdated(PlanUpdatedPayload {
+                text: str_or_empty(&raw, "text"),
+                explanation: opt_non_empty_str(&raw, "explanation"),
+                completed: js::truthy_opt(raw.get("completed")),
+                streaming: raw.get("streaming").and_then(Value::as_bool),
+                update_mode: opt_non_empty_str(&raw, "updateMode"),
+                truncated: js::truthy_opt(raw.get("truncated")),
+                restored: js::truthy_opt(raw.get("restored")),
+                raw,
+            }),
+            AgentEventKind::ToolStarted => Self::ToolStarted(tool_activity()),
+            AgentEventKind::ToolProgress => Self::ToolProgress(tool_activity()),
+            AgentEventKind::ToolCompleted => Self::ToolCompleted(tool_activity()),
+            AgentEventKind::CommandOutputDelta => {
+                Self::CommandOutputDelta(CommandOutputPayload {
+                    delta: str_or_empty(&raw, "delta"),
+                    update_mode: opt_non_empty_str(&raw, "updateMode"),
+                    raw,
+                })
+            }
+            AgentEventKind::FileChangeUpdated => Self::FileChangeUpdated(FileChangePayload {
+                status: opt_non_empty_str(&raw, "status"),
+                raw,
+            }),
+            AgentEventKind::UsageUpdated => Self::UsageUpdated(UsageMetrics::from_payload(&raw)),
+            AgentEventKind::ApprovalRequested => {
+                let policy_change_requested =
+                    js::truthy_opt(raw.get("proposedExecpolicyAmendment"))
+                        || raw
+                            .get("proposedNetworkPolicyAmendments")
+                            .and_then(Value::as_array)
+                            .is_some_and(|entries| !entries.is_empty());
+                Self::ApprovalRequested(ApprovalRequestedPayload {
+                    request_id: str_or_empty(&raw, "requestId"),
+                    kind: opt_non_empty_str(&raw, "kind"),
+                    title: str_or_empty(&raw, "title"),
+                    command: opt_non_empty_str(&raw, "command"),
+                    cwd: opt_non_empty_str(&raw, "cwd"),
+                    grant_root: opt_non_empty_str(&raw, "grantRoot"),
+                    reason: opt_non_empty_str(&raw, "reason"),
+                    policy_change_requested,
+                    raw,
+                })
+            }
+            AgentEventKind::ApprovalResolved => {
+                Self::ApprovalResolved(ApprovalResolvedPayload {
+                    request_id: str_or_empty(&raw, "requestId"),
+                    decision: opt_non_empty_str(&raw, "decision"),
+                    reason: opt_non_empty_str(&raw, "reason"),
+                    raw,
+                })
+            }
+            AgentEventKind::QuestionRequested => {
+                Self::QuestionRequested(QuestionRequestedPayload {
+                    request_id: str_or_empty(&raw, "requestId"),
+                    raw,
+                })
+            }
+            AgentEventKind::QuestionResolved => {
+                Self::QuestionResolved(QuestionResolvedPayload {
+                    request_id: str_or_empty(&raw, "requestId"),
+                    rejected: raw.get("rejected").and_then(Value::as_bool),
+                    reason: opt_non_empty_str(&raw, "reason"),
+                    raw,
+                })
+            }
+            AgentEventKind::ProviderNotification => {
+                Self::ProviderNotification(provider_activity())
+            }
+            AgentEventKind::ProviderActivity => Self::ProviderActivity(provider_activity()),
+            AgentEventKind::ProviderConnectionUpdated => {
+                Self::ProviderConnectionUpdated(ProviderConnectionPayload {
+                    scope: opt_non_empty_str(&raw, "scope"),
+                    request_id: opt_non_empty_str(&raw, "requestId"),
+                    recovery_id: opt_non_empty_str(&raw, "recoveryId"),
+                    state: opt_non_empty_str(&raw, "state"),
+                    message: opt_non_empty_str(&raw, "message"),
+                    attempt: raw.get("attempt").cloned(),
+                    max_attempts: raw.get("maxAttempts").cloned(),
+                    max_retries: raw.get("maxRetries").cloned(),
+                    raw,
+                })
+            }
+            AgentEventKind::ProviderWarning => Self::ProviderWarning(provider_diagnostic()),
+            AgentEventKind::ProviderError => Self::ProviderError(provider_diagnostic()),
+        }
+    }
+
+    /// Serializes this typed payload into a canonical JSON payload object.
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::SessionStarted(p)
+            | Self::SessionResumed(p)
+            | Self::SessionUpdated(p)
+            | Self::SessionClosed(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("title", p.title.clone())
+                        .opt("status", p.status.clone())
+                        .build()
+                }
+            }
+            Self::TurnStarted(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    let mut obj = Obj::new()
+                        .opt("status", p.status.clone())
+                        .opt("prompt", (!p.prompt.is_empty()).then(|| p.prompt.clone()))
+                        .opt("recoveryOfTurnId", p.recovery_of_turn_id.clone())
+                        .opt("userMessageId", p.user_message_id.clone())
+                        .opt("submissionId", p.submission_id.clone())
+                        .opt("model", p.model.clone())
+                        .opt("effort", p.effort.clone())
+                        .opt("mode", p.mode.clone());
+                    if p.restored {
+                        obj = obj.set("restored", true);
+                    }
+                    obj.build()
+                }
+            }
+            Self::TurnCompleted(p) | Self::TurnFailed(p) | Self::TurnInterrupted(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    let mut obj = Obj::new()
+                        .opt("status", p.status.clone())
+                        .opt("message", p.message.clone())
+                        .opt("durationMs", p.duration_ms.clone())
+                        .opt("completionQuality", p.completion_quality.clone())
+                        .opt("failureScope", p.failure_scope.clone())
+                        .opt("failureCode", p.failure_code.clone())
+                        .opt("retryable", p.retryable)
+                        .opt("transportHealth", p.transport_health.clone())
+                        .opt("diagnostic", p.diagnostic.clone());
+                    if p.restored {
+                        obj = obj.set("restored", true);
+                    }
+                    obj.build()
+                }
+            }
+            Self::UserMessage(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    let mut obj = Obj::new()
+                        .set("text", p.text.as_str())
+                        .opt("clientUserMessageId", p.client_user_message_id.clone())
+                        .opt("userMessageId", p.user_message_id.clone())
+                        .opt("submissionId", p.submission_id.clone());
+                    if p.restored {
+                        obj = obj.set("restored", true);
+                    }
+                    obj.build()
+                }
+            }
+            Self::AssistantDelta(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("delta", p.delta.as_str())
+                        .opt("updateMode", p.update_mode.clone())
+                        .build()
+                }
+            }
+            Self::AssistantCompleted(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("text", p.text.as_str())
+                        .opt("updateMode", p.update_mode.clone())
+                        .build()
+                }
+            }
+            Self::ReasoningSummaryDelta(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    let mut obj = Obj::new()
+                        .set("delta", p.delta.as_str())
+                        .opt("summaryIndex", p.summary_index)
+                        .opt("updateMode", p.update_mode.clone());
+                    if p.boundary {
+                        obj = obj.set("boundary", true);
+                    }
+                    if p.completed {
+                        obj = obj.set("completed", true);
+                    }
+                    obj.build()
+                }
+            }
+            Self::PlanUpdated(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("text", (!p.text.is_empty()).then(|| p.text.clone()))
+                        .opt("explanation", p.explanation.clone())
+                        .build()
+                }
+            }
+            Self::ToolStarted(p) | Self::ToolProgress(p) | Self::ToolCompleted(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("kind", p.kind.clone())
+                        .opt("tool", p.tool.clone())
+                        .opt("label", (!p.label.is_empty()).then(|| p.label.clone()))
+                        .opt("status", p.status.clone())
+                        .opt("command", p.command.clone())
+                        .opt("cwd", p.cwd.clone())
+                        .opt("path", p.path.clone())
+                        .opt("input", p.input.clone())
+                        .opt("result", p.result.clone())
+                        .opt("outputPreview", p.output_preview.clone())
+                        .build()
+                }
+            }
+            Self::CommandOutputDelta(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("delta", p.delta.as_str())
+                        .opt("updateMode", p.update_mode.clone())
+                        .build()
+                }
+            }
+            Self::FileChangeUpdated(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new().opt("status", p.status.clone()).build()
+                }
+            }
+            Self::UsageUpdated(usage) => usage.to_value(),
+            Self::ApprovalRequested(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("requestId", p.request_id.as_str())
+                        .opt("kind", p.kind.clone())
+                        .set("title", p.title.as_str())
+                        .opt("command", p.command.clone())
+                        .opt("cwd", p.cwd.clone())
+                        .opt("grantRoot", p.grant_root.clone())
+                        .opt("reason", p.reason.clone())
+                        .build()
+                }
+            }
+            Self::ApprovalResolved(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("requestId", p.request_id.as_str())
+                        .opt("decision", p.decision.clone())
+                        .opt("reason", p.reason.clone())
+                        .build()
+                }
+            }
+            Self::QuestionRequested(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new().set("requestId", p.request_id.as_str()).build()
+                }
+            }
+            Self::QuestionResolved(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .set("requestId", p.request_id.as_str())
+                        .opt("rejected", p.rejected)
+                        .opt("reason", p.reason.clone())
+                        .build()
+                }
+            }
+            Self::ProviderNotification(p) | Self::ProviderActivity(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("category", p.category.clone())
+                        .opt("severity", p.severity.clone())
+                        .opt("source", p.source.clone())
+                        .opt("label", p.label.clone())
+                        .opt("status", p.status.clone())
+                        .build()
+                }
+            }
+            Self::ProviderConnectionUpdated(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("scope", p.scope.clone())
+                        .opt("requestId", p.request_id.clone())
+                        .opt("recoveryId", p.recovery_id.clone())
+                        .opt("state", p.state.clone())
+                        .opt("message", p.message.clone())
+                        .opt("attempt", p.attempt.clone())
+                        .opt("maxAttempts", p.max_attempts.clone())
+                        .opt("maxRetries", p.max_retries.clone())
+                        .build()
+                }
+            }
+            Self::ProviderWarning(p) | Self::ProviderError(p) => {
+                if p.raw.is_object() && !p.raw.as_object().is_some_and(Map::is_empty) {
+                    p.raw.clone()
+                } else {
+                    Obj::new()
+                        .opt("code", p.code.clone())
+                        .opt("stage", p.stage.clone())
+                        .opt("source", p.source.clone())
+                        .opt("recoverable", p.recoverable)
+                        .opt("diagnostic", p.diagnostic.clone())
+                        .build()
+                }
+            }
+        }
+    }
+}
+
 /// Typed canonical Agent event envelope committed by the Agent session actor.
+///
+/// Wire field order matches `create_agent_event_envelope` 1-to-1 so JSON
+/// round-trips are completely lossless.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentEvent {
-    #[serde(default = "default_event_version")]
-    pub version: u32,
+    #[serde(default = "default_schema_version", alias = "version")]
+    pub schema_version: u32,
     pub sequence: i64,
-    #[serde(default)]
-    pub emitted_at: String,
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
     pub runtime_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     #[serde(default)]
     pub provider_session_id: Option<String>,
     #[serde(default)]
     pub turn_id: Option<String>,
     #[serde(default)]
     pub item_id: Option<String>,
+    #[serde(default)]
+    pub emitted_at: String,
     #[serde(rename = "type")]
     pub kind: AgentEventKind,
     #[serde(default = "empty_payload")]
     pub payload: Value,
 }
 
-fn default_event_version() -> u32 {
+fn default_schema_version() -> u32 {
     1
 }
 
@@ -210,9 +1007,20 @@ impl AgentEvent {
         serde_json::to_value(self).expect("AgentEvent is always JSON-serializable")
     }
 
+    /// Decodes `self.payload` into its strongly-typed [`EventPayload`] variant.
+    pub fn typed_payload(&self) -> EventPayload {
+        EventPayload::from_kind_and_value(self.kind, self.payload())
+    }
+
     /// Decodes usage metrics when this event carries `usage.updated`.
     pub fn usage(&self) -> Option<UsageMetrics> {
-        (self.kind == AgentEventKind::UsageUpdated).then(|| UsageMetrics::from_payload(&self.payload))
+        (self.kind == AgentEventKind::UsageUpdated)
+            .then(|| UsageMetrics::from_payload(&self.payload))
+    }
+
+    /// Native terminal outcome if this event terminates a turn.
+    pub const fn turn_outcome(&self) -> Option<TurnOutcome> {
+        TurnOutcome::from_event_kind(self.kind)
     }
 }
 
@@ -394,7 +1202,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn event_kind_matches_every_canonical_agent_event_type() {
+    fn event_kind_and_payload_cover_every_canonical_agent_event_type() {
         for &raw in AGENT_EVENT_TYPES {
             let kind = AgentEventKind::parse(raw)
                 .unwrap_or_else(|| panic!("missing AgentEventKind variant for {raw}"));
@@ -403,21 +1211,24 @@ mod tests {
             assert_eq!(serialized, Value::from(raw));
             let parsed: AgentEventKind = serde_json::from_value(serialized).unwrap();
             assert_eq!(parsed, kind);
+            let payload = EventPayload::from_kind_and_value(kind, &json!({}));
+            assert_eq!(payload.kind(), kind);
         }
         assert!(AgentEventKind::parse("unknown.event").is_none());
     }
 
     #[test]
-    fn agent_event_round_trips_and_implements_event_view() {
+    fn agent_event_round_trips_canonical_envelope_and_decodes_typed_payloads() {
         let raw = json!({
-            "version": 1,
+            "schemaVersion": 1,
             "sequence": 7,
-            "emittedAt": "2026-12-02T00:00:00.000Z",
             "sessionId": "session-1",
             "runtimeId": "claude",
+            "provider": "claude",
             "providerSessionId": "native-1",
             "turnId": "turn-1",
             "itemId": "item-1",
+            "emittedAt": "2026-12-02T00:00:00.000Z",
             "type": "usage.updated",
             "payload": {
                 "inputTokens": 100,
@@ -436,14 +1247,67 @@ mod tests {
             event.usage().unwrap().to_value(),
             json!({ "inputTokens": 100, "outputTokens": 25, "totalTokens": 125, "cost": 0.02 })
         );
+        assert!(matches!(event.typed_payload(), EventPayload::UsageUpdated(_)));
         assert_eq!(event.to_value(), raw);
 
         let unknown = json!({
-            "version": 1,
+            "schemaVersion": 1,
             "sequence": 8,
             "type": "not.a.real.event",
             "payload": {},
         });
         assert!(AgentEvent::from_value(&unknown).is_err());
+    }
+
+    #[test]
+    fn typed_payloads_extract_structured_fields_for_approvals_commands_and_connections() {
+        let approval = EventPayload::from_kind_and_value(
+            AgentEventKind::ApprovalRequested,
+            &json!({
+                "requestId": "req-1",
+                "kind": "file-change",
+                "title": "Write config",
+                "proposedNetworkPolicyAmendments": [{ "host": "api.example.com" }],
+            }),
+        );
+        match approval {
+            EventPayload::ApprovalRequested(p) => {
+                assert_eq!(p.request_id, "req-1");
+                assert_eq!(p.display_kind(), "file-change");
+                assert!(p.policy_change_requested);
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+
+        let cmd = EventPayload::from_kind_and_value(
+            AgentEventKind::CommandOutputDelta,
+            &json!({ "delta": "ok\n", "updateMode": "replace" }),
+        );
+        match cmd {
+            EventPayload::CommandOutputDelta(p) => {
+                assert_eq!(p.delta, "ok\n");
+                assert!(p.is_replace());
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+
+        let conn = EventPayload::from_kind_and_value(
+            AgentEventKind::ProviderConnectionUpdated,
+            &json!({
+                "scope": "transport",
+                "state": "reconnecting",
+                "message": "retrying",
+                "attempt": 2,
+                "maxRetries": 5,
+            }),
+        );
+        match conn {
+            EventPayload::ProviderConnectionUpdated(p) => {
+                assert!(p.is_transport_scope());
+                assert_eq!(p.state.as_deref(), Some("reconnecting"));
+                assert_eq!(p.effective_max_attempts(), Some(&json!(5)));
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
     }
 }

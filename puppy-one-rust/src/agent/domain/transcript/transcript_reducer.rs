@@ -4,8 +4,8 @@
 //! terminal reconciliation.
 use super::content_readers::{
     activity_id, default_tool_label_code, file_change_label_code, normalize_agent_activity_status,
-    nullable_string, pick_safe_activity_detail, pick_usage, read_approval_decisions,
-    read_network_approval_context, read_provider_message, read_questions, read_record_array,
+    pick_safe_activity_detail, read_approval_decisions, read_network_approval_context,
+    read_provider_message, read_questions, read_record_array,
 };
 use super::display_projection::{ProjectionOptions, project_typed_part};
 use super::file_change::{clear_projected_file_change, has_renderable_file_change};
@@ -21,7 +21,7 @@ use super::provider_notice_policy::{
 use super::transcript_indexes::{Projection, entry, revise};
 use super::turn_lifecycle::reconcile_terminal_agent_turn;
 use crate::agent::contract::display_types::AgentDisplay;
-use crate::agent::contract::dto::AgentEventKind;
+use crate::agent::contract::dto::{AgentEvent, AgentEventKind, EventPayload};
 use crate::agent::contract::event_content_update::{
     UpdateMode, agent_event_content_update, apply_agent_event_content_update,
 };
@@ -124,6 +124,25 @@ pub fn apply_agent_events(
     next.into_display()
 }
 
+/// Typed equivalent of [`apply_agent_events`] over canonical [`AgentEvent`] values.
+pub fn apply_typed_agent_events(
+    initial: &AgentDisplay,
+    events: &[AgentEvent],
+    options: ProjectionOptions,
+) -> AgentDisplay {
+    let raw: Vec<Value> = events.iter().map(AgentEvent::to_value).collect();
+    apply_agent_events(initial, &raw, options)
+}
+
+/// Typed equivalent of [`apply_agent_event`] over a single canonical [`AgentEvent`].
+pub fn apply_typed_agent_event(
+    previous: &AgentDisplay,
+    event: &AgentEvent,
+    options: ProjectionOptions,
+) -> AgentDisplay {
+    apply_agent_event(previous, &event.to_value(), options)
+}
+
 /// `applyAgentEvent(previous, event, options)`.
 pub fn apply_agent_event(
     previous: &AgentDisplay,
@@ -181,29 +200,27 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
     let Some(event_kind) = AgentEventKind::parse(event_type) else {
         return;
     };
-    match event_kind {
-        AgentEventKind::SessionStarted | AgentEventKind::SessionResumed => {
+    let typed_payload = EventPayload::from_kind_and_value(event_kind, event.payload());
+    match typed_payload {
+        EventPayload::SessionStarted(_) | EventPayload::SessionResumed(_) => {
             next.d.set("sessionState", "active")
         }
-        AgentEventKind::SessionUpdated => {}
-        AgentEventKind::SessionClosed => {
+        EventPayload::SessionUpdated(_) => {}
+        EventPayload::SessionClosed(_) => {
             next.d.set("sessionState", "closed");
             next.d.set("runningTurnId", Value::Null);
         }
-        AgentEventKind::TurnStarted => {
+        EventPayload::TurnStarted(started) => {
             next.d.set("sessionState", "active");
             next.d.set("runningTurnId", event.turn_value());
             next.d.set("terminalState", Value::Null);
-            let prompt = text::head16(event.text("prompt"), MAX_MESSAGE_TEXT).to_string();
-            let references = read_reference_displays(event.field("referenceDisplays"));
+            let prompt = text::head16(&started.prompt, MAX_MESSAGE_TEXT).to_string();
+            let references = read_reference_displays(started.raw.get("referenceDisplays"));
             let prompt_mentions =
-                read_prompt_mentions(event.field("promptMentions"), &prompt, &references);
-            let user_message_id = event
-                .field("userMessageId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+                read_prompt_mentions(started.raw.get("promptMentions"), &prompt, &references);
+            let user_message_id = started.user_message_id;
             if find_agent_user_message(&next.d.messages, event).is_some() {
-                let payload = Obj::from(event.payload()).set("text", prompt).build();
+                let payload = Obj::from(&started.raw).set("text", prompt).build();
                 upsert_user_message(next, &js::with(event, "payload", payload));
                 return;
             }
@@ -226,7 +243,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                     .or_else(|| event.turn_id().map(str::to_string))
                     .unwrap_or_else(|| sequence.to_string());
                 let id = format!("user:{identity}");
-                let restored = js::truthy_opt(event.field("restored"));
+                let restored = started.restored;
                 let mut message = Obj::new()
                     .set("id", id.clone())
                     .set("role", "user")
@@ -242,7 +259,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 if !restored {
                     message = message
                         .opt("clientUserMessageId", user_message_id.clone())
-                        .opt("submissionId", event.field("submissionId").cloned());
+                        .opt("submissionId", started.submission_id);
                 }
                 let message = message
                     .set("text", prompt)
@@ -264,43 +281,43 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
         }
         // The typed turn record is updated before the shared terminal reconciler
         // settles every compatibility collection and semantic part exactly once.
-        AgentEventKind::TurnCompleted
-        | AgentEventKind::TurnFailed
-        | AgentEventKind::TurnInterrupted => {}
-        AgentEventKind::UserMessage => upsert_user_message(next, event),
-        AgentEventKind::AssistantDelta => {
-            upsert_assistant(next, event, event.text("delta"), true, false)
+        EventPayload::TurnCompleted(_)
+        | EventPayload::TurnFailed(_)
+        | EventPayload::TurnInterrupted(_) => {}
+        EventPayload::UserMessage(_) => upsert_user_message(next, event),
+        EventPayload::AssistantDelta(assistant) => {
+            upsert_assistant(next, event, &assistant.delta, true, false)
         }
-        AgentEventKind::AssistantCompleted => {
-            upsert_assistant(next, event, event.text("text"), false, true)
+        EventPayload::AssistantCompleted(assistant) => {
+            upsert_assistant(next, event, &assistant.text, false, true)
         }
-        AgentEventKind::ReasoningSummaryDelta => {
+        EventPayload::ReasoningSummaryDelta(reasoning) => {
             let update = agent_event_content_update(event);
             let value = activity_value(
                 "reasoning",
                 "",
                 Some("reasoning-summary"),
-                if js::truthy_opt(event.field("completed")) {
+                if reasoning.completed {
                     "completed"
                 } else {
                     "running"
                 },
-                event.payload(),
+                &reasoning.raw,
             );
             upsert_activity(next, event, value, update.map(|u| u.field), event);
         }
-        AgentEventKind::PlanUpdated => {
+        EventPayload::PlanUpdated(plan) => {
             let update = agent_event_content_update(event);
             let value = activity_value(
                 "plan",
                 "",
                 Some("plan-updated"),
-                if js::truthy_opt(event.field("completed")) {
+                if plan.completed {
                     "completed"
                 } else {
                     "running"
                 },
-                event.payload(),
+                &plan.raw,
             );
             let identified = if event.item_id().is_none() {
                 js::with(event, "itemId", "current-plan")
@@ -309,17 +326,12 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             };
             upsert_activity(next, &identified, value, update.map(|u| u.field), event);
         }
-        AgentEventKind::ToolStarted
-        | AgentEventKind::ToolProgress
-        | AgentEventKind::ToolCompleted => {
-            let kind = match event.field("kind").and_then(Value::as_str) {
-                Some("command") => "command",
-                Some("file-change") => "file-change",
-                _ => "tool",
-            };
-            let label = event.text("label");
+        EventPayload::ToolStarted(tool)
+        | EventPayload::ToolProgress(tool)
+        | EventPayload::ToolCompleted(tool) => {
+            let kind = tool.display_kind();
             let status = normalize_agent_activity_status(
-                event.field("status"),
+                tool.raw.get("status"),
                 if event_kind == AgentEventKind::ToolCompleted {
                     "completed"
                 } else {
@@ -328,16 +340,16 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
             );
             let value = activity_value(
                 kind,
-                label,
-                label.is_empty().then(|| default_tool_label_code(kind)),
+                &tool.label,
+                tool.label.is_empty().then(|| default_tool_label_code(kind)),
                 &status,
-                event.payload(),
+                &tool.raw,
             );
             upsert_activity(next, event, value, None, event);
         }
-        AgentEventKind::CommandOutputDelta => {
+        EventPayload::CommandOutputDelta(output_delta) => {
             let id = activity_id(event);
-            let delta = event.text("delta");
+            let delta = output_delta.delta.as_str();
             let (d, indexes) = next.split();
             match indexes.activities.get(&id).copied() {
                 None => {
@@ -358,7 +370,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                     d.activities.push(entry(activity));
                 }
                 Some(index) => {
-                    let replace = event.field("updateMode") == Some(&Value::from("replace"));
+                    let replace = output_delta.is_replace();
                     let activity = &d.activities[index];
                     let output = if replace {
                         delta.to_string()
@@ -375,121 +387,104 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 }
             }
         }
-        AgentEventKind::FileChangeUpdated => {
-            if !has_renderable_file_change(event.payload()) {
+        EventPayload::FileChangeUpdated(change) => {
+            if !has_renderable_file_change(&change.raw) {
                 clear_projected_file_change(next, event);
                 return;
             }
-            let status = normalize_agent_activity_status(event.field("status"), "running");
+            let status = normalize_agent_activity_status(change.raw.get("status"), "running");
             let value = activity_value(
                 "file-change",
                 "",
-                Some(file_change_label_code(event.payload())),
+                Some(file_change_label_code(&change.raw)),
                 &status,
-                event.payload(),
+                &change.raw,
             );
             upsert_activity(next, event, value, None, event);
         }
-        AgentEventKind::UsageUpdated => next.d.set("usage", pick_usage(event.payload())),
-        AgentEventKind::ApprovalRequested => {
-            let request_id = event.text("requestId");
+        EventPayload::UsageUpdated(usage) => next.d.set("usage", usage.to_value()),
+        EventPayload::ApprovalRequested(req) => {
             let turn_id = event.turn_id().filter(|t| !t.is_empty());
-            if request_id.is_empty()
+            if req.request_id.is_empty()
                 || turn_id.is_none()
                 || next
                     .d
                     .approvals
                     .iter()
-                    .any(|a| a["requestId"] == request_id)
+                    .any(|a| a["requestId"] == req.request_id.as_str())
             {
                 return;
             }
-            let title = event.text("title");
-            let proposed = js::truthy_opt(event.field("proposedExecpolicyAmendment"))
-                || event
-                    .field("proposedNetworkPolicyAmendments")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| !a.is_empty());
             let approval = Obj::new()
-                .set("requestId", request_id)
+                .set("requestId", req.request_id.as_str())
                 .set("turnId", turn_id)
                 .set("itemId", event.item_value())
-                .set(
-                    "kind",
-                    if event.field("kind") == Some(&Value::from("file-change")) {
-                        "file-change"
-                    } else {
-                        "command"
-                    },
-                )
-                .set("title", title)
-                .opt("titleCode", title.is_empty().then_some("approval-required"))
-                .set("command", nullable_string(event.field("command")))
-                .set("cwd", nullable_string(event.field("cwd")))
+                .set("kind", req.display_kind())
+                .set("title", req.title.as_str())
+                .opt("titleCode", req.title.is_empty().then_some("approval-required"))
+                .set("command", req.command.clone())
+                .set("cwd", req.cwd.clone())
                 .set(
                     "commandActions",
-                    read_record_array(event.field("commandActions")),
+                    read_record_array(req.raw.get("commandActions")),
                 )
                 .set(
                     "networkApprovalContext",
-                    read_network_approval_context(event.field("networkApprovalContext")),
+                    read_network_approval_context(req.raw.get("networkApprovalContext")),
                 )
-                .set("grantRoot", nullable_string(event.field("grantRoot")))
-                .set("policyChangeRequested", proposed)
-                .set("reason", nullable_string(event.field("reason")))
+                .set("grantRoot", req.grant_root.clone())
+                .set("policyChangeRequested", req.policy_change_requested)
+                .set("reason", req.reason.clone())
                 .set(
                     "availableDecisions",
-                    read_approval_decisions(event.field("availableDecisions")),
+                    read_approval_decisions(req.raw.get("availableDecisions")),
                 )
                 .set("sequence", sequence)
                 .build();
             next.d.approvals.push(entry(approval));
         }
-        AgentEventKind::ApprovalResolved => {
-            let request_id = event.text("requestId").to_string();
+        EventPayload::ApprovalResolved(resolved) => {
             next.d
                 .approvals
-                .retain(|a| a["requestId"] != request_id.as_str());
+                .retain(|a| a["requestId"] != resolved.request_id.as_str());
         }
-        AgentEventKind::QuestionRequested => {
-            let request_id = event.text("requestId");
+        EventPayload::QuestionRequested(req) => {
             let turn_id = event.turn_id().filter(|t| !t.is_empty());
-            if request_id.is_empty()
+            if req.request_id.is_empty()
                 || turn_id.is_none()
                 || next
                     .d
                     .questions
                     .iter()
-                    .any(|q| q["requestId"] == request_id)
+                    .any(|q| q["requestId"] == req.request_id.as_str())
             {
                 return;
             }
             let question = Obj::new()
-                .set("requestId", request_id)
+                .set("requestId", req.request_id.as_str())
                 .set("turnId", turn_id)
                 .set("itemId", event.item_value())
-                .set("questions", read_questions(event.field("questions")))
+                .set("questions", read_questions(req.raw.get("questions")))
                 .set("sequence", sequence)
                 .build();
             next.d.questions.push(entry(question));
         }
-        AgentEventKind::QuestionResolved => {
-            let request_id = event.text("requestId").to_string();
+        EventPayload::QuestionResolved(resolved) => {
             next.d
                 .questions
-                .retain(|q| q["requestId"] != request_id.as_str());
+                .retain(|q| q["requestId"] != resolved.request_id.as_str());
         }
-        AgentEventKind::ProviderNotification | AgentEventKind::ProviderActivity => {
+        EventPayload::ProviderNotification(_) | EventPayload::ProviderActivity(_) => {
             let value = classify_provider_activity(event);
             upsert_activity(next, event, value, None, event);
         }
-        AgentEventKind::ProviderWarning | AgentEventKind::ProviderError => {
+        EventPayload::ProviderWarning(diag) | EventPayload::ProviderError(diag) => {
             let kind = if event_kind == AgentEventKind::ProviderError {
                 "error"
             } else {
                 "warning"
             };
-            let label = read_provider_message(event.field("message"));
+            let label = read_provider_message(diag.raw.get("message"));
             let legacy = if options.legacy_provider_connection_warnings {
                 legacy_provider_connection_update(event, &label)
             } else {
@@ -542,7 +537,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                     }),
                 )
                 .set("status", if kind == "error" { "failed" } else { "warning" })
-                .set("detail", pick_safe_activity_detail(event.payload()))
+                .set("detail", pick_safe_activity_detail(&diag.raw))
                 .set("output", "")
                 .set(
                     "sequence",
@@ -561,7 +556,7 @@ fn apply_legacy_agent_event(next: &mut Projection, event: &Value, options: Proje
                 Some(index) => d.activities[index] = entry(activity),
             }
         }
-        AgentEventKind::ProviderConnectionUpdated => {}
+        EventPayload::ProviderConnectionUpdated(_) => {}
     }
 }
 

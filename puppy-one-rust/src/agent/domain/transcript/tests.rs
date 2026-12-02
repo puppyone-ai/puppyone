@@ -624,6 +624,85 @@ fn preserves_total_tokens_and_structured_context_window_in_usage_projection() {
 }
 
 #[test]
+fn applies_typed_agent_events_through_event_payload_reducer() {
+    use super::transcript_reducer::{apply_typed_agent_events, create_agent_projection};
+    use crate::agent::contract::dto::{
+        AgentEvent, AgentEventKind, AssistantTextPayload, EventPayload, TurnStartedPayload,
+        UsageMetrics,
+    };
+    let events = vec![
+        AgentEvent {
+            schema_version: 1,
+            sequence: 1,
+            session_id: "session-typed".into(),
+            runtime_id: "claude".into(),
+            provider: Some("claude".into()),
+            provider_session_id: Some("native-typed".into()),
+            turn_id: Some("turn-1".into()),
+            item_id: None,
+            emitted_at: "2026-12-02T00:00:00.000Z".into(),
+            kind: AgentEventKind::TurnStarted,
+            payload: EventPayload::TurnStarted(TurnStartedPayload {
+                prompt: "Explain strong typing".into(),
+                status: Some("running".into()),
+                ..Default::default()
+            })
+            .to_value(),
+        },
+        AgentEvent {
+            schema_version: 1,
+            sequence: 2,
+            session_id: "session-typed".into(),
+            runtime_id: "claude".into(),
+            provider: Some("claude".into()),
+            provider_session_id: Some("native-typed".into()),
+            turn_id: Some("turn-1".into()),
+            item_id: Some("msg-1".into()),
+            emitted_at: "2026-12-02T00:00:01.000Z".into(),
+            kind: AgentEventKind::AssistantCompleted,
+            payload: EventPayload::AssistantCompleted(AssistantTextPayload {
+                text: "Compile-time guarantees.".into(),
+                ..Default::default()
+            })
+            .to_value(),
+        },
+        AgentEvent {
+            schema_version: 1,
+            sequence: 3,
+            session_id: "session-typed".into(),
+            runtime_id: "claude".into(),
+            provider: Some("claude".into()),
+            provider_session_id: Some("native-typed".into()),
+            turn_id: Some("turn-1".into()),
+            item_id: None,
+            emitted_at: "2026-12-02T00:00:02.000Z".into(),
+            kind: AgentEventKind::UsageUpdated,
+            payload: EventPayload::UsageUpdated(UsageMetrics {
+                input_tokens: Some(json!(50)),
+                output_tokens: Some(json!(10)),
+                total_tokens: Some(json!(60)),
+                ..Default::default()
+            })
+            .to_value(),
+        },
+    ];
+    let display = apply_typed_agent_events(
+        &create_agent_projection(),
+        &events,
+        ProjectionOptions::default(),
+    );
+    assert_eq!(display.messages.len(), 2);
+    assert_eq!(display.messages[0]["role"], "user");
+    assert_eq!(display.messages[0]["text"], "Explain strong typing");
+    assert_eq!(display.messages[1]["role"], "assistant");
+    assert_eq!(display.messages[1]["text"], "Compile-time guarantees.");
+    assert_eq!(
+        display.get("usage").unwrap(),
+        &json!({ "inputTokens": 50, "outputTokens": 10, "totalTokens": 60 })
+    );
+}
+
+#[test]
 fn ignores_duplicates_marks_gaps_and_keeps_partial_assistant_text_after_interruption() {
     let projection = Fixture::new()
         .apply(&event(
