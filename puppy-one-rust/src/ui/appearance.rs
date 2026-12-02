@@ -81,6 +81,7 @@ impl Appearance {
             )
         });
         theme::set_scale(self.scale);
+        theme::set_agent_stage(self.agent_stage);
         theme::set_pack(&self.pack);
         theme::set_pointer_cursors(self.pointer_cursors);
         theme::sync_kit(self.dark, window, cx);

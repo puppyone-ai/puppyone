@@ -79,16 +79,14 @@ fn native() -> &'static Value {
 }
 
 /// Localized copy for the Agent-first outer shell (left sessions sidebar,
-/// right inspector drawer, and workspace view switcher).
+/// right inspector drawer) and the IDE / ADE workspace views.
 const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
   "en": {
     "puppytwo.brand.name": "PuppyOne",
-    "puppytwo.view.files": "Files",
-    "puppytwo.view.agents": "Agents",
-    "puppytwo.view.switchToAgents": "Switch to Agent view",
-    "puppytwo.view.switchToFiles": "Switch to Files view",
-    "puppytwo.experimental.agentView.title": "Agent View",
-    "puppytwo.experimental.agentView.detail": "Use the Agent-first workspace shell with a left thread sidebar, full-canvas Agent workbench, and right Inspector Drawer.",
+    "puppytwo.view.ide": "IDE View",
+    "puppytwo.view.ade": "ADE View",
+    "settings.experimental.groups.view": "View",
+    "puppytwo.experimental.view.title": "Workspace",
     "puppytwo.launcher.titleLocal": "What do you want to start on this computer?",
     "puppytwo.launcher.titleCloud": "What do you want to start in the cloud?",
     "puppytwo.launcher.switchToTerminal": "Switch to terminal",
@@ -170,12 +168,10 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
   },
   "zh-Hans": {
     "puppytwo.brand.name": "PuppyOne",
-    "puppytwo.view.files": "文件",
-    "puppytwo.view.agents": "Agent",
-    "puppytwo.view.switchToAgents": "切换到 Agent 视图",
-    "puppytwo.view.switchToFiles": "切换到文件视图",
-    "puppytwo.experimental.agentView.title": "Agent 视图",
-    "puppytwo.experimental.agentView.detail": "将工作区外壳切换为以 Agent 为中心的布局：左侧对话栏、中间全画布 Agent 工作台、右侧按需展开的检查器抽屉。",
+    "puppytwo.view.ide": "IDE 视图",
+    "puppytwo.view.ade": "ADE 视图",
+    "settings.experimental.groups.view": "视图",
+    "puppytwo.experimental.view.title": "工作区",
     "puppytwo.launcher.titleLocal": "想在这台电脑上开始做什么？",
     "puppytwo.launcher.titleCloud": "想在云端开始做什么？",
     "puppytwo.launcher.switchToTerminal": "切换到终端",

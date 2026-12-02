@@ -18,9 +18,19 @@ pub fn set_scale(scale: Scale) {
 pub fn scale() -> Scale {
     SCALE.with(|s| s.get())
 }
-/// Active type/geometry table for the user's text-size preset.
+thread_local! {static AGENT_STAGE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+/// The ADE View's shell is showing: its own type table applies.
+pub fn set_agent_stage(enabled: bool) {
+    AGENT_STAGE.with(|s| s.set(enabled));
+}
+/// Active type/geometry table for the user's text-size preset (and the ADE
+/// View's, while it shows).
 pub fn ty() -> &'static Metrics {
-    scale().metrics()
+    if AGENT_STAGE.with(|s| s.get()) {
+        scale().agent_metrics()
+    } else {
+        scale().metrics()
+    }
 }
 /// Re-scale a size authored against the Medium preset (see `Scale::scale_medium`).
 pub fn font_size(medium: f32) -> f32 {

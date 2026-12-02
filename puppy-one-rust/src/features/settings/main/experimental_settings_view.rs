@@ -1,18 +1,21 @@
-//! Native `ExperimentalSettingsView`: the groups, switches and choice segments
-//! backed by native consumers.
+//! Native `ExperimentalSettingsView`: the workspace view (IDE or ADE) first,
+//! then the groups, switches and choice segments backed by native consumers.
 use super::super::{
     preference_types::{HomeSpaceLayout, Preferences, WorkspaceView},
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
 use super::Page;
+use super::choice_card::{choice_card, picture_frame};
 use crate::{
     localization::t as tr,
-    theme::Theme,
+    theme::{self, Theme},
+    ui::appearance::ActiveAppearance as _,
     ui::components::{
         Segment, SegmentedControl, SettingRow, SettingsSection, SettingsSubsection, Switch,
     },
 };
 use gpui::{prelude::*, *};
+use gpui_kit::base::{h_flex, v_flex};
 
 type Get = fn(&Preferences) -> bool;
 type Set = fn(&mut Preferences, bool);
@@ -87,20 +90,6 @@ fn groups(
                     set: |p, v| p.experimental.hidden_header = !v,
                     choices: None,
                 },
-                Setting {
-                    key: "agentView",
-                    title_key: Some("puppytwo.experimental.agentView.title"),
-                    detail_key: Some("puppytwo.experimental.agentView.detail"),
-                    get: |p| p.workspace_view == WorkspaceView::Agent,
-                    set: |p, v| {
-                        p.workspace_view = if v {
-                            WorkspaceView::Agent
-                        } else {
-                            WorkspaceView::Files
-                        };
-                    },
-                    choices: None,
-                },
             ],
         ),
         (
@@ -120,13 +109,151 @@ fn groups(
         ("cloud", cloud),
     ]
 }
+/// The workspace views, each named and pictured.
+const VIEWS: [(WorkspaceView, &str, &str); 2] = [
+    (WorkspaceView::Files, "puppytwo.view.ide", "folder"),
+    (WorkspaceView::Agent, "puppytwo.view.ade", "bot"),
+];
+
+/// A view's picture: a miniature window in the active palette. IDE: the
+/// Header over a file tree and a document. ADE: a sidebar of chats beside
+/// a conversation over its composer.
+fn view_picture(view: WorkspaceView, pack: &str, dark: bool, t: Theme) -> Div {
+    let p = theme::pack_theme(pack, dark).with_agent_stage(view == WorkspaceView::Agent);
+    let bar = |width: f32, ink: Rgba| div().w(relative(width)).h(px(3.)).rounded_full().bg(ink);
+    let line = theme::alpha(p.muted, 0.28);
+    let sidebar = |rows: Div| {
+        rows.w(relative(0.32))
+            .h_full()
+            .gap(px(4.))
+            .px(px(5.))
+            .py(px(6.))
+            .bg(p.sidebar)
+            .border_r_1()
+            .border_color(p.divider)
+    };
+    let body = match view {
+        WorkspaceView::Files => h_flex()
+            .flex_1()
+            .w_full()
+            .items_stretch()
+            .child(sidebar(
+                v_flex()
+                    .child(bar(0.8, line))
+                    .child(bar(0.6, line))
+                    .child(bar(0.7, line))
+                    .child(bar(0.5, line)),
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(7.))
+                    .child(bar(0.45, theme::alpha(p.text, 0.55)))
+                    .child(bar(0.9, line))
+                    .child(bar(0.8, line))
+                    .child(bar(0.65, line)),
+            ),
+        WorkspaceView::Agent => {
+            let chat = |width: f32| {
+                h_flex()
+                    .gap(px(3.))
+                    .items_center()
+                    .child(
+                        div()
+                            .size(px(4.))
+                            .rounded(px(1.))
+                            .bg(theme::alpha(p.muted, 0.5)),
+                    )
+                    .child(bar(width, line))
+            };
+            h_flex()
+                .flex_1()
+                .w_full()
+                .items_stretch()
+                .child(sidebar(
+                    v_flex()
+                        .child(chat(0.7))
+                        .child(chat(0.55))
+                        .child(chat(0.65)),
+                ))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .child(h_flex().justify_end().child(bar(0.4, p.hover)))
+                        .child(bar(0.75, line))
+                        .child(bar(0.55, line))
+                        .child(
+                            div()
+                                .mt_auto()
+                                .h(px(11.))
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.panel_raised),
+                        ),
+                )
+        }
+    };
+    let header = (view == WorkspaceView::Files).then(|| {
+        div()
+            .w_full()
+            .h(px(7.))
+            .flex_shrink_0()
+            .bg(p.header)
+            .border_b_1()
+            .border_color(p.divider)
+    });
+    picture_frame(64., t).child(
+        v_flex()
+            .size_full()
+            .bg(p.canvas)
+            .children(header)
+            .child(body),
+    )
+}
+
 impl SettingsWorkspaceSurface {
-    pub(super) fn experimental(&self, _: Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The workspace view, a picture choice like Appearance's colour modes.
+    fn workspace_view(&self, state: &Preferences, t: Theme, cx: &App) -> SettingsSubsection {
+        let dark = cx.is_dark();
+        let pack =
+            crate::features::sub_theme_catalog::effective(state.sub_theme_ids.get(dark), dark, cx);
+        let cards = VIEWS.into_iter().map(|(view, label, icon)| {
+            let prefs = self.preferences.clone();
+            choice_card(
+                format!("workspace-view-{view:?}"),
+                tr(label).into(),
+                icon,
+                state.workspace_view == view,
+                148.,
+                view_picture(view, &pack, dark, t),
+                t,
+                move |_, _, cx| prefs.update(cx, |p, cx| p.change(|p| p.workspace_view = view, cx)),
+            )
+        });
+        SettingsSubsection::new()
+            .title(tr("settings.experimental.groups.view"))
+            .lead(true)
+            .child(
+                SettingRow::new(tr("puppytwo.experimental.view.title"))
+                    .control(h_flex().gap(px(6.)).justify_end().children(cards))
+                    .items_start()
+                    .py(px(7.)),
+            )
+    }
+
+    pub(super) fn experimental(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let state = self.preferences.read(cx).state.clone();
-        let mut content = SettingsSection::new(tr(Page::Experimental.title()));
+        let mut content = SettingsSection::new(tr(Page::Experimental.title()))
+            .child(self.workspace_view(&state, t, cx));
         let account = crate::features::flags::account_available(cx);
         let hosts = crate::features::flags::host_devices_available(cx);
-        for (index, (group, settings)) in groups(account, hosts).into_iter().enumerate() {
+        for (group, settings) in groups(account, hosts) {
             let mut rows = Vec::with_capacity(settings.len() + 1);
             if group == "header" {
                 let current = state.experimental.home_space_layout;
@@ -223,7 +350,6 @@ impl SettingsWorkspaceSurface {
             content = content.child(
                 SettingsSubsection::new()
                     .title(tr(&format!("settings.experimental.groups.{group}")))
-                    .lead(index == 0)
                     .children(rows),
             );
         }
@@ -246,6 +372,7 @@ mod tests {
 
     #[test]
     fn experimental_groups_list_only_supported_native_settings() {
+        crate::localization::set_current("en");
         assert_eq!(
             keys_in("header", true, true),
             [
@@ -253,7 +380,6 @@ mod tests {
                 "alwaysShowOnboardingCoachmarks",
                 "editorTabsInHeader",
                 "showHeader",
-                "agentView",
             ]
         );
         // Positive-phrased toggles default to OFF while keeping the clean
@@ -270,14 +396,16 @@ mod tests {
         (show_header.set)(&mut prefs, true);
         assert!(!prefs.experimental.hidden_header);
         assert!((show_header.get)(&prefs));
-        let agent_view = header.iter().find(|s| s.key == "agentView").unwrap();
-        assert!(!(agent_view.get)(&prefs));
+        // The workspace view is no switch: it heads the page as a choice of
+        // two named views, IDE (the default) and ADE.
         assert_eq!(prefs.workspace_view, super::WorkspaceView::Files);
-        (agent_view.set)(&mut prefs, true);
-        assert_eq!(prefs.workspace_view, super::WorkspaceView::Agent);
-        assert!((agent_view.get)(&prefs));
-        (agent_view.set)(&mut prefs, false);
-        assert_eq!(prefs.workspace_view, super::WorkspaceView::Files);
+        assert_eq!(
+            super::VIEWS.map(|(view, label, _)| (view, crate::localization::t(label))),
+            [
+                (super::WorkspaceView::Files, "IDE View"),
+                (super::WorkspaceView::Agent, "ADE View"),
+            ]
+        );
         assert_eq!(keys_in("markdown", true, true), ["markdownBlockDrag"]);
         assert_eq!(
             keys_in("imports", true, true),

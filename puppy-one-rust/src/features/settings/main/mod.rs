@@ -1,6 +1,7 @@
 //! Port of `settings/main/*` and the `SettingsView.tsx` page switch.
 mod account_settings_view;
 mod appearance_settings_view;
+mod choice_card;
 mod cloud_computer_settings_view;
 mod create_new_settings_view;
 mod experimental_settings_view;

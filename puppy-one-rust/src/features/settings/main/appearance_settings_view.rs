@@ -4,6 +4,7 @@ use super::super::{
     preference_types::ThemeMode, settings_workspace_surface::SettingsWorkspaceSurface,
 };
 use super::Page;
+use super::choice_card::{choice_card, picture_frame};
 use crate::{
     localization::{t as tr, tf},
     theme::{self, Theme},
@@ -90,17 +91,9 @@ impl SettingsWorkspaceSurface {
             .gap(px(6.))
             .max_w(px(520.));
         for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
-            let active = state.theme_mode == mode;
-            let preview = h_flex()
-                .w_full()
-                .h(px(38.))
-                .overflow_hidden()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme::alpha(t.border, 0.72))
-                .bg(t.inset);
-            let preview = match mode {
-                ThemeMode::System => preview
+            let frame = picture_frame(38., t);
+            let picture = match mode {
+                ThemeMode::System => frame
                     .child(
                         preview_surface(&preview_pack, false, (true, false))
                             .border_r_1()
@@ -108,87 +101,33 @@ impl SettingsWorkspaceSurface {
                     )
                     .child(preview_surface(&preview_pack, true, (false, true))),
                 ThemeMode::Light => {
-                    preview.child(preview_surface(&preview_pack, false, (true, true)))
+                    frame.child(preview_surface(&preview_pack, false, (true, true)))
                 }
-                ThemeMode::Dark => {
-                    preview.child(preview_surface(&preview_pack, true, (true, true)))
-                }
+                ThemeMode::Dark => frame.child(preview_surface(&preview_pack, true, (true, true))),
             };
             let prefs = prefs.clone();
-            let hover_border = theme::mix(t.accent, t.border, 0.42);
-            let hover_bg = theme::mix(t.selected, t.panel, 0.72);
-            // `.desktop-theme-choice.active`: `0 0 0 1px` accent ring at 26%,
-            // drawn as an outline because a GPUI shadow would also show
-            // through the card's translucent fill.
-            let ring = div()
-                .absolute()
-                .top(px(-2.))
-                .left(px(-2.))
-                .right(px(-2.))
-                .bottom(px(-2.))
-                .rounded(px(9.))
-                .border_1()
-                .border_color(theme::alpha(t.accent, 0.26));
-            modes = modes.child(
-                gpui_kit::base::Button::new(SharedString::from(format!("theme-mode-{mode:?}")))
-                    .accessibility_label(tr(mode.label_key()))
-                    .selected(active)
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .w(px(102.))
-                    .p(px(5.))
-                    .border_1()
-                    .rounded(px(8.))
-                    .cursor(theme::clickable_cursor())
-                    .text_size(px(theme::ty().ui.hint))
-                    .relative()
-                    .items_stretch()
-                    .when(active, |b| {
-                        b.border_color(hover_border)
-                            .bg(hover_bg)
-                            .child(ring)
-                            .text_color(t.text)
-                            .font_weight(FontWeight::MEDIUM)
+            modes = modes.child(choice_card(
+                format!("theme-mode-{mode:?}"),
+                tr(mode.label_key()).into(),
+                mode.icon(),
+                state.theme_mode == mode,
+                102.,
+                picture,
+                t,
+                move |_, _, cx| {
+                    prefs.update(cx, |p, cx| {
+                        p.change(
+                            |p| {
+                                p.theme_mode = mode;
+                                if mode != ThemeMode::System {
+                                    p.dark = mode == ThemeMode::Dark;
+                                }
+                            },
+                            cx,
+                        )
                     })
-                    .when(!active, |b| {
-                        b.border_color(t.border_subtle)
-                            .bg(theme::alpha(t.panel_raised, 0.82))
-                            .text_color(t.muted)
-                            .hover(move |s| {
-                                s.border_color(hover_border).bg(hover_bg).text_color(t.text)
-                            })
-                    })
-                    .child(preview)
-                    .child(
-                        // `.desktop-theme-choice-label`: 13px icon, 17px line.
-                        h_flex()
-                            .gap(px(5.))
-                            .px(px(2.))
-                            .h(px(17.))
-                            .line_height(px(17.))
-                            .child(
-                                Icon::new(mode.icon())
-                                    .with_size(px(13.))
-                                    .stroke(2.)
-                                    .color(if active { t.text } else { t.muted }),
-                            )
-                            .child(tr(mode.label_key())),
-                    )
-                    .on_click(move |_, _, cx| {
-                        prefs.update(cx, |p, cx| {
-                            p.change(
-                                |p| {
-                                    p.theme_mode = mode;
-                                    if mode != ThemeMode::System {
-                                        p.dark = mode == ThemeMode::Dark;
-                                    }
-                                },
-                                cx,
-                            )
-                        })
-                    }),
-            );
+                },
+            ));
         }
 
         // Theme pack (`SubThemeSettingsSection`): the effective mode's

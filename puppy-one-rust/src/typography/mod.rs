@@ -260,6 +260,14 @@ impl Scale {
             Self::Large => &LARGE,
         }
     }
+    /// The preset's table in the ADE View (see [`MEDIUM_AGENT`]).
+    pub fn agent_metrics(self) -> &'static Metrics {
+        match self {
+            Self::Small => &SMALL_AGENT,
+            Self::Medium => &MEDIUM_AGENT,
+            Self::Large => &LARGE_AGENT,
+        }
+    }
     /// Re-scale a size authored against the Medium preset. Sizes that name a
     /// Medium UI/editor role follow that role's table entry; any other literal
     /// keeps the preset's step so ad hoc sizes still move with the user scale.
@@ -292,6 +300,35 @@ impl Scale {
     }
 }
 
+/// The ADE View (`WorkspaceView::Agent`) sets its sidebar and conversation,
+/// which share the left role, a step under the product's table, as Codex's
+/// sidebar does: 13px text and 12px meta at Medium instead of 14 and 12.
+/// Every other role keeps the preset.
+const SMALL_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 12.,
+        meta: 11.,
+        line_height: 17.,
+    },
+    ..SMALL
+};
+const MEDIUM_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 13.,
+        meta: 12.,
+        line_height: 18.,
+    },
+    ..MEDIUM
+};
+const LARGE_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 15.,
+        meta: 13.,
+        line_height: 20.,
+    },
+    ..LARGE
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +346,26 @@ mod tests {
     /// surface; Medium and Large keep the product's role tables, the Header
     /// and the Right Sidebar stay aligned, meta stays below body, and every
     /// size is a whole pixel.
+    /// The ADE View sets the left role (sidebar and conversation) a step
+    /// under each preset's and keeps every other role.
+    #[test]
+    fn the_ade_view_sets_its_sidebar_and_chat_a_step_smaller() {
+        for scale in [Scale::Small, Scale::Medium, Scale::Large] {
+            let (base, ade) = (scale.metrics(), scale.agent_metrics());
+            assert_eq!(ade.left.content, base.left.content - 1.);
+            assert_eq!(ade.left.line_height, base.left.line_height - 1.);
+            assert!(ade.left.meta < ade.left.content);
+            assert_eq!(
+                (ade.ui, ade.header, ade.right),
+                (base.ui, base.header, base.right)
+            );
+        }
+        let m = Scale::Medium.agent_metrics();
+        assert_eq!(
+            (m.left.content, m.left.meta, m.left.line_height),
+            (13., 12., 18.)
+        );
+    }
     #[test]
     fn every_preset_keeps_the_product_role_table_and_its_invariants() {
         let m = Scale::Medium.metrics();

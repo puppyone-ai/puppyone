@@ -889,8 +889,8 @@ fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) 
     );
 }
 
-/// Switching between Puppy One's `Files` outer shell and Puppy Two's `Agent`
-/// outer shell via Settings → Experimental Features (`agentView`) swaps
+/// Switching between the IDE View's `Files` outer shell and the ADE View's
+/// `Agent` outer shell via Settings → Experimental Features → View swaps
 /// left/main/right outer shells and theme stage live without putting any
 /// switcher in the Header, while keeping all underlying kernel entities alive.
 #[gpui::test]
@@ -948,13 +948,13 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         )
     });
 
-    // 2. Open Settings → Experimental Features and toggle `agentView` ON.
+    // 2. Open Settings → Experimental Features and choose the ADE View.
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_on = cx
-        .debug_bounds("experimental-switch-agentView")
-        .expect("Agent View switch renders inside Experimental Features");
+        .debug_bounds("workspace-view-Agent")
+        .expect("the ADE View heads Experimental Features");
     cx.simulate_click(switch_on.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
@@ -990,13 +990,13 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
         "Agent view hides Files-shell header clutter"
     );
 
-    // 3. Re-open Settings → Experimental Features and toggle `agentView` OFF -> back to Files shell.
+    // 3. Re-open Settings → Experimental Features and choose the IDE View -> back to Files shell.
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_off = cx
-        .debug_bounds("experimental-switch-agentView")
-        .expect("Agent View switch stays reachable in Experimental Features");
+        .debug_bounds("workspace-view-Files")
+        .expect("the IDE View stays reachable in Experimental Features");
     cx.simulate_click(switch_off.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
