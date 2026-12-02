@@ -920,14 +920,20 @@ impl ClaudeAgentSdkAdapter {
             project_instructions,
         )
         .await?;
+        let session = inner.session_id.borrow().clone().unwrap_or_default();
+        let Some(channel) = inner.message_channel.borrow().clone() else {
+            return Err(AgentError::new(
+                "Claude Code query closed before the prompt could be sent.",
+            ));
+        };
+        let user_message = create_claude_user_message(&content, &session)?;
         *inner.active_turn_id.borrow_mut() = Some(turn_id.clone());
         *inner.active_state.borrow_mut() = Some(state);
         inner.interrupt_requested.set(false);
-        let session = inner.session_id.borrow().clone().unwrap_or_default();
-        let channel = inner.message_channel.borrow().clone();
-        if let Some(channel) = channel {
-            channel.set_session_id(&session);
-            channel.enqueue(create_claude_user_message(&content, &session)?)?;
+        channel.set_session_id(&session);
+        if let Err(error) = channel.enqueue(user_message) {
+            inner.clear_active();
+            return Err(error);
         }
         Ok(json!({ "turnId": turn_id }))
     }
@@ -1024,7 +1030,14 @@ impl ClaudeAgentSdkAdapter {
                     break;
                 }
                 *inner.session_id.borrow_mut() = Some(id.to_string());
-                inner.resuming.set(true);
+                // Only mark the session as resumable once an actual turn has
+                // begun producing native messages; an idle pre-warm `system/init`
+                // arrives before Turn 1 is persisted to disk.
+                if inner.active_state.borrow().is_some()
+                    && message.get("type").and_then(Value::as_str) != Some("system")
+                {
+                    inner.resuming.set(true);
+                }
             }
             channel.set_session_id(&inner.session_id.borrow().clone().unwrap_or_default());
             let Some(state) = inner.active_state.borrow().clone() else {
@@ -1055,6 +1068,7 @@ impl ClaudeAgentSdkAdapter {
                 .as_ref()
                 .is_some_and(|active| Rc::ptr_eq(active, &state));
             if state.borrow().terminal && still_active {
+                inner.resuming.set(true);
                 drop(inner.persistence_reporter.confirm());
                 channel.on_turn_complete();
                 inner.clear_active();

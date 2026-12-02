@@ -199,6 +199,60 @@ impl AgentSessionActor {
         self.apply_event(input)
     }
 
+    /// Discards stale replayed turn events so a fresher native history
+    /// snapshot can replace them cleanly without duplicating turns, while
+    /// preserving non-turn lifecycle/diagnostic events and monotonic stream
+    /// sequence/revision numbers.
+    pub fn reset_turns_for_hydration(&mut self) -> Result<Commit, ActorError> {
+        let previous = self.control.clone();
+        let stream_id = js::str_or_empty(previous.get("streamId")).to_string();
+        let session_epoch = js::str_or_empty(previous.get("sessionEpoch")).to_string();
+        let prev_revision = previous["revision"].as_i64().unwrap_or(0);
+        let preserved: Vec<Value> = self
+            .events
+            .iter()
+            .filter(|event| event.turn_id().is_none())
+            .cloned()
+            .collect();
+        let mut control =
+            create_agent_session_control(&stream_id, &session_epoch, "idle", prev_revision);
+        for event in &preserved {
+            control = reduce_control(
+                &control,
+                &json!({ "type": "event.accepted", "event": event }),
+            )
+            .map_err(err)?;
+        }
+        let mut projection = apply_agent_events(
+            &create_agent_projection(),
+            &preserved,
+            ProjectionOptions::default(),
+        );
+        projection.set("lastSequence", self.sequence);
+        let display = bound_agent_display(
+            project_agent_display_control(&projection, &control),
+            &control,
+        );
+        assert_display(&display).map_err(err)?;
+        assert_agent_session_control(&control, "Agent session control").map_err(err)?;
+        let display_patch = create_agent_display_patch(&self.display, &display);
+        self.display = display;
+        self.control = control.clone();
+        self.events = preserved.into_iter().collect();
+        self.replay_bytes = self.events.iter().map(count_text_bytes).sum();
+        self.checkpoint_by_turn.clear();
+        self.terminal_outcome_by_turn.clear();
+        Ok(Commit {
+            stream_id,
+            base_revision: prev_revision,
+            revision: control["revision"].as_i64().unwrap_or(prev_revision),
+            control,
+            sequence: self.sequence,
+            emitted_at: None,
+            display_patch,
+        })
+    }
+
     fn apply_control(&mut self, mut input: Value) -> Result<ControlResult, ActorError> {
         let input_type = js::str_or_empty(input.get("type")).to_string();
         if input_type == "command.received"
@@ -505,6 +559,14 @@ impl SessionActor {
         let (envelope, commit) = self.0.state.borrow_mut().append_event(input)?;
         self.notify(commit);
         Ok(envelope)
+    }
+
+    /// Resets stale replayed turns before applying an authoritative native
+    /// history snapshot.
+    pub fn reset_turns_for_hydration(&self) -> Result<(), ActorError> {
+        let commit = self.0.state.borrow_mut().reset_turns_for_hydration()?;
+        self.notify(commit);
+        Ok(())
     }
 
     /// `actor.subscribe(listener)`: the id [`Self::unsubscribe`] takes.

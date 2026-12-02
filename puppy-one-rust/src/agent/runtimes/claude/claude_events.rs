@@ -1,6 +1,10 @@
 //! `runtimes/claude/claude-events.mjs`: Agent SDK messages as normalized
 //! Agent events. Hidden extended thinking is surfaced only as a working
 //! boundary, never republished.
+use super::wire::{
+    ClaudeContentBlock, ClaudeHistoryEntry, ClaudeMessageContent, ClaudeToolResultContent,
+    UserHistoryClassification, decode_message_body,
+};
 use crate::agent::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
@@ -280,40 +284,34 @@ pub fn normalize_claude_history(messages: &[Value], provider_session_id: &str) -
     let mut events = Vec::new();
     let mut turn: Option<(String, ClaudeEventState)> = None;
     for message in messages {
-        let content = as_array(message.pointer("/message/content"));
-        let is_user = message.get("type").and_then(Value::as_str) == Some("user");
-        let has_tool_result = content
-            .iter()
-            .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"));
-        let human_text = if is_user && !has_tool_result {
-            content
-                .iter()
-                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                .map(|block| text(block.get("text")))
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            String::new()
-        };
+        let classification = ClaudeHistoryEntry::from_value(message)
+            .map(|entry| entry.classify_user_message())
+            .unwrap_or(UserHistoryClassification::NotUser);
         let next_turn_id = |events: &Vec<Value>| {
             format!(
                 "claude:history:{}",
                 safe_id(message.get("uuid")).unwrap_or_else(|| (events.len() + 1).to_string())
             )
         };
-        if !human_text.is_empty() {
-            // A history page/group ending is not evidence that the native
-            // turn succeeded.
-            let turn_id = next_turn_id(&events);
-            events.push(event(
-                "turn.started",
-                Some(provider_session_id),
-                Some(&turn_id),
-                None,
-                json!({ "status": "running", "prompt": human_text, "restored": true }),
-            ));
-            turn = Some((turn_id.clone(), ClaudeEventState::new(Some(&turn_id), true)));
-            continue;
+        match classification {
+            UserHistoryClassification::HumanPrompt(human_text) => {
+                // A history page/group ending is not evidence that the native
+                // turn succeeded.
+                let turn_id = next_turn_id(&events);
+                events.push(event(
+                    "turn.started",
+                    Some(provider_session_id),
+                    Some(&turn_id),
+                    None,
+                    json!({ "status": "running", "prompt": human_text, "restored": true }),
+                ));
+                turn = Some((turn_id.clone(), ClaudeEventState::new(Some(&turn_id), true)));
+                continue;
+            }
+            UserHistoryClassification::SyntheticOrEmpty => {
+                continue;
+            }
+            UserHistoryClassification::ToolResults | UserHistoryClassification::NotUser => {}
         }
         if turn.is_none() {
             let turn_id = next_turn_id(&events);
@@ -406,27 +404,40 @@ fn normalize_assistant(
     session_id: Option<&str>,
 ) -> Vec<Value> {
     let mut result = Vec::new();
-    let message_id =
-        safe_id(message.pointer("/message/id")).or_else(|| state.assistant_message_id.clone());
+    let body = decode_message_body(message);
+    let message_id = body
+        .as_ref()
+        .and_then(|b| safe_id_str(b.id.as_deref()))
+        .or_else(|| state.assistant_message_id.clone());
     if let Some(id) = message_id.as_ref() {
         state.assistant_message_id = Some(id.clone());
     }
     let turn = state.turn_id.clone();
-    for (index, block) in as_array(message.pointer("/message/content"))
-        .iter()
-        .enumerate()
-    {
+    let blocks: Vec<ClaudeContentBlock> = match body.and_then(|b| b.content) {
+        Some(ClaudeMessageContent::Blocks(blocks)) => blocks,
+        Some(ClaudeMessageContent::Text(raw)) if !raw.is_empty() => vec![ClaudeContentBlock {
+            kind: Some("text".into()),
+            text: Some(raw),
+            ..ClaudeContentBlock::default()
+        }],
+        _ => Vec::new(),
+    };
+    for (index, block) in blocks.iter().enumerate() {
         let item_id = assistant_segment_id(state, Some(&Value::from(index)));
-        let block_type = block.get("type").and_then(Value::as_str);
-        if block_type == Some("text") && !text(block.get("text")).is_empty() {
+        let block_type = block.kind.as_deref();
+        if block_type == Some("text")
+            && let Some(raw_text) = block.text.as_deref().filter(|t| !t.is_empty())
+        {
             result.push(event(
                 "assistant.completed",
                 session_id,
                 turn.as_deref(),
                 Some(&item_id),
-                json!({ "text": block["text"] }),
+                json!({ "text": raw_text }),
             ));
-        } else if block_type == Some("thinking") && !text(block.get("thinking")).is_empty() {
+        } else if block_type == Some("thinking")
+            && block.thinking.as_deref().is_some_and(|t| !t.is_empty())
+        {
             if !state.reasoning_started {
                 state.reasoning_started = true;
                 result.push(event(
@@ -438,7 +449,12 @@ fn normalize_assistant(
                 ));
             }
         } else if block_type == Some("tool_use") {
-            result.extend(start_tool(block, state, session_id));
+            let block_value = json!({
+                "id": block.id,
+                "name": block.name,
+                "input": block.input,
+            });
+            result.extend(start_tool(&block_value, state, session_id));
         } else if let Some(block_type) = block_type {
             result.push(event(
                 "provider.warning",
@@ -545,15 +561,19 @@ fn normalize_tool_results(
     session_id: Option<&str>,
 ) -> Vec<Value> {
     let turn = state.turn_id.clone();
-    as_array(message.pointer("/message/content"))
+    let blocks = match decode_message_body(message).and_then(|b| b.content) {
+        Some(ClaudeMessageContent::Blocks(blocks)) => blocks,
+        _ => return Vec::new(),
+    };
+    blocks
         .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+        .filter(|block| block.kind.as_deref() == Some("tool_result"))
         .map(|block| {
-            let content: Vec<Value> = match block.get("content") {
-                Some(Value::String(text)) => {
+            let content: Vec<Value> = match &block.content {
+                Some(ClaudeToolResultContent::Text(text)) => {
                     vec![json!({ "type": "text", "text": redact_secret_text(text) })]
                 }
-                value => as_array(value)
+                Some(ClaudeToolResultContent::Parts(parts)) => parts
                     .iter()
                     .map(|part| {
                         if part.get("type").and_then(Value::as_str) == Some("text") {
@@ -563,6 +583,7 @@ fn normalize_tool_results(
                         }
                     })
                     .collect(),
+                None => Vec::new(),
             };
             let texts: Vec<&str> = content
                 .iter()
@@ -570,7 +591,7 @@ fn normalize_tool_results(
                 .filter_map(|part| part["text"].as_str())
                 .collect();
             let output = texts.join("\n");
-            let failed = js::truthy_opt(block.get("is_error"));
+            let failed = js::truthy_opt(block.is_error.as_ref());
             let error = if failed && !output.is_empty() {
                 Value::from(output.clone())
             } else {
@@ -582,7 +603,7 @@ fn normalize_tool_results(
                 "success": !failed,
                 "truncated": false,
             });
-            let tool_id = safe_id(block.get("tool_use_id"));
+            let tool_id = safe_id_str(block.tool_use_id.as_deref());
             let metadata = tool_id
                 .as_ref()
                 .and_then(|id| state.tool_metadata.get(id))

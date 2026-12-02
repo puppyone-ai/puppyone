@@ -1609,3 +1609,162 @@ fn keeps_an_active_turn_replay_and_ownership_intact_when_the_catalog_says_unavai
         harness.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn resume_does_not_duplicate_completed_cached_turns_when_native_history_uses_different_turn_ids() {
+    run(async {
+        let harness = create_service_harness(HarnessOptions {
+            historical_events: vec![
+                json!({"type": "turn.started", "providerSessionId": "thread-1", "turnId": "claude:history:u-1", "payload": {"status": "running", "restored": true, "prompt": "Hello Claude"}}),
+                json!({"type": "assistant.completed", "providerSessionId": "thread-1", "turnId": "claude:history:u-1", "itemId": "msg-1:block:0", "payload": {"text": "Hi there"}}),
+            ],
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(93);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        let id = created["session"]["id"].clone();
+        let started = harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({"sessionId": id, "prompt": "Hello Claude"}),
+                Some("/workspace"),
+            )
+            .await
+            .unwrap();
+        let live_turn_id = started["turnId"].as_str().unwrap().to_string();
+        let adapter0 = harness.adapter(0);
+        adapter0.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": live_turn_id,
+            "itemId": "msg-1:block:0",
+            "payload": {"text": "Hi there"},
+        }));
+        adapter0.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": live_turn_id,
+            "payload": {"status": "completed"},
+        }));
+        harness
+            .service
+            .close_session(
+                &owner,
+                &json!({"sessionId": id, "removePersistence": false}),
+                Some("/workspace"),
+            )
+            .await
+            .unwrap();
+
+        let resumed = harness
+            .service
+            .resume_session(&owner, &json!({"sessionId": id}), "/workspace")
+            .await
+            .unwrap();
+        assert_eq!(harness.adapter(1).history_reads.get(), 1);
+        let messages = resumed["display"]["messages"].as_array().unwrap();
+        let user_texts: Vec<&str> = messages
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| m["text"].as_str())
+            .collect();
+        let assistant_texts: Vec<&str> = messages
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .filter_map(|m| m["text"].as_str())
+            .collect();
+        assert_eq!(user_texts, ["Hello Claude"], "messages={messages:?}");
+        assert_eq!(assistant_texts, ["Hi there"], "messages={messages:?}");
+        assert_eq!(resumed["control"]["execution"]["status"], "ended");
+        assert_eq!(resumed["control"]["execution"]["certainty"], "confirmed");
+        harness.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn resume_replaces_stale_cached_turns_when_native_history_has_newer_external_turns() {
+    run(async {
+        let harness = create_service_harness(HarnessOptions {
+            historical_events: vec![
+                json!({"type": "turn.started", "providerSessionId": "thread-1", "turnId": "claude:history:u-1", "payload": {"status": "running", "restored": true, "prompt": "Hello Claude"}}),
+                json!({"type": "assistant.completed", "providerSessionId": "thread-1", "turnId": "claude:history:u-1", "itemId": "msg-1:block:0", "payload": {"text": "Hi there"}}),
+                json!({"type": "turn.started", "providerSessionId": "thread-1", "turnId": "claude:history:u-2", "payload": {"status": "running", "restored": true, "prompt": "External CLI turn"}}),
+                json!({"type": "assistant.completed", "providerSessionId": "thread-1", "turnId": "claude:history:u-2", "itemId": "msg-2:block:0", "payload": {"text": "External reply"}}),
+            ],
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(94);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        let id = created["session"]["id"].clone();
+        let started = harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({"sessionId": id, "prompt": "Hello Claude"}),
+                Some("/workspace"),
+            )
+            .await
+            .unwrap();
+        let live_turn_id = started["turnId"].as_str().unwrap().to_string();
+        let adapter0 = harness.adapter(0);
+        adapter0.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": live_turn_id,
+            "itemId": "msg-1:block:0",
+            "payload": {"text": "Hi there"},
+        }));
+        adapter0.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": live_turn_id,
+            "payload": {"status": "completed"},
+        }));
+        harness
+            .service
+            .close_session(
+                &owner,
+                &json!({"sessionId": id, "removePersistence": false}),
+                Some("/workspace"),
+            )
+            .await
+            .unwrap();
+
+        let resumed = harness
+            .service
+            .resume_session(&owner, &json!({"sessionId": id}), "/workspace")
+            .await
+            .unwrap();
+        let messages = resumed["display"]["messages"].as_array().unwrap();
+        let user_texts: Vec<&str> = messages
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| m["text"].as_str())
+            .collect();
+        let assistant_texts: Vec<&str> = messages
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .filter_map(|m| m["text"].as_str())
+            .collect();
+        assert_eq!(
+            user_texts,
+            ["Hello Claude", "External CLI turn"],
+            "messages={messages:?}"
+        );
+        assert_eq!(
+            assistant_texts,
+            ["Hi there", "External reply"],
+            "messages={messages:?}"
+        );
+        harness.service.close_all().await.unwrap();
+    });
+}

@@ -10,6 +10,7 @@ use super::claude_agent_sdk_adapter::{
     ClaudeAdapterOptions, ClaudeAgentSdkAdapter, format_claude_prompt,
 };
 use super::claude_events::{ClaudeEventState, normalize_claude_history, normalize_claude_message};
+use super::claude_history_reader::read_claude_history;
 use super::claude_message_channel::create_claude_user_message;
 use super::claude_prompt_input::{
     CLAUDE_NATIVE_IMAGE_MAX_BYTES, build_claude_user_message_content,
@@ -972,6 +973,158 @@ fn reconstructs_bounded_historical_turns_from_native_session_messages() {
 }
 
 #[test]
+fn reconstructs_string_content_user_messages_across_multiple_turns_and_skips_synthetic_entries() {
+    let events = normalize_claude_history(
+        &[
+            json!({ "type": "user", "uuid": "user-1", "message": { "role": "user", "content": "First question" } }),
+            json!({ "type": "assistant", "uuid": "assistant-1", "message": { "id": "msg-1", "content": [
+                { "type": "text", "text": "Checking file" },
+                { "type": "tool_use", "id": "tool-1", "name": "Read", "input": { "file_path": "src/main.rs" } },
+            ] } }),
+            json!({ "type": "user", "uuid": "tool-res-1", "message": { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "tool-1", "content": "fn main() {}" },
+            ] } }),
+            json!({ "type": "user", "uuid": "meta-1", "isMeta": true, "message": { "role": "user", "content": "Meta instruction" } }),
+            json!({ "type": "user", "uuid": "compact-1", "isCompactSummary": true, "message": { "role": "user", "content": "Compacted summary" } }),
+            json!({ "type": "user", "uuid": "cmd-1", "message": { "role": "user", "content": "<local-command-caveat>Caveat</local-command-caveat>" } }),
+            json!({ "type": "user", "uuid": "cmd-2", "message": { "role": "user", "content": "<command-name>/clear</command-name>" } }),
+            json!({ "type": "user", "uuid": "user-2", "message": { "role": "user", "content": "Second question" } }),
+            json!({ "type": "assistant", "uuid": "assistant-2", "message": { "id": "msg-2", "content": [
+                { "type": "text", "text": "Second answer" },
+            ] } }),
+            json!({ "type": "user", "uuid": "user-3", "message": { "role": "user", "content": [
+                { "type": "text", "text": "Third with image" },
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AA==" } },
+            ] } }),
+            json!({ "type": "assistant", "uuid": "assistant-3", "message": { "id": "msg-3", "content": [
+                { "type": "text", "text": "Third answer" },
+            ] } }),
+        ],
+        "session-1",
+    );
+    let started: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "turn.started")
+        .collect();
+    assert_eq!(started.len(), 3, "events={events:?}");
+    assert_eq!(started[0]["payload"]["prompt"], "First question");
+    assert_eq!(started[1]["payload"]["prompt"], "Second question");
+    assert_eq!(started[2]["payload"]["prompt"], "Third with image");
+    assert_eq!(started[0]["turnId"], "claude:history:user-1");
+    assert_eq!(started[1]["turnId"], "claude:history:user-2");
+    assert_eq!(started[2]["turnId"], "claude:history:user-3");
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "tool.completed" && e["turnId"] == "claude:history:user-1")
+    );
+    let answers: Vec<(&str, &str)> = events
+        .iter()
+        .filter(|e| e["type"] == "assistant.completed")
+        .map(|e| {
+            (
+                e["turnId"].as_str().unwrap(),
+                e["payload"]["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            ("claude:history:user-1", "Checking file"),
+            ("claude:history:user-2", "Second answer"),
+            ("claude:history:user-3", "Third answer"),
+        ]
+    );
+}
+
+#[test]
+fn read_claude_history_keeps_newest_tail_when_session_exceeds_read_limit() {
+    struct LongHistorySdk {
+        messages: Vec<Value>,
+    }
+    impl ClaudeSdk for LongHistorySdk {
+        fn query(&self, _: Rc<dyn PromptSource>, _: QueryOptions) -> AgentResult<Rc<dyn ClaudeQuery>> {
+            panic!("history read must not spawn query")
+        }
+        fn list_sessions(
+            &self,
+            _: ListSessionsOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Vec<Value>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_session_info(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> LocalBoxFuture<'static, AgentResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn get_session_messages(
+            &self,
+            _: &str,
+            options: SessionMessagesOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Vec<Value>>> {
+            let offset = options.offset.unwrap_or(0);
+            let iter = self.messages.iter().skip(offset);
+            let slice: Vec<Value> = match options.limit.filter(|l| *l > 0) {
+                Some(limit) => iter.take(limit).cloned().collect(),
+                None => iter.cloned().collect(),
+            };
+            Box::pin(async move { Ok(slice) })
+        }
+        fn fork_session(
+            &self,
+            _: &str,
+            _: ForkSessionOptions,
+        ) -> LocalBoxFuture<'static, AgentResult<Value>> {
+            Box::pin(async { Err(AgentError::new("unused")) })
+        }
+    }
+
+    run_local(async {
+        let mut messages = Vec::new();
+        for turn in 0..505 {
+            messages.push(json!({
+                "type": "user",
+                "uuid": format!("u-{turn}"),
+                "message": { "role": "user", "content": format!("Prompt {turn}") },
+            }));
+            messages.push(json!({
+                "type": "assistant",
+                "uuid": format!("a-{turn}"),
+                "message": { "id": format!("m-{turn}"), "content": [{ "type": "text", "text": format!("Reply {turn}") }] },
+            }));
+        }
+        let sdk = LongHistorySdk { messages };
+        let result = read_claude_history(&sdk, "/workspace", Some("session-long"))
+            .await
+            .unwrap();
+        assert_eq!(result["coverage"], "partial");
+        assert_eq!(result["reason"], "read-limit");
+        let events = result["events"].as_array().unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["type"] == "turn.started" && e["payload"]["prompt"] == "Prompt 504"),
+            "newest user prompt must be kept"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e["type"] == "assistant.completed" && e["payload"]["text"] == "Reply 504"),
+            "newest assistant reply must be kept"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| e["type"] == "turn.started" && e["payload"]["prompt"] == "Prompt 0"),
+            "oldest prompt beyond the 1,000-message window should be trimmed"
+        );
+    });
+}
+
+#[test]
 fn shows_a_working_state_boundary_without_republishing_hidden_chain_of_thought() {
     let mut state = ClaudeEventState::new(Some("claude:turn-1"), false);
     let thinking = |text: &str| {
@@ -1412,6 +1565,202 @@ fn bootstrap_session_reuses_initialized_persistent_query_for_first_turn() {
         assert!(is_agent_provider_session_unavailable_error(&err));
         assert!(missing_sdk.calls.borrow().is_empty());
         missing_fixture.adapter.dispose().await.unwrap();
+    });
+}
+
+#[test]
+fn bootstrap_create_restart_before_first_turn_uses_session_id_not_resume() {
+    struct WarmBootstrapQuery {
+        inner: PersistentQuery,
+        init_payload: Value,
+    }
+    impl ClaudeQuery for WarmBootstrapQuery {
+        fn next(&self) -> LocalBoxFuture<'static, Option<AgentResult<Value>>> {
+            self.inner.next()
+        }
+        fn initialization_result(&self) -> LocalBoxFuture<'static, AgentResult<Value>> {
+            let payload = self.init_payload.clone();
+            Box::pin(async move { Ok(payload) })
+        }
+        fn set_model(&self, model: Option<String>) -> LocalBoxFuture<'static, AgentResult<()>> {
+            self.inner.set_model(model)
+        }
+        fn set_permission_mode(&self, mode: String) -> LocalBoxFuture<'static, AgentResult<()>> {
+            self.inner.set_permission_mode(mode)
+        }
+        fn interrupt(&self) -> LocalBoxFuture<'static, AgentResult<()>> {
+            self.inner.interrupt()
+        }
+        fn close(&self) {
+            self.inner.close()
+        }
+    }
+
+    run_local(async {
+        let controllers = vec![PersistentQuery::default(), PersistentQuery::default()];
+        let idx = Rc::new(Cell::new(0usize));
+        let ctrls = controllers.clone();
+        let sdk = FakeSdk::new(Some(Box::new(move |prompt, options| {
+            let c = ctrls[idx.get()].clone();
+            idx.set(idx.get() + 1);
+            let _ = c.connect(prompt, options);
+            Rc::new(WarmBootstrapQuery {
+                inner: c,
+                init_payload: json!({
+                    "account": api_key_account(),
+                    "models": [{ "value": "claude-sonnet", "displayName": "Sonnet", "description": "Fast", "supportedEffortLevels": ["low", "high"] }],
+                    "commands": [],
+                }),
+            }) as Rc<dyn ClaudeQuery>
+        })));
+        let fixture = create_adapter(sdk.clone(), default_environment(), None);
+        let booted = fixture
+            .adapter
+            .bootstrap_session(json!({ "kind": "create", "mode": "agent" }))
+            .await
+            .unwrap();
+        let id = booted["providerSession"]["providerSessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Let consume_persistent receive the idle `system/init` message.
+        wait_for(|| controllers[0].0.started.get()).await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        // Changing effort to a non-default level before Turn 1 forces a restart.
+        // Because no turn has been persisted yet, the restarted query must pass
+        // `--session-id`, NOT `--resume`.
+        let turn = fixture
+            .adapter
+            .start_turn(json!({
+                "prompt": "First prompt after effort switch",
+                "model": "claude-sonnet",
+                "effort": "low",
+                "mode": "agent",
+            }))
+            .await
+            .unwrap();
+        assert_eq!(sdk.calls.borrow().len(), 2);
+        assert_eq!(sdk.options(1).resume, None, "must not pass --resume before turn 1");
+        assert_eq!(sdk.options(1).session_id.as_deref(), Some(id.as_str()));
+        wait_for(|| controllers[1].messages().len() == 1).await;
+        controllers[1].finish("Answer");
+        wait_for(|| completed(&fixture, &turn["turnId"])).await;
+        fixture.adapter.dispose().await.unwrap();
+    });
+}
+
+#[test]
+fn start_turn_errors_instead_of_silently_dropping_prompt_when_query_closes_mid_reuse() {
+    struct DyingOnSetModelQuery {
+        closed_tx: RefCell<Option<oneshot::Sender<()>>>,
+        closed_rx: RefCell<Option<oneshot::Receiver<()>>>,
+        init_payload: Value,
+    }
+    impl DyingOnSetModelQuery {
+        fn new(init_payload: Value) -> Self {
+            let (tx, rx) = oneshot::channel();
+            Self {
+                closed_tx: RefCell::new(Some(tx)),
+                closed_rx: RefCell::new(Some(rx)),
+                init_payload,
+            }
+        }
+    }
+    impl ClaudeQuery for DyingOnSetModelQuery {
+        fn next(&self) -> LocalBoxFuture<'static, Option<AgentResult<Value>>> {
+            let rx = self.closed_rx.borrow_mut().take();
+            Box::pin(async move {
+                if let Some(rx) = rx {
+                    let _ = rx.await;
+                }
+                None
+            })
+        }
+        fn initialization_result(&self) -> LocalBoxFuture<'static, AgentResult<Value>> {
+            let payload = self.init_payload.clone();
+            Box::pin(async move { Ok(payload) })
+        }
+        fn set_model(&self, _model: Option<String>) -> LocalBoxFuture<'static, AgentResult<()>> {
+            if let Some(tx) = self.closed_tx.borrow_mut().take() {
+                let _ = tx.send(());
+            }
+            Box::pin(async move {
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                Ok(())
+            })
+        }
+        fn set_permission_mode(&self, _mode: String) -> LocalBoxFuture<'static, AgentResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn interrupt(&self) -> LocalBoxFuture<'static, AgentResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn close(&self) {
+            if let Some(tx) = self.closed_tx.borrow_mut().take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    run_local(async {
+        let init_payload = json!({
+            "account": api_key_account(),
+            "models": [{ "value": "claude-sonnet", "displayName": "Sonnet", "description": "Fast" }],
+            "commands": [],
+        });
+        let dying = Rc::new(DyingOnSetModelQuery::new(init_payload.clone()));
+        let recovery = PersistentQuery::default();
+        let calls = Rc::new(Cell::new(0usize));
+        let sdk = FakeSdk::new(Some(Box::new({
+            let (dying, recovery, calls) = (dying.clone(), recovery.clone(), calls.clone());
+            move |prompt, options| {
+                let n = calls.get();
+                calls.set(n + 1);
+                if n == 0 {
+                    dying.clone() as Rc<dyn ClaudeQuery>
+                } else {
+                    recovery.connect(prompt, options)
+                }
+            }
+        })));
+        let fixture = create_adapter(sdk.clone(), default_environment(), None);
+        fixture
+            .adapter
+            .bootstrap_session(json!({ "kind": "create", "mode": "agent" }))
+            .await
+            .unwrap();
+        let err = fixture
+            .adapter
+            .start_turn(json!({
+                "prompt": "Do not silently drop me",
+                "model": "claude-sonnet",
+                "mode": "agent",
+            }))
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.to_lowercase().contains("closed"),
+            "unexpected error: {}",
+            err.message
+        );
+        // Adapter must not remain wedged with a ghost active turn.
+        let retry = fixture
+            .adapter
+            .start_turn(json!({
+                "prompt": "Retry works",
+                "model": "claude-sonnet",
+                "mode": "agent",
+            }))
+            .await
+            .unwrap();
+        wait_for(|| recovery.messages().len() == 1).await;
+        recovery.finish("Recovered");
+        wait_for(|| completed(&fixture, &retry["turnId"])).await;
+        fixture.adapter.dispose().await.unwrap();
     });
 }
 

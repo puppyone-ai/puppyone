@@ -2,13 +2,22 @@
 //! conversation uses its existing Actor and its own adapter connection.
 use super::super::agent_event_journal::AgentEventJournal;
 use crate::agent::agent_error::{AgentError, AgentResult};
+use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_session_model::SessionRef;
 use crate::agent::runtime::agent_history_read_result::assert_agent_history_read_result;
 use crate::agent::runtime::agent_runtime_port::is_agent_provider_session_unavailable_error;
 use crate::agent::runtime::agent_session_history_port::resolve_agent_session_history_port;
 use crate::agent::tasks::Canceller;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::time::Duration;
+
+fn distinct_turn_ids(events: &[Value]) -> HashSet<String> {
+    events
+        .iter()
+        .filter_map(|event| event.turn_id().filter(|id| !id.is_empty()).map(str::to_string))
+        .collect()
+}
 
 /// `hydrateAgentSession(session, emit, { timeoutMs })`.
 pub async fn hydrate_agent_session(
@@ -38,8 +47,40 @@ pub async fn hydrate_agent_session(
         if session.closing() || session.adapter().is_none() {
             return Err(AgentError::new("The Agent session closed while opening history."));
         }
-        for event in read["events"].as_array().cloned().unwrap_or_default() {
-            journal.emit(session, event);
+        let incoming = read["events"].as_array().cloned().unwrap_or_default();
+        let existing_events = session.actor.events();
+        let existing_turns = distinct_turn_ids(&existing_events);
+        let incoming_turns = distinct_turn_ids(&incoming);
+        let control = session.actor.control();
+        let execution = &control["execution"];
+        let has_unconfirmed_or_active = execution["uncertainTurnId"].as_str().is_some()
+            || execution["activeTurnId"].as_str().is_some()
+            || execution["status"].as_str() == Some("starting");
+        let disjoint_snapshot = !existing_turns.is_empty()
+            && !incoming_turns.is_empty()
+            && existing_turns.is_disjoint(&incoming_turns);
+        let emit_incoming = if disjoint_snapshot && !has_unconfirmed_or_active {
+            if incoming_turns.len() <= existing_turns.len() {
+                // Replayed in-memory cache already has confirmed live turns
+                // matching this session; do not duplicate them with
+                // history-prefixed synthetic turn IDs.
+                false
+            } else {
+                // Native history contains newer turns (e.g. from external CLI
+                // usage); replace stale replayed turns cleanly.
+                session
+                    .actor
+                    .reset_turns_for_hydration()
+                    .map_err(|error| AgentError::new(error.to_string()))?;
+                true
+            }
+        } else {
+            true
+        };
+        if emit_incoming {
+            for event in incoming {
+                journal.emit(session, event);
+            }
         }
         session.state_mut().history_coverage = read["coverage"].as_str().map(str::to_string);
         session.actor.dispatch(json!({ "type": "history.loaded", "coverage": read["coverage"], "reason": read["reason"] }))?;
