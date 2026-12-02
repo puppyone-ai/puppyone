@@ -4,7 +4,7 @@
 //! `tools/import-formats.py`). Pure: no GPUI, no I/O.
 //!
 //! Every registry that picks behaviour by file type — editor viewers
-//! (`editor::registry`), diff renderers, file icons — resolves the format
+//! (`file_bench::registry`), diff renderers, file icons — resolves the format
 //! here first and then matches on its fields, never on raw extensions.
 use serde::Deserialize;
 pub mod markdown;

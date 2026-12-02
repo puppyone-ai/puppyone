@@ -4,7 +4,7 @@ use super::*;
 use crate::features::desktop_agent::AgentTheme;
 use crate::features::desktop_agent::session_menu::{
     COMPOSER_ACTION, composer_action_well, composer_frame, composer_prompt, composer_toolbar,
-    session_trigger,
+    loading_session_trigger, session_trigger,
 };
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
@@ -118,16 +118,34 @@ impl AgentBenchLauncher {
             )
         };
 
-        // `[mark] Model  Effort ⌄`, opening the shared session menu.
-        let trigger = session_trigger(
-            ("launcher-agent-picker", key_id),
-            "launcher-agent-picker",
-            active.map(|inst| inst.runtime.icon_key()),
-            self.trigger_summary(active, cloud, cx),
-            picker_open,
-            false,
-            cx,
-        );
+        // `[mark] Model  Effort ⌄`, or `[spinner] Loading models… ⌄` while
+        // local Agents or models are still loading, opening the shared session
+        // menu.
+        let discovering = !cloud && self.discovery_label().is_some();
+        let loading_models = !cloud
+            && (discovering
+                || (self.is_inspecting_active() && self.active_controls(cx).is_empty()));
+        let trigger = if loading_models {
+            loading_session_trigger(
+                ("launcher-agent-picker", key_id),
+                "launcher-agent-picker",
+                ElementId::NamedInteger("launcher-scanning".into(), key_id),
+                discovering.then_some("launcher-discovery"),
+                picker_open,
+                false,
+                cx,
+            )
+        } else {
+            session_trigger(
+                ("launcher-agent-picker", key_id),
+                "launcher-agent-picker",
+                active.map(|inst| inst.runtime.icon_key()),
+                self.trigger_summary(active, cloud, cx),
+                picker_open,
+                false,
+                cx,
+            )
+        };
 
         let host_toggle = cx.weak_entity();
         let host_content = cx.weak_entity();

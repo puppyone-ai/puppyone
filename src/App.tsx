@@ -41,6 +41,9 @@ import { useProjectOpeningSurfaces } from "./app/useProjectOpeningSurfaces";
 import { useWindowProjectNavigation, type ProjectDesktopView } from "./app/useWindowProjectNavigation";
 import { CloudWorkspaceHeaderTools } from "./features/cloud/workbench/CloudWorkspaceHeaderTools";
 import { CloudWorkspaceAgentMark, CloudWorkspaceAgentPeople } from "./app/CloudWorkspaceAgentPeople";
+import { CloudWorkspaceMemberPeople } from "./app/CloudWorkspaceMemberPeople";
+import { LiveryBanner, resolveLiveryAccent, resolveSpaceLivery } from "./features/cloud/livery";
+import { useCloudWorkspacePresence } from "./features/cloud/workbench/useCloudWorkspacePresence";
 import { useCloudAgentWorkspace } from "./features/cloud/agent/useCloudAgentWorkspace";
 import { CloudWorkspaceSidebar } from "./features/cloud/workbench/CloudWorkspaceSidebar";
 import { useCloudWorkspaceSidebar } from "./features/cloud/workbench/useCloudWorkspaceSidebar";
@@ -1560,10 +1563,28 @@ function AppContent() {
   const openProjectSpace = resolveProjectSpace({ spaces: cloudSpaces.spaces,
     projectId: activeCloudProjectId, items: projectCatalog.items });
   const openProjectSpaceId = openProjectSpace?.id ?? null;
+  const retainedCloudActivePath = cloudWorkspaceActive && nativeCloudWorkbench.service
+    ? nativeCloudWorkbench.service.resolveResource(
+        nativeCloudWorkbench.editorWorkbench.activePath ?? nativeCloudWorkbench.activeNode?.path ?? null,
+      )?.providerPath ?? null
+    : null;
+  const retainedCloudPresence = useCloudWorkspacePresence({
+    projectId: activeCloudProjectId,
+    orgId: openProjectSpaceId,
+    activePath: retainedCloudActivePath,
+    session: activeCloudSession,
+    apiBaseUrl: desktopCloudApiBaseUrl,
+    onSessionChange: updateCloudSession,
+    active: Boolean(workspace && cloudWorkspaceActive),
+  });
+  const retainedCloudStarMembers = useMemo(
+    () => retainedCloudPresence.members.map((member) => ({ id: member.userId, here: member.here, working: member.working })),
+    [retainedCloudPresence.members],
+  );
   const {
     projectOpening, projectOpeningInWindow, projectOpeningSurface,
   } = useProjectOpeningSurfaces({
-    accountCloud, cloudWorkspaceActive, nativeCloudWorkbench, projectCatalog, projectNavigation, restoringProject,
+    accountCloud, cloudWorkspaceActive, nativeCloudWorkbench, projectCatalog, spaces: cloudSpaces.spaces, projectNavigation, restoringProject,
     projectRailLayout, railOwnsProject, renderProjectRail, surfaceAppearance, workspace,
   });
   const accountCloudSurface = !workspace ? <AccountCloudWorkspaceSurface workbench={nativeCloudWorkbench}
@@ -1772,6 +1793,7 @@ function AppContent() {
     account: windowAccount,
     spaces: cloudSpaces.spaces,
     onShowPlace: showHomepagePlace,
+    onOpenSpaceSettings: cloudEnabled && activeCloudSession ? (spaceId) => openSpaceSettings(spaceId) : undefined,
     trailing: windowAccount && !windowAccount.session
       ? <div className="desktop-titlebar-account" data-window-no-drag="true">
         <HeaderSignInButton apiBaseUrl={windowAccount.apiBaseUrl} />
@@ -2009,8 +2031,18 @@ function AppContent() {
     dataViewActive: activeView === "data",
     workspacePath: locationResource?.folder.workspace.path ?? workspace.path,
   });
+  const retainedCloudLivery = cloudHeaderActive
+    ? resolveSpaceLivery(openProjectSpace ?? { id: activeCloudProjectId ?? "cloud" })
+    : null;
+  const retainedCloudSpaceDisplayName = openProjectSpace
+    ? spaceDisplayName(openProjectSpace, t("settings.space.personal"))
+    : openCloudOrganizationName ?? null;
   const titlebarActions = (
     <>
+      {cloudHeaderActive && <CloudWorkspaceMemberPeople
+        members={retainedCloudPresence.members}
+        spaceName={retainedCloudSpaceDisplayName}
+      />}
       {cloudHeaderActive && <CloudWorkspaceHeaderTools context={cloudWorkspaceActive ? accountCloud.context : null}
         session={activeCloudSession} apiBaseUrl={desktopCloudApiBaseUrl} onSessionChange={updateCloudSession}
         agentOpen={cloudAgent.open} onToggleAgent={cloudWorkspaceActive ? cloudSidebar.toggleAgent : undefined}
@@ -2051,6 +2083,16 @@ function AppContent() {
           location={workspaceLocation}
           appearance={surfaceAppearance}
           opening={projectOpeningInWindow}
+          titlebarLivery={retainedCloudLivery ? (
+            <LiveryBanner
+              family={retainedCloudLivery.family}
+              seed={retainedCloudLivery.seed}
+              members={retainedCloudStarMembers}
+              activityBuckets={retainedCloudPresence.activityBuckets}
+            />
+          ) : undefined}
+          titlebarLiveryActive={Boolean(retainedCloudLivery)}
+          titlebarLiveryAccent={retainedCloudLivery ? resolveLiveryAccent(retainedCloudLivery.family, retainedCloudLivery.seed) : undefined}
           renderLeadingRail={railOwnsProject ? ({ expanded }) => renderProjectRail(workspace, expanded,
             cloudWorkspaceActive && accountCloud.context.status === "resolved" ? accountCloud.context.projectId : undefined) : undefined}
           {...projectRailLayout}

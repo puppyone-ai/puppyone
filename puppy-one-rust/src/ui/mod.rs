@@ -14,6 +14,7 @@ pub mod gallery;
 pub mod ime;
 pub mod input;
 pub mod layout;
+pub mod livery;
 pub mod loading;
 pub mod moments;
 pub mod motion;

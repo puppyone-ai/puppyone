@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     app::editor_start::{StartAgent, StartContext, StartHandoff},
-    editor::workbench::layout::Direction,
+    file_bench::workbench::layout::Direction,
     features::create_new::Entry,
     workspace::cloud::chat_apps::Platform,
 };

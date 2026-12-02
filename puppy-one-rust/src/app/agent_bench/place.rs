@@ -1,17 +1,85 @@
-//! Where a new chat works, under the first screen's prompt: the machine
-//! (this computer) and, only when the user picks one, a folder. Without a
-//! folder the chat works in the home folder; the folder is the chat's own
-//! fact and never decides where it sits in the left sidebar.
+//! Where a new chat works, directly above the ADE homepage's prompt composer:
+//! `This Mac` and `Cloud computer`, each heading its own folder tree with
+//! connector guides (`v2.1`: only computers and folders). Clicking a computer
+//! works on the whole computer; clicking a folder works at that exact folder
+//! level; folders containing subfolders reveal a trailing `›` caret on hover
+//! (or while expanded) to expand inline.
+//!
+//! When closed, the trigger above the composer reads as a path breadcrumb
+//! (`This Mac`, `This Mac / puppyone-qubits / puppy-one-rust`, or
+//! `Cloud computer • / puppyone`), where clicking any ancestor folder segment
+//! widens directly to that folder.
 use super::*;
-use crate::localization::t as tr;
+use crate::app::cloud_members_ui::{member_faces_pill, member_presence_popover};
+use crate::app::user_account::{self, UserAccountState};
+use crate::features::cloud::CatalogState;
+use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{AnchoredMenu, Menu, MenuItem, MenuVariant, ProductIcon};
-use gpui_kit::base::h_flex;
+use crate::ui::components::{ProductIcon, SpaceMark, SpaceMarkSize, SurfaceFrame, tooltip};
+use crate::ui::livery::{LiverySurface, livery_plate, livery_rgba};
+use crate::workspace::cloud::catalog::CloudEntry;
+use crate::workspace::cloud::livery::{
+    LiverySpec, LiveryStarMember, resolve_livery_accent, resolve_space_livery,
+};
+use crate::workspace::cloud::spaces::Space;
+use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::Path;
 
-/// Recent folders the menu offers.
+/// Parts returned by [`AgentBenchLauncher::place_trigger_and_menu`] for the
+/// ADE View composer top bar / livery tray.
+pub(super) struct PlaceBarParts {
+    pub trigger: AnyElement,
+    pub menu: Option<AnyElement>,
+    pub livery: Option<TrayLivery>,
+}
+
+/// Space livery + collaborating member faces attached to the ADE View composer
+/// tray whenever a Cloud Computer project (Personal or Team Space) is active.
+pub(super) struct TrayLivery {
+    pub spec: LiverySpec,
+    pub star_members: Vec<LiveryStarMember>,
+    pub activity_buckets: Vec<f32>,
+    pub members_pill: Option<AnyElement>,
+    pub members_popover: Option<AnyElement>,
+}
+
+/// Recent top-level local folders the menu offers under `This Mac`.
 const RECENT_FOLDERS: usize = 8;
+/// Cap per-folder immediate subdirectories so huge directories stay snappy.
+const MAX_SUBDIRS_PER_FOLDER: usize = 64;
+/// Menu geometry (`v2.1.html`).
+const PLACE_MENU_WIDTH: f32 = 304.;
+const PLACE_MENU_MAX_HEIGHT: f32 = 460.;
+const ROW_HEIGHT: f32 = 30.;
+const MACHINE_ROW_HEIGHT: f32 = 32.;
+const GUIDE_WIDTH: f32 = 18.;
+
+/// One immediate child folder cached off the UI thread for the place tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SubfolderEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub has_children: bool,
+}
+
+/// Tree connector cell drawn in an 18px column to the left of each folder row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Guide {
+    Blank,
+    Pipe,
+    Tee,
+    Elbow,
+}
+
+/// One visible slot in the collapsed breadcrumb trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BreadcrumbSlot {
+    Segment(usize),
+    Ellipsis,
+}
 
 /// The machine's name as the user's computer calls itself.
 pub(crate) fn this_machine_label() -> &'static str {
@@ -21,6 +89,248 @@ pub(crate) fn this_machine_label() -> &'static str {
     } else {
         "puppytwo.machine.thisComputer"
     })
+}
+
+fn cloud_computer_label() -> &'static str {
+    tr("puppytwo.machine.cloudComputer")
+}
+
+fn is_skipped_dir_name(name: &str, show_hidden: bool) -> bool {
+    if name.is_empty() || name == "." || name == ".." {
+        return true;
+    }
+    if !show_hidden && (name.starts_with('.') || name == "node_modules") {
+        return true;
+    }
+    false
+}
+
+/// Shallow peek: whether `dir` contains at least one visible immediate child
+/// directory (uses `DirEntry::file_type` so symlinks never recurse into loops).
+fn dir_has_visible_subdir(dir: &Path, show_hidden: bool) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if is_skipped_dir_name(&name, show_hidden) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Immediate visible subdirectories of `dir`, sorted case-insensitively.
+pub(super) fn list_immediate_subdirs(dir: &Path, show_hidden: bool) -> Vec<SubfolderEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<(PathBuf, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let raw_name = entry.file_name();
+        let name = raw_name.to_string_lossy().into_owned();
+        if is_skipped_dir_name(&name, show_hidden) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            dirs.push((entry.path(), name));
+        }
+    }
+    dirs.sort_by(|a, b| {
+        a.1.to_lowercase()
+            .cmp(&b.1.to_lowercase())
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    dirs.truncate(MAX_SUBDIRS_PER_FOLDER);
+    dirs.into_iter()
+        .map(|(path, name)| {
+            let has_children = dir_has_visible_subdir(&path, show_hidden);
+            SubfolderEntry {
+                path,
+                name,
+                has_children,
+            }
+        })
+        .collect()
+}
+
+/// Deduplicates top-level local roots so a subfolder of another recent root
+/// stays nested inside that root rather than appearing twice at depth 1, and
+/// ensures `current` (if non-home) is always represented by some root.
+fn dedup_local_roots(
+    recent: Vec<(PathBuf, String)>,
+    current: Option<&Path>,
+    home: &Path,
+) -> Vec<(PathBuf, String)> {
+    let mut unique: Vec<(PathBuf, String)> = Vec::new();
+    for (path, name) in recent {
+        if path == home || unique.iter().any(|(existing, _)| existing == &path) {
+            continue;
+        }
+        unique.push((path, name));
+    }
+    let snapshot: Vec<PathBuf> = unique.iter().map(|(p, _)| p.clone()).collect();
+    let mut roots: Vec<(PathBuf, String)> = unique
+        .into_iter()
+        .filter(|(path, _)| {
+            !snapshot
+                .iter()
+                .any(|other| other != path && path.starts_with(other))
+        })
+        .collect();
+    if let Some(cur) = current.filter(|p| *p != home) {
+        let covered = roots
+            .iter()
+            .any(|(root, _)| cur == root.as_path() || cur.starts_with(root));
+        if !covered {
+            roots.insert(0, (cur.to_path_buf(), folder_name(cur)));
+        }
+    }
+    roots
+}
+
+/// Finds the top-level local root covering `current` (exact match or ancestor).
+fn find_root_for<'a>(current: &Path, roots: &'a [(PathBuf, String)]) -> Option<&'a (PathBuf, String)> {
+    roots
+        .iter()
+        .filter(|(root, _)| current == root.as_path() || current.starts_with(root))
+        .max_by_key(|(root, _)| root.components().count())
+}
+
+/// Decomposes `current` into breadcrumb `(label, full_path)` segments starting
+/// from its top-level root folder (e.g. `[("puppyone-qubits", ...), ("puppy-one-rust", ...)]`).
+fn breadcrumb_segments(current: &Path, roots: &[(PathBuf, String)]) -> Vec<(String, PathBuf)> {
+    let Some((root_path, root_name)) = find_root_for(current, roots) else {
+        return vec![(folder_name(current), current.to_path_buf())];
+    };
+    let mut segments = vec![(root_name.clone(), root_path.clone())];
+    if let Ok(rel) = current.strip_prefix(root_path) {
+        let mut acc = root_path.clone();
+        for comp in rel.components() {
+            if let std::path::Component::Normal(part) = comp {
+                acc.push(part);
+                segments.push((part.to_string_lossy().into_owned(), acc.clone()));
+            }
+        }
+    }
+    segments
+}
+
+/// Collapses deep breadcrumb trails (`len > 3`) to `[first, …, parent, current]`
+/// (`proto/common.js`).
+fn visible_breadcrumb_slots(len: usize) -> Vec<BreadcrumbSlot> {
+    if len > 3 {
+        vec![
+            BreadcrumbSlot::Segment(0),
+            BreadcrumbSlot::Ellipsis,
+            BreadcrumbSlot::Segment(len - 2),
+            BreadcrumbSlot::Segment(len - 1),
+        ]
+    } else {
+        (0..len).map(BreadcrumbSlot::Segment).collect()
+    }
+}
+
+/// Ancestor directories between a top-level root and `current` that should
+/// auto-expand when the place menu opens so the selected folder is visible.
+fn ancestors_to_expand(current: &Path, roots: &[(PathBuf, String)]) -> Vec<PathBuf> {
+    let segments = breadcrumb_segments(current, roots);
+    if segments.len() <= 1 {
+        return Vec::new();
+    }
+    segments[..segments.len() - 1]
+        .iter()
+        .map(|(_, path)| path.clone())
+        .collect()
+}
+
+fn render_guides(guides: &[Guide], line_color: Rgba) -> impl IntoElement {
+    h_flex()
+        .flex_none()
+        .h_full()
+        .children(guides.iter().copied().map(|g| {
+            let mut cell = div().w(px(GUIDE_WIDTH)).h_full().relative().flex_none();
+            match g {
+                Guide::Blank => {}
+                Guide::Pipe => {
+                    cell = cell.child(
+                        div()
+                            .absolute()
+                            .left(px(7.5))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.))
+                            .bg(line_color),
+                    );
+                }
+                Guide::Tee => {
+                    cell = cell
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(7.5))
+                                .top_0()
+                                .bottom_0()
+                                .w(px(1.))
+                                .bg(line_color),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(7.5))
+                                .top(px(ROW_HEIGHT / 2.))
+                                .w(px(8.))
+                                .h(px(1.))
+                                .bg(line_color),
+                        );
+                }
+                Guide::Elbow => {
+                    cell = cell.child(
+                        div()
+                            .absolute()
+                            .left(px(7.5))
+                            .top_0()
+                            .h(px(ROW_HEIGHT / 2. + 1.))
+                            .w(px(8.))
+                            .border_l_1()
+                            .border_b_1()
+                            .border_color(line_color)
+                            .rounded_bl(px(5.)),
+                    );
+                }
+            }
+            cell
+        }))
+}
+
+fn down_stub(depth: usize, row_height: f32, line_color: Rgba) -> Div {
+    div()
+        .absolute()
+        .left(px(15.5 + depth as f32 * GUIDE_WIDTH))
+        .top(px(row_height / 2. + 9.))
+        .bottom_0()
+        .w(px(1.))
+        .bg(line_color)
+}
+
+fn icon_slot(child: impl IntoElement) -> Div {
+    div()
+        .w(px(16.))
+        .h(px(16.))
+        .mr(px(8.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(child)
+}
+
+fn status_dot(color: Rgba) -> Div {
+    div().size(px(6.)).flex_none().rounded_full().bg(color)
 }
 
 impl AgentBenchLauncher {
@@ -47,6 +357,26 @@ impl AgentBenchLauncher {
         );
         cx.notify();
         Some((group, tab))
+    }
+
+    /// Switches back from a hosted Cloud Project to `This Mac` (or `root`),
+    /// reusing the active blank local launcher tab when one is already ready.
+    pub(crate) fn switch_to_local_folder(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_local(root.clone(), cx);
+        let blank = self
+            .workbench
+            .upgrade()
+            .and_then(|wb| wb.read(cx).active_blank_launcher());
+        if let Some((group, tab)) = blank {
+            self.set_draft_folder(LauncherSlot::of(group, Some(tab)), group, tab, root, window, cx);
+        } else {
+            self.open_blank_chat(root, window, cx);
+        }
     }
 
     /// The Agent a new chat starts on, as its product mark.
@@ -79,6 +409,33 @@ impl AgentBenchLauncher {
         self.ensure_active_inspection(cx);
     }
 
+    /// Records `root` in recent folders (if it is a subfolder of an already
+    /// tracked recent root, touches that ancestor root instead of duplicating
+    /// the subfolder as a new top-level entry).
+    fn remember_local_folder(&self, root: &Path, cx: &mut Context<Self>) {
+        let home = crate::platform::paths::home_dir();
+        if root == home.as_path() {
+            return;
+        }
+        let Some(store) = self.preferences.clone() else {
+            return;
+        };
+        let recent = self.recent_folders(cx);
+        let roots = dedup_local_roots(recent, None, &home);
+        let to_remember = find_root_for(root, &roots)
+            .map(|(ancestor, _)| ancestor.clone())
+            .unwrap_or_else(|| root.to_path_buf());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        store.update(cx, |store, cx| {
+            store.change(
+                |p| p.add_recent_projects(std::slice::from_ref(&to_remember), now),
+                cx,
+            )
+        });
+    }
+
     /// The launcher `tab` will start its chat in `root`; a chosen folder is
     /// remembered among the recent ones. Whether the tab now works there.
     pub(super) fn set_draft_folder(
@@ -97,19 +454,7 @@ impl AgentBenchLauncher {
         if moved {
             self.follow_root(root.clone(), cx);
         }
-        if root != crate::platform::paths::home_dir()
-            && let Some(store) = self.preferences.clone()
-        {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            store.update(cx, |store, cx| {
-                store.change(
-                    |p| p.add_recent_projects(std::slice::from_ref(&root), now),
-                    cx,
-                )
-            });
-        }
+        self.remember_local_folder(&root, cx);
         self.focus_page(slot, group, Some(tab), window, cx);
         moved
     }
@@ -118,7 +463,7 @@ impl AgentBenchLauncher {
         &mut self,
         slot: LauncherSlot,
         group: Id,
-        tab: Id,
+        tab: Option<Id>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -137,7 +482,12 @@ impl AgentBenchLauncher {
             };
             let root = path.canonicalize().unwrap_or(path);
             let _ = this.update_in(cx, |s, window, cx| {
-                s.set_draft_folder(slot, group, tab, root, window, cx)
+                if s.hosted.is_open() {
+                    s.remember_local_folder(&root, cx);
+                    cx.emit(LauncherEvent::SelectLocalFolder { root });
+                } else if let Some(tab) = tab {
+                    s.set_draft_folder(slot, group, tab, root, window, cx);
+                }
             });
         })
         .detach();
@@ -166,166 +516,1274 @@ impl AgentBenchLauncher {
             .collect()
     }
 
-    /// The row under a new chat's prompt: the machine, then the folder
-    /// picker. Only a launcher tab of the window's global tabs has one.
-    pub(super) fn place_row(
+    fn local_tree_roots(&self, current: Option<&Path>, cx: &App) -> Vec<(PathBuf, String)> {
+        let home = crate::platform::paths::home_dir();
+        dedup_local_roots(self.recent_folders(cx), current, &home)
+    }
+
+    /// Cloud Projects from the shared `CloudCatalog`, matching `AgentSidebar`'s
+    /// ordering and active-project fallback.
+    fn cloud_projects(&self, cx: &App) -> Vec<CloudEntry> {
+        let cloud_on = self
+            .preferences
+            .as_ref()
+            .is_some_and(|prefs| crate::features::flags::cloud_enabled(prefs, cx));
+        let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let active_hosted = self.hosted.project();
+        if !(cloud_on && signed_in) && active_hosted.is_none() {
+            return Vec::new();
+        }
+        let mut entries: Vec<CloudEntry> = self
+            .cloud_catalog
+            .as_ref()
+            .map(|catalog| {
+                let catalog = catalog.read(cx);
+                let mut list = match &catalog.state {
+                    CatalogState::Ready(list) => list.clone(),
+                    _ => Vec::new(),
+                };
+                list.sort_by(|a, b| {
+                    let at = catalog.activity.get(&a.id).copied().or(a.updated);
+                    let bt = catalog.activity.get(&b.id).copied().or(b.updated);
+                    bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+                });
+                list
+            })
+            .unwrap_or_default();
+        if let Some(active_id) = active_hosted
+            && !entries.iter().any(|e| e.id == active_id)
+        {
+            entries.insert(
+                0,
+                CloudEntry {
+                    id: active_id,
+                    name: tr("cloud.home.location.cloud").to_owned(),
+                    org: None,
+                    updated: None,
+                    can_rename: false,
+                    can_delete: false,
+                },
+            );
+        }
+        entries
+    }
+
+    /// Loads (or refreshes) immediate child directories of `dirs` on the
+    /// background executor (zero filesystem I/O during `render()`).
+    fn ensure_place_dirs(&mut self, dirs: Vec<PathBuf>, refresh: bool, cx: &mut Context<Self>) {
+        let show_hidden = self
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.read(cx).state.files.show_hidden_files);
+        let to_load: Vec<PathBuf> = dirs
+            .into_iter()
+            .filter(|d| {
+                (refresh || !self.place_dirs.contains_key(d))
+                    && self.place_dirs_loading.insert(d.clone())
+            })
+            .collect();
+        if to_load.is_empty() {
+            return;
+        }
+        let task = cx.background_executor().spawn(async move {
+            to_load
+                .into_iter()
+                .map(|dir| {
+                    let children = list_immediate_subdirs(&dir, show_hidden);
+                    (dir, children)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = task.await;
+            let _ = this.update(cx, |s, cx| {
+                for (dir, children) in loaded {
+                    s.place_dirs_loading.remove(&dir);
+                    s.place_dirs.insert(dir, children);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_place_menu(
+        &mut self,
+        slot: LauncherSlot,
+        current_local: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_picker_open(slot, false, cx);
+        let roots = self.local_tree_roots(current_local, cx);
+        let ancestors = current_local
+            .map(|cur| ancestors_to_expand(cur, &roots))
+            .unwrap_or_default();
+        let (focus, dirs_to_load) = {
+            let page = self.page_mut(slot, cx);
+            page.place_menu_open = true;
+            for ancestor in ancestors {
+                page.place_expanded.insert(ancestor);
+            }
+            let mut dirs: Vec<PathBuf> = roots.iter().map(|(p, _)| p.clone()).collect();
+            dirs.extend(page.place_expanded.iter().cloned());
+            (page.place_menu_focus.clone(), dirs)
+        };
+        self.ensure_place_dirs(dirs_to_load, true, cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_place_menu(&mut self, slot: LauncherSlot, cx: &mut Context<Self>) {
+        if let Some(page) = self.pages.get_mut(&slot)
+            && page.place_menu_open
+        {
+            page.place_menu_open = false;
+            cx.notify();
+        }
+    }
+
+    fn toggle_place_expanded(&mut self, slot: LauncherSlot, path: PathBuf, cx: &mut Context<Self>) {
+        let now_open = {
+            let page = self.page_mut(slot, cx);
+            if page.place_expanded.remove(&path) {
+                false
+            } else {
+                page.place_expanded.insert(path.clone());
+                true
+            }
+        };
+        if now_open {
+            self.ensure_place_dirs(vec![path], false, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_local_place(
+        &mut self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_place_menu(slot, cx);
+        if self.hosted.is_open() {
+            self.remember_local_folder(&root, cx);
+            cx.emit(LauncherEvent::SelectLocalFolder { root });
+        } else if let Some(tab) = tab {
+            self.set_draft_folder(slot, group, tab, root, window, cx);
+        }
+    }
+
+    fn select_cloud_place(&mut self, slot: LauncherSlot, project_id: String, cx: &mut Context<Self>) {
+        self.close_place_menu(slot, cx);
+        cx.emit(LauncherEvent::OpenCloudProject { project_id });
+    }
+
+    /// Resolve the owning Space & deterministic livery for a Cloud project
+    /// (works for both Personal Space and Team Spaces).
+    fn space_for_cloud_project(
+        &self,
+        project_id: &str,
+        entries: &[CloudEntry],
+        cx: &App,
+    ) -> (LiverySpec, String, Option<Space>) {
+        let org_id = entries
+            .iter()
+            .find(|e| e.id == project_id)
+            .and_then(|e| e.org.as_deref())
+            .map(str::to_owned)
+            .or_else(|| crate::features::cloud::owner_of(project_id, cx));
+        let space = org_id.as_deref().and_then(|org| {
+            crate::features::cloud::global_spaces_read(cx)?
+                .spaces()
+                .iter()
+                .find(|s| s.id == org)
+                .cloned()
+        });
+        if let Some(space) = space {
+            let spec = space.livery();
+            let label = crate::features::cloud::space_name(&space);
+            return (spec, label, Some(space));
+        }
+        let seed_id = org_id.as_deref().unwrap_or(project_id);
+        (
+            resolve_space_livery(seed_id, None, None),
+            cloud_computer_label().to_owned(),
+            None,
+        )
+    }
+
+    /// The place trigger sitting directly above the ADE homepage composer
+    /// (`💻 This Mac ⌄`, `💻 This Mac / 📁 puppyone-qubits / puppy-one-rust ⌄`,
+    /// or a painted Space Livery tray with frosted decals + collaborating
+    /// human member faces when on a Cloud Computer).
+    ///
+    /// Shown for every ADE View launcher tab (both local and hosted Cloud);
+    /// returns `None` for IDE View right-sidebar launchers.
+    pub(super) fn place_trigger_and_menu(
         &mut self,
         slot: LauncherSlot,
         group: Id,
         tab: Option<Id>,
         root: Option<&Path>,
-        global: bool,
+        ade_view: bool,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<PlaceBarParts> {
         // Drawn inside the workbench's own update: it is never read here.
-        let tab = tab?;
-        if self.hosted.is_open() || !global {
+        if !ade_view {
             return None;
         }
+        let hosted = self.hosted.is_open();
         let t = cx.palette();
-        let size = theme::ty().ui.meta;
+        let m = theme::ty();
         let home = crate::platform::paths::home_dir();
-        let folder = root.filter(|r| *r != home.as_path());
-        let menu_at = self.pages.get(&slot).and_then(|p| p.place_menu);
-        let machine = h_flex()
-            .debug_selector(|| "launcher-machine".into())
-            .h(px(28.))
-            .px(px(8.))
-            .gap(px(7.))
-            .items_center()
-            .text_color(t.subtle)
-            .child(
-                Icon::product(ProductIcon::Local)
-                    .small()
-                    .stroke(1.7)
-                    .color(t.subtle),
+        let current_local = (!hosted)
+            .then_some(root)
+            .flatten()
+            .filter(|r| *r != home.as_path());
+        let local_roots = self.local_tree_roots(current_local, cx);
+        let cloud_projects = self.cloud_projects(cx);
+        let active_cloud_id = self.hosted.project();
+        let active_cloud_name = active_cloud_id.as_deref().and_then(|id| {
+            cloud_projects
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.name.clone())
+        });
+        let hosted_livery = hosted.then(|| {
+            let pid = active_cloud_id.as_deref().unwrap_or("cloud");
+            self.space_for_cloud_project(pid, &cloud_projects, cx)
+        });
+
+        let (
+            open,
+            trigger_bounds,
+            menu_focus,
+            menu_scroll,
+            expanded,
+            members_open,
+            members_bounds,
+        ) = {
+            let page = self.page_mut(slot, cx);
+            (
+                page.place_menu_open,
+                page.place_trigger_bounds.clone(),
+                page.place_menu_focus.clone(),
+                page.place_menu_scroll.clone(),
+                page.place_expanded.clone(),
+                page.members_popover_open,
+                page.members_trigger_bounds.clone(),
             )
-            .child(this_machine_label());
-        let label = folder.map_or_else(|| tr("puppytwo.place.noFolder").to_owned(), folder_name);
-        let picker = h_flex()
+        };
+
+        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let ink = t.text;
+        let ink_2 = theme::mix(t.text, t.muted, 0.58);
+        let muted = t.muted;
+        let slash = if hosted {
+            theme::mix(t.subtle, t.border, 0.5)
+        } else {
+            a.text_subtle
+        };
+        let hover_bg = theme::alpha(t.hover, 0.9);
+        let underline_color = theme::mix(t.border_strong, t.subtle, 0.5);
+        let plate = hosted.then(|| livery_plate(t.dark));
+        let local_ink = if open { t.text } else { t.muted };
+        let local_hover_ink = t.text;
+        let trigger_group = SharedString::from(format!("launcher-folder-{}", slot.element_key()));
+
+        let hosted_space_label = hosted_livery
+            .as_ref()
+            .map(|(_, label, _)| label.clone())
+            .unwrap_or_else(|| cloud_computer_label().to_owned());
+
+        let tip = if hosted {
+            active_cloud_name
+                .clone()
+                .map(|name| format!("{hosted_space_label} / {name}"))
+                .unwrap_or_else(|| hosted_space_label.clone())
+        } else {
+            current_local.map_or_else(
+                || {
+                    format!(
+                        "{} · {}",
+                        this_machine_label(),
+                        tr("puppytwo.place.noFolderDetail")
+                    )
+                },
+                |f| f.display().to_string(),
+            )
+        };
+
+        let segments = current_local
+            .map(|cur| breadcrumb_segments(cur, &local_roots))
+            .unwrap_or_default();
+        let has_folder = if hosted {
+            active_cloud_name.is_some()
+        } else {
+            !segments.is_empty()
+        };
+
+        let leading_icon: AnyElement = if let Some((spec, _, space)) = &hosted_livery {
+            match space {
+                Some(space) => crate::features::cloud::space_mark(space)
+                    .size(SpaceMarkSize::Medium)
+                    .into_any_element(),
+                None => SpaceMark::new(0, "C")
+                    .size(SpaceMarkSize::Medium)
+                    .livery(*spec)
+                    .into_any_element(),
+            }
+        } else {
+            Icon::product(ProductIcon::Local)
+                .with_size(px(16.))
+                .stroke(1.7)
+                .color(local_ink)
+                .group_hover_color(trigger_group.clone(), local_hover_ink)
+                .into_any_element()
+        };
+        let computer_text = if hosted {
+            hosted_space_label.clone()
+        } else {
+            this_machine_label().to_owned()
+        };
+
+        let mut trigger = h_flex()
             .id(("launcher-folder", slot.element_key()))
             .debug_selector(|| "launcher-folder".into())
-            .h(px(28.))
-            .px(px(8.))
-            .gap(px(7.))
+            .group(trigger_group.clone())
+            .relative()
+            .flex_shrink_0()
+            .min_w_0()
+            .h(px(if hosted { 26. } else { 28. }))
+            .pl(px(if hosted { 6. } else { 8. }))
+            .pr(px(if hosted { 7. } else { 8. }))
+            .gap(px(if hosted { 6. } else { 7. }))
             .items_center()
-            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-            .text_color(if menu_at.is_some() { t.text } else { t.muted })
-            .when(menu_at.is_some(), |d| d.bg(t.hover))
+            .rounded(px(if hosted {
+                7.
+            } else {
+                theme::metric::CONTROL_RADIUS
+            }))
+            .when_some(plate.as_ref(), |d, plate| {
+                d.bg(plate.bg)
+                    .border(px(0.5))
+                    .border_color(plate.edge)
+                    .shadow(plate.shadow.clone())
+            })
+            .when(plate.is_none() && open, |d| d.bg(hover_bg))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(if hosted { ink } else { local_ink })
             .cursor(theme::clickable_cursor())
-            .hover(|s| s.bg(t.hover).text_color(t.text))
-            .tooltip(crate::ui::components::tooltip(folder.map_or_else(
-                || tr("puppytwo.place.noFolderDetail").to_owned(),
-                |f| f.display().to_string(),
-            )))
+            .when(plate.is_none(), |d| {
+                d.hover(move |s| s.bg(hover_bg).text_color(local_hover_ink))
+            })
+            .tooltip(tooltip(tip))
+            .child(leading_icon)
             .child(
-                Icon::product(ProductIcon::Folder)
-                    .small()
-                    .stroke(1.7)
-                    .color(t.subtle),
+                div()
+                    .flex_shrink_0()
+                    .when(hosted, |d| {
+                        d.text_color(if has_folder { muted } else { ink })
+                    })
+                    .child(computer_text),
             )
-            .child(div().max_w(px(260.)).truncate().child(label))
+            .when(hosted, |d| d.child(status_dot(t.success)));
+
+        if hosted {
+            if let Some(cloud_name) = active_cloud_name {
+                trigger = trigger
+                    .child(div().flex_shrink_0().text_color(slash).child("/"))
+                    .child(
+                        Icon::product(ProductIcon::Folder)
+                            .with_size(px(15.))
+                            .stroke(1.6)
+                            .color(ink_2),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(210.))
+                            .truncate()
+                            .text_color(ink)
+                            .child(cloud_name),
+                    );
+            }
+        } else if !segments.is_empty() {
+            let slots = visible_breadcrumb_slots(segments.len());
+            let last_idx = segments.len() - 1;
+            for bslot in slots {
+                trigger = trigger.child(div().flex_shrink_0().text_color(slash).child("/"));
+                match bslot {
+                    BreadcrumbSlot::Ellipsis => {
+                        trigger = trigger.child(div().flex_shrink_0().text_color(muted).child("…"));
+                    }
+                    BreadcrumbSlot::Segment(idx) => {
+                        let (label, target_path) = &segments[idx];
+                        if idx == 0 {
+                            trigger = trigger.child(
+                                Icon::product(ProductIcon::Folder)
+                                    .with_size(px(15.))
+                                    .stroke(1.7)
+                                    .color(local_ink)
+                                    .group_hover_color(trigger_group.clone(), local_hover_ink),
+                            );
+                        }
+                        if idx == last_idx {
+                            trigger = trigger.child(
+                                div()
+                                    .min_w_0()
+                                    .max_w(px(220.))
+                                    .truncate()
+                                    .child(label.clone()),
+                            );
+                        } else {
+                            let widen_path = target_path.clone();
+                            let up_tip = tf(
+                                "puppytwo.place.workIn",
+                                &[("folder", Arg::Text(label.clone()))],
+                            );
+                            trigger = trigger.child(
+                                div()
+                                    .id(("launcher-place-up", slot.element_key() * 32 + idx as u64))
+                                    .debug_selector(move || format!("launcher-place-up-{idx}"))
+                                    .min_w_0()
+                                    .max_w(px(180.))
+                                    .truncate()
+                                    .px(px(2.))
+                                    .py(px(1.))
+                                    .mx(px(-2.))
+                                    .rounded(px(4.))
+                                    .text_color(muted)
+                                    .cursor(theme::clickable_cursor())
+                                    .hover(move |s| {
+                                        s.text_color(ink)
+                                            .underline()
+                                            .text_decoration_color(underline_color)
+                                    })
+                                    .tooltip(tooltip(up_tip))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |s, _, window, cx| {
+                                        cx.stop_propagation();
+                                        s.select_local_place(
+                                            slot,
+                                            group,
+                                            tab,
+                                            widen_path.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(label.clone()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let bounds_writer = trigger_bounds.clone();
+        let current_for_click = current_local.map(Path::to_path_buf);
+        let trigger = trigger
             .child(
                 Icon::new("chevron-down")
-                    .with_size(px(11.))
-                    .stroke(2.)
-                    .color(t.subtle),
+                    .with_size(px(12.))
+                    .stroke(1.9)
+                    .color(if hosted { muted } else { local_ink })
+                    .when(!hosted, |i| {
+                        i.group_hover_color(trigger_group, local_hover_ink)
+                    }),
             )
-            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                // Below the trigger, from where it was pressed.
-                let at = e.position() + point(px(-12.), px(18.));
-                let page = s.page_mut(slot, cx);
-                page.place_menu = page.place_menu.is_none().then_some(at);
-                cx.notify();
-            }));
-        let menu = menu_at
-            .map(|at| self.folder_menu(slot, group, tab, folder.map(Path::to_path_buf), at, cx));
-        Some(
-            h_flex()
-                .debug_selector(|| "launcher-place".into())
-                .min_w_0()
-                .gap(px(2.))
-                .text_size(px(size))
-                .child(machine)
-                .child(picker)
-                .children(menu)
-                .into_any_element(),
-        )
+            .child(
+                canvas(move |bounds, _, _| bounds_writer.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_click(cx.listener(move |s, _, window, cx| {
+                if let Some(page) = s.pages.get_mut(&slot) {
+                    page.members_popover_open = false;
+                }
+                let is_open = s.pages.get(&slot).is_some_and(|p| p.place_menu_open);
+                if is_open {
+                    s.close_place_menu(slot, cx);
+                } else {
+                    s.open_place_menu(slot, current_for_click.as_deref(), window, cx);
+                }
+            }))
+            .into_any_element();
+
+        let tray_livery = hosted_livery.map(|(spec, space_label, space)| {
+            let space_id = space.map(|s| s.id);
+            let accent = livery_rgba(resolve_livery_accent(spec.family, spec.seed), 1.0);
+            let (members, star_members, activity_buckets, current_user) = self
+                .cloud_presence
+                .as_ref()
+                .map(|p| {
+                    let p = p.read(cx);
+                    (
+                        p.members.clone(),
+                        p.star_members(),
+                        p.activity_buckets.clone(),
+                        p.current_user_id().map(str::to_owned),
+                    )
+                })
+                .unwrap_or_default();
+            let toggle_weak = cx.weak_entity();
+            let members_pill = member_faces_pill(
+                ("launcher-cloud-members", slot.element_key()),
+                "launcher-cloud-members",
+                &members,
+                accent,
+                &space_label,
+                members_bounds.clone(),
+                move |_, _, cx| {
+                    let _ = toggle_weak.update(cx, |s, cx| {
+                        let page = s.page_mut(slot, cx);
+                        page.place_menu_open = false;
+                        page.members_popover_open = !page.members_popover_open;
+                        cx.notify();
+                    });
+                },
+                cx,
+            );
+            let members_popover = (members_open && members_pill.is_some()).then(|| {
+                let dismiss_weak = cx.weak_entity();
+                let customize_weak = cx.weak_entity();
+                let customize_space = space_id.clone();
+                member_presence_popover(
+                    ("launcher-cloud-members-popover", slot.element_key()),
+                    &members,
+                    current_user.as_deref(),
+                    &space_label,
+                    members_bounds,
+                    move |_, cx| {
+                        let _ = dismiss_weak.update(cx, |s, cx| {
+                            if let Some(page) = s.pages.get_mut(&slot) {
+                                page.members_popover_open = false;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    Some(Rc::new(move |_, cx| {
+                        let _ = customize_weak.update(cx, |s, cx| {
+                            if let Some(page) = s.pages.get_mut(&slot) {
+                                page.members_popover_open = false;
+                            }
+                            cx.emit(LauncherEvent::OpenSpaceLivery {
+                                space_id: customize_space.clone(),
+                            });
+                            cx.notify();
+                        });
+                    })),
+                    cx,
+                )
+            });
+            TrayLivery {
+                spec,
+                star_members,
+                activity_buckets,
+                members_pill,
+                members_popover,
+            }
+        });
+
+        let menu = open.then(|| {
+            self.render_place_menu(
+                slot,
+                group,
+                tab,
+                current_local.map(Path::to_path_buf),
+                &local_roots,
+                &cloud_projects,
+                active_cloud_id.as_deref(),
+                &expanded,
+                trigger_bounds,
+                menu_focus,
+                menu_scroll,
+                cx,
+            )
+        });
+        Some(PlaceBarParts {
+            trigger,
+            menu,
+            livery: tray_livery,
+        })
     }
 
-    fn folder_menu(
+    #[allow(clippy::too_many_arguments)]
+    fn render_place_menu(
         &self,
         slot: LauncherSlot,
         group: Id,
-        tab: Id,
-        current: Option<PathBuf>,
-        at: Point<Pixels>,
+        tab: Option<Id>,
+        current_local: Option<PathBuf>,
+        local_roots: &[(PathBuf, String)],
+        cloud_projects: &[CloudEntry],
+        active_cloud_id: Option<&str>,
+        expanded: &HashSet<PathBuf>,
+        trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+        menu_focus: FocusHandle,
+        menu_scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let this = cx.weak_entity();
-        let home = crate::platform::paths::home_dir();
-        let pick = {
-            let this = this.clone();
-            move |root: PathBuf| {
-                let this = this.clone();
-                move |window: &mut Window, cx: &mut App| {
-                    let _ = this.update(cx, |s, cx| {
-                        s.set_draft_folder(slot, group, tab, root.clone(), window, cx);
-                    });
-                }
-            }
+        let t = cx.palette();
+        let m = theme::ty();
+        let hosted = self.hosted.is_open();
+        let cloud_ready = hosted || !cloud_projects.is_empty();
+
+        let ink = t.text;
+        let ink_2 = theme::mix(t.text, t.muted, 0.58);
+        let muted = t.muted;
+        let subtle = t.subtle;
+        let line_color = if t.dark {
+            theme::alpha(t.border_strong, 0.85)
+        } else {
+            theme::mix(t.border_strong, t.divider, 0.5)
         };
-        let mut menu = Menu::new("launcher-folder-menu")
-            .variant(MenuVariant::Default)
-            .w(px(260.))
-            .item(
-                MenuItem::new(tr("puppytwo.place.noFolder"))
-                    .product_icon(ProductIcon::Local)
-                    .detail_below(tr("puppytwo.place.noFolderDetail"))
-                    .checked(current.is_none())
-                    .on_click(pick(home)),
+        let row_hover_bg = theme::alpha(t.hover, 0.78);
+        let selected_bg = if t.dark {
+            t.selected
+        } else {
+            theme::alpha(t.hover, 0.94)
+        };
+        let caret_hover_bg = if t.dark {
+            theme::alpha(t.text, 0.12)
+        } else {
+            theme::mix(t.hover, t.border, 0.45)
+        };
+
+        let mut row_counter: usize = 0;
+
+        // -------------------------------------------------- Group 1: This Mac
+        let local_machine_selected = !hosted && current_local.is_none();
+        let home = crate::platform::paths::home_dir();
+        let local_machine_row = h_flex()
+            .id(("place-machine-local", slot.element_key()))
+            .debug_selector(|| "place-machine-local".into())
+            .relative()
+            .w_full()
+            .h(px(MACHINE_ROW_HEIGHT))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(ink)
+            .when(local_machine_selected, |d| d.bg(selected_bg))
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(if local_machine_selected { selected_bg } else { row_hover_bg }))
+            .child(down_stub(0, MACHINE_ROW_HEIGHT, line_color))
+            .child(icon_slot(
+                Icon::product(ProductIcon::Local)
+                    .with_size(px(16.))
+                    .stroke(1.6)
+                    .color(ink_2),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(this_machine_label()),
+            )
+            .child(
+                div()
+                    .ml(px(6.))
+                    .flex_none()
+                    .when(!local_machine_selected, |d| d.invisible())
+                    .child(
+                        Icon::new("check")
+                            .with_size(px(15.))
+                            .stroke(1.9)
+                            .color(ink),
+                    ),
+            )
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.select_local_place(slot, group, tab, home.clone(), window, cx);
+            }));
+
+        let mut local_group = v_flex().w_full().child(local_machine_row);
+        for (root_path, root_name) in local_roots {
+            let children = self.place_dirs.get(root_path);
+            let has_children = children.is_some_and(|list| !list.is_empty());
+            let is_open = expanded.contains(root_path);
+            let row = self.render_local_folder_row(
+                slot,
+                group,
+                tab,
+                root_path,
+                root_name,
+                1,
+                &[Guide::Tee],
+                has_children,
+                is_open,
+                !hosted && current_local.as_deref() == Some(root_path.as_path()),
+                &mut row_counter,
+                (ink, muted, subtle, line_color, row_hover_bg, selected_bg, caret_hover_bg),
+                cx,
             );
-        let recent = self.recent_folders(cx);
-        if !recent.is_empty() {
-            menu = menu.separator();
-            for (path, name) in recent {
-                let checked = current.as_ref() == Some(&path);
-                menu = menu.item(
-                    MenuItem::new(name)
-                        .product_icon(ProductIcon::Folder)
-                        .checked(checked)
-                        .on_click(pick(path)),
+            local_group = local_group.child(row);
+            if is_open && let Some(kids) = children {
+                let branch_rows = self.render_local_branch(
+                    slot,
+                    group,
+                    tab,
+                    kids,
+                    2,
+                    &[Guide::Pipe],
+                    current_local.as_deref(),
+                    hosted,
+                    expanded,
+                    &mut row_counter,
+                    (ink, muted, subtle, line_color, row_hover_bg, selected_bg, caret_hover_bg),
+                    cx,
                 );
+                local_group = local_group.children(branch_rows);
             }
         }
-        let choose = this.clone();
-        menu = menu.separator().item(
-            MenuItem::new(tr("puppytwo.place.chooseFolder"))
-                .product_icon(ProductIcon::Folder)
-                .on_click(move |window, cx| {
-                    let _ = choose.update(cx, |s, cx| {
-                        s.choose_draft_folder(slot, group, tab, window, cx)
-                    });
-                }),
-        );
-        let close = this.clone();
-        let menu = menu.keyboard_navigation().on_dismiss(move |_, cx| {
-            let _ = close.update(cx, |s, cx| {
-                if let Some(page) = s.pages.get_mut(&slot) {
-                    page.place_menu = None;
-                }
-                cx.notify();
-            });
-        });
-        AnchoredMenu::new("launcher-folder-anchor", at, menu)
-            .on_dismiss(move |_, cx| {
-                let _ = this.update(cx, |s, cx| {
-                    if let Some(page) = s.pages.get_mut(&slot) {
-                        page.place_menu = None;
+        let add_local_row = h_flex()
+            .id(("place-local-add", slot.element_key()))
+            .debug_selector(|| "place-local-add-folder".into())
+            .relative()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(muted)
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(row_hover_bg))
+            .child(render_guides(&[Guide::Elbow], line_color))
+            .child(icon_slot(
+                Icon::new("plus")
+                    .with_size(px(14.))
+                    .stroke(1.7)
+                    .color(subtle),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(tr("puppytwo.place.addFolder")),
+            )
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.close_place_menu(slot, cx);
+                s.choose_draft_folder(slot, group, tab, window, cx);
+            }));
+        local_group = local_group.child(add_local_row);
+
+        // --------------------------------------------- Group 2: Cloud computer
+        let mut cloud_group = v_flex()
+            .w_full()
+            .mt(px(6.))
+            .pt(px(6.))
+            .border_t_1()
+            .border_color(t.divider);
+
+        if !cloud_ready {
+            let setup_row = h_flex()
+                .id(("place-cloud-setup", slot.element_key()))
+                .debug_selector(|| "place-cloud-setup".into())
+                .relative()
+                .w_full()
+                .h(px(MACHINE_ROW_HEIGHT))
+                .px(px(8.))
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(m.left.content))
+                .line_height(px(m.left.line_height))
+                .text_color(ink)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(row_hover_bg))
+                .child(icon_slot(
+                    Icon::product(ProductIcon::Cloud)
+                        .with_size(px(16.))
+                        .stroke(1.6)
+                        .color(ink_2),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(cloud_computer_label()),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .text_size(px(m.ui.caption))
+                        .text_color(muted)
+                        .child(tr("puppytwo.place.setUp"))
+                        .child(
+                            Icon::new("chevron-right")
+                                .with_size(px(13.))
+                                .stroke(1.8)
+                                .color(muted),
+                        ),
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.close_place_menu(slot, cx);
+                    cx.emit(LauncherEvent::SetupCloudComputer);
+                }));
+            cloud_group = cloud_group.child(setup_row);
+        } else {
+            let active_in_list = active_cloud_id
+                .is_some_and(|id| cloud_projects.iter().any(|entry| entry.id == id));
+            let cloud_machine_selected = hosted && !active_in_list;
+            let first_cloud_id = cloud_projects.first().map(|e| e.id.clone());
+            let cloud_machine_row = h_flex()
+                .id(("place-machine-cloud", slot.element_key()))
+                .debug_selector(|| "place-machine-cloud".into())
+                .relative()
+                .w_full()
+                .h(px(MACHINE_ROW_HEIGHT))
+                .px(px(8.))
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(m.left.content))
+                .line_height(px(m.left.line_height))
+                .text_color(ink)
+                .when(cloud_machine_selected, |d| d.bg(selected_bg))
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| {
+                    s.bg(if cloud_machine_selected {
+                        selected_bg
+                    } else {
+                        row_hover_bg
+                    })
+                })
+                .child(down_stub(0, MACHINE_ROW_HEIGHT, line_color))
+                .child(icon_slot(
+                    Icon::product(ProductIcon::Cloud)
+                        .with_size(px(16.))
+                        .stroke(1.6)
+                        .color(ink_2),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(cloud_computer_label()),
+                )
+                .child(div().ml(px(6.)).flex_none().child(status_dot(t.success)))
+                .child(
+                    div()
+                        .ml(px(6.))
+                        .flex_none()
+                        .when(!cloud_machine_selected, |d| d.invisible())
+                        .child(
+                            Icon::new("check")
+                                .with_size(px(15.))
+                                .stroke(1.9)
+                                .color(ink),
+                        ),
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if let Some(id) = first_cloud_id.clone() {
+                        s.select_cloud_place(slot, id, cx);
+                    } else {
+                        s.close_place_menu(slot, cx);
                     }
-                    cx.notify();
+                }));
+            cloud_group = cloud_group.child(cloud_machine_row);
+
+            for (idx, entry) in cloud_projects.iter().enumerate() {
+                let selected = hosted && active_cloud_id == Some(entry.id.as_str());
+                let project_id = entry.id.clone();
+                let selector = format!("place-cloud-project:{}", entry.id);
+                let (spec, _, _) = self.space_for_cloud_project(&entry.id, cloud_projects, cx);
+                let row = h_flex()
+                    .id(("place-cloud-project", slot.element_key() * 256 + idx as u64))
+                    .debug_selector(move || selector.clone())
+                    .relative()
+                    .w_full()
+                    .h(px(ROW_HEIGHT))
+                    .px(px(8.))
+                    .items_center()
+                    .rounded(px(7.))
+                    .text_size(px(m.left.content))
+                    .line_height(px(m.left.line_height))
+                    .text_color(ink)
+                    .when(selected, |d| d.bg(selected_bg))
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
+                    .child(render_guides(&[Guide::Tee], line_color))
+                    .child(icon_slot(
+                        Icon::product(ProductIcon::Folder)
+                            .with_size(px(15.))
+                            .stroke(1.6)
+                            .color(muted),
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+                    .child(
+                        div()
+                            .ml(px(6.))
+                            .flex_none()
+                            .child(
+                                LiverySurface::new(spec)
+                                    .size(36., 14.)
+                                    .rounded(3.5)
+                                    .preview_mode(true)
+                                    .inner_border(true),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .ml(px(6.))
+                            .flex_none()
+                            .when(!selected, |d| d.invisible())
+                            .child(
+                                Icon::new("check")
+                                    .with_size(px(15.))
+                                    .stroke(1.9)
+                                    .color(ink),
+                            ),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.select_cloud_place(slot, project_id.clone(), cx);
+                    }));
+                cloud_group = cloud_group.child(row);
+            }
+
+            if hosted {
+                let active_space_id = active_cloud_id.and_then(|pid| {
+                    self.space_for_cloud_project(pid, cloud_projects, cx)
+                        .2
+                        .map(|s| s.id)
                 });
+                let livery_row = h_flex()
+                    .id(("place-cloud-livery", slot.element_key()))
+                    .debug_selector(|| "place-cloud-customize-livery".into())
+                    .relative()
+                    .w_full()
+                    .h(px(ROW_HEIGHT))
+                    .px(px(8.))
+                    .items_center()
+                    .rounded(px(7.))
+                    .text_size(px(m.left.content))
+                    .line_height(px(m.left.line_height))
+                    .text_color(muted)
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(row_hover_bg))
+                    .child(render_guides(&[Guide::Tee], line_color))
+                    .child(icon_slot(
+                        Icon::new("sparkles")
+                            .with_size(px(14.))
+                            .stroke(1.7)
+                            .color(subtle),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(tr("cloud.presence.customizeLivery")),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.close_place_menu(slot, cx);
+                        cx.emit(LauncherEvent::OpenSpaceLivery {
+                            space_id: active_space_id.clone(),
+                        });
+                    }));
+                cloud_group = cloud_group.child(livery_row);
+            }
+
+            let add_cloud_row = h_flex()
+                .id(("place-cloud-add", slot.element_key()))
+                .debug_selector(|| "place-cloud-add-folder".into())
+                .relative()
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .px(px(8.))
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(m.left.content))
+                .line_height(px(m.left.line_height))
+                .text_color(muted)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(row_hover_bg))
+                .child(render_guides(&[Guide::Elbow], line_color))
+                .child(icon_slot(
+                    Icon::new("plus")
+                        .with_size(px(14.))
+                        .stroke(1.7)
+                        .color(subtle),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(tr("puppytwo.place.addFolder")),
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.close_place_menu(slot, cx);
+                    cx.emit(LauncherEvent::AddCloudFolder);
+                }));
+            cloud_group = cloud_group.child(add_cloud_row);
+        }
+
+        let bounds = trigger_bounds.get();
+        let anchor_pos = point(bounds.left(), bounds.bottom() + px(8.));
+        let out_bounds = trigger_bounds;
+        let this_out = cx.weak_entity();
+        let this_key = cx.weak_entity();
+
+        let frame = SurfaceFrame::menu(("launcher-folder-menu", slot.element_key()))
+            .debug_selector(|| "launcher-folder-menu".into())
+            .radius(12.)
+            .w(px(PLACE_MENU_WIDTH))
+            .p(px(6.))
+            .absorb_mouse_down()
+            .track_focus(&menu_focus)
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    cx.stop_propagation();
+                    let _ = this_key.update(cx, |s, cx| {
+                        s.close_place_menu(slot, cx);
+                        s.focus_page(slot, group, tab, window, cx);
+                    });
+                }
             })
+            .on_mouse_down_out(move |event, _, cx| {
+                // Clicking the trigger itself toggles closed in the trigger's own
+                // `on_click`, avoiding a close-then-immediately-reopen race.
+                if out_bounds.get().contains(&event.position) {
+                    return;
+                }
+                let _ = this_out.update(cx, |s, cx| s.close_place_menu(slot, cx));
+            })
+            .child(
+                div()
+                    .id(("launcher-place-list-wrap", slot.element_key()))
+                    .relative()
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .id(("launcher-place-list", slot.element_key()))
+                            .w_full()
+                            .max_h(px(PLACE_MENU_MAX_HEIGHT))
+                            .overflow_y_scroll()
+                            .track_scroll(&menu_scroll)
+                            .child(local_group)
+                            .child(cloud_group),
+                    )
+                    .child(crate::ui::scrollbar::vertical(
+                        ("launcher-place-scrollbar", slot.element_key()),
+                        &menu_scroll,
+                    )),
+            );
+
+        deferred(
+            Positioner::corner(Anchor::TopLeft, anchor_pos)
+                .margin(px(12.))
+                .occlude()
+                .child(frame),
+        )
+        .with_priority(POPUP_PRIORITY)
+        .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_local_branch(
+        &self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        entries: &[SubfolderEntry],
+        depth: usize,
+        prefix_guides: &[Guide],
+        current_local: Option<&Path>,
+        hosted: bool,
+        expanded: &HashSet<PathBuf>,
+        row_counter: &mut usize,
+        colors: (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        let len = entries.len();
+        for (i, entry) in entries.iter().enumerate() {
+            let last = i + 1 == len;
+            let mut row_guides = prefix_guides.to_vec();
+            row_guides.push(if last { Guide::Elbow } else { Guide::Tee });
+            let children = self.place_dirs.get(&entry.path);
+            let has_children = children.map_or(entry.has_children, |list| !list.is_empty());
+            let is_open = expanded.contains(&entry.path);
+            let selected = !hosted && current_local == Some(entry.path.as_path());
+            out.push(self.render_local_folder_row(
+                slot,
+                group,
+                tab,
+                &entry.path,
+                &entry.name,
+                depth,
+                &row_guides,
+                has_children,
+                is_open,
+                selected,
+                row_counter,
+                colors,
+                cx,
+            ));
+            if is_open && let Some(kids) = children {
+                let mut child_prefix = prefix_guides.to_vec();
+                child_prefix.push(if last { Guide::Blank } else { Guide::Pipe });
+                out.extend(self.render_local_branch(
+                    slot,
+                    group,
+                    tab,
+                    kids,
+                    depth + 1,
+                    &child_prefix,
+                    current_local,
+                    hosted,
+                    expanded,
+                    row_counter,
+                    colors,
+                    cx,
+                ));
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_local_folder_row(
+        &self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        path: &Path,
+        name: &str,
+        depth: usize,
+        guides: &[Guide],
+        has_children: bool,
+        is_open: bool,
+        selected: bool,
+        row_counter: &mut usize,
+        (ink, muted, subtle, line_color, row_hover_bg, selected_bg, caret_hover_bg): (
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+        ),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let m = theme::ty();
+        let idx = *row_counter;
+        *row_counter += 1;
+        let row_group = SharedString::from(format!("place-row-{}-{idx}", slot.element_key()));
+        let row_selector = format!("place-local-folder:{}", path.display());
+        let caret_selector = format!("place-local-caret:{}", path.display());
+        let pick_path = path.to_path_buf();
+        let toggle_path = path.to_path_buf();
+        let show_down = is_open && self.place_dirs.get(path).is_some_and(|kids| !kids.is_empty());
+
+        let caret: AnyElement = if has_children {
+            let icon = Icon::new("chevron-right")
+                .with_size(px(13.))
+                .stroke(1.8)
+                .color(subtle)
+                .when(is_open, |i| i.rotate(std::f32::consts::FRAC_PI_2));
+            let mut button = div()
+                .id(("place-caret", slot.element_key() * 4096 + idx as u64))
+                .debug_selector(move || caret_selector.clone())
+                .w(px(20.))
+                .h(px(20.))
+                .ml(px(4.))
+                .mr(px(-4.))
+                .rounded(px(5.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(caret_hover_bg))
+                .tooltip(tooltip(tr(if is_open {
+                    "puppytwo.place.hideSubfolders"
+                } else {
+                    "puppytwo.place.showSubfolders"
+                })))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.toggle_place_expanded(slot, toggle_path.clone(), cx);
+                }))
+                .child(icon);
+            if !is_open {
+                button = button.invisible().group_hover(row_group.clone(), |s| s.visible());
+            }
+            button.into_any_element()
+        } else {
+            div()
+                .w(px(20.))
+                .h(px(20.))
+                .ml(px(4.))
+                .mr(px(-4.))
+                .flex_none()
+                .into_any_element()
+        };
+
+        h_flex()
+            .id(("place-local-row", slot.element_key() * 4096 + idx as u64))
+            .debug_selector(move || row_selector.clone())
+            .group(row_group)
+            .relative()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(ink)
+            .when(selected, |d| d.bg(selected_bg))
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
+            .when(show_down, |d| d.child(down_stub(depth, ROW_HEIGHT, line_color)))
+            .child(render_guides(guides, line_color))
+            .child(icon_slot(
+                Icon::product(ProductIcon::Folder)
+                    .with_size(px(15.))
+                    .stroke(1.6)
+                    .color(muted),
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
+            .child(
+                div()
+                    .ml(px(6.))
+                    .flex_none()
+                    .when(!selected, |d| d.invisible())
+                    .child(
+                        Icon::new("check")
+                            .with_size(px(15.))
+                            .stroke(1.9)
+                            .color(ink),
+                    ),
+            )
+            .child(caret)
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.select_local_place(slot, group, tab, pick_path.clone(), window, cx);
+            }))
             .into_any_element()
     }
 }
@@ -335,4 +1793,104 @@ fn folder_name(path: &Path) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn dedup_local_roots_keeps_ancestors_and_includes_uncovered_current() {
+        let home = PathBuf::from("/Users/test");
+        let repo = PathBuf::from("/Users/test/project/puppyone-qubits");
+        let sub = repo.join("puppy-one-rust");
+        let downloads = PathBuf::from("/Users/test/Downloads");
+        let other = PathBuf::from("/Users/test/Documents/notes");
+
+        let roots = dedup_local_roots(
+            vec![
+                (sub.clone(), "puppy-one-rust".into()),
+                (repo.clone(), "puppyone-qubits".into()),
+                (downloads.clone(), "Downloads".into()),
+            ],
+            Some(&sub),
+            &home,
+        );
+        assert_eq!(
+            roots,
+            vec![
+                (repo.clone(), "puppyone-qubits".into()),
+                (downloads.clone(), "Downloads".into()),
+            ],
+            "nested subfolder is deduplicated under its ancestor root"
+        );
+
+        let with_other = dedup_local_roots(roots, Some(&other), &home);
+        assert_eq!(with_other[0], (other, "notes".into()));
+    }
+
+    #[test]
+    fn breadcrumb_segments_and_auto_expand_ancestors_follow_root_hierarchy() {
+        let repo = PathBuf::from("/Users/test/project/puppyone-qubits");
+        let rust = repo.join("puppy-one-rust");
+        let src = rust.join("src");
+        let app = src.join("app");
+        let roots = vec![(repo.clone(), "puppyone-qubits".into())];
+
+        assert_eq!(
+            breadcrumb_segments(&rust, &roots),
+            vec![
+                ("puppyone-qubits".into(), repo.clone()),
+                ("puppy-one-rust".into(), rust.clone()),
+            ]
+        );
+        assert_eq!(ancestors_to_expand(&repo, &roots), Vec::<PathBuf>::new());
+        assert_eq!(ancestors_to_expand(&rust, &roots), vec![repo.clone()]);
+        assert_eq!(
+            ancestors_to_expand(&app, &roots),
+            vec![repo.clone(), rust.clone(), src.clone()]
+        );
+
+        assert_eq!(
+            visible_breadcrumb_slots(2),
+            vec![BreadcrumbSlot::Segment(0), BreadcrumbSlot::Segment(1)]
+        );
+        assert_eq!(
+            visible_breadcrumb_slots(3),
+            vec![
+                BreadcrumbSlot::Segment(0),
+                BreadcrumbSlot::Segment(1),
+                BreadcrumbSlot::Segment(2),
+            ]
+        );
+        assert_eq!(
+            visible_breadcrumb_slots(4),
+            vec![
+                BreadcrumbSlot::Segment(0),
+                BreadcrumbSlot::Ellipsis,
+                BreadcrumbSlot::Segment(2),
+                BreadcrumbSlot::Segment(3),
+            ]
+        );
+    }
+
+    #[test]
+    fn list_immediate_subdirs_sorts_skips_hidden_and_detects_nested_children() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/app")).unwrap();
+        std::fs::create_dir_all(dir.path().join("Docs")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
+        std::fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+        std::fs::write(dir.path().join("README.md"), "# hi").unwrap();
+
+        let visible = list_immediate_subdirs(dir.path(), false);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|e| (e.name.as_str(), e.has_children))
+                .collect::<Vec<_>>(),
+            vec![("Docs", false), ("src", true)]
+        );
+    }
 }

@@ -69,7 +69,7 @@ pub fn create_untitled(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{editor::registry, features::create_new::create_entry_draft::normalize_name};
+    use crate::{file_bench::registry, features::create_new::create_entry_draft::normalize_name};
     use std::{path::Path, time::Duration};
 
     #[test]

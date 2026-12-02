@@ -7,7 +7,7 @@ use core::prelude::v1::test;
 /// takes it away.
 #[gpui::test]
 fn pinned_files_sit_above_the_tree_and_follow_their_files(cx: &mut TestAppContext) {
-    use crate::editor::workbench::resource_operations::Outcome;
+    use crate::file_bench::workbench::resource_operations::Outcome;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("docs")).unwrap();
@@ -22,7 +22,7 @@ fn pinned_files_sit_above_the_tree_and_follow_their_files(cx: &mut TestAppContex
         e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
         e.toggle_pin(Path::new("docs/plan.md"), cx);
         e.toggle_pin(Path::new("notes.md"), cx);
-        crate::editor::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
+        crate::file_bench::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
     });
     explorer.update(vcx, |e, cx| {
         e.set_host(

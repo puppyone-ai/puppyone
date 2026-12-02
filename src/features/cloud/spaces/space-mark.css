@@ -3,11 +3,13 @@
      selection or a link. The light theme lifts each one a little. */
   .po-space-mark {
     --po-space-mark-size: 16px;
+    position: relative;
     display: inline-grid;
     box-sizing: border-box;
     width: var(--po-space-mark-size);
     height: var(--po-space-mark-size);
     flex: 0 0 var(--po-space-mark-size);
+    overflow: hidden;
     place-items: center;
     border-radius: 4px;
     background: var(--po-space-mark-bg, #6b7480);
@@ -17,6 +19,18 @@
     font-weight: var(--po-text-weight-semibold, 600);
     line-height: 1;
     user-select: none;
+  }
+
+  .po-space-mark-swatch {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  .po-space-mark-initial {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
   }
 
   .po-space-mark[data-size="sm"] {

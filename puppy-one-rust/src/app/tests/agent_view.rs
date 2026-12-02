@@ -123,10 +123,27 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     view.update(cx, |s, cx| {
         assert!(s.right_shows(Surface::Files, cx));
     });
-    assert!(cx.debug_bounds("inspector-drawer-header").is_some());
-    assert!(cx.debug_bounds("inspector-tab-files").is_some());
-    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
-    assert!(cx.debug_bounds("inspector-tab-changes").is_some());
+    let header_bounds = cx
+        .debug_bounds("inspector-drawer-header")
+        .expect("inspector drawer header");
+    let files_bounds = cx
+        .debug_bounds("inspector-tab-files")
+        .expect("Files primary tab");
+    let screen_bounds = cx
+        .debug_bounds("inspector-tab-screen")
+        .expect("Screen primary tab");
+    let changes_bounds = cx
+        .debug_bounds("inspector-tab-changes")
+        .expect("Changes / History secondary tab");
+    assert!(
+        screen_bounds.origin.x > files_bounds.origin.x
+            && changes_bounds.origin.x > screen_bounds.right() + px(8.),
+        "primary resources (Files, Screen) sit on the left and secondary Changes/History sits on the right"
+    );
+    assert!(
+        changes_bounds.right() <= header_bounds.right(),
+        "secondary tab fits inside header bounds"
+    );
     assert!(
         cx.debug_bounds("inspector-tab-preview").is_none(),
         "Preview nests inside Files rather than occupying a top-level resource tab"
@@ -575,6 +592,64 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     cx.simulate_click(header_toggle_open.center(), Modifiers::none());
     draw(cx);
     assert!(!right_open(cx));
+
+    // A fresh ADE View window starts on Files even when preferences store
+    // Changes from IDE View.
+    view.update_in(cx, |s, w, cx| {
+        let preferences = s.prefs.store.clone();
+        preferences.update(cx, |store, cx| {
+            store.change(
+                |p| {
+                    p.workspace_view = crate::features::settings::WorkspaceView::Agent;
+                    p.right_sidebar_surface =
+                        crate::features::settings::RightSidebarSurface::Changes;
+                },
+                cx,
+            )
+        });
+        let panes = cx.new(|cx| crate::app::panes::PaneLayout::new(false, w, cx));
+        let context = crate::app::context::ContextTools::new(w, cx);
+        let handles = context.handles(
+            s.explorer.view.clone(),
+            s.editor.clone(),
+            s.session.docs.clone(),
+            s.cloud.read(cx).screen.clone(),
+        );
+        let sidebar = cx.new(|cx| {
+            crate::app::right_sidebar::RightSidebar::new(
+                Surface::Agent,
+                preferences,
+                panes,
+                s.agent.bench.clone(),
+                handles,
+                cx,
+            )
+        });
+        sidebar.read_with(cx, |sb, _| {
+            assert!(
+                sb.is(Surface::Files),
+                "fresh ADE View right sidebar defaults to Files despite stored Changes preference"
+            );
+        });
+    });
+
+    // Opening Changes in ADE View, collapsing, and expanding defaults back to Files.
+    command(&view, cx, Command::Changes);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Git, cx));
+    });
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    assert!(!right_open(cx));
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.right_shows(Surface::Files, cx),
+            "expanding the ADE View right sidebar defaults to Files, not Changes"
+        );
+    });
 }
 
 #[gpui::test]
@@ -603,17 +678,36 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
     });
 
-    // Files surface uses the auxiliary sidebar ground.
+    // Files surface shares the editor canvas ground in ADE View.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.auxiliary());
+        assert_eq!(t.auxiliary(), t.canvas);
+        assert_ne!(t.sidebar, t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.canvas);
     });
 
-    // Preview surface uses canvas so the header blends seamlessly with the
-    // Preview editor instead of painting a contrasting sidebar-coloured bar.
+    // ADE View keeps the left sidebar's 0.5px hairline divider while widening
+    // the right Context Drawer's border to 1px against the shared canvas ground.
+    let left_divider = cx
+        .debug_bounds("left-sash-divider")
+        .expect("left sidebar divider");
+    let right_divider = cx
+        .debug_bounds("right-sash-divider")
+        .expect("right sidebar divider");
+    assert_eq!(
+        f32::from(left_divider.size.width),
+        crate::theme::metric::SHELL_DIVIDER_WIDTH
+    );
+    assert_eq!(
+        f32::from(right_divider.size.width),
+        crate::theme::metric::PEER_DIVIDER_WIDTH
+    );
+
+    // Preview surface also uses canvas ground.
     view.update_in(cx, |s, w, cx| {
         s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
     });
@@ -625,14 +719,46 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
     });
 
-    // Changes surface uses the auxiliary sidebar ground matching SourceControl.
+    // Changes surface shares the editor canvas ground matching SourceControl.
     command(&view, cx, Command::Changes);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Git, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.auxiliary());
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
     });
+
+    // Switching back to IDE View restores the shaded right auxiliary sidebar
+    // ground and its 0.5px hairline border.
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files),
+    );
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let t = cx.palette();
+        assert_eq!(t.auxiliary(), t.sidebar);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
+        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.sidebar);
+    });
+    let ide_left = cx
+        .debug_bounds("left-sash-divider")
+        .expect("IDE left sidebar divider");
+    let ide_right = cx
+        .debug_bounds("right-sash-divider")
+        .expect("IDE right sidebar divider");
+    assert_eq!(
+        f32::from(ide_left.size.width),
+        crate::theme::metric::SHELL_DIVIDER_WIDTH
+    );
+    assert_eq!(
+        f32::from(ide_right.size.width),
+        crate::theme::metric::SHELL_DIVIDER_WIDTH
+    );
 }
 
 /// Cards team up: one dropped on a pane's edge brings its chat in there,
@@ -936,11 +1062,21 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
         .expect("the new chat");
     cx.simulate_mouse_move(content.center(), None, Modifiers::none());
     draw(cx);
-    let split = cx.debug_bounds(selector("pane-split-right", group));
-    assert!(split.is_some(), "a new chat alone still splits");
+    assert!(
+        cx.debug_bounds(selector("pane-split-right", group)).is_none(),
+        "a standalone unsent new chat carries no split chrome in its header"
+    );
+    assert!(
+        cx.debug_bounds(selector("pane-split-down", group)).is_none(),
+        "a standalone unsent new chat carries no split chrome in its header"
+    );
     assert!(
         cx.debug_bounds(selector("pane-close", group)).is_none(),
         "a new chat alone has nothing to close"
+    );
+    assert!(
+        cx.debug_bounds("launcher-switch-terminal").is_some(),
+        "only Switch to terminal sits in an unsent new chat's header"
     );
 }
 
@@ -1381,6 +1517,96 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
         .expect("This Mac machine header");
     cx.simulate_click(this_mac.center(), Modifiers::none());
     settle_cloud(&view, cx, "returned to local This Mac workspace", &|s, cx| {
+        !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.launcher.read(cx).is_hosted());
+        assert!(s.hosted_project(cx).is_none());
+    });
+}
+
+#[gpui::test]
+fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
+    cx: &mut TestAppContext,
+) {
+    use crate::cloud::auth::{Status, sign_in_fixture};
+    use crate::features::cloud::{CatalogState, account};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+
+    // 1. Signed-out state: Cloud computer row offers Set up and opens Sign-In.
+    let (broker, browser, _control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed-out account", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    draw(cx);
+    let trigger = cx
+        .debug_bounds("launcher-folder")
+        .expect("ADE homepage place trigger renders");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let setup = cx
+        .debug_bounds("place-cloud-setup")
+        .expect("Cloud computer offers Set up when not signed in");
+    assert!(cx.debug_bounds("place-machine-cloud").is_none());
+    cx.simulate_click(setup.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("cloud-sign-in-dialog").is_some(),
+        "clicking Set up opens Cloud sign-in dialog"
+    );
+    command(&view, cx, Command::Escape);
+    draw(cx);
+
+    // 2. Signed-in with Cloud enabled: Cloud computer is ready with its projects.
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog hydrated for place picker", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("place-cloud-setup").is_none());
+    assert!(cx.debug_bounds("place-machine-cloud").is_some());
+    assert!(cx.debug_bounds("place-cloud-add-folder").is_some());
+    let cloud_project = cx
+        .debug_bounds("place-cloud-project:project-a")
+        .expect("Cloud project listed under Cloud computer");
+    cx.simulate_click(cloud_project.center(), Modifiers::none());
+    settle_cloud(&view, cx, "entered hosted Cloud project via place picker", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+            && s.agent.launcher.read(cx).hosted_project().as_deref() == Some("project-a")
+    });
+    draw(cx);
+
+    // 3. Hosted Cloud launcher in ADE View keeps the place trigger and returns
+    //    cleanly to This Mac from inside the same menu.
+    let trigger = cx
+        .debug_bounds("launcher-folder")
+        .expect("ADE place trigger stays visible on hosted Cloud launcher");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let this_mac = cx
+        .debug_bounds("place-machine-local")
+        .expect("This Mac row in place menu");
+    cx.simulate_click(this_mac.center(), Modifiers::none());
+    settle_cloud(&view, cx, "returned to This Mac via place picker", &|s, cx| {
         !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
     });
     draw(cx);

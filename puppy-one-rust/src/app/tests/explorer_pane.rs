@@ -623,7 +623,7 @@ fn explorer_menu_handoff_switches_targets_and_resets_submenu_without_clearing_se
 
 #[gpui::test]
 fn explorer_virtual_window_navigation_empty_root_and_move_import_routing(cx: &mut TestAppContext) {
-    use crate::editor::workbench::resource_operations::Operation as FileOp;
+    use crate::file_bench::workbench::resource_operations::Operation as FileOp;
     use explorer::SessionEvent;
     let dir = tempfile::tempdir().unwrap();
     let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
@@ -705,7 +705,7 @@ fn explorer_virtual_window_navigation_empty_root_and_move_import_routing(cx: &mu
     }));
     // Complete op so external drop import can run once.
     let owner =
-        crate::editor::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap());
+        crate::file_bench::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap());
     session.update(cx, |s, cx| {
         s.finish_op(&owner, Default::default(), cx);
     });

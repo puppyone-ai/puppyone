@@ -15,11 +15,13 @@ use super::{
     Popover,
     cloud_agents_ui::AgentsAnchor,
     cloud_computer_ui::ComputerAnchor,
+    cloud_members_ui::MembersAnchor,
     dialogs::{DialogKey, DialogLayer},
     project_place::Disconnect,
     session::SessionView,
 };
 use crate::features::cloud::CloudCatalog;
+use crate::features::cloud::CloudPresence;
 use crate::features::cloud::CloudPublish;
 use crate::features::cloud::CloudScreen;
 use crate::features::cloud::CloudScreenEvent;
@@ -28,8 +30,10 @@ use crate::features::cloud::ScreenLayout;
 use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
+use crate::workspace::cloud::livery::{LiverySpec, resolve_space_livery};
 use crate::workspace::cloud::opening::Failure;
 use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
+use crate::workspace::cloud::spaces::Space;
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
@@ -49,6 +53,8 @@ pub(super) enum CloudEvent {
     WakeWorkspace,
     /// `CloudScreen` entered or left the main editor area.
     ScreenVisibilityChanged,
+    /// Open Settings directly on a Space's livery picker.
+    OpenSpaceLivery(Option<String>),
 }
 
 pub(super) struct WindowCloud {
@@ -72,6 +78,8 @@ pub(super) struct WindowCloud {
     pub repository: Entity<RepositoryCloud>,
     /// Who is in the hosted Project (`useWorkspaceAgents`).
     pub agents: Entity<CloudAgents>,
+    /// Human Space members currently on this Cloud Computer (`useCloudWorkspacePresence`).
+    pub presence: Entity<CloudPresence>,
     /// The hosted Project's chats (Telegram, Slack, WeCom).
     pub chats: Entity<CloudChats>,
     pub(super) chat_inputs: super::cloud_agents_ui::ChatInputs,
@@ -84,6 +92,12 @@ pub(super) struct WindowCloud {
     pub(super) agents_panel: bool,
     /// The Agents dialog shows where an Agent can come in from.
     pub(super) agents_choosing: bool,
+    /// Where the Header's collaborating human members pill sits.
+    pub(super) members_anchor: MembersAnchor,
+    /// Whether the Header's `"On {Space} now"` members popover is open.
+    pub(super) members_panel: bool,
+    /// Active workspace-relative path reported to collaborator presence.
+    active_document_path: Option<String>,
     /// Where the Header's Computer button is.
     pub(super) computer_anchor: ComputerAnchor,
     /// The Computer button's live preview shows (the pointer rests on it).
@@ -173,8 +187,12 @@ impl WindowCloud {
             .detach();
         let agents = cx.new(|_| CloudAgents::new());
         cx.observe(&agents, |s, _, cx| s.refresh(cx)).detach();
+        let presence = cx.new(|_| CloudPresence::new());
+        cx.observe(&presence, |_, _, cx| cx.notify()).detach();
         let chats = cx.new(|_| CloudChats::new());
         cx.observe(&chats, |s, _, cx| s.refresh(cx)).detach();
+        let spaces = crate::features::cloud::global_spaces(cx);
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let chat_inputs = super::cloud_agents_ui::ChatInputs::new(window, cx);
         let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
         cx.subscribe(&screen, |_, _, event: &CloudScreenEvent, cx| match event {
@@ -212,10 +230,13 @@ impl WindowCloud {
         // when it returns.
         let hidden = agents.downgrade();
         let hidden_chats = chats.downgrade();
+        let hidden_presence = presence.downgrade();
         window
             .observe_window_visibility(move |visibility, _, cx| {
                 let _ = hidden.update(cx, |a, cx| a.set_visible(visibility.is_visible(), cx));
                 let _ = hidden_chats.update(cx, |c, cx| c.set_visible(visibility.is_visible(), cx));
+                let _ = hidden_presence
+                    .update(cx, |p, cx| p.set_visible(visibility.is_visible(), cx));
             })
             .detach();
         Self {
@@ -231,6 +252,7 @@ impl WindowCloud {
             publish_reported: None,
             repository,
             agents,
+            presence,
             chats,
             chat_inputs,
             chat_copied: None,
@@ -238,6 +260,9 @@ impl WindowCloud {
             agents_anchor: Default::default(),
             agents_panel: false,
             agents_choosing: false,
+            members_anchor: Default::default(),
+            members_panel: false,
+            active_document_path: None,
             computer_anchor: Default::default(),
             computer_peek: false,
             computer_peek_timer: None,
@@ -388,7 +413,86 @@ impl WindowCloud {
         self.sync_cloud_remote(cx);
         self.sync_cloud_publish(cx);
         self.sync_cloud_agents(cx);
+        self.sync_cloud_presence(cx);
         cx.notify();
+    }
+    /// Update the active opened document path for collaborator presence.
+    pub(super) fn set_active_document_path(
+        &mut self,
+        path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_document_path != path {
+            self.active_document_path = path;
+            self.sync_cloud_presence(cx);
+        }
+    }
+    fn sync_cloud_presence(&mut self, cx: &mut Context<Self>) {
+        let project = self.hosted().filter(|_| {
+            !self.session().opening && !self.session().file_mode && self.cloud_enabled(cx)
+        });
+        if project.is_none() {
+            self.members_panel = false;
+        }
+        let org_id = project
+            .as_deref()
+            .and_then(|p| crate::features::cloud::owner_of(p, cx));
+        let active_path = self.active_document_path.clone();
+        self.presence.update(cx, |p, cx| {
+            p.sync(
+                project.as_deref(),
+                org_id.as_deref(),
+                active_path.as_deref(),
+                cx,
+            )
+        });
+    }
+    /// Resolve the Space owning the active (or opening) Cloud Computer project.
+    /// Applies to EVERY Cloud Computer — both Personal Space and Team Spaces.
+    pub(super) fn active_cloud_space(&self, cx: &App) -> Option<Space> {
+        let project = if self.session.opening && self.session.cloud_opening {
+            self.session.cloud_project.as_deref()
+        } else {
+            self.session.hosted.as_deref().or_else(|| {
+                self.capture_hosted()
+                    .then(|| self.session.cloud_project.as_deref())
+                    .flatten()
+            })
+        }?;
+        let org_id = crate::features::cloud::owner_of(project, cx);
+        let spaces = crate::features::cloud::global_spaces_read(cx)
+            .map(|s| s.spaces())
+            .unwrap_or(&[]);
+        if let Some(org) = org_id.as_deref()
+            && let Some(found) = spaces.iter().find(|s| s.id == org)
+        {
+            return Some(found.clone());
+        }
+        // Fallback before spaces finish hydrating so Cloud opening/booting wears
+        // a stable deterministic livery immediately.
+        let fallback_id = org_id.unwrap_or_else(|| project.to_owned());
+        Some(Space {
+            id: fallback_id,
+            name: crate::localization::t("cloud.home.location.cloud").to_owned(),
+            ..Default::default()
+        })
+    }
+    /// Resolve `(LiverySpec, space_display_name, optional_space_id)` for the active
+    /// or opening Cloud Computer workspace. Returns `None` for plain local folders.
+    pub(super) fn active_cloud_livery(&self, cx: &App) -> Option<(LiverySpec, String, Option<String>)> {
+        if self.session.home || self.session.file_mode {
+            return None;
+        }
+        let space = self.active_cloud_space(cx)?;
+        let spec = resolve_space_livery(&space.id, space.livery_family, space.livery_seed);
+        let real_space = crate::features::cloud::global_spaces_read(cx)
+            .is_some_and(|s| s.spaces().iter().any(|sp| sp.id == space.id));
+        let label = if real_space {
+            crate::features::cloud::space_name(&space)
+        } else {
+            space.name.clone()
+        };
+        Some((spec, label, real_space.then_some(space.id)))
     }
     pub(super) fn cloud_enabled(&self, cx: &App) -> bool {
         crate::features::flags::cloud_enabled(&self.preferences, cx)

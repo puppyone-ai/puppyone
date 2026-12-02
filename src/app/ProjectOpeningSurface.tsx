@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useLocalization } from "@puppyone/localization";
 import { FolderIcon } from "@puppyone/shared-ui";
 import type { ProjectShell } from "../components/ProjectShell";
@@ -46,9 +46,11 @@ export function ProjectOpeningContent({ location, progress = startingProgress, o
 }
 
 /** The project's window for an open that starts with no project on screen. */
-export function ProjectOpeningSurface({ location, projectName, progress, appearance, projectRail, onCancel }: ProjectOpeningProps & {
+export function ProjectOpeningSurface({ location, projectName, progress, appearance, projectRail, livery, liveryAccent, onCancel }: ProjectOpeningProps & {
   projectName: string;
   appearance: ResolvedSurfaceAppearance;
+  livery?: ReactNode;
+  liveryAccent?: string;
   projectRail?: Pick<ComponentProps<typeof ProjectShell>, "renderLeadingRail"
     | "leadingRailWidth" | "leadingRailMinWidth" | "leadingRailMaxWidth"
     | "leadingRailCollapsed" | "leadingRailCollapsedWidth" | "leadingRailCollapseThreshold"
@@ -57,6 +59,7 @@ export function ProjectOpeningSurface({ location, projectName, progress, appeara
   // The rail states the project it is switching to, as it does once the project is open.
   const title = projectRail ? null : <ProjectOpeningTitle projectName={projectName} />;
   return <ProjectWindow location={location} hosted={location === "cloud"} appearance={appearance}
+    titlebarLivery={livery} titlebarLiveryActive={Boolean(livery)} titlebarLiveryAccent={liveryAccent}
     {...projectRail} titlebarSidebarSlot={title}>
     <ProjectOpeningContent location={location} progress={progress} onCancel={onCancel} />
   </ProjectWindow>;

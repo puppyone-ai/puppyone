@@ -1,5 +1,5 @@
 import { forwardRef, useId, type ComponentPropsWithoutRef } from "react";
-import { createLucideIcon, FolderClosed, Laptop, type LucideIcon, type LucideProps } from "lucide-react";
+import { createLucideIcon, FolderClosed, type LucideIcon, type LucideProps } from "lucide-react";
 
 /**
  * Product icons: one drawing per product meaning.
@@ -38,8 +38,18 @@ function meaningIcon(Icon: LucideIcon, meaning: ProductIconMeaning, displayName:
 /** A folder, as content or as the target of an action: the hollow closed folder. */
 export const FolderIcon = meaningIcon(FolderClosed, "folder", "FolderIcon");
 
-/** Anything on this computer (local projects, local copies, local models): the hollow laptop. */
-export const LocalIcon = meaningIcon(Laptop, "local", "LocalIcon");
+/**
+ * The product local computer: a clean rectangular display over a single flat
+ * base line (no trapezoid/slanted sides). Drawn on the 24px grid so it shares
+ * stroke weight with Home, Folder, and Cloud.
+ */
+const LocalDrawing = createLucideIcon("puppyone-local", [
+  ["rect", { x: "3.5", y: "4.5", width: "17", height: "11.5", rx: "1.8", key: "screen" }],
+  ["path", { d: "M2 19.5h20", key: "base" }],
+]);
+
+/** Anything on this computer (local projects, local copies, local models): the minimalist laptop. */
+export const LocalIcon = meaningIcon(LocalDrawing, "local", "LocalIcon");
 
 /**
  * The product home: a pitched roof over two walls with the door cut into the

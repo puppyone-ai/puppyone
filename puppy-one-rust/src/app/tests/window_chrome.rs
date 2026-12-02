@@ -381,13 +381,33 @@ fn escape_acknowledges_the_header_introduction_wherever_focus_is(cx: &mut TestAp
         });
         s.receive(w, cx);
     });
-    // The entry is measured on one frame and introduced on the next.
+    // Entering a project never pops up an Agent onboarding coachmark.
     draw(cx);
     draw(cx);
     view.update(cx, |s, cx| {
+        assert_eq!(s.chrome.read(cx).coachmarks.read(cx).active(), None);
+        assert!(!s.chrome.read(cx).coachmarks.read(cx).shown(cx));
+    });
+
+    // Activating the Changes coachmark measures its anchor and renders the
+    // overlay; Escape acknowledges it wherever focus is.
+    let activate_changes = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+        view.update(cx, |s, cx| {
+            s.chrome.read(cx).coachmarks.clone().update(cx, |c, cx| {
+                c.state.active = Some(coachmarks::Coachmark::Changes);
+                c.state.anchor = None;
+                cx.notify();
+            });
+            s.chrome.update(cx, |_, cx| cx.notify());
+        });
+        draw(cx);
+        draw(cx);
+    };
+    activate_changes(&view, cx);
+    view.update(cx, |s, cx| {
         assert_eq!(
             s.chrome.read(cx).coachmarks.read(cx).active(),
-            Some(coachmarks::Coachmark::Agent)
+            Some(coachmarks::Coachmark::Changes)
         );
         assert!(s.chrome.read(cx).coachmarks.read(cx).shown(cx));
     });
@@ -397,23 +417,17 @@ fn escape_acknowledges_the_header_introduction_wherever_focus_is(cx: &mut TestAp
     draw(cx);
     view.update(cx, |s, cx| {
         assert!(!s.chrome.read(cx).coachmarks.read(cx).shown(cx));
-        assert!(s.prefs.store.read(cx).state.header_coachmarks.agent);
+        assert!(s.prefs.store.read(cx).state.header_coachmarks.changes);
     });
     // A dialog hides it, and Escape then answers the dialog, not the overlay.
     let mut prefs = view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.clone());
-    prefs.header_coachmarks.agent = false;
+    prefs.header_coachmarks.changes = false;
     view.update(cx, |s, cx| {
         s.prefs
             .store
             .update(cx, |p, cx| p.change(|p| *p = prefs, cx));
-        s.chrome
-            .read(cx)
-            .coachmarks
-            .clone()
-            .update(cx, |c, _| c.state = Default::default());
     });
-    draw(cx);
-    draw(cx);
+    activate_changes(&view, cx);
     view.update(cx, |s, cx| {
         assert!(s.chrome.read(cx).coachmarks.read(cx).shown(cx))
     });
@@ -425,7 +439,7 @@ fn escape_acknowledges_the_header_introduction_wherever_focus_is(cx: &mut TestAp
     draw(cx);
     view.update(cx, |s, cx| {
         assert!(s.dialogs.read(cx).is_empty());
-        assert!(!s.prefs.store.read(cx).state.header_coachmarks.agent);
+        assert!(!s.prefs.store.read(cx).state.header_coachmarks.changes);
         assert!(s.chrome.read(cx).coachmarks.read(cx).shown(cx));
     });
 }

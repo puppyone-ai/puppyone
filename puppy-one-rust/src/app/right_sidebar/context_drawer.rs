@@ -96,16 +96,11 @@ impl ContextDrawer {
         }
     }
 
-    /// Background ground matching the drawer's active Context resource
-    /// (`canvas` for document preview and live Screen, `auxiliary` for Files
-    /// tree and History).
+    /// Background ground for the ADE View Context Drawer: matches the editor
+    /// `canvas` across every resource tab so the drawer reads as a quiet peer
+    /// pane rather than a shaded sidebar.
     pub fn surface_bg(&self, cx: &App) -> Rgba {
-        let t = cx.palette();
-        if matches!(self.surface, Surface::Preview | Surface::Screen) {
-            t.canvas
-        } else {
-            t.auxiliary()
-        }
+        cx.palette().canvas
     }
 
     /// Workspace-relative path of the active document split into optional
@@ -139,7 +134,7 @@ impl ContextDrawer {
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
-        let ty = theme::ty().header;
+        let ty = theme::ty().left;
         let hosted = self.hosted_project.is_some();
         let screen = self.context.cloud_screen.read(cx);
         let screen_working = screen.entry_available(cx)
@@ -152,6 +147,21 @@ impl ContextDrawer {
         };
         let changes_count = git_status.conflicts + git_status.local;
 
+        // Matches left-sidebar `SidebarRow` (`RowVariant::Nav` in ADE View):
+        // identical type scale (`ty().left`), weight, corner radius, and quiet
+        // selected/hover fill.
+        let selected_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.86)
+        } else {
+            t.selected
+        };
+        let selected_hover_bg = if t.agent_stage { t.hover } else { t.selected };
+        let unselected_hover_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.6)
+        } else {
+            t.hover
+        };
+
         let tab_pill = |id: &'static str,
                         selector: &'static str,
                         selected: bool,
@@ -161,24 +171,28 @@ impl ContextDrawer {
                         badge: Option<String>| {
             let fg = if selected { t.text } else { t.muted };
             let bg = if selected {
-                t.selected
+                selected_bg
             } else {
                 theme::fade(t.hover, 0.)
             };
-            let hover_bg = if selected { t.selected } else { t.hover };
+            let hover_bg = if selected {
+                selected_hover_bg
+            } else {
+                unselected_hover_bg
+            };
             h_flex()
                 .id(id)
                 .debug_selector(move || selector.into())
-                .h(px(26.))
+                .h(px(theme::control()))
                 .px(px(9.))
-                .gap(px(5.))
+                .gap(px(6.))
                 .items_center()
-                .rounded(px(7.))
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .bg(bg)
                 .text_size(px(ty.content))
                 .line_height(px(ty.line_height))
+                .font_weight(FontWeight::NORMAL)
                 .text_color(fg)
-                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
                 .child(icon)
@@ -208,8 +222,8 @@ impl ContextDrawer {
             "inspector-tab-files",
             files_selected,
             Icon::product(ProductIcon::Folder)
-                .with_size(px(13.))
-                .stroke(1.55)
+                .with_size(px(14.))
+                .stroke(1.65)
                 .color(if files_selected { t.text } else { t.muted })
                 .into_any_element(),
             tr("puppytwo.inspector.files").to_owned(),
@@ -223,8 +237,8 @@ impl ContextDrawer {
             "inspector-tab-screen",
             screen_selected,
             Icon::new("monitor")
-                .with_size(px(13.))
-                .stroke(1.55)
+                .with_size(px(14.))
+                .stroke(1.65)
                 .color(if screen_selected { t.text } else { t.muted })
                 .into_any_element(),
             tr("puppytwo.inspector.screen").to_owned(),
@@ -240,22 +254,35 @@ impl ContextDrawer {
                 changes_count.to_string()
             }
         });
+        let (secondary_icon, secondary_label) = if hosted {
+            ("history", tr("puppytwo.inspector.history").to_owned())
+        } else {
+            ("version-control", tr("puppytwo.inspector.changes").to_owned())
+        };
         let history_tab = tab_pill(
             "inspector-tab-changes",
             "inspector-tab-changes",
             history_selected,
-            Icon::new("history")
-                .with_size(px(13.))
-                .stroke(1.55)
+            Icon::new(secondary_icon)
+                .with_size(px(14.))
+                .stroke(1.65)
                 .color(if history_selected { t.text } else { t.muted })
                 .into_any_element(),
-            tr("puppytwo.inspector.history").to_owned(),
+            secondary_label,
             None,
             history_badge,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenHistory)));
 
         let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
+        let spacer: AnyElement = if hidden_header {
+            title_bar::drag_area("header-drag-inspector")
+                .flex_1()
+                .min_w(px(8.))
+                .into_any_element()
+        } else {
+            div().flex_1().min_w(px(8.)).into_any_element()
+        };
         h_flex()
             .id("inspector-drawer-header")
             .debug_selector(|| "inspector-drawer-header".into())
@@ -263,9 +290,11 @@ impl ContextDrawer {
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
             .pl(px(10.))
-            .pr(px(metric::TITLEBAR_CONTENT_END))
-            .border_b_1()
-            .border_color(t.sidebar_divider)
+            .pr(px(if hidden_header {
+                metric::TITLEBAR_CONTENT_END
+            } else {
+                10.
+            }))
             .items_center()
             .gap(px(4.))
             .child(
@@ -276,26 +305,28 @@ impl ContextDrawer {
                     .items_center()
                     .gap(px(2.))
                     .child(files_tab)
-                    .child(screen_tab)
-                    .child(history_tab),
+                    .child(screen_tab),
             )
-            .when(hidden_header, |d| {
-                d.child(
-                    title_bar::drag_area("header-drag-inspector")
-                        .flex_1()
-                        .min_w(px(8.)),
-                )
-                .child(
-                    IconButton::new("toggle-right-sidebar", "panel-right")
-                        .debug_selector(|| "toggle-right-sidebar".into())
-                        .label(tr("puppytwo.inspector.collapse"))
-                        .w(px(theme::control()))
-                        .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)),
-                        ),
-                )
-            })
+            .child(spacer)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(history_tab)
+                    .when(hidden_header, |d| {
+                        d.child(
+                            IconButton::new("toggle-right-sidebar", "panel-right")
+                                .debug_selector(|| "toggle-right-sidebar".into())
+                                .label(tr("puppytwo.inspector.collapse"))
+                                .w(px(theme::control()))
+                                .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(ContextDrawerEvent::Collapse)
+                                })),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -425,7 +456,11 @@ impl ContextDrawer {
 impl Render for ContextDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.surface == Surface::HostTools {
-            return v_flex().size_full().bg(cx.palette().auxiliary()).child(self.context.host_tools.clone()).into_any_element();
+            return v_flex()
+                .size_full()
+                .bg(self.surface_bg(cx))
+                .child(self.context.host_tools.clone())
+                .into_any_element();
         }
         let body = match self.surface {
             Surface::Files => self.context.explorer.clone().cached(fill()).into_any_element(),

@@ -47,9 +47,9 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
     cx.update(|cx| {
         bind_keys(cx);
         crate::ui::input::bind_keys(cx);
-        crate::editor::view::bind_keys(cx);
-        crate::editor::csv::bind_keys(cx);
-        crate::editor::host::bind_keys(cx);
+        crate::file_bench::engines::view::bind_keys(cx);
+        crate::file_bench::viewers::csv::bind_keys(cx);
+        crate::file_bench::host::bind_keys(cx);
     });
     let mut content = None;
     let (_, cx) = cx.add_window_view(|w, cx| {

@@ -30,7 +30,7 @@ fn check_legacy_encoding(cx: &mut TestAppContext, bytes: &[u8], encoding: TextEn
     assert!(cx.debug_bounds("file-mode-encoding-notice").is_some());
     editor.update_in(cx, |e, w, cx| {
         e.run_title_action(
-            crate::editor::workbench::pane::Action::Item("document-editing"),
+            crate::file_bench::workbench::pane::Action::Item("document-editing"),
             w,
             cx,
         );

@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "Modo computador",
   "experimental.computerMode.detail": "Apresenta os espaços na nuvem e neste computador como pequenos computadores com tela, mantendo as pastas comuns na parte inferior.",
   "experimental.isolatedAgentSandboxes.title": "Sandboxes isolados para Agents",
-  "experimental.isolatedAgentSandboxes.detail": "Mostra uma opção por projeto nas configurações do Cloud Computer para executar cada Agent externo em seu próprio sandbox isolado montado no workspace compartilhado."
+  "experimental.isolatedAgentSandboxes.detail": "Mostra uma opção por projeto nas configurações do Cloud Computer para executar cada Agent externo em seu próprio sandbox isolado montado no workspace compartilhado.",
+  "space.livery.title": "Pintura",
+  "space.livery.description": "O cabeçalho do Cloud Computer exibe este padrão na janela de cada membro.",
+  "space.livery.current": "Padrão atual",
+  "space.livery.currentHint": "Gere outra variação da mesma família — o número muda junto.",
+  "space.livery.reroll": "Trocar padrão",
+  "space.livery.family.camo": "Camuflagem",
+  "space.livery.family.stars": "Carta estelar",
+  "space.livery.family.tartan": "Xadrez",
+  "space.livery.family.topo": "Topográfico",
+  "space.livery.family.crackle": "Craquelado",
+  "space.livery.family.signal": "Sinal"
 }

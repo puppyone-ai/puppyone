@@ -397,6 +397,9 @@ pub mod metric {
     /// The window skeleton's lines (the Header's bottom, the pane edges, the
     /// project rail's edge): one device pixel on a 2× display.
     pub const SHELL_DIVIDER_WIDTH: f32 = 0.5;
+    /// Vertical divider between peer canvas panes (ADE View's right Context
+    /// Drawer edge, which shares the editor canvas ground).
+    pub const PEER_DIVIDER_WIDTH: f32 = 1.;
     /// Without the Header: how far the document scrolled up under the tools
     /// fades into the window's top.
     pub const DOCUMENT_TOP_FADE: f32 = 24.;
@@ -1137,9 +1140,15 @@ impl Theme {
             self.auxiliary()
         }
     }
-    /// Right auxiliary workbench material (`--po-surface-auxiliary`).
+    /// Right auxiliary workbench material (`--po-surface-auxiliary`):
+    /// shares `canvas` with the editor in the ADE View, or uses the shaded
+    /// `sidebar` surface in the IDE View.
     pub fn auxiliary(&self) -> Rgba {
-        self.sidebar
+        if self.agent_stage {
+            self.canvas
+        } else {
+            self.sidebar
+        }
     }
 }
 

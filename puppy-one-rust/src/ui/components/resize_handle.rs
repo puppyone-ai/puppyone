@@ -27,6 +27,8 @@ pub struct ResizeHandle {
     stroke: f32,
     divider: Option<Rgba>,
     divider_at: f32,
+    divider_width: f32,
+    divider_selector: Option<&'static str>,
     rest: Option<Rgba>,
     hover: Option<Rgba>,
     cursor: Option<CursorStyle>,
@@ -49,6 +51,8 @@ impl ResizeHandle {
             stroke: 0.,
             divider: None,
             divider_at: 0.,
+            divider_width: theme::metric::SHELL_DIVIDER_WIDTH,
+            divider_selector: None,
             rest: None,
             hover: None,
             cursor: None,
@@ -74,6 +78,16 @@ impl ResizeHandle {
     /// The divider's offset from the lane's start (default 0).
     pub fn divider_at(mut self, offset: f32) -> Self {
         self.divider_at = offset;
+        self
+    }
+    /// The divider's thickness in logical pixels (default `SHELL_DIVIDER_WIDTH`).
+    pub fn divider_width(mut self, width: f32) -> Self {
+        self.divider_width = width;
+        self
+    }
+    /// Debug selector attached to the painted divider line.
+    pub fn divider_selector(mut self, selector: &'static str) -> Self {
+        self.divider_selector = Some(selector);
         self
     }
     /// The stroke at rest (default transparent).
@@ -179,11 +193,13 @@ impl RenderOnce for ResizeHandle {
                         .border_color(t.focus_ring),
                 )
             })
-            .children(
-                self.divider.map(|color| {
-                    line(self.divider_at, theme::metric::SHELL_DIVIDER_WIDTH).bg(color)
-                }),
-            )
+            .children(self.divider.map(|color| {
+                line(self.divider_at, self.divider_width)
+                    .when_some(self.divider_selector, |d, selector| {
+                        d.debug_selector(move || selector.into())
+                    })
+                    .bg(color)
+            }))
             .child(
                 line(self.stroke, 1.)
                     .when_some(self.rest, |d, color| d.bg(color))

@@ -235,6 +235,9 @@ impl Shell {
                 self.gate_editors(window, cx);
                 return cx.notify();
             }
+            CloudEvent::OpenSpaceLivery(space) => {
+                return self.open_space_livery_settings(space.clone(), window, cx);
+            }
         }
         self.receive(window, cx);
         cx.notify();
@@ -458,6 +461,40 @@ impl Shell {
         let page = crate::features::settings::Page::Space;
         self.show_settings(Some(page), Some(space), invite, window, cx);
     }
+    /// Open Settings directly on a Space's livery picker: `Page::Account` for
+    /// Personal Space, `Page::SpaceSettings` for a Team Space owner, else `Page::Space`.
+    pub(in crate::app) fn open_space_livery_settings(
+        &mut self,
+        space: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::settings::Page;
+        let resolved = crate::features::cloud::global_spaces_read(cx).and_then(|s| {
+            let spaces = s.spaces();
+            space
+                .as_deref()
+                .and_then(|id| spaces.iter().find(|sp| sp.id == id))
+                .or_else(|| {
+                    self.hosted_project(cx)
+                        .as_deref()
+                        .and_then(|p| crate::features::cloud::owner_of(p, cx))
+                        .and_then(|org| spaces.iter().find(|sp| sp.id == org))
+                })
+                .or_else(|| spaces.iter().find(|sp| sp.is_default))
+                .or_else(|| spaces.first())
+                .cloned()
+        });
+        let (page, target_space) = match resolved {
+            Some(sp) if sp.is_default => (Page::Account, Some(sp.id)),
+            Some(sp) if sp.role.as_deref() == Some("owner") || sp.can_manage_space => {
+                (Page::SpaceSettings, Some(sp.id))
+            }
+            Some(sp) => (Page::Space, Some(sp.id)),
+            None => (Page::Account, space),
+        };
+        self.show_settings(Some(page), target_space, false, window, cx);
+    }
     /// Opens Settings with a fresh `resolveSettingsSpace` context: `space`
     /// locks Settings to one Space (`openSpaceSettings`); `None` (`openSettingsDialog`
     /// / `Command::Settings`) clears any earlier Space lock so Settings follows
@@ -517,6 +554,9 @@ impl Shell {
                 if !self.home_visible(cx) {
                     self.command(Command::Home, window, cx);
                 }
+            }
+            Navigate::SpaceLivery(space) => {
+                return self.open_space_livery_settings(space, window, cx);
             }
             Navigate::CreateSpace => self
                 .cloud
@@ -836,6 +876,60 @@ impl Shell {
                     .update(cx, |h, cx| h.refresh_published(cx));
                 self.receive(window, cx);
                 cx.notify();
+            }
+            LauncherEvent::OpenCloudProject { project_id } => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                let already_shown = self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+                    && self
+                        .agent
+                        .launcher
+                        .read(cx)
+                        .hosted_project()
+                        .as_deref()
+                        == Some(project_id.as_str());
+                if already_shown {
+                    cx.notify();
+                    return;
+                }
+                self.open_cloud(project_id.clone(), cx);
+                self.receive(window, cx);
+                cx.notify();
+            }
+            LauncherEvent::SelectLocalFolder { root } => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                let root = root.clone();
+                self.agent.launcher.update(cx, |l, cx| {
+                    l.switch_to_local_folder(root.clone(), window, cx);
+                });
+                self.sync_local_workspace_silently(root, window, cx);
+                cx.notify();
+            }
+            LauncherEvent::SetupCloudComputer => {
+                self.set_popover(None, cx);
+                let signed_in = matches!(
+                    super::super::user_account::state(cx),
+                    super::super::user_account::UserAccountState::SignedIn { .. }
+                );
+                if crate::features::flags::account_available(cx) && !signed_in {
+                    self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
+                } else if !crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
+                    self.open_settings(crate::features::settings::Page::Experimental, window, cx);
+                } else {
+                    self.home
+                        .update(cx, |h, cx| h.begin_create_project(window, cx));
+                }
+                cx.notify();
+            }
+            LauncherEvent::AddCloudFolder => {
+                self.set_popover(None, cx);
+                self.home
+                    .update(cx, |h, cx| h.begin_create_project(window, cx));
+                cx.notify();
+            }
+            LauncherEvent::OpenSpaceLivery { space_id } => {
+                return self.open_space_livery_settings(space_id.clone(), window, cx);
             }
         }
     }

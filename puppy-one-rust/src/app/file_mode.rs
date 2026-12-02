@@ -22,13 +22,13 @@ use super::{
     windows,
 };
 use crate::{
-    editor::{
+    file_bench::{
         host::DocumentEditor,
         viewers::{
-            html_tools::{
+            html::tools::{
                 HtmlJsError, HtmlToolAction, HtmlToolEvent, HtmlToolMode, HtmlToolSnapshot,
             },
-            text::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID},
+            markdown::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID},
         },
         workbench::pane::{Action, Item, ItemKind},
     },
@@ -1050,7 +1050,7 @@ impl FileWindow {
             MenuItem::new(tr("fileMode.html.openInBrowser"))
                 .icon("globe-2")
                 .on_click(move |window, cx| {
-                    crate::editor::question::open_external(
+                    crate::file_bench::question::open_external(
                         Some(window.window_handle()),
                         browser_path.clone(),
                         |_, _| {},

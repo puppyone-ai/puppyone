@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocalization } from "@puppyone/localization";
 import { getCloudOrganizationAccess, inviteCloudSpaceMember, listCloudOrganizationMembers,
-  removeCloudSpaceMember, transferCloudSpaceOwnership, updateCloudSpace, updateCloudSpaceMemberRole,
+  removeCloudSpaceMember, transferCloudSpaceOwnership, updateCloudSpace, updateCloudSpaceLivery, updateCloudSpaceMemberRole,
   type DesktopCloudOrgMember, type DesktopCloudSession } from "../../../lib/cloudApi";
+import type { LiveryFamily } from "../../cloud/livery";
 import { SettingsSubsection, SettingsValueRow } from "../components";
+import { SpaceLiverySettings } from "./SpaceLiverySettings";
 
 /** Uses the existing owner-authorized API; membership never starts a hidden purchase. */
-export function SpaceSettings({ session, organizationId, name, apiBaseUrl, onSessionChange, onChanged, focusInvite = false, personal = false }: {
+export function SpaceSettings({ session, organizationId, name, liveryFamily, liverySeed, apiBaseUrl, onSessionChange, onChanged, focusInvite = false, personal = false }: {
   session: DesktopCloudSession; organizationId: string; name: string; apiBaseUrl: string;
+  liveryFamily?: LiveryFamily | null; liverySeed?: number | null;
   onSessionChange: (session: DesktopCloudSession | null) => void; onChanged: () => void;
   focusInvite?: boolean;
   /** The account's own Space reads "Personal" everywhere, so it has no name to change. */
@@ -26,6 +29,35 @@ export function SpaceSettings({ session, organizationId, name, apiBaseUrl, onSes
   const [transferTo, setTransferTo] = useState("");
   const [revision, setRevision] = useState(0);
   const inviteInput = useRef<HTMLInputElement>(null);
+  const liverySaveTimer = useRef<number | null>(null);
+  const liverySaveSeq = useRef(0);
+  const pendingLiveryRef = useRef<{
+    organizationId: string;
+    next: Readonly<{ livery_family: LiveryFamily; livery_seed: number }>;
+    seq: number;
+  } | null>(null);
+  const flushPendingLivery = () => {
+    if (liverySaveTimer.current !== null) {
+      window.clearTimeout(liverySaveTimer.current);
+      liverySaveTimer.current = null;
+    }
+    const pending = pendingLiveryRef.current;
+    if (!pending) return Promise.resolve();
+    pendingLiveryRef.current = null;
+    return updateCloudSpaceLivery(session, pending.organizationId, pending.next, onSessionChange, apiBaseUrl)
+      .then(() => {
+        if (liverySaveSeq.current === pending.seq) onChanged();
+      }, (failure) => {
+        if (liverySaveSeq.current === pending.seq) {
+          setError(failure instanceof Error ? failure.message : String(failure));
+        }
+      });
+  };
+  const flushPendingLiveryRef = useRef(flushPendingLivery);
+  flushPendingLiveryRef.current = flushPendingLivery;
+  useEffect(() => () => {
+    void flushPendingLiveryRef.current();
+  }, [organizationId]);
   useEffect(() => {
     if (focusInvite && owner && !loading) inviteInput.current?.focus();
   }, [focusInvite, owner, loading]);
@@ -48,6 +80,17 @@ export function SpaceSettings({ session, organizationId, name, apiBaseUrl, onSes
     try { await operation(); setRevision((value) => value + 1); onChanged(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
+  };
+  const saveLivery = (next: Readonly<{ livery_family: LiveryFamily; livery_seed: number }>) => {
+    if (liverySaveTimer.current !== null) window.clearTimeout(liverySaveTimer.current);
+    const seq = ++liverySaveSeq.current;
+    pendingLiveryRef.current = { organizationId, next, seq };
+    setError(null);
+    return new Promise<void>((resolve) => {
+      liverySaveTimer.current = window.setTimeout(() => {
+        void flushPendingLivery().finally(resolve);
+      }, 180);
+    });
   };
   const disabled = busy || loading;
   const renamable = owner && !personal;
@@ -101,6 +144,16 @@ export function SpaceSettings({ session, organizationId, name, apiBaseUrl, onSes
           onClick={() => void run(() => transferCloudSpaceOwnership(session, organizationId, transferTo, onSessionChange, apiBaseUrl))}>
           {t("settings.space.confirmTransfer")}</button>} />}
     </SettingsSubsection>
+    <SpaceLiverySettings
+      organizationId={organizationId}
+      spaceName={name}
+      liveryFamily={liveryFamily}
+      liverySeed={liverySeed}
+      members={members}
+      editable={owner}
+      disabled={loading}
+      onSave={saveLivery}
+    />
     {error && <p className="desktop-plan-error" role="alert">{error}</p>}
   </>;
 }

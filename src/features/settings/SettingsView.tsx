@@ -45,6 +45,7 @@ export function SettingsView({
   gitStatusError,
   subThemeCatalog,
   cloudEnabled,
+  currentSpace,
   currentSpaceId,
   currentSpaceName,
   currentSpacePersonal = false,
@@ -161,6 +162,8 @@ export function SettingsView({
     return <SpaceSettingsView
       organizationId={currentSpaceId}
       spaceName={currentSpaceName}
+      liveryFamily={currentSpace?.liveryFamily}
+      liverySeed={currentSpace?.liverySeed}
       personal={currentSpacePersonal}
       onSpaceChange={onSpaceChange}
       focusInvite={focusSpaceInvite}

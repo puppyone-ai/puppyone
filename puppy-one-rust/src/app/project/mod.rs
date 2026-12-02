@@ -15,7 +15,7 @@ mod preparation;
 
 use super::session::DocumentSession;
 use crate::documents::Intent;
-use crate::editor::workbench::resource_operations::Outcome;
+use crate::file_bench::workbench::resource_operations::Outcome;
 use crate::features::settings::PreferencesStore;
 use crate::model::Node;
 use crate::workspace;
@@ -186,7 +186,7 @@ impl ProjectLifecycle {
             opening_focus: Default::default(),
         }
     }
-    pub(super) fn files<'a>(&self, cx: &'a App) -> &'a crate::editor::workbench::runtime::Runtime {
+    pub(super) fn files<'a>(&self, cx: &'a App) -> &'a crate::file_bench::workbench::runtime::Runtime {
         self.docs.read(cx)
     }
     /// The local project this window shows.

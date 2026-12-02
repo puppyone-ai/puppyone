@@ -67,7 +67,7 @@ impl AgentBenchLauncher {
             } else {
                 self.active_controls(cx)
             },
-            loading: self.is_inspecting_active(),
+            loading: self.is_inspecting_active() || (!cloud && self.discovery_label().is_some()),
             query: Some(self.ensure_model_search(slot, window, cx)),
             on_control: Rc::new(move |id, value, _, cx| {
                 let _ = host.update(cx, |s, cx| s.select_control(slot, id, value, cx));

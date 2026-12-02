@@ -237,9 +237,9 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
     cx.update(|cx| {
         bind_keys(cx);
         crate::ui::input::bind_keys(cx);
-        crate::editor::view::bind_keys(cx);
-        crate::editor::csv::bind_keys(cx);
-        crate::editor::host::bind_keys(cx);
+        crate::file_bench::engines::view::bind_keys(cx);
+        crate::file_bench::viewers::csv::bind_keys(cx);
+        crate::file_bench::host::bind_keys(cx);
     });
 
     let project_dir = tempfile::tempdir().unwrap();
@@ -328,9 +328,9 @@ fn restore_last_releases_to_homepage_for_both_preloaded_and_fresh_profiles(
     cx.update(|cx| {
         bind_keys(cx);
         crate::ui::input::bind_keys(cx);
-        crate::editor::view::bind_keys(cx);
-        crate::editor::csv::bind_keys(cx);
-        crate::editor::host::bind_keys(cx);
+        crate::file_bench::engines::view::bind_keys(cx);
+        crate::file_bench::viewers::csv::bind_keys(cx);
+        crate::file_bench::host::bind_keys(cx);
     });
 
     // Case 1: Pre-loaded preferences with no existing recent projects.

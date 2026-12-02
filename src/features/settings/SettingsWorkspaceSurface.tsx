@@ -90,6 +90,7 @@ export function createSettingsWorkspaceSurface({
         gitStatusError={git.error}
         subThemeCatalog={subThemeCatalog}
         cloudEnabled={cloud.enabled}
+        currentSpace={cloud.space}
         currentSpaceId={cloud.spaceId}
         currentSpaceName={cloud.spaceName}
         currentSpacePersonal={cloud.space?.isDefault === true}

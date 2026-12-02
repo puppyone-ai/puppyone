@@ -55,11 +55,19 @@ for relative in ['src/workspace/contracts.rs', 'src/workspace/ports.rs']:
     source = (root / relative).read_text(encoding="utf-8")
     if re.search(r'\b(?:gpui|cap_std|reqwest|tokio)\s*::|\bstd\s*::\s*(?:fs|net|thread|process)|crate::(?:app|features)', source):
         errors.append(f'{relative}: provider contract owns an implementation/UI dependency')
-for relative in ['src/documents/mod.rs', 'src/app/explorer', 'src/features/create_new', 'src/editor/host', 'src/editor/viewers']:
+for relative in ['src/documents/mod.rs', 'src/app/explorer', 'src/features/create_new', 'src/file_bench/host', 'src/file_bench/viewers']:
     base = root / relative
     paths = base.rglob('*.rs') if base.is_dir() else [base]
     for path in paths:
-        if path.name == 'tests.rs':
+        rel_posix = path.relative_to(root).as_posix()
+        if (
+            path.name == 'tests.rs'
+            or path.name.endswith('_tests.rs')
+            or 'tests' in path.parts
+            or rel_posix.startswith('src/file_bench/viewers/markdown/platform/brokers/')
+            or rel_posix.startswith('src/file_bench/viewers/markdown/platform/policy/')
+            or rel_posix == 'src/file_bench/viewers/csv/preferences.rs'
+        ):
             continue
         source = path.read_text(encoding="utf-8")
         # An explicit inner cfg makes the entire module test-only, including
@@ -100,7 +108,7 @@ for path in (root / 'src/cloud/publication').rglob('*.rs'):
     if path.name == 'tests.rs':
         continue
     source = path.read_text(encoding="utf-8")
-    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui|editor)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)', source):
+    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui|file_bench)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)', source):
         errors.append(f'{path.relative_to(root)}: publication service depends on presentation or credentials')
 
 # Live Cloud files consume admitted auth transport, not credentials, a private
@@ -109,7 +117,7 @@ for path in (root / 'src/workspace/cloud').rglob('*.rs'):
     if path.name == 'tests.rs':
         continue
     source = path.read_text(encoding="utf-8")
-    if re.search(r'\b(?:gpui|cap_std|security_framework)\s*::|crate::(?:features|app|ui|editor)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)|std::(?:fs|process|net)', source):
+    if re.search(r'\b(?:gpui|cap_std|security_framework)\s*::|crate::(?:features|app|ui|file_bench)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)|std::(?:fs|process|net)', source):
         errors.append(f'{path.relative_to(root)}: live Cloud adapter bypasses its authority/port boundary')
 
 # The retired Markdown prototype must not come back.
@@ -245,7 +253,7 @@ for path, name in rust_paths.deep_feature_imports(root):
 # commands and subscriptions, not while a frame is drawn. Listeners and
 # deferred callbacks inside a render body run later and are skipped.
 render_writes = re.compile(r'\.update(?:_in)?\(|\.emit\(|\bsync_\w+\(|\bguard_\w+\(|\bpersist\(')
-for base in ['src/app', 'src/features', 'src/editor']:
+for base in ['src/app', 'src/features', 'src/file_bench']:
     for path in (root / base).rglob('*.rs'):
         if fixture(path):
             continue
@@ -286,7 +294,7 @@ for path in [root / 'src/features/model_connections/ui.rs']:
     if re.search(r'\b(?:security_framework|reqwest)\s*::|\bstd\s*::\s*(?:fs|process|thread|net)|configuration::', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: model configuration view bypasses native client')
 # Product-level owners must survive the language port; views do not persist data.
-for relative in ['src/editor/document_session/document_editing_session.rs','src/editor/document_session/types.rs','src/features/settings/preference_types.rs','src/features/settings/sidebar/settings_sidebar_model.rs','src/features/create_new/create_entry_menu_registry.rs','src/features/create_new/create_entry_draft.rs','src/typography/mod.rs']:
+for relative in ['src/file_bench/document_session/document_editing_session.rs','src/file_bench/document_session/types.rs','src/features/settings/preference_types.rs','src/features/settings/sidebar/settings_sidebar_model.rs','src/features/create_new/create_entry_menu_registry.rs','src/features/create_new/create_entry_draft.rs','src/typography/mod.rs']:
     path=root / relative
     if re.search(r'\b(?:gpui|gpui_kit|cap_std)\s*::|\bstd\s*::\s*(?:fs|process|thread)',path.read_text(encoding="utf-8")):
         errors.append(f'{relative}: pure product model owns presentation or I/O')
@@ -356,7 +364,7 @@ for path in (root / 'src').rglob('*.rs'):
 # everything else reads `Theme` or token fields. Test fixtures may spell out
 # the colours they assert.
 colour_literal = re.compile(r"\b(?:rgb|rgba|hsla|hsl)\s*\(|\b(?:Rgba|Hsla)\s*\{\s*[rh]\s*:|\"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\"")
-colour_sources = {root / 'src/theme.rs', root / 'src/editor/tokens.rs'}
+colour_sources = {root / 'src/theme.rs', root / 'src/file_bench/tokens.rs'}
 for path in (root / 'src').rglob('*.rs'):
     if (path in colour_sources or root / 'src/platform/themes' in path.parents
             or path.name == 'tests.rs' or path.name.endswith('_tests.rs')

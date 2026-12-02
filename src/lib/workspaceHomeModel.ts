@@ -1,6 +1,7 @@
 import type { HomepageProjectSort } from "../preferenceStorage";
 import type { Workspace } from "@puppyone/shared-ui";
 import type { getRecentWorkspaces } from "./localFiles";
+import type { LiveryFamily } from "../features/cloud/livery";
 
 export type CloudSpace = Readonly<{
   id: string;
@@ -12,6 +13,10 @@ export type CloudSpace = Readonly<{
   canCreateProjects: boolean;
   /** The plan this space is on, when billing has published one; projects here use it. */
   planId?: string | null;
+  /** Custom Space livery ("paint") family; null/absent derives deterministically from id. */
+  liveryFamily?: LiveryFamily | null;
+  /** Custom Space livery seed (0..9999); null/absent derives deterministically from id. */
+  liverySeed?: number | null;
 }>;
 
 export type RecentWorkspaceHomeItem = {

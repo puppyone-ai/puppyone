@@ -10,7 +10,7 @@ use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, Spinner, tooltip};
+use crate::ui::components::{Icon, tooltip};
 use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -383,6 +383,65 @@ impl AgentBenchLauncher {
         )
     }
 
+    /// Quiet top-right pane-bar action (`>_ Switch to terminal`) for an
+    /// unstarted local ADE View launcher pane.
+    pub(super) fn render_terminal_switch(
+        &self,
+        entity: Entity<Self>,
+        group: Id,
+        tab: Id,
+        can_terminal: bool,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if self.hosted.is_open() || !can_terminal || self.history.contains_key(&tab) {
+            return None;
+        }
+        let slot = LauncherSlot::of(group, Some(tab));
+        let key_id = slot.element_key();
+        let t = cx.palette();
+        let a = AgentTheme::new(&t);
+        let m = theme::ty();
+        let (rest, hover) = (a.text_muted, a.text);
+        let hover_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.7)
+        } else {
+            t.hover
+        };
+        let group_name = SharedString::from(format!("launcher-switch-terminal-{key_id}"));
+        Some(
+            gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
+                .debug_selector(|| "launcher-switch-terminal".into())
+                .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
+                .group(group_name.clone())
+                .flex_shrink_0()
+                .h(px(28.))
+                .px(px(9.))
+                .gap(px(6.))
+                .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
+                .text_size(px(m.left.content))
+                .line_height(px(m.left.line_height))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(rest)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover_bg).text_color(hover))
+                .on_click(move |_, window, cx| {
+                    entity.update(cx, |s, cx| {
+                        s.set_picker_open(slot, false, cx);
+                        s.launch(group, Some(tab), None, window, cx);
+                    });
+                })
+                .child(
+                    Icon::new("terminal")
+                        .with_size(px(15.))
+                        .stroke(1.8)
+                        .color(rest)
+                        .group_hover_color(group_name, hover),
+                )
+                .child(tr("puppytwo.launcher.switchToTerminal"))
+                .into_any_element(),
+        )
+    }
+
     /// The launcher tab `context.tab`: its History browser when open, else
     /// the L1 composer-first launcher.
     pub(super) fn render_launcher(
@@ -429,30 +488,11 @@ impl AgentBenchLauncher {
             cx,
         );
 
-        // Discovery feedback (200ms delayed, outside the Agent list).
-        let scanning = self.scanning && !cloud;
-        let feedback = self.discovery_label();
-        if scanning && feedback.is_none() {
-            let wake = self.wake.clone();
-            wake.after(FEEDBACK_DELAY);
+        // Discovery feedback (200ms delayed) renders inside the composer's
+        // model selector (`composer.rs`) rather than below the card.
+        if self.scanning && !cloud && self.discovery_label().is_none() {
+            self.wake.after(FEEDBACK_DELAY);
         }
-        let discovery_row = feedback.map(|label| {
-            h_flex()
-                .debug_selector(|| "launcher-discovery".into())
-                .w_full()
-                .justify_center()
-                .gap(px(7.))
-                .py(px(2.))
-                .text_size(px(m.right.caption))
-                .line_height(px(m.right.meta_line_height))
-                .text_color(t.subtle)
-                .child(Spinner::new(
-                    ElementId::NamedInteger("launcher-scanning".into(), key_id),
-                    t.border,
-                    t.subtle,
-                ))
-                .child(tr(label))
-        });
 
         // Optional local agent setup suggestion section.
         let setup_view = (!cloud)
@@ -501,68 +541,13 @@ impl AgentBenchLauncher {
                 )
         });
 
-        // Where the chat works: this computer, and a folder only if picked.
-        let place_row = self.place_row(
-            slot,
-            group,
-            tab,
-            context.root.as_deref(),
-            context.global,
-            cx,
-        );
         let a = AgentTheme::new(&t);
-        // "Switch to terminal": a plain shell in a terminal tab instead of a
-        // chat; no Agent starts in it.
-        let terminal_switch: Option<AnyElement> = (!cloud && terminals).then(|| {
-            let (rest, hover) = (a.text_subtle, a.text);
-            h_flex()
-                .flex_shrink_0()
-                .child(
-                    gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
-                        .debug_selector(|| "launcher-switch-terminal".into())
-                        .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
-                        .h(px(24.))
-                        .px(px(6.))
-                        .gap(px(6.))
-                        .rounded(px(theme::metric::CONTROL_RADIUS))
-                        .text_size(px(m.ui.caption))
-                        .line_height(px(m.right.caption_line_height))
-                        .text_color(rest)
-                        .cursor(theme::clickable_cursor())
-                        .hover(move |s| s.text_color(hover))
-                        .on_click(cx.listener(move |s, _, window, cx| {
-                            s.set_picker_open(slot, false, cx);
-                            s.launch(group, tab, None, window, cx);
-                        }))
-                        .child(
-                            Icon::new("square-terminal")
-                                .with_size(px(13.))
-                                .stroke(1.75)
-                                .color(rest),
-                        )
-                        .child(tr("puppytwo.launcher.switchToTerminal")),
-                )
-                .into_any_element()
-        });
-        // Place on the left, the terminal switch on the right; a narrow pane
-        // wraps the switch onto its own line.
-        let controls_row = (place_row.is_some() || terminal_switch.is_some()).then(|| {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .mt(px(8.))
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap_x(px(8.))
-                .children(place_row)
-                .children(terminal_switch)
-        });
         let stage_width = (width - 2. * STAGE_GUTTER).clamp(0., HERO_COLUMN_MAX);
-        // Agent view (`context.global == true`) lists threads in the left Agent
-        // sidebar and keeps a minimal stage; Files view keeps the recent-chats
-        // list and bottom Terminal / History / Scan dock inside the right sidebar.
-        let (recent_section, footer) = if context.global {
+        // Agent view (`context.ade_view == true`) lists threads/channels in the
+        // left Agent sidebar and keeps a minimal stage; Files view keeps the
+        // recent-chats list and bottom Terminal / History / Scan dock inside
+        // the right sidebar.
+        let (recent_section, footer) = if context.global || context.ade_view {
             (None, None)
         } else {
             let recent = self.recent_sessions(cx);
@@ -592,35 +577,120 @@ impl AgentBenchLauncher {
             .size(px(1.))
             .overflow_hidden();
 
-        // The page's title above the prompt asks what to start and says
-        // where the Agent works: on this computer or in the cloud. It is
-        // also where focus returns when no Agent can take the prompt.
-        let title = tr(if cloud {
-            "puppytwo.launcher.titleCloud"
-        } else {
-            "puppytwo.launcher.titleLocal"
-        });
+        // Every launcher leads with its centered display headline above the
+        // composer (and above the ADE View's place tray); it also serves as
+        // the screen-reader heading and non-tab-stop focus target.
         let heading_focus = self.heading_focus(slot, cx);
         // The type table's title at every width: a narrow stage truncates
         // it, never shrinks it.
-        let heading_size = theme::ty().ui.title;
+        let heading_size = m.ui.display;
+        let heading_line = (heading_size * 1.25).round();
+        let place_parts = self.place_trigger_and_menu(
+            slot,
+            group,
+            tab,
+            context.root.as_deref(),
+            context.ade_view,
+            cx,
+        );
+        let place_mode = place_parts.is_some();
+        let heading_text = if place_mode {
+            tr("puppytwo.launcher.title")
+        } else if cloud {
+            tr("puppytwo.launcher.titleCloud")
+        } else {
+            tr("puppytwo.launcher.titleLocal")
+        };
         let heading = div()
             .id(("launcher-heading", key_id))
             .debug_selector(|| "launcher-heading".into())
             .test_support()
             .track_focus(&heading_focus)
             .role(Role::Heading)
-            .aria_label(title)
+            .aria_label(heading_text)
             .w_full()
-            .min_w_0()
-            .px(px(2.))
-            .mb(px(14.))
+            .truncate()
+            .text_center()
             .text_size(px(heading_size))
-            .line_height(px((heading_size * 1.4).round()))
+            .line_height(px(heading_line))
             .font_weight(FontWeight::MEDIUM)
             .text_color(a.text)
-            .truncate()
-            .child(title);
+            .mb(px(24.))
+            .child(heading_text);
+        // Local folders keep the quiet plain trigger directly above the composer;
+        // Cloud Computer projects wear their Space's procedural livery tray tucked
+        // 10px behind the composer's top edge with frosted decals & member faces
+        // (`collab-place-tray/v1.1.html`).
+        let place_bar = place_parts.map(|parts| {
+            if let Some(tray) = parts.livery {
+                div()
+                    .debug_selector(|| "launcher-place".into())
+                    .relative()
+                    .w_full()
+                    .px(px(12.))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(46.))
+                            .rounded_t(px(10.))
+                            .overflow_hidden()
+                            .border(px(0.5))
+                            .border_color(Rgba { r: 0., g: 0., b: 0., a: 0.18 })
+                            .child(
+                                div()
+                                    .debug_selector(|| "launcher-place-livery".into())
+                                    .absolute()
+                                    .inset_0()
+                                    .child(
+                                        crate::ui::livery::LiverySurface::new(tray.spec)
+                                            .rounded_top(10.)
+                                            .members(tray.star_members)
+                                            .activity_buckets(tray.activity_buckets)
+                                            .free_span_ratio(0.28, 0.72)
+                                            .twinkle(true),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(36.))
+                                    .px(px(6.))
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(parts.trigger)
+                                    .children(tray.members_pill),
+                            ),
+                    )
+                    .children(parts.menu)
+                    .children(tray.members_popover)
+                    .into_any_element()
+            } else {
+                // The tray: a band one step deeper than the ground, inset from
+                // the composer on both sides and running under its top edge, so
+                // it reads as tucked behind the card (borderless; the card
+                // keeps its edge).
+                h_flex()
+                    .debug_selector(|| "launcher-place".into())
+                    .mx(px(14.))
+                    .pt(px(5.))
+                    .pb(px(15.))
+                    .px(px(6.))
+                    .items_center()
+                    .rounded_t(px(10.))
+                    .bg(theme::mix(a.text, a.canvas, if t.dark { 0.05 } else { 0.04 }))
+                    .child(parts.trigger)
+                    .children(parts.menu)
+                    .into_any_element()
+            }
+        });
+        let hero_card = if place_mode {
+            div().relative().mt(px(-10.)).child(hero_card).into_any_element()
+        } else {
+            hero_card
+        };
 
         // Quiet drop/attachment status notice (e.g. cross-workspace refusal).
         let notice_row = self.notice(slot).map(|message| {
@@ -665,9 +735,10 @@ impl AgentBenchLauncher {
                             .flex_1()
                             .w_full()
                             .px(px(STAGE_GUTTER))
+                            .when(context.global || context.ade_view, |d| d.pb(px(36.)))
                             .items_center()
-                            // The prompt sits at the page's vertical centre:
-                            // two equal halves around it. Notices and setup
+                            // The prompt sits at the page's optical centre:
+                            // two balanced halves around it. Notices and setup
                             // hang in the lower half, so they never move it.
                             .child(div().flex_1().min_h(px(STAGE_GUTTER)))
                             .child(
@@ -678,6 +749,7 @@ impl AgentBenchLauncher {
                                     .min_w_0()
                                     .max_w(px(HERO_COLUMN_MAX))
                                     .child(heading)
+                                    .children(place_bar)
                                     .child(hero_card)
                                     .child(availability),
                             )
@@ -688,10 +760,8 @@ impl AgentBenchLauncher {
                                     .w_full()
                                     .min_w_0()
                                     .max_w(px(HERO_COLUMN_MAX))
-                                    .children(controls_row)
                                     .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
                                     .children(error_row.map(|e| div().mt(px(10.)).child(e)))
-                                    .children(discovery_row.map(|d| div().mt(px(10.)).child(d)))
                                     .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
                                     .children(recent_section)
                                     .when_some(footer, |d, footer| {

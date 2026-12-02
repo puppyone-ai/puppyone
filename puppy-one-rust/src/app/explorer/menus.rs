@@ -488,7 +488,7 @@ impl Explorer {
                     .icon("external-link")
                     .on_click(act(Box::new(move |_, window, cx| {
                         let explorer = cx.weak_entity();
-                        crate::editor::question::open_external(
+                        crate::file_bench::question::open_external(
                             Some(window.window_handle()),
                             path.clone(),
                             move |e, cx| {

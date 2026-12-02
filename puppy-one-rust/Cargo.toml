@@ -1,7 +1,7 @@
 [workspace]
 # The window (this package, `po-app`: app/, features/ and the binary) over
 # the layered crates in crates/: po-contracts ← po-platform ← po-workspace
-# ← po-agent; po-ui; po-editor. Their sources stay in src/, mounted by each
+# ← po-agent; po-ui; po-file-bench. Their sources stay in src/, mounted by each
 # crate's lib.rs.
 members = ["crates/*"]
 # `cargo test`, `cargo clippy` and `cargo build` cover every crate.
@@ -12,7 +12,7 @@ default-members = [
     "crates/po-workspace",
     "crates/po-agent",
     "crates/po-ui",
-    "crates/po-editor",
+    "crates/po-file-bench",
 ]
 resolver = "3"
 
@@ -38,7 +38,7 @@ po-platform = { path = "crates/po-platform" }
 po-workspace = { path = "crates/po-workspace" }
 po-agent = { path = "crates/po-agent" }
 po-ui = { path = "crates/po-ui" }
-po-editor = { path = "crates/po-editor" }
+po-file-bench = { path = "crates/po-file-bench" }
 url = "2.5"
 gpui-kit = { version = "=0.8.0" }
 # The code gutter metrics patch (vendor/gpui-base/PUPPYONE_PATCH.md).
@@ -111,7 +111,7 @@ gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 # The window's tests drive the Agent host's and the Workspace's test doubles.
 po-agent = { path = "crates/po-agent", features = ["test-support"] }
 po-workspace = { path = "crates/po-workspace", features = ["test-support"] }
-po-editor = { path = "crates/po-editor", features = ["test-support"] }
+po-file-bench = { path = "crates/po-file-bench", features = ["test-support"] }
 po-ui = { path = "crates/po-ui", features = ["test-support"] }
 tempfile = "3"
 # Paused clocks for the Agent service timers (src/agent/application/tests).
@@ -128,7 +128,7 @@ dev-capture = [
     "po-workspace/dev-capture",
     "po-agent/dev-capture",
     "po-ui/dev-capture",
-    "po-editor/dev-capture",
+    "po-file-bench/dev-capture",
 ]
 
 [profile.dev]

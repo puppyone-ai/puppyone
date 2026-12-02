@@ -865,7 +865,7 @@ fn a_rebind_holds_newer_remote_text_back_under_unsaved_input() {
 #[test]
 fn hosted_documents_read_relative_assets_through_their_provider() {
     use crate::{
-        editor::registry::SourceKind, platform::webview::ResourceSource, workspace::testing::Memory,
+        file_bench::registry::SourceKind, platform::webview::ResourceSource, workspace::testing::Memory,
     };
     let memory = Arc::new(Memory::new("memory://actor/project/"));
     let ws = Workspace::from_provider(memory.clone()).unwrap();
@@ -991,7 +991,7 @@ fn viewers_admit_the_smaller_of_their_own_budget_and_the_workspace_text_bound() 
     // Locally Markdown keeps the provider's text bound; HTML its own 4 MiB.
     assert_eq!(
         super::read_budget("big.md", &ws),
-        crate::editor::registry::source_budget("big.md").min(ws.text_limit() as u64)
+        crate::file_bench::registry::source_budget("big.md").min(ws.text_limit() as u64)
     );
     assert_eq!(super::read_budget("page.html", &ws), 4 * 1024 * 1024);
 }

@@ -7,7 +7,7 @@
 //! themselves, every other owner gets a narrow [`SessionView`].
 use crate::{
     documents::{ClientMessage, Intent},
-    editor::workbench::runtime::Runtime as Documents,
+    file_bench::workbench::runtime::Runtime as Documents,
     wake::Wake,
 };
 use gpui::{prelude::*, *};
@@ -97,7 +97,7 @@ impl DocumentSession {
     }
     pub fn resource_operation(
         &mut self,
-        operation: crate::editor::workbench::resource_operations::Operation,
+        operation: crate::file_bench::workbench::resource_operations::Operation,
     ) -> Result<(), String> {
         self.files.resource_operation(operation, &self.wake)
     }
@@ -105,8 +105,8 @@ impl DocumentSession {
         &mut self,
         path: PathBuf,
         pane: &str,
-        direction: crate::editor::workbench::layout::Direction,
-        placement: crate::editor::workbench::layout::Placement,
+        direction: crate::file_bench::workbench::layout::Direction,
+        placement: crate::file_bench::workbench::layout::Placement,
     ) {
         self.files
             .open_at_edge(path, pane, direction, placement, &self.wake);

@@ -88,6 +88,7 @@ pub(in crate::app) fn edges(
     frames: &PaneFrames,
     w: f32,
     rail: f32,
+    ade_view: bool,
     window: &Window,
     cx: &App,
 ) -> Vec<AnyElement> {
@@ -103,21 +104,43 @@ pub(in crate::app) fn edges(
     let sash = |side: Side| {
         // The frames' edges, also mid-motion: the main pane follows them.
         // The Explorer's hairline hugs the main pane like the right
-        // sidebar's does.
-        let (x, divider) = match side {
-            Side::Start => (editor.x - 1., 1. - theme::metric::SHELL_DIVIDER_WIDTH),
-            Side::End => (editor.right(), 0.),
+        // sidebar's does. In ADE View the right Context Drawer shares the
+        // editor canvas ground, so its border steps up to 1px while the
+        // shaded left Agent sidebar keeps its 0.5px hairline.
+        let (x, divider, divider_width, divider_color) = match side {
+            Side::Start => (
+                editor.x - 1.,
+                1. - theme::metric::SHELL_DIVIDER_WIDTH,
+                theme::metric::SHELL_DIVIDER_WIDTH,
+                t.sidebar_divider,
+            ),
+            Side::End => (
+                editor.right(),
+                0.,
+                if ade_view {
+                    theme::metric::PEER_DIVIDER_WIDTH
+                } else {
+                    theme::metric::SHELL_DIVIDER_WIDTH
+                },
+                if ade_view {
+                    t.divider
+                } else {
+                    t.sidebar_divider
+                },
+            ),
         };
         let focus = state.focus(side).clone();
         let (on_drag, on_key) = (panes.downgrade(), panes.downgrade());
-        let sash_id = match side {
-            Side::Start => "left-sash",
-            Side::End => "right-sash",
+        let (sash_id, divider_id) = match side {
+            Side::Start => ("left-sash", "left-sash-divider"),
+            Side::End => ("right-sash", "right-sash-divider"),
         };
         ResizeHandle::new(sash_id, Axis::Horizontal)
             .debug_selector(move || sash_id.into())
-            .divider(t.sidebar_divider)
+            .divider(divider_color)
             .divider_at(divider)
+            .divider_width(divider_width)
+            .divider_selector(divider_id)
             .stroke_at(1.)
             .resizing(state.dragging() == Some(side))
             .focused(focus.is_focused(window))

@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "Computer-Modus",
   "experimental.computerMode.detail": "Zeigt Cloud-Bereiche und Umgebungen auf diesem Computer als kleine Computer mit Bildschirm und ordnet einfache Ordner unten ein.",
   "experimental.isolatedAgentSandboxes.title": "Isolierte Agent-Sandboxes",
-  "experimental.isolatedAgentSandboxes.detail": "Zeigt in den Cloud-Computer-Einstellungen einen projektspezifischen Schalter, um jeden externen Agent in einer eigenen isolierten Sandbox mit geteiltem Workspace auszuführen."
+  "experimental.isolatedAgentSandboxes.detail": "Zeigt in den Cloud-Computer-Einstellungen einen projektspezifischen Schalter, um jeden externen Agent in einer eigenen isolierten Sandbox mit geteiltem Workspace auszuführen.",
+  "space.livery.title": "Lackierung",
+  "space.livery.description": "Die Kopfzeile des Cloud Computers trägt dieses Muster bei allen Mitgliedern.",
+  "space.livery.current": "Aktuelles Muster",
+  "space.livery.currentHint": "Erzeuge eine neue Variante derselben Familie – die Nummer ändert sich mit.",
+  "space.livery.reroll": "Neu mischen",
+  "space.livery.family.camo": "Tarnmuster",
+  "space.livery.family.stars": "Sternkarte",
+  "space.livery.family.tartan": "Tartan",
+  "space.livery.family.topo": "Topografie",
+  "space.livery.family.crackle": "Krakelée",
+  "space.livery.family.signal": "Signal"
 }

@@ -49,7 +49,7 @@ impl SettingsWorkspaceSurface {
 /// heading rhythm (`--po-md-h*-gap-*`) and a Chat sidebar.
 fn preview(t: Theme) -> SurfaceFrame {
     let m = theme::ty();
-    let md = crate::editor::tokens::Tokens::get(t.dark, theme::scale());
+    let md = crate::file_bench::tokens::Tokens::get(t.dark, theme::scale());
     let icon = |name: &'static str, size: f32| {
         Icon::new(name)
             .with_size(px(size))
@@ -83,9 +83,9 @@ fn preview(t: Theme) -> SurfaceFrame {
             .flex()
             .child(cell.flex_1().min_w_0())
     };
-    // The editor's faces and weights (`editor::view::style`).
-    let weight_of = crate::editor::view::style::face_weight;
-    let reading = crate::editor::view::style::READING_WEIGHT;
+    // The editor's faces and weights (`file_bench::engines::view::style`).
+    let weight_of = crate::file_bench::engines::view::style::face_weight;
+    let reading = crate::file_bench::engines::view::style::READING_WEIGHT;
     let left = v_flex()
         .py(px(12.))
         .px(px(8.))

@@ -217,7 +217,7 @@ impl Shell {
                             let failed = move |e: String, cx: &mut App| {
                                 let _ = shell.update(cx, |s, cx| s.show_error(e, cx));
                             };
-                            crate::editor::question::open_external(
+                            crate::file_bench::question::open_external(
                                 Some(window.window_handle()),
                                 path,
                                 failed,

@@ -12,7 +12,7 @@
 //!   storage content moved while closed, and never blocking open on journal errors.
 
 use crate::{
-    editor::document_session::document_editing_session::DocumentEditingSession,
+    file_bench::document_session::document_editing_session::DocumentEditingSession,
     platform::draft_journal::{DraftEntry, DraftJournal, DraftReason},
     workspace::{Document, ErrorKind},
 };
@@ -162,7 +162,7 @@ impl DraftCoordinator {
         let (ws_key, res_key) = journal_keys(doc);
         let draft_buf = session.latest_draft_buffer();
         let draft_hash =
-            crate::editor::document_session::document_editing_session::hash_buffer(&draft_buf);
+            crate::file_bench::document_session::document_editing_session::hash_buffer(&draft_buf);
         let baseline_hex = session.baseline_hash().to_hex().to_string();
 
         if self
@@ -206,7 +206,7 @@ impl DraftCoordinator {
         let (workspace_key, resource_key) = journal_keys(doc);
         let draft_buf = session.latest_draft_buffer();
         let draft_hash =
-            crate::editor::document_session::document_editing_session::hash_buffer(&draft_buf);
+            crate::file_bench::document_session::document_editing_session::hash_buffer(&draft_buf);
         let baseline_hash = session.baseline_hash().to_hex().to_string();
 
         if self

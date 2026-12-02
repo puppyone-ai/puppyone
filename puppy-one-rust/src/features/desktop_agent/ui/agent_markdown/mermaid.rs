@@ -9,7 +9,7 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
     use crate::render_service::{self, Kind, MermaidTheme, Request, State};
     let t = cx.t;
     let a = super::super::agent_theme::AgentTheme::new(&t);
-    let tokens = crate::editor::tokens::Tokens::get(t.dark, Default::default());
+    let tokens = crate::file_bench::tokens::Tokens::get(t.dark, Default::default());
     let theme = MermaidTheme {
         background: t.canvas,
         panel: t.panel,
@@ -28,7 +28,7 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
             config: render_service::mermaid_config(&theme),
         },
         source: source.to_owned(),
-        background: render_service::hex(crate::editor::tokens::over(
+        background: render_service::hex(crate::file_bench::tokens::over(
             a.code_header_surface,
             a.canvas,
         )),

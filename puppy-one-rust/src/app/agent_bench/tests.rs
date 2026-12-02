@@ -60,12 +60,13 @@ fn a_history_chat_that_cannot_resume_goes_back_to_the_launcher(cx: &mut TestAppC
 fn switch_to_terminal_opens_a_plain_shell_without_starting_an_agent(cx: &mut TestAppContext) {
     let (workbench, launcher, cx) = compose(cx);
     let root = tempfile::tempdir().unwrap();
+    workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| l.show_local(root.path().to_path_buf(), cx));
     let tab = workbench
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
     cx.run_until_parked();
-    // Offered on a local launcher whether or not an Agent is chosen.
+    // Offered in the pane bar of a local ADE View launcher whether or not an Agent is chosen.
     let switch = cx
         .debug_bounds("launcher-switch-terminal")
         .expect("Switch to terminal on a local launcher");
@@ -438,6 +439,16 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
         top(cx, "launcher-agent-puppyone-agent").unwrap(),
     );
     assert!(agent < built_in && feedback > px(0.));
+    let picker_bounds = cx
+        .debug_bounds("launcher-agent-picker")
+        .expect("model selector trigger");
+    let discovery_bounds = cx
+        .debug_bounds("launcher-discovery")
+        .expect("discovery indicator inside model selector");
+    assert!(
+        picker_bounds.contains(&discovery_bounds.center()),
+        "loading indicator sits inside the composer model selector, not below the card"
+    );
     // A scan that is running is the one Scan again would ask for.
     let store = cx.update(|_, cx| crate::features::local_agents::installation_store(cx));
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
@@ -2036,4 +2047,198 @@ fn the_launcher_title_keeps_its_size_on_a_narrow_stage(cx: &mut TestAppContext) 
     let wide = heading(cx, 1000.);
     let narrow = heading(cx, 380.);
     assert_eq!(wide, narrow, "the title is one size at every width");
+}
+
+#[gpui::test]
+fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
+    cx: &mut TestAppContext,
+) {
+    crate::localization::set_current("en");
+    let root_dir = tempfile::tempdir().unwrap();
+    let repo = root_dir.path().join("puppyone-qubits");
+    let sub_rust = repo.join("puppy-one-rust");
+    let sub_src = sub_rust.join("src");
+    let sub_electron = repo.join("electron");
+    let downloads = root_dir.path().join("Downloads");
+    std::fs::create_dir_all(&sub_src).unwrap();
+    std::fs::create_dir_all(&sub_electron).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(1100.), px(780.)));
+
+    let prefs = cx.update(|_, cx| {
+        cx.new(|_| {
+            let mut store = PreferencesStore::memory();
+            store
+                .state
+                .add_recent_projects(&[downloads.clone()], 100);
+            store
+                .state
+                .add_recent_projects(&[repo.clone()], 200);
+            store
+        })
+    });
+    let home = crate::platform::paths::home_dir();
+    workbench.update(cx, |w, _| w.set_global_tabs(true));
+    launcher.update(cx, |l, cx| {
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(home.clone(), cx);
+        l.discovery_override = true;
+        l.scanning = false;
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    draw(cx);
+
+    // 1. Centered display heading sits visibly above the place tray & composer.
+    let heading = cx
+        .debug_bounds("launcher-heading")
+        .expect("ADE homepage title renders");
+    let trigger = cx
+        .debug_bounds("launcher-folder")
+        .expect("ADE place trigger renders");
+    let composer = cx
+        .debug_bounds("launcher-composer-input")
+        .expect("composer renders");
+    assert!(
+        heading.size.height > px(1.) && heading.bottom() < trigger.top(),
+        "centered display title sits visibly above the place tray: heading={heading:?} trigger={trigger:?}"
+    );
+    assert!(
+        trigger.bottom() < composer.top(),
+        "place trigger sits cleanly above composer: trigger={trigger:?} composer={composer:?}"
+    );
+    assert!(cx.debug_bounds("launcher-folder-menu").is_none());
+
+    // 2. Clicking the trigger opens the v2.1 tree menu flush-left beneath it.
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    // Allow background directory scan to complete and repaint.
+    draw(cx);
+    let menu = cx
+        .debug_bounds("launcher-folder-menu")
+        .expect("v2.1 tree menu opens");
+    assert!(
+        (menu.left() - trigger.left()).abs() <= px(2.),
+        "menu aligns flush-left with trigger: menu={menu:?} trigger={trigger:?}"
+    );
+    assert!(
+        menu.top() >= trigger.bottom(),
+        "menu opens below trigger: menu={menu:?} trigger={trigger:?}"
+    );
+    assert!(cx.debug_bounds("place-machine-local").is_some());
+    assert!(cx.debug_bounds("place-local-add-folder").is_some());
+    assert!(
+        cx.debug_bounds("place-cloud-setup").is_some(),
+        "Cloud computer shows Set up when not ready"
+    );
+
+    let repo_row_sel: &'static str =
+        Box::leak(format!("place-local-folder:{}", repo.display()).into_boxed_str());
+    let repo_caret_sel: &'static str =
+        Box::leak(format!("place-local-caret:{}", repo.display()).into_boxed_str());
+    let sub_rust_sel: &'static str =
+        Box::leak(format!("place-local-folder:{}", sub_rust.display()).into_boxed_str());
+    let sub_electron_sel: &'static str =
+        Box::leak(format!("place-local-folder:{}", sub_electron.display()).into_boxed_str());
+
+    let repo_row = cx
+        .debug_bounds(repo_row_sel)
+        .expect("recent root folder renders under This Mac");
+    assert!(
+        cx.debug_bounds(sub_rust_sel).is_none(),
+        "subfolders start collapsed"
+    );
+
+    // 3. Hovering and clicking the caret expands subfolders inline without closing menu.
+    cx.simulate_mouse_move(repo_row.center(), None, Modifiers::none());
+    draw(cx);
+    let caret = cx
+        .debug_bounds(repo_caret_sel)
+        .expect("expandable folder reveals caret");
+    cx.simulate_click(caret.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-folder-menu").is_some(),
+        "clicking caret keeps menu open"
+    );
+    let rust_row = cx
+        .debug_bounds(sub_rust_sel)
+        .expect("puppy-one-rust child renders after expand");
+    assert!(cx.debug_bounds(sub_electron_sel).is_some());
+
+    // 4. Clicking a subfolder selects that exact folder, closes menu, and shows
+    //    the clickable parent breadcrumb segment without duplicating recent roots.
+    cx.simulate_click(rust_row.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-folder-menu").is_none());
+    workbench.read_with(cx, |w, _| {
+        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(sub_rust.as_path()));
+    });
+    assert!(
+        cx.debug_bounds("launcher-place-up-0").is_some(),
+        "parent root segment is clickable in breadcrumb"
+    );
+    let recent_paths: Vec<PathBuf> = prefs.read_with(cx, |p, _| {
+        p.state
+            .recent_projects
+            .iter()
+            .map(|r| r.path.clone())
+            .collect()
+    });
+    assert!(
+        !recent_paths.contains(&sub_rust),
+        "selecting subfolder touches ancestor root rather than duplicating subfolder at top level"
+    );
+
+    // 5. Reopening the menu (clicking the current leaf / chevron, not the
+    //    ancestor breadcrumb) auto-expands the ancestor root so the selected
+    //    subfolder is immediately visible; Escape dismisses it cleanly.
+    let trigger = cx.debug_bounds("launcher-folder").unwrap();
+    cx.simulate_click(
+        point(trigger.right() - px(12.), trigger.center().y),
+        Modifiers::none(),
+    );
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds(sub_rust_sel).is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-folder-menu").is_none(),
+        "Escape dismisses the place menu"
+    );
+
+    // 6. Clicking the parent breadcrumb segment widens directly to the parent root.
+    let up = cx
+        .debug_bounds("launcher-place-up-0")
+        .expect("parent breadcrumb segment");
+    cx.simulate_click(up.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-folder-menu").is_none());
+    workbench.read_with(cx, |w, _| {
+        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(repo.as_path()));
+    });
+
+    // 7. Clicking This Mac returns to the whole machine (home directory).
+    let trigger = cx.debug_bounds("launcher-folder").unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let this_mac = cx
+        .debug_bounds("place-machine-local")
+        .expect("This Mac row");
+    cx.simulate_click(this_mac.center(), Modifiers::none());
+    draw(cx);
+    workbench.read_with(cx, |w, _| {
+        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(home.as_path()));
+    });
 }

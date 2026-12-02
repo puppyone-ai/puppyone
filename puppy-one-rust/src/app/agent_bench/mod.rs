@@ -30,7 +30,7 @@ pub(crate) use view::HERO_COLUMN_MAX;
 
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::RuntimeInspection;
-use crate::features::cloud::{HostedChats, hosted_installation};
+use crate::features::cloud::{CloudCatalog, HostedChats, hosted_installation};
 use crate::features::desktop_agent::{
     AgentChats, AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent,
     SeededSubmission, SessionPickers, filter_launcher_inspection,
@@ -65,6 +65,17 @@ use std::{
 pub(crate) enum LauncherEvent {
     /// A hosted Agent run's changes were accepted (`onPublication`).
     CloudPublished,
+    /// Open a hosted Cloud Project from the ADE place picker.
+    OpenCloudProject { project_id: String },
+    /// Return from a hosted Cloud Project to `This Mac` (or a chosen local
+    /// folder) from the ADE place picker.
+    SelectLocalFolder { root: PathBuf },
+    /// Open the Cloud computer setup flow from the ADE place picker.
+    SetupCloudComputer,
+    /// Add/create a folder (project) on the Cloud computer.
+    AddCloudFolder,
+    /// Open Space livery settings directly from the ADE place tray or members popover.
+    OpenSpaceLivery { space_id: Option<String> },
 }
 impl EventEmitter<LauncherEvent> for AgentBenchLauncher {}
 
@@ -97,6 +108,17 @@ pub(crate) struct AgentBenchLauncher {
     history: HashMap<Id, Entity<HistoryBrowser>>,
     /// Owner of `localAgents.*` and `agentRouting` (set by the shell).
     preferences: Option<Entity<PreferencesStore>>,
+    /// Shared Cloud account catalog for the ADE place picker's Cloud computer
+    /// group.
+    cloud_catalog: Option<Entity<CloudCatalog>>,
+    /// Live human collaborator presence for the active Cloud Computer project.
+    cloud_presence: Option<Entity<crate::features::cloud::CloudPresence>>,
+    /// Cached immediate subdirectories of local folders shown in the ADE place
+    /// picker tree (populated off the UI thread).
+    place_dirs: HashMap<PathBuf, Vec<place::SubfolderEntry>>,
+    /// Local directories currently being listed off the UI thread for the ADE
+    /// place picker tree.
+    place_dirs_loading: HashSet<PathBuf>,
     /// The launcher's `LocalAgentSetupSection` (created with the preferences).
     setup: Option<Entity<crate::features::local_agents::SetupSection>>,
     /// This window (`agent_presence::owner`).
@@ -144,6 +166,9 @@ impl AgentBenchLauncher {
         let discovery = crate::features::local_agents::installation_store(cx);
         cx.observe(&discovery, |s, _, cx| s.sync_inventory(cx))
             .detach();
+        crate::features::cloud::account::observe(window, cx, |_, _, cx| cx.notify()).detach();
+        let spaces = crate::features::cloud::global_spaces(cx);
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let found = discovery.read(cx).inventory();
         let (scanning, refreshing) = {
             let discovery = discovery.read(cx);
@@ -174,6 +199,10 @@ impl AgentBenchLauncher {
             chat_mode: true,
             history: HashMap::new(),
             preferences: None,
+            cloud_catalog: None,
+            cloud_presence: None,
+            place_dirs: HashMap::new(),
+            place_dirs_loading: HashSet::new(),
             setup: None,
             owner: crate::features::agent_presence::owner(window),
             cloud_published: Default::default(),
@@ -241,6 +270,30 @@ impl AgentBenchLauncher {
         self.setup = None;
         self.ensure_recent_watch(cx);
         self.sync_placeholders(cx);
+    }
+
+    /// Connects the shared `CloudCatalog` so the ADE place picker can list
+    /// ready Cloud computer folders and stay live as Cloud state changes.
+    pub fn set_cloud_catalog(
+        &mut self,
+        catalog: Entity<CloudCatalog>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(&catalog, |_, _, cx| cx.notify()).detach();
+        self.cloud_catalog = Some(catalog);
+        cx.notify();
+    }
+
+    /// Connects the window's `CloudPresence` so the ADE Cloud Computer place
+    /// tray renders collaborating Space human members and live activity.
+    pub fn set_cloud_presence(
+        &mut self,
+        presence: Entity<crate::features::cloud::CloudPresence>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(&presence, |_, _, cx| cx.notify()).detach();
+        self.cloud_presence = Some(presence);
+        cx.notify();
     }
 
     /// Keeps `selection` and `PreferencesStore.state.agent_routing` converged:
@@ -471,9 +524,12 @@ impl AgentBenchLauncher {
     // --------------------------------------------------- page state helpers
 
     fn page_mut(&mut self, slot: LauncherSlot, cx: &mut Context<Self>) -> &mut LauncherPageState {
-        self.pages
-            .entry(slot)
-            .or_insert_with(|| LauncherPageState::new(cx.focus_handle().tab_stop(false)))
+        self.pages.entry(slot).or_insert_with(|| {
+            LauncherPageState::new(
+                cx.focus_handle().tab_stop(false),
+                cx.focus_handle().tab_stop(false),
+            )
+        })
     }
 
     fn remove_page(&mut self, slot: LauncherSlot) {
@@ -499,6 +555,7 @@ impl AgentBenchLauncher {
                 if *id != slot {
                     state.picker_open = false;
                 }
+                state.place_menu_open = false;
             }
             if let Some(pickers) = self.pages.get(&slot).and_then(|p| p.pickers.clone()) {
                 pickers.update(cx, |p, cx| p.close(cx));
@@ -596,6 +653,7 @@ impl AgentBenchLauncher {
             .collect();
         for state in self.pages.values_mut() {
             state.picker_open = false;
+            state.place_menu_open = false;
         }
         for picker in pickers {
             picker.update(cx, |p, cx| p.close(cx));
@@ -1689,6 +1747,16 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
                 .color(color)
                 .into_any_element()
         })
+    }
+    fn launcher_bar_action(
+        &self,
+        group: Id,
+        tab: Id,
+        can_terminal: bool,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        self.read(cx)
+            .render_terminal_switch(self.clone(), group, tab, can_terminal, cx)
     }
     fn reopen(
         &self,

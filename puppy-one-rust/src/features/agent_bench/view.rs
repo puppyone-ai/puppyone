@@ -128,6 +128,7 @@ impl AgentBench {
                         can_chat,
                         can_terminal,
                         global: self.is_showing_global(),
+                        ade_view: self.global_tabs,
                     };
                     host.launcher(context, window, cx)
                 }

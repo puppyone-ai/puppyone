@@ -67,6 +67,9 @@ type ProjectShellProps = {
   titlebarEditorSlot?: ReactNode;
   titlebarActions?: ReactNode;
   titlebarTabs?: ReactNode;
+  titlebarLivery?: ReactNode;
+  titlebarLiveryActive?: boolean;
+  titlebarLiveryAccent?: string;
   alignTitlebarTabsToExplorer?: boolean;
   titlebarTabsHostRef?: Ref<HTMLDivElement>;
   navigationToolbarActions?: ReactNode;
@@ -108,6 +111,9 @@ export function ProjectShell({
   titlebarEditorSlot,
   titlebarActions,
   titlebarTabs,
+  titlebarLivery,
+  titlebarLiveryActive = false,
+  titlebarLiveryAccent,
   alignTitlebarTabsToExplorer = false,
   titlebarTabsHostRef,
   navigationToolbarActions,
@@ -334,6 +340,9 @@ export function ProjectShell({
       <div className="desktop-shell-workbench">
         <DesktopWindowChrome
           workspaceLocation={workspaceLocation}
+          livery={titlebarLivery}
+          liveryActive={titlebarLiveryActive}
+          liveryAccent={titlebarLiveryAccent}
           context={(
             <>
               <div

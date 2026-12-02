@@ -1,6 +1,6 @@
 //! Window events must reach every retained native editor's persistence owner.
 use super::*;
-use crate::editor::host::DocumentEditor;
+use crate::file_bench::host::DocumentEditor;
 use core::prelude::v1::test;
 use std::time::Duration;
 

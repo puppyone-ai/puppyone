@@ -9,7 +9,7 @@ the shrink-only baseline in `tools/platform-boundary-baseline.json`:
         `libc::`, or the `windows` crate) outside `src/platform/` and
         `src/web_host/backend/` (production code).
   - P3: No OS crate dependencies in `Cargo.toml` outside `crates/po-platform/Cargo.toml`
-        (except `wry` / Apple WebKit crates in `crates/po-editor/Cargo.toml`).
+        (except `wry` / Apple WebKit crates in `crates/po-file-bench/Cargo.toml`).
   - P4: No hardcoded `"cmd-..."` (literal or `format!("{...}-...")` with `"cmd"`)
         keybindings anywhere in `src/` (production or tests); use GPUI's
         cross-platform `"secondary-..."` modifier.
@@ -175,7 +175,7 @@ def scan_manifests(root: Path) -> list[Violation]:
             dep = m.group(1)
             if dep not in MANIFEST_OS_DEPS:
                 continue
-            if rel == "crates/po-editor/Cargo.toml" and dep in PO_EDITOR_ALLOWED_WEB_DEPS:
+            if rel == "crates/po-file-bench/Cargo.toml" and dep in PO_EDITOR_ALLOWED_WEB_DEPS:
                 continue
             key = f"P3 {rel} {dep}"
             violations.append(
@@ -280,7 +280,7 @@ def run_self_tests() -> None:
             "P3",
             {
                 "crates/po-platform/Cargo.toml": "[dependencies]\nlibc = \"0.2\"\n",
-                "crates/po-editor/Cargo.toml": "[dependencies]\nwry = \"=0.57.0\"\n",
+                "crates/po-file-bench/Cargo.toml": "[dependencies]\nwry = \"=0.57.0\"\n",
                 "crates/po-ui/Cargo.toml": "[dependencies]\nobjc2 = \"=0.6.4\"\n",
             },
             {"P3"},
@@ -311,7 +311,7 @@ def run_self_tests() -> None:
             {
                 "src/platform/good.rs": "fn f() -> bool { Os::current().is_macos() }\n",
                 "src/app/good_conv.rs": "fn f() -> bool { Conventions::current().emacs_line_bindings }\n",
-                "src/editor/bad_os_current.rs": "fn f() -> bool { crate::platform::os::Os::current().is_macos() }\n",
+                "src/file_bench/bad_os_current.rs": "fn f() -> bool { crate::platform::os::Os::current().is_macos() }\n",
                 "src/app/bad_dot_os.rs": "fn g(c: Conventions) -> bool { c.os.is_windows() }\n",
             },
             {"P5"},

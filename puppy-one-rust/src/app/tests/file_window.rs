@@ -104,7 +104,7 @@ fn a_file_window_shows_one_file_and_saves_it_as_it_is_edited(cx: &mut TestAppCon
     });
     editor.update_in(cx, |e, w, cx| {
         e.run_title_action(
-            crate::editor::workbench::pane::Action::Item("document-editing"),
+            crate::file_bench::workbench::pane::Action::Item("document-editing"),
             w,
             cx,
         );
@@ -180,7 +180,7 @@ fn file_window_markdown_source_panel_toggles_and_syncs(cx: &mut TestAppContext) 
 /// parent directory (`FileModeApp` with `createLocalDataPort(target.rootPath)`).
 #[gpui::test]
 fn file_window_html_page_asks_for_folder_access(cx: &mut TestAppContext) {
-    use crate::editor::workbench::pane::ItemKind;
+    use crate::file_bench::workbench::pane::ItemKind;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     std::fs::write(root.join("tasks.md"), "- [ ] ship\n").unwrap();
@@ -292,7 +292,7 @@ fn file_window_html_chat_drawer_splits_without_affecting_project_panes(cx: &mut 
 fn file_window_html_dom_picker_and_js_error_self_heal_stage_into_local_agent_chat(
     cx: &mut TestAppContext,
 ) {
-    use crate::editor::viewers::html_tools::HtmlToolMode;
+    use crate::file_bench::viewers::html::tools::HtmlToolMode;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let html_src = concat!(

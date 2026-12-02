@@ -1,5 +1,5 @@
 import { Tooltip } from "@puppyone/shared-ui";
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { useLocalization } from "@puppyone/localization/react";
 import { useDesktopPlatformCapabilities } from "../platform/useDesktopPlatformCapabilities";
 import { PuppyBrandMark } from "./brand/PuppyBrandMark";
@@ -8,6 +8,10 @@ import { useWindowNavigation } from "./WindowNavigation";
 type DesktopWindowChromeProps = {
   /** Header presentation location; shell content separately owns the committed provider. */
   workspaceLocation?: "local" | "cloud";
+  /** Optional procedural livery background rendered behind Header decals on Cloud computers. */
+  livery?: ReactNode;
+  liveryActive?: boolean;
+  liveryAccent?: string;
   context?: ReactNode;
   actions?: ReactNode;
   tabs?: ReactNode;
@@ -23,6 +27,9 @@ type DesktopWindowChromeProps = {
  */
 export function DesktopWindowChrome({
   workspaceLocation = "local",
+  livery,
+  liveryActive = false,
+  liveryAccent,
   context,
   actions,
   tabs,
@@ -33,18 +40,24 @@ export function DesktopWindowChrome({
   const windowActive = useWindowActivityState();
   const platformCapabilities = useDesktopPlatformCapabilities();
   const account = useWindowNavigation()?.trailing;
+  const hasLivery = liveryActive || Boolean(livery);
+  const headerStyle = liveryAccent
+    ? ({ "--po-livery-accent": liveryAccent } as CSSProperties)
+    : undefined;
 
   return (
     <header
       className="desktop-titlebar"
-      // States the committed place; the Header keeps the theme color in both.
       data-workspace-kind={workspaceLocation === "cloud" ? "cloud" : undefined}
+      data-livery={hasLivery ? "true" : undefined}
+      style={headerStyle}
       data-window-drag-region="true"
       data-window-chrome-mode={platformCapabilities?.windowChrome.mode}
       data-window-platform={platformCapabilities?.platform}
       data-window-active={windowActive ? "true" : "false"}
       data-window-full-screen={fullScreen ? "true" : undefined}
     >
+      {livery}
       <div className="desktop-titlebar-layout">
         <div className="desktop-titlebar-leading">
           <div className="desktop-titlebar-left">

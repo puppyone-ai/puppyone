@@ -101,6 +101,8 @@
 }
 
 .desktop-titlebar-layout {
+  position: relative;
+  z-index: 1;
   display: grid;
   box-sizing: border-box;
   grid-template-columns:
@@ -1510,4 +1512,86 @@
 
 .desktop-branch-menu-action:hover {
   background: color-mix(in srgb, var(--po-danger) 10%, transparent);
+}
+
+/* ===================== Cloud Computer Livery (v1.1 decals) ===================== */
+/* On a Cloud Computer Header, the livery canvas fills the bar while controls sit
+   on frosted solid-tinted decals ("plates"), keeping text and icons legible over
+   any pattern. In dark mode the paint itself never shifts color; only the decals
+   switch to dark glass. */
+.desktop-titlebar[data-livery="true"] {
+  --po-livery-plate-bg: rgba(252, 252, 252, 0.93);
+  --po-livery-plate-solid: #fcfcfc;
+  --po-livery-plate-edge: rgba(0, 0, 0, 0.11);
+  --po-livery-plate-shadow: 0 0 0 0.5px var(--po-livery-plate-edge), 0 1px 3px rgba(0, 0, 0, 0.16);
+  --po-livery-plate-blur: blur(6px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.dark .desktop-titlebar[data-livery="true"] {
+  --po-livery-plate-bg: rgba(28, 28, 30, 0.9);
+  --po-livery-plate-solid: #1c1c1e;
+  --po-livery-plate-edge: rgba(255, 255, 255, 0.12);
+}
+
+.desktop-titlebar[data-livery="true"]::after {
+  z-index: 2;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.dark .desktop-titlebar[data-livery="true"]::after {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-sidebar-context:not(:empty),
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-editor-context:not(:empty) {
+  --desktop-titlebar-bg: var(--po-livery-plate-solid);
+  height: 26px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--po-livery-plate-bg);
+  box-shadow: var(--po-livery-plate-shadow);
+  backdrop-filter: var(--po-livery-plate-blur);
+  -webkit-backdrop-filter: var(--po-livery-plate-blur);
+}
+
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-sidebar-context .desktop-titlebar-place-button,
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-sidebar-context .desktop-titlebar-workspace-button,
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-sidebar-context .desktop-titlebar-context-icon-button {
+  height: 22px;
+}
+
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-actions {
+  --desktop-titlebar-bg: var(--po-livery-plate-solid);
+  gap: 6px;
+}
+
+/* Keep the tool cluster (Agents / History / Chat / Account / Update) on its own decal,
+   while the collaborating members pill stands as its own round-ended decal. */
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-cloud-tools,
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-account,
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-update {
+  --desktop-titlebar-bg: var(--po-livery-plate-solid);
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--po-livery-plate-bg);
+  box-shadow: var(--po-livery-plate-shadow);
+  backdrop-filter: var(--po-livery-plate-blur);
+  -webkit-backdrop-filter: var(--po-livery-plate-blur);
+}
+
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-cloud-tools .desktop-titlebar-action,
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-cloud-tools .desktop-titlebar-cloud-agent-invite {
+  height: 22px;
+}
+
+.desktop-titlebar[data-livery="true"] .desktop-titlebar-editor-tabs {
+  margin-block: 4px;
+  height: calc(100% - 8px);
+  border-radius: 7px;
+  background: var(--po-livery-plate-bg);
+  box-shadow: var(--po-livery-plate-shadow);
+  backdrop-filter: var(--po-livery-plate-blur);
+  -webkit-backdrop-filter: var(--po-livery-plate-blur);
 }

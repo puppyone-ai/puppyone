@@ -1175,5 +1175,12 @@
   "settings.computer.streamHelp": "Show the desktop in this app. When off, the screen is never sent to this computer.",
   "settings.computer.failed": "Couldn't update the Cloud Computer. Try again.",
   "settings.computer.isolatedAgents": "Sandboxes isolados para Agents",
-  "settings.computer.isolatedAgentsHelp": "Executa cada Agent externo em seu próprio sandbox isolado montado nos arquivos compartilhados do projeto. Aplica-se a novas conexões."
+  "settings.computer.isolatedAgentsHelp": "Executa cada Agent externo em seu próprio sandbox isolado montado nos arquivos compartilhados do projeto. Aplica-se a novas conexões.",
+  "livery.members.onSpaceNow": "Em {space} agora",
+  "livery.members.hereNow": "Neste computador agora",
+  "livery.members.onlineNow": "Neste computador",
+  "livery.members.runningAgent": "Trabalhando com Agent",
+  "livery.members.viewingPath": "Visualizando {path}",
+  "livery.members.you": "Você",
+  "livery.members.awayCount": "{count} ausentes"
 }

@@ -7,6 +7,7 @@
 //! say the latter is unavailable for grouping, never guessed from a name or
 //! a member count.
 use super::catalog::Item;
+use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_space_livery};
 use super::services::{Client, Error, Organization, Result};
 use crate::text::locale_compare;
 
@@ -23,6 +24,19 @@ pub struct Space {
     /// The plan this space is on, when billing has published one; projects
     /// here use it.
     pub plan_id: Option<String>,
+    /// Explicit livery family chosen by the Space owner; falls back
+    /// deterministically to the Space's ID when unset.
+    pub livery_family: Option<LiveryFamily>,
+    /// Explicit livery seed (`0..9999`); falls back deterministically to the
+    /// Space's ID when unset.
+    pub livery_seed: Option<u32>,
+}
+
+impl Space {
+    /// Deterministic resolved livery for this Space.
+    pub fn livery(&self) -> LiverySpec {
+        resolve_space_livery(&self.id, self.livery_family, self.livery_seed)
+    }
 }
 
 /// `can_create_projects` for every space, or nothing: one space the server
@@ -40,6 +54,8 @@ pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<Space>
                 role: org.role,
                 can_manage_space: org.can_manage_space == Some(true),
                 plan_id: org.billing_plan_id,
+                livery_family: org.livery_family.as_deref().and_then(LiveryFamily::parse),
+                livery_seed: normalize_seed(org.livery_seed),
             })
         })
         .collect::<Result<Vec<_>>>()?;

@@ -6,15 +6,17 @@
 //! read keeps what the account already answered.
 use crate::localization::t;
 use crate::ui::components::SpaceMark;
+use crate::workspace::cloud::livery::LiveryFamily;
 use crate::workspace::cloud::spaces::{self, Space};
 use gpui::*;
 
-/// `SpaceMark` for `space`: one tone per id, its own name's first letter.
+/// `SpaceMark` for `space`: renders its Space livery patch inside the rounded square.
 pub fn mark(space: &Space) -> SpaceMark {
     SpaceMark::new(
         spaces::mark_tone(&space.id) as usize,
         spaces::mark_initial(&space.name),
     )
+    .livery(space.livery())
 }
 /// `useSpaceName`: the account's own space reads "Personal".
 pub fn name(space: &Space) -> String {
@@ -74,6 +76,15 @@ mod cache {
                         can_manage_space: s["canManageSpace"] == true,
                         can_create_projects: s["canCreateProjects"].as_bool()?,
                         plan_id: s["planId"].as_str().map(str::to_owned),
+                        livery_family: s["liveryFamily"]
+                            .as_str()
+                            .and_then(crate::workspace::cloud::livery::LiveryFamily::parse),
+                        livery_seed: s["liverySeed"]
+                            .as_u64()
+                            .and_then(|v| u32::try_from(v).ok())
+                            .and_then(|v| {
+                                crate::workspace::cloud::livery::normalize_seed(Some(v))
+                            }),
                     })
                 })
                 .collect(),
@@ -86,7 +97,8 @@ mod cache {
             .map(|s| {
                 json!({"id": s.id, "name": s.name, "kind": "space",
                     "canCreateProjects": s.can_create_projects, "isDefault": s.is_default,
-                    "role": s.role, "canManageSpace": s.can_manage_space, "planId": s.plan_id})
+                    "role": s.role, "canManageSpace": s.can_manage_space, "planId": s.plan_id,
+                    "liveryFamily": s.livery_family.map(|f| f.key()), "liverySeed": s.livery_seed})
             })
             .collect();
         // Without the cache the next launch waits for the spaces.
@@ -292,5 +304,141 @@ impl CloudSpaces {
     /// publication intent.
     pub fn authority(&self) -> Option<&str> {
         self.authority.as_deref()
+    }
+    /// Optimistically update one Space's livery locally and in disk cache so
+    /// every Header, ADE tray, `SpaceMark`, and Place menu chip reflects the
+    /// choice on the very next frame without waiting for a catalog refetch.
+    pub fn set_space_livery(
+        &mut self,
+        org_id: &str,
+        family: LiveryFamily,
+        seed: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let safe_seed = seed % crate::workspace::cloud::livery::LIVERY_SEED_MODULO;
+        let mut changed = false;
+        if let Some((_, list, _)) = &mut self.own {
+            for space in list.iter_mut() {
+                if space.id == org_id {
+                    space.livery_family = Some(family);
+                    space.livery_seed = Some(safe_seed);
+                    changed = true;
+                }
+            }
+        }
+        if let Some((scope, list)) = &mut self.cached {
+            let mut cached_changed = false;
+            for space in list.iter_mut() {
+                if space.id == org_id {
+                    space.livery_family = Some(family);
+                    space.livery_seed = Some(safe_seed);
+                    cached_changed = true;
+                    changed = true;
+                }
+            }
+            if cached_changed && let Some(dir) = &self.cache_dir {
+                cache::write(dir, scope, list);
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CloudSpaces, Space, cache};
+    use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
+    use gpui::{AppContext as _, TestAppContext};
+
+    fn fixture_spaces() -> Vec<Space> {
+        vec![
+            Space {
+                id: "org-personal".into(),
+                name: "Personal".into(),
+                is_default: true,
+                role: Some("owner".into()),
+                can_manage_space: true,
+                can_create_projects: true,
+                plan_id: Some("free".into()),
+                livery_family: Some(LiveryFamily::Stars),
+                livery_seed: Some(2048),
+            },
+            Space {
+                id: "org-team".into(),
+                name: "Design Ops".into(),
+                is_default: false,
+                role: Some("member".into()),
+                can_manage_space: false,
+                can_create_projects: true,
+                plan_id: Some("team".into()),
+                livery_family: None,
+                livery_seed: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scope = "https://api.puppyone.ai|user-1";
+        let spaces = fixture_spaces();
+        cache::write(dir.path(), scope, &spaces);
+
+        let loaded = cache::read(dir.path(), scope).expect("cached spaces");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, "org-personal");
+        assert!(loaded[0].is_default);
+        assert_eq!(loaded[0].livery_family, Some(LiveryFamily::Stars));
+        assert_eq!(loaded[0].livery_seed, Some(2048));
+        assert_eq!(
+            loaded[0].livery(),
+            LiverySpec {
+                family: LiveryFamily::Stars,
+                seed: 2048,
+            }
+        );
+        assert_eq!(loaded[1].id, "org-team");
+        assert_eq!(loaded[1].livery_family, None);
+        assert_eq!(loaded[1].livery_seed, None);
+    }
+
+    #[gpui::test]
+    fn set_space_livery_updates_optimistically_and_persists_to_cache(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scope = "https://api.puppyone.ai|user-1";
+        let authority = "https://api.puppyone.ai|user-1|1";
+        let initial = fixture_spaces();
+
+        let entity = cx.new(|_| CloudSpaces {
+            authority: Some(authority.into()),
+            own: Some((authority.into(), initial.clone(), false)),
+            cached: Some((scope.into(), initial)),
+            epoch: 1,
+            reading: None,
+            cache_dir: Some(dir.path().to_path_buf()),
+        });
+
+        entity.update(cx, |s, cx| {
+            // Seed wraps modulo 10_000 and persists for Personal Space immediately.
+            s.set_space_livery("org-personal", LiveryFamily::Tartan, 14_321, cx);
+        });
+
+        entity.read_with(cx, |s, _| {
+            let personal = s.spaces().iter().find(|sp| sp.id == "org-personal").unwrap();
+            assert_eq!(
+                personal.livery(),
+                LiverySpec {
+                    family: LiveryFamily::Tartan,
+                    seed: 4321,
+                }
+            );
+        });
+
+        let persisted = cache::read(dir.path(), scope).expect("cache written");
+        let personal = persisted.iter().find(|sp| sp.id == "org-personal").unwrap();
+        assert_eq!(personal.livery_family, Some(LiveryFamily::Tartan));
+        assert_eq!(personal.livery_seed, Some(4321));
     }
 }

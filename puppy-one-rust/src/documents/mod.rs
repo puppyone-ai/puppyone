@@ -10,9 +10,9 @@
 //! [`Documents`] derefs to [`WorkingCopy`] while retaining workspace-root /
 //! Cloud-opening / directory-listing facade methods for workbench compatibility.
 
-pub use crate::editor::document_session::types::Snapshot;
+pub use crate::file_bench::document_session::types::Snapshot;
 use crate::{
-    editor::text::buffer::Buffer,
+    file_bench::engines::text::buffer::Buffer,
     model::Node,
     platform::draft_journal::DraftJournal,
     wake::Wake,
@@ -50,13 +50,13 @@ pub enum Intent {
     PrepareOperation,
 }
 
-/// What the document session asks the editor host (`editor::host`) to do.
+/// What the document session asks the editor host (`file_bench::host`) to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostMessage {
     /// Per-open-instance document context delivered before `Open` / `OpenResource` / `Oversized` (`RG-10`, `RG-11`, `RG-01`).
     Context {
         id: String,
-        context: crate::editor::registry::DocumentContext,
+        context: crate::file_bench::registry::DocumentContext,
     },
     /// Show a document's text. `external`: storage content was reconciled into
     /// the open document via minimal diff (`DP-02`).
@@ -642,7 +642,7 @@ impl Documents {
 /// `EditorDocumentHost` admission: the resolved viewer's `maxSourceBytes`,
 /// never more than the provider's text bound (8 MiB in Cloud).
 pub(crate) fn read_budget(path: &str, workspace: &Workspace) -> u64 {
-    crate::editor::registry::source_budget(path).min(workspace.text_limit() as u64)
+    crate::file_bench::registry::source_budget(path).min(workspace.text_limit() as u64)
 }
 
 #[cfg(test)]

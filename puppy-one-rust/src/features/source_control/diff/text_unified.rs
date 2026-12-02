@@ -121,7 +121,7 @@ pub(super) fn line(line: &DiffLine, p: &DiffPalette, density: super::Density) ->
                 .flex_shrink_0()
                 .text_center()
                 .font_family(theme::mono())
-                .font_weight(crate::editor::view::style::face_weight(650.))
+                .font_weight(crate::file_bench::engines::view::style::face_weight(650.))
                 .text_color(prefix_color)
                 .child(prefix),
         )

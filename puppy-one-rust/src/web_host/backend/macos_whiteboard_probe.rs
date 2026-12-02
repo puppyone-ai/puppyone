@@ -123,7 +123,7 @@ impl Fixture {
         let window = NativeWindow::new();
         let pack = viewer_packs::load_excalidraw_from(root).expect("verified installed SDK");
         let (tx, received) = async_channel::unbounded();
-        let content = crate::editor::viewers::whiteboard::probe_content(pack, text.into(), Ipc(tx));
+        let content = crate::file_bench::viewers::whiteboard::probe_content(pack, text.into(), Ipc(tx));
         let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
         host.native()
             .view

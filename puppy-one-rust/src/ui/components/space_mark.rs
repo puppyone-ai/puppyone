@@ -6,6 +6,8 @@
 //! The features layer turns a Space into a tone, a letter and a plan label.
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance as _;
+use crate::ui::livery::LiverySurface;
+use crate::workspace::cloud::livery::LiverySpec;
 use gpui::{prelude::*, *};
 
 /// `data-size`.
@@ -22,6 +24,7 @@ pub struct SpaceMark {
     tone: usize,
     initial: SharedString,
     size: SpaceMarkSize,
+    livery: Option<LiverySpec>,
 }
 impl SpaceMark {
     /// `tone` is the Space's (`spaceMarkTone`), `initial` its letter.
@@ -30,10 +33,16 @@ impl SpaceMark {
             tone,
             initial: initial.into(),
             size: SpaceMarkSize::Medium,
+            livery: None,
         }
     }
     pub fn size(mut self, size: SpaceMarkSize) -> Self {
         self.size = size;
+        self
+    }
+    /// Render the Space's procedural livery patch instead of a flat tone + letter.
+    pub fn livery(mut self, spec: LiverySpec) -> Self {
+        self.livery = Some(spec);
         self
     }
 }
@@ -46,6 +55,23 @@ impl RenderOnce for SpaceMark {
             SpaceMarkSize::Medium => (16., 4., ui.micro),
             SpaceMarkSize::Large => (22., 6., ui.meta),
         };
+        if let Some(spec) = self.livery {
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(side))
+                .rounded(px(radius))
+                .overflow_hidden()
+                .child(
+                    LiverySurface::new(spec)
+                        .size(side, side)
+                        .rounded(radius)
+                        .preview_mode(true)
+                        .inner_border(true),
+                );
+        }
         div()
             .flex()
             .flex_none()

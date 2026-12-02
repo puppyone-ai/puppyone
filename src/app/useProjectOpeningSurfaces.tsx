@@ -11,8 +11,10 @@ import type { JSX } from "react";
 import type { LightThemePreset, DarkThemePreset } from "../preferences";
 import type { MarkdownHeadingScale, MarkdownStrongColor, MarkdownStrongWeight } from "../features/markdown/markdownPresentation";
 import type { PreferenceAction } from "../features/settings/preferenceTypes";
-import type { ProjectHomeItem } from "../lib/workspaceHomeModel";
+import type { CloudSpace, ProjectHomeItem } from "../lib/workspaceHomeModel";
 import type { ProjectTarget } from "../features/app-shell/window-project/windowProjectStore";
+import { LiveryBanner, resolveLiveryAccent, resolveSpaceLivery } from "../features/cloud/livery";
+import { resolveProjectSpace } from "../features/cloud/spaces/spacePresentation";
 import type { SubThemeSource } from "../features/themes/themeTypes";
 import type { SurfaceAppearanceRootProps } from "../features/appearance/AppearanceRuntime";
 import type { ThemeMode, ResolvedTheme } from "../features/appearance/interfaceStyles";
@@ -25,6 +27,7 @@ type ProjectOpeningSurfacesInput = {
   cloudWorkspaceActive: boolean;
   nativeCloudWorkbench: { service: Readonly<{ workspace: Workspace; folder: Readonly<{ id: string; uri: ResourceUri; name: string; index: number; capabilities: Readonly<{ read: boolean; write: boolean; watch: boolean; execute: boolean; }>; trustState: WorkspaceFolderTrustState; workspace: Readonly<Workspace>; }>; dataPort: DataPort; writable: boolean; invalidateReads: () => void; watch?: ((changed: (paths: readonly string[] | null) => void, failed: (error: Error) => void) => () => void) | undefined; resume?: (() => Promise<unknown>) | undefined; openingProgress?: Readonly<{ getSnapshot: () => CloudWorkspaceOpeningPhase; subscribe: (listener: () => void) => () => void; }> | undefined; handoff?: (() => Readonly<{ identity: string; workspace: CloudWorkbench; root: { entries: CloudEntry[]; }; expiresAt: number; isValid: () => boolean; }> | undefined) | undefined; resolveResource: (path: string | null) => Readonly<{ folder: Readonly<{ id: string; uri: ResourceUri; name: string; index: number; capabilities: Readonly<{ read: boolean; write: boolean; watch: boolean; execute: boolean; }>; trustState: WorkspaceFolderTrustState; workspace: Readonly<Workspace>; }>; providerPath: string | null; resourceUri: ResourceUri; }> | null; getPathForCopy: (path: string) => string; getCachedFileContent?: ((path: string) => FileContent | null) | undefined; }> | null; surfaceService: Readonly<{ workspace: Workspace; folder: Readonly<{ id: string; uri: ResourceUri; name: string; index: number; capabilities: Readonly<{ read: boolean; write: boolean; watch: boolean; execute: boolean; }>; trustState: WorkspaceFolderTrustState; workspace: Readonly<Workspace>; }>; dataPort: DataPort; writable: boolean; invalidateReads: () => void; watch?: ((changed: (paths: readonly string[] | null) => void, failed: (error: Error) => void) => () => void) | undefined; resume?: (() => Promise<unknown>) | undefined; openingProgress?: Readonly<{ getSnapshot: () => CloudWorkspaceOpeningPhase; subscribe: (listener: () => void) => () => void; }> | undefined; handoff?: (() => Readonly<{ identity: string; workspace: CloudWorkbench; root: { entries: CloudEntry[]; }; expiresAt: number; isValid: () => boolean; }> | undefined) | undefined; resolveResource: (path: string | null) => Readonly<{ folder: Readonly<{ id: string; uri: ResourceUri; name: string; index: number; capabilities: Readonly<{ read: boolean; write: boolean; watch: boolean; execute: boolean; }>; trustState: WorkspaceFolderTrustState; workspace: Readonly<Workspace>; }>; providerPath: string | null; resourceUri: ResourceUri; }> | null; getPathForCopy: (path: string) => string; getCachedFileContent?: ((path: string) => FileContent | null) | undefined; }>; surfaceVisited: boolean; dataPort: DataPort | null; visited: boolean; editorWorkbench: { activate: (editorId: string) => void; focusPane: (paneId: string) => void; hydrated: boolean; state: Readonly<{ editors: readonly Readonly<{ id: string; resource: string; resourceUri: ResourceUri; rootUri: ResourceUri | null; label: string; }>[]; activeEditorId: string | null; mostRecentlyUsed: readonly string[]; }>; paneLayout: Readonly<{ root: EditorPaneLayoutNode; activePaneId: string; }>; activePath: string | null; activeEditorId: string | null; activePaneId: string; openDocument: (node: DocumentDataNode) => void; openDocumentAtPaneEdge: (node: DocumentDataNode, targetPaneId: string, direction: WorkbenchSplitDirection, placement: NonNullable<WorkbenchSplitPlacement | undefined>) => void; splitPane: (paneId: string, direction: WorkbenchSplitDirection, placement: NonNullable<WorkbenchSplitPlacement | undefined>) => void; movePane: (sourcePaneId: string, targetPaneId: string, direction: WorkbenchSplitDirection, placement: NonNullable<WorkbenchSplitPlacement | undefined>) => void; moveTab: (editorId: string, targetEditorId: string) => void; closePane: (paneId: string) => void; resizeSplit: (splitId: string, ratio: number) => void; close: (editorId: string) => void; closeUnderResource: (resource: string) => void; rebaseResource: (previousResource: string, nextResource: string) => void; clear: () => void; }; activeNode: DataNode | null; actions: { createEntryDraft: DesktopCreateEntryDraft | null; nodeActionMenu: DesktopNodeActionMenuDraft | null; fileClipboardController: FileClipboardController; resetDataNodeActions: () => void; setCreateEntryDraft: React.Dispatch<React.SetStateAction<DesktopCreateEntryDraft | null>>; setNodeActionMenu: React.Dispatch<React.SetStateAction<DesktopNodeActionMenuDraft | null>>; openCreateEntryMenu: (parentPath: string | null, anchorRect: DesktopCreateEntryAnchorInput) => void; openNodeActionMenu: (node: DataNode, anchorRect: DOMRect, selectedNodes?: readonly DataNode[]) => void; createEntry: (kind: CreateEntryMenuItemKind) => Promise<void>; renameNodeFromMenu: () => Promise<void>; deleteNodeFromMenu: () => Promise<void>; copyNodePathFromMenu: () => Promise<void>; revealNodeInFinderFromMenu: () => Promise<void>; openNodeInDefaultAppFromMenu: () => Promise<void>; }; refreshToken: Readonly<{ sequence: number; entries: readonly Readonly<{ sequence: number; rootUri: ResourceUri | null; paths: readonly string[] | null; }>[]; }>; contentSettledKey: string; refresh: (resources?: readonly string[] | null) => void; onActivePathChange: (path: string | null, node?: DataNode | null | undefined) => Promise<void>; setActiveNode: React.Dispatch<React.SetStateAction<DataNode | null>>; closeEditor: (editorId: string) => Promise<void>; resumeWorkspace: () => Promise<void>; error: string | null; };
   projectCatalog: { items: ProjectHomeItem[]; status: "error" | "loading" | "ready" | "signed-out"; settled: boolean; refresh: () => void; };
+  spaces?: readonly CloudSpace[];
   projectNavigation: { select: (target: ProjectTarget) => Promise<void>; cancel: () => void; pending: ProjectTarget | null; };
   /** A project this window is bringing back is opening too, and looks the same. */
   restoringProject: ProjectTarget | null;
@@ -40,7 +43,7 @@ type ProjectOpeningSurfacesInput = {
  * of the project on screen, or in a window of its own when there is none yet.
  */
 export function useProjectOpeningSurfaces({
-  accountCloud, cloudWorkspaceActive, nativeCloudWorkbench, projectCatalog, projectNavigation, restoringProject,
+  accountCloud, cloudWorkspaceActive, nativeCloudWorkbench, projectCatalog, spaces = [], projectNavigation, restoringProject,
   projectRailLayout, railOwnsProject, renderProjectRail, surfaceAppearance, workspace,
 }: ProjectOpeningSurfacesInput) {
   const opening = projectNavigation.pending ?? restoringProject;
@@ -52,17 +55,36 @@ export function useProjectOpeningSurfaces({
     projectItems: projectCatalog.items,
     preparedCloudProjectName: accountCloud.preparation?.projectName,
   });
+  const openingCloudProjectId = opening?.kind === "cloud" ? opening.projectId : undefined;
+  const openingSpace = projectOpening?.location === "cloud"
+    ? resolveProjectSpace({ spaces, projectId: openingCloudProjectId, items: projectCatalog.items })
+    : null;
+  const openingLiverySpec = projectOpening?.location === "cloud"
+    ? resolveSpaceLivery(openingSpace ?? { id: openingCloudProjectId ?? "cloud" })
+    : null;
+  const openingLivery = openingLiverySpec
+    ? <LiveryBanner family={openingLiverySpec.family} seed={openingLiverySpec.seed} />
+    : undefined;
+  const openingLiveryAccent = openingLiverySpec
+    ? resolveLiveryAccent(openingLiverySpec.family, openingLiverySpec.seed)
+    : undefined;
   const projectOpeningWait = projectOpening && { location: projectOpening.location,
     progress: accountCloud.preparation?.progress, onCancel: projectOpening.location === "cloud" ? cancelCloudOpening : undefined };
   const projectOpeningInWindow = projectOpeningWait
-    ? { location: projectOpeningWait.location, content: <ProjectOpeningContent {...projectOpeningWait} /> } : null;
-  const openingCloudProjectId = opening?.kind === "cloud" ? opening.projectId : undefined;
+    ? {
+        location: projectOpeningWait.location,
+        content: <ProjectOpeningContent {...projectOpeningWait} />,
+        livery: openingLivery,
+        liveryAccent: openingLiveryAccent,
+      }
+    : null;
   const openingProjectRail = railOwnsProject ? { ...projectRailLayout,
     renderLeadingRail: ({ expanded }: { expanded: boolean }) => renderProjectRail(
       nativeCloudWorkbench.surfaceService.workspace, expanded, openingCloudProjectId) } : undefined;
   // With a project on screen the wait happens in its shell; from the Homepage there is none yet.
   const projectOpeningSurface = projectOpening && projectOpeningWait && !workspace && !cloudWorkspaceActive
     ? <ProjectOpeningSurface {...projectOpeningWait} appearance={surfaceAppearance}
+      livery={openingLivery} liveryAccent={openingLiveryAccent}
       projectName={projectOpening.projectName} projectRail={openingProjectRail} />
     : null;
   return {

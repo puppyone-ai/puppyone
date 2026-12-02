@@ -13,6 +13,7 @@ mod other_computers_settings_view;
 mod plan;
 mod privacy_settings_view;
 mod repository_settings_views;
+mod space_livery_view;
 mod space_settings_view;
 mod typography_settings_view;
 pub(super) use cloud_computer_settings_view::ComputerPage;

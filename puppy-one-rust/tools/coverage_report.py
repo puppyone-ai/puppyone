@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def domain(path):
-    if path.startswith(('src/editor/', 'src/documents/')):
+    if path.startswith(('src/file_bench/', 'src/documents/')):
         return 'editor'
     if path.startswith(('src/agent/', 'src/features/desktop_agent/')):
         return 'agent'

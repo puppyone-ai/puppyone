@@ -46,7 +46,7 @@ fn project_return_restores_explorer_state_and_revalidates_loaded_folders(cx: &mu
 }
 #[gpui::test]
 fn failed_import_or_move_shows_above_the_tree_and_retry_rereads_the_root(cx: &mut TestAppContext) {
-    use crate::editor::workbench::resource_operations::Outcome;
+    use crate::file_bench::workbench::resource_operations::Outcome;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.md"), "a").unwrap();
@@ -55,7 +55,7 @@ fn failed_import_or_move_shows_above_the_tree_and_retry_rereads_the_root(cx: &mu
     let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
     let owner = explorer.update(cx, |e, cx| {
         e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
-        crate::editor::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
+        crate::file_bench::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
     });
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -218,7 +218,7 @@ fn copied_items_of_a_local_folder_also_go_to_the_system_file_clipboard(cx: &mut 
 }
 #[gpui::test]
 fn the_file_clipboard_says_what_it_holds_does_and_did(cx: &mut TestAppContext) {
-    use crate::editor::workbench::resource_operations::Outcome;
+    use crate::file_bench::workbench::resource_operations::Outcome;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("docs")).unwrap();
@@ -228,7 +228,7 @@ fn the_file_clipboard_says_what_it_holds_does_and_did(cx: &mut TestAppContext) {
     let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
     let owner = explorer.update(cx, |e, cx| {
         e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
-        crate::editor::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
+        crate::file_bench::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
     });
     explorer.update(cx, |e, cx| {
         e.set_clipboard(FileClipboard::Cut(vec!["a.md".into()]), cx);
@@ -278,7 +278,7 @@ mod scoped_refresh;
 
 #[gpui::test]
 fn a_finished_import_emits_one_typed_event_with_its_counts(cx: &mut TestAppContext) {
-    use crate::editor::workbench::resource_operations::Outcome;
+    use crate::file_bench::workbench::resource_operations::Outcome;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.md"), "a").unwrap();
@@ -287,7 +287,7 @@ fn a_finished_import_emits_one_typed_event_with_its_counts(cx: &mut TestAppConte
     let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
     let owner = explorer.update(cx, |e, cx| {
         e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
-        crate::editor::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
+        crate::file_bench::workbench::catalog::resource_key(&ws.resource_id(Path::new("")).unwrap())
     });
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();

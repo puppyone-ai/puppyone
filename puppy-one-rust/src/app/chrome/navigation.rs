@@ -9,8 +9,9 @@ use crate::features::settings::PreferencesStore;
 use crate::localization::t as tr;
 use crate::ui::appearance::ActiveAppearance as _;
 use crate::ui::components::{Icon, Menu, MenuItem, ProductIcon};
+use crate::ui::livery::LiverySurface;
 use gpui::{prelude::*, *};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::rc::Rc;
 
 /// `LOCAL_PLACE`: this computer's key among the places; a space's is its id.
@@ -22,6 +23,8 @@ pub(in crate::app) enum Navigate {
     Home,
     /// The Homepage, with one place's folders in view.
     ShowPlace(String),
+    /// Settings on one Space's livery picker.
+    SpaceLivery(Option<String>),
     CreateSpace,
     OpenAccount,
     OpenSettings,
@@ -105,11 +108,32 @@ pub(super) fn rows(
             .into_any_element(),
     )];
     for space in &spaces {
-        places.push(place(
-            &space.id,
-            crate::features::cloud::space_name(space),
-            crate::features::cloud::space_mark(space).into_any_element(),
-        ));
+        let checked = current == Some(space.id.as_str());
+        let chip = LiverySurface::new(space.livery())
+            .size(44., 16.)
+            .rounded(4.)
+            .preview_mode(true)
+            .inner_border(true);
+        let trailing = h_flex()
+            .items_center()
+            .gap(px(6.))
+            .child(chip)
+            .when(checked, |d| {
+                d.child(Icon::new("check").small().stroke(2.).color(t.muted))
+            });
+        let item = MenuItem::new(crate::features::cloud::space_name(space))
+            .icon_element(crate::features::cloud::space_mark(space).into_any_element())
+            .selected(checked)
+            .trailing(trailing)
+            .on_click(action(Navigate::ShowPlace(space.id.clone())));
+        places.push(item);
+    }
+    if let Some(current_space) = current.and_then(|id| spaces.iter().find(|s| s.id == id)) {
+        places.push(
+            MenuItem::new(tr("settings.space.livery.title"))
+                .icon_sized(Icon::new("sparkles").with_size(px(15.)).stroke(1.75))
+                .on_click(action(Navigate::SpaceLivery(Some(current_space.id.clone())))),
+        );
     }
     // A space belongs to the account that starts it.
     if cloud && signed_in == Some(true) {

@@ -1,6 +1,6 @@
 //! Actual Header hit targets must drive the bound editor's contributions.
 use super::*;
-use crate::editor::workbench::pane::ItemKind;
+use crate::file_bench::workbench::pane::ItemKind;
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt;
 

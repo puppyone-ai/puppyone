@@ -1,9 +1,8 @@
 //! Port of `app-shell/headerCoachmarks.ts` (`useHeaderCoachmarks`) and
-//! `HeaderFeatureCoachmark.tsx`: one-time Header introductions. The Agent
-//! entry is introduced when a project is entered, Changes when its first
-//! local change appears; each is acknowledged once (persisted) unless the
-//! experiment shows them every time. Only one shows at a time; Changes waits
-//! behind the Agent introduction.
+//! `HeaderFeatureCoachmark.tsx`: one-time Header introduction for Changes when
+//! the first local change appears (the IDE Agent onboarding reminder has been
+//! retired); acknowledged once (persisted) unless the experiment shows it every
+//! time.
 //!
 //! [`HeaderCoachmarks`] is the entity: it follows the right sidebar, the
 //! Git status and the preferences itself, takes what the window shows as a
@@ -30,6 +29,7 @@ use gpui_kit::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coachmark {
+    #[allow(dead_code)]
     Agent,
     Changes,
 }
@@ -43,12 +43,9 @@ impl Coachmark {
 }
 /// What the Header knows this frame.
 pub struct Inputs<'a> {
-    pub agent_open: bool,
     pub changes_open: bool,
     /// Local changes of a repository; `None` outside one.
     pub local: Option<usize>,
-    /// The current project entry (one per opening).
-    pub entry: Option<&'a str>,
     /// The focused project.
     pub scope: Option<&'a str>,
     /// `enableAlwaysShowOnboardingCoachmarks`.
@@ -58,11 +55,9 @@ pub struct Inputs<'a> {
 #[derive(Default)]
 pub struct Coachmarks {
     pub active: Option<Coachmark>,
-    last_agent_key: Option<String>,
     previous_scope: Option<String>,
     previous_local: Option<usize>,
     last_replay_scope: Option<String>,
-    pending_changes: bool,
     /// The anchor of the shown introduction, as last painted.
     pub anchor: Option<Bounds<Pixels>>,
 }
@@ -71,24 +66,11 @@ impl Coachmarks {
     /// persist when an introduction was acknowledged.
     pub fn observe(&mut self, i: &Inputs) -> Option<Progress> {
         let mut progress = i.progress;
-        let agent_key = if i.always {
-            i.scope.map(|s| format!("always:{s}"))
-        } else {
-            i.entry.map(|e| format!("once:{e}"))
-        };
-        if let Some(key) = agent_key
-            && self.last_agent_key.as_ref() != Some(&key)
-            && !((!i.always && progress.agent) || i.agent_open)
-        {
-            self.last_agent_key = Some(key);
-            self.active = self.active.or(Some(Coachmark::Agent));
-        }
         let scope = i.scope.map(str::to_owned);
         if self.previous_scope != scope {
             self.previous_scope = scope.clone();
             self.previous_local = None;
             self.last_replay_scope = None;
-            self.pending_changes = false;
         }
         match i.local {
             None => {
@@ -111,19 +93,12 @@ impl Coachmarks {
                     self.last_replay_scope = None;
                     previous == Some(0) && local > 0 && !progress.changes && !i.changes_open
                 };
-                if trigger {
-                    match self.active {
-                        None => self.active = Some(Coachmark::Changes),
-                        Some(Coachmark::Agent) => self.pending_changes = true,
-                        Some(Coachmark::Changes) => {}
-                    }
+                if trigger && self.active.is_none() {
+                    self.active = Some(Coachmark::Changes);
                 }
             }
         }
         let mut changed = false;
-        if i.agent_open {
-            changed |= self.acknowledge(Coachmark::Agent, i.always, &mut progress);
-        }
         if i.changes_open {
             changed |= self.acknowledge(Coachmark::Changes, i.always, &mut progress);
         }
@@ -131,9 +106,6 @@ impl Coachmarks {
     }
     /// `acknowledge`: true when the persisted progress changed.
     pub fn acknowledge(&mut self, id: Coachmark, always: bool, progress: &mut Progress) -> bool {
-        if id == Coachmark::Changes {
-            self.pending_changes = false;
-        }
         let mut changed = false;
         if !always {
             let seen = match id {
@@ -144,12 +116,7 @@ impl Coachmarks {
             *seen = true;
         }
         if self.active == Some(id) {
-            self.active = if id == Coachmark::Agent && self.pending_changes {
-                self.pending_changes = false;
-                Some(Coachmark::Changes)
-            } else {
-                None
-            };
+            self.active = None;
             self.anchor = None;
         }
         changed
@@ -232,15 +199,10 @@ impl HeaderCoachmarks {
             .root
             .as_ref()
             .map(|r| r.to_string_lossy().into_owned());
-        let entry = scope
-            .as_ref()
-            .map(|s| format!("{s}#{}", self.session.entries));
         let home = self.session.home_requested;
         let inputs = Inputs {
-            agent_open: sidebar.shows(Surface::Agent, cx),
             changes_open: sidebar.shows(Surface::Git, cx),
             local: repository.then_some(status.local),
-            entry: entry.as_deref().filter(|_| !home),
             scope: scope.as_deref().filter(|_| !home),
             always: prefs.experimental.always_show_onboarding_coachmarks,
             progress: prefs.header_coachmarks,
@@ -453,41 +415,36 @@ pub(crate) fn overlay(
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    fn inputs<'a>(entry: Option<&'a str>, local: Option<usize>, progress: Progress) -> Inputs<'a> {
+    fn inputs<'a>(local: Option<usize>, progress: Progress) -> Inputs<'a> {
         Inputs {
-            agent_open: false,
             changes_open: false,
             local,
-            entry,
             scope: Some("/p"),
             always: false,
             progress,
         }
     }
     #[test]
-    fn the_agent_is_introduced_once_and_changes_wait_their_turn() {
+    fn agent_onboarding_coachmark_is_retired_and_changes_introduces_once() {
         let mut c = Coachmarks::default();
         let none = Progress::default();
-        assert_eq!(c.observe(&inputs(Some("/p#1"), Some(0), none)), None);
-        assert_eq!(c.active, Some(Coachmark::Agent));
-        // The first local change queues behind the Agent introduction.
-        c.observe(&inputs(Some("/p#1"), Some(2), none));
-        assert_eq!(c.active, Some(Coachmark::Agent));
-        let mut progress = none;
-        assert!(c.acknowledge(Coachmark::Agent, false, &mut progress));
+        // Entering a project never pops up an Agent onboarding reminder.
+        assert_eq!(c.observe(&inputs(Some(0), none)), None);
+        assert_eq!(c.active, None);
+        // The first local change introduces Changes directly.
+        c.observe(&inputs(Some(2), none));
         assert_eq!(c.active, Some(Coachmark::Changes));
-        assert!(progress.agent && !progress.changes);
         // Opening Changes acknowledges it.
         let opened = Inputs {
             changes_open: true,
-            ..inputs(Some("/p#1"), Some(2), progress)
+            ..inputs(Some(2), none)
         };
         let stored = c.observe(&opened).unwrap();
-        assert!(stored.agent && stored.changes);
+        assert!(stored.changes);
         assert_eq!(c.active, None);
         // Acknowledged introductions never return.
-        c.observe(&inputs(Some("/p#2"), Some(0), stored));
-        c.observe(&inputs(Some("/p#2"), Some(3), stored));
+        c.observe(&inputs(Some(0), stored));
+        c.observe(&inputs(Some(3), stored));
         assert_eq!(c.active, None);
     }
     /// `waits for a real zero-to-dirty transition before offering Changes`,
@@ -496,13 +453,10 @@ mod tests {
     #[test]
     fn changes_wait_for_a_first_edit_in_a_clean_workspace() {
         let mut c = Coachmarks::default();
-        let agent_seen = Progress {
-            agent: true,
-            changes: false,
-        };
+        let none = Progress::default();
         let at = |scope: &'static str, local| Inputs {
             scope: Some(scope),
-            ..inputs(Some("/p#1"), local, agent_seen)
+            ..inputs(local, none)
         };
         // Already dirty when first seen, and still dirty: no edit happened.
         c.observe(&at("/p", Some(3)));
@@ -521,27 +475,22 @@ mod tests {
         assert_eq!(c.active, Some(Coachmark::Changes));
     }
     #[test]
-    fn an_open_agent_needs_no_introduction_and_the_experiment_repeats_them() {
+    fn experiment_repeats_changes_coachmark_without_reintroducing_agent() {
         let mut c = Coachmarks::default();
-        let none = Progress::default();
-        let open = Inputs {
-            agent_open: true,
-            ..inputs(Some("/p#1"), None, none)
-        };
-        assert!(c.observe(&open).unwrap().agent);
-        assert_eq!(c.active, None);
         let seen = Progress {
             agent: true,
             changes: true,
         };
-        let always = |entry, local| Inputs {
+        let always = |local| Inputs {
             always: true,
-            ..inputs(entry, local, seen)
+            ..inputs(local, seen)
         };
-        c.observe(&always(Some("/p#2"), Some(1)));
-        assert_eq!(c.active, Some(Coachmark::Agent));
-        let mut progress = seen;
-        assert!(!c.acknowledge(Coachmark::Agent, true, &mut progress));
+        c.observe(&always(Some(0)));
+        assert_eq!(c.active, None);
+        c.observe(&always(Some(1)));
         assert_eq!(c.active, Some(Coachmark::Changes));
+        let mut progress = seen;
+        assert!(!c.acknowledge(Coachmark::Changes, true, &mut progress));
+        assert_eq!(c.active, None);
     }
 }

@@ -205,7 +205,7 @@ fn workbench_tabs_splits_and_project_switch_retain_the_same_native_history(
         s.session.docs.update(cx, |d, _| {
             d.state_mut()
                 .unwrap()
-                .split(crate::editor::workbench::layout::Direction::Horizontal)
+                .split(crate::file_bench::workbench::layout::Direction::Horizontal)
         });
         s.session
             .docs
@@ -796,7 +796,7 @@ fn renaming_a_hidden_document_rebinds_its_native_history_without_changing_focus(
 }
 #[gpui::test]
 fn csv_references_use_real_workspace_and_follow_directory_rebinds(cx: &mut TestAppContext) {
-    use crate::editor::navigation::Reference;
+    use crate::file_bench::navigation::Reference;
     fn settle(
         view: &Entity<Shell>,
         cx: &mut VisualTestContext,
@@ -819,7 +819,7 @@ fn csv_references_use_real_workspace_and_follow_directory_rebinds(cx: &mut TestA
             w.draw(cx).clear(cx);
         });
     }
-    fn path(csv: &Entity<crate::editor::csv::CsvEditor>, cx: &App, row: usize) -> Option<String> {
+    fn path(csv: &Entity<crate::file_bench::viewers::csv::CsvEditor>, cx: &App, row: usize) -> Option<String> {
         match csv.read(cx).reference(row, 1) {
             Some(Reference::Workspace { path, .. }) => path,
             _ => None,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ensurePersonalCloudSpace, listCloudOrganizations, type DesktopCloudSession } from "../../../lib/cloudApi";
 import type { CloudSpace } from "../../../lib/workspaceHomeModel";
+import { isLiveryFamily, normalizeLiverySeed } from "../livery";
 import { readCachedSpaces, writeCachedSpaces } from "../workbench/homepageCloudCatalogCache";
 
 const NO_SPACES: CloudSpace[] = [];
@@ -35,7 +36,9 @@ export function useCloudSpaces({ enabled, visible, session, apiBaseUrl }: {
         const spaces = organizations.map((org): CloudSpace => ({ id: org.id, name: org.name,
           kind: "space", canCreateProjects: org.can_create_projects === true,
           isDefault: org.is_default === true, role: org.role, canManageSpace: org.can_manage_space === true,
-          planId: typeof org.billing_plan_id === "string" ? org.billing_plan_id : null }));
+          planId: typeof org.billing_plan_id === "string" ? org.billing_plan_id : null,
+          liveryFamily: isLiveryFamily(org.livery_family) ? org.livery_family : null,
+          liverySeed: normalizeLiverySeed(org.livery_seed) }));
         spaces.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
         if (!valid()) return;
         if (accountScope) writeCachedSpaces(accountScope, spaces);

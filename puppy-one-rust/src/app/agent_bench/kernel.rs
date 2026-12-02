@@ -44,7 +44,11 @@ impl AgentCore {
         let (bench, launcher) = compose(window, cx);
         bench.update(cx, |b, _| b.set_global_tabs(is_agent));
         let store = preferences.clone();
-        launcher.update(cx, |l, cx| l.set_preference_store(store, cx));
+        let catalog_for_launcher = catalog.clone();
+        launcher.update(cx, |l, cx| {
+            l.set_preference_store(store, cx);
+            l.set_cloud_catalog(catalog_for_launcher, cx);
+        });
         let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
         let sidebar = cx.new(|cx| {
             AgentSidebar::new(sessions.clone(), catalog, preferences.clone(), window, cx)

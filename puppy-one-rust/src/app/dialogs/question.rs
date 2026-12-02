@@ -1,9 +1,9 @@
-//! A viewer's question (`editor::question`) as the product's dialog
+//! A viewer's question (`file_bench::question`) as the product's dialog
 //! (`HtmlFolderAccessDialog`'s shape): a 420px `DesktopDialog` with the
 //! title, the description, and the two answers. The default answer holds
 //! the focus, and closing or dismissing the dialog gives it.
 use super::{DialogKey, DialogLayer};
-use crate::editor::question::Question;
+use crate::file_bench::question::Question;
 use crate::theme;
 use crate::ui::{
     appearance::ActiveAppearance,
@@ -17,7 +17,7 @@ type Respond = Rc<dyn Fn(bool, &mut App)>;
 
 /// Questions ask over the window that put them, on its dialog layer.
 pub(in crate::app) fn install() {
-    crate::editor::question::set_asker(ask);
+    crate::file_bench::question::set_asker(ask);
 }
 
 fn ask(question: Question, cx: &mut App) {

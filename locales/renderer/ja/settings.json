@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "コンピュータモード",
   "experimental.computerMode.detail": "クラウドスペースとこのコンピュータ上の作業環境を画面付きの小さなコンピュータとして表示し、通常のフォルダを下部にまとめます。",
   "experimental.isolatedAgentSandboxes.title": "分離された Agent サンドボックス",
-  "experimental.isolatedAgentSandboxes.detail": "クラウドコンピューター設定にプロジェクト単位のスイッチを表示し、外部 Agent ごとに独立したサンドボックスから共有ワークスペースをマウントします。"
+  "experimental.isolatedAgentSandboxes.detail": "クラウドコンピューター設定にプロジェクト単位のスイッチを表示し、外部 Agent ごとに独立したサンドボックスから共有ワークスペースをマウントします。",
+  "space.livery.title": "リバリー",
+  "space.livery.description": "クラウドコンピュータのヘッダーに、メンバー全員共通の柄が表示されます。",
+  "space.livery.current": "現在の柄",
+  "space.livery.currentHint": "同じファミリー内で別の柄を生成します。番号も更新されます。",
+  "space.livery.reroll": "別の柄にする",
+  "space.livery.family.camo": "迷彩",
+  "space.livery.family.stars": "星図",
+  "space.livery.family.tartan": "タータン",
+  "space.livery.family.topo": "等高線",
+  "space.livery.family.crackle": "貫入",
+  "space.livery.family.signal": "波形"
 }

@@ -17,6 +17,7 @@ mod repository;
 mod screen;
 mod spaces;
 mod workspace_agents;
+mod workspace_presence;
 
 #[cfg(test)]
 pub use agent::{CloudAgentController, CloudAgentConversation, Hub, LABEL as HOSTED_AGENT_LABEL};
@@ -52,3 +53,4 @@ pub use workspace_agents::Invite;
 #[cfg(feature = "dev-capture")]
 pub use workspace_agents::lab_client as lab_agents_client;
 pub use workspace_agents::{CloudAgents, CopyStatus, InvitePhase, Opener, status as agent_status};
+pub use workspace_presence::CloudPresence;

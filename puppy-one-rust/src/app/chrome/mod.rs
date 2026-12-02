@@ -126,6 +126,9 @@ impl WindowChrome {
         .detach();
         cx.observe(&coachmarks, |_, _, cx| cx.notify()).detach();
         cx.observe(&owners.panes, |_, _, cx| cx.notify()).detach();
+        cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
+        let spaces = crate::features::cloud::global_spaces(cx);
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         observe_slice(
             &owners.preferences,
             |store| store.state.workspace_view,
@@ -424,12 +427,10 @@ impl WindowChrome {
             }
         }
         if agent {
-            let introduced = coachmarks.active() == Some(Coachmark::Agent);
             let button = header::agent_entry(sidebar.shows(Surface::Agent, cx))
-                .when(introduced, |b| b.variant(ButtonVariant::TitlebarCoachmark))
                 .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)))
                 .into_any_element();
-            actions.push(coachmarks.anchor(Coachmark::Agent, button));
+            actions.push(button);
         }
         actions.extend(self.sign_in_button(cx));
         actions
@@ -480,7 +481,12 @@ impl WindowChrome {
             return self.sign_in(bar, cx);
         }
         if self.workspace_view(cx) == WorkspaceView::Agent {
-            let mut bar = header::TitleBar::new();
+            let cloud = o.cloud.read(cx);
+            let livery = self.titlebar_livery(cx);
+            let members = (!session.opening)
+                .then(|| cloud.members_control(cx))
+                .flatten();
+            let mut bar = header::TitleBar::new().livery(livery).members(members);
             let panes = o.panes.read(cx);
             let left_open = panes.explorer().open;
             let right_open = panes.right().open;
@@ -490,7 +496,12 @@ impl WindowChrome {
             }
             return bar.action(self.toggle_right_sidebar_button(right_open));
         }
-        let mut bar = header::TitleBar::new();
+        let cloud = o.cloud.read(cx);
+        let livery = self.titlebar_livery(cx);
+        let members = (!session.opening)
+            .then(|| cloud.members_control(cx))
+            .flatten();
+        let mut bar = header::TitleBar::new().livery(livery).members(members);
         if !o.panes.read(cx).explorer().open {
             bar = bar.leading(self.expand_explorer());
         }
@@ -504,6 +515,18 @@ impl WindowChrome {
             bar = bar.action(action);
         }
         bar
+    }
+    /// Space livery for the Header whenever a Cloud Computer project is active
+    /// or opening (both Personal and Team Spaces); plain `None` for local folders.
+    pub(super) fn titlebar_livery(&self, cx: &App) -> Option<header::TitleBarLivery> {
+        let cloud = self.owners.cloud.read(cx);
+        let (spec, _, _) = cloud.active_cloud_livery(cx)?;
+        let presence = cloud.presence.read(cx);
+        Some(header::TitleBarLivery {
+            spec,
+            members: presence.star_members(),
+            activity_buckets: presence.activity_buckets.clone(),
+        })
     }
     /// `windowNavigation.trailing`: Sign in at the Header's end while the
     /// account is available and no one is signed in (`HeaderSignInButton`).

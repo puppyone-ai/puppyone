@@ -4,6 +4,7 @@ import {
   isCloudSessionForApiBase,
   type DesktopCloudSession,
 } from "../../../lib/cloudApi";
+import type { LiveryFamily } from "../../cloud/livery";
 import { SettingsSectionHeader } from "../components";
 import { SpaceSettings } from "./SpaceSettings";
 
@@ -13,6 +14,8 @@ export function SpaceSettingsView({
   cloudSessionRestoring = false,
   organizationId,
   spaceName,
+  liveryFamily,
+  liverySeed,
   personal = false,
   cloudApiBaseUrl,
   onCloudSessionChange,
@@ -24,6 +27,8 @@ export function SpaceSettingsView({
   cloudSessionRestoring?: boolean;
   organizationId?: string | null;
   spaceName?: string | null;
+  liveryFamily?: LiveryFamily | null;
+  liverySeed?: number | null;
   /** The account's own Space: always "Personal", never renamed. */
   personal?: boolean;
   cloudApiBaseUrl: string | null;
@@ -50,6 +55,7 @@ export function SpaceSettingsView({
               {organizationId && <SpaceSettings
                 key={`${session.user_id}:${session.session_generation}:${apiBaseUrl}:${organizationId}`}
                 session={session} organizationId={organizationId} name={spaceName ?? ""} personal={personal}
+                liveryFamily={liveryFamily} liverySeed={liverySeed}
                 apiBaseUrl={apiBaseUrl} onSessionChange={onCloudSessionChange}
                 focusInvite={focusInvite}
                 onChanged={() => onSpaceChange?.()} />}

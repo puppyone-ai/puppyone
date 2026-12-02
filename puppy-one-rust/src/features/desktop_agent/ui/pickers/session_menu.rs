@@ -17,7 +17,7 @@ use crate::localization::t;
 use crate::theme::{self, metric};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, Menu, MenuItem, tooltip};
+use crate::ui::components::{Icon, Menu, MenuItem, Spinner, tooltip};
 use crate::ui::form_input::TextInput;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
@@ -115,29 +115,20 @@ pub fn trigger_summary(
     (model.unwrap_or_else(|| fallback.to_owned()), effort)
 }
 
-/// The composer's session trigger: `[mark] Model  Effort ⌄` in the prompt's
-/// type size and one ink, which lifts to the text colour on hover or while
-/// its menu is open.
-pub fn session_trigger(
+fn trigger_button(
     id: impl Into<ElementId>,
-    selector: impl Into<SharedString>,
-    icon_key: Option<&str>,
-    (label, effort): (String, Option<String>),
+    selector: SharedString,
+    accessibility_label: String,
     open: bool,
     disabled: bool,
     cx: &App,
-) -> gpui_kit::base::Button {
+) -> (gpui_kit::base::Button, Rgba) {
     let t = cx.palette();
     let m = theme::ty();
     let ink = if open { t.text } else { t.muted };
-    let debug_label = label.clone();
-    let selector = selector.into();
-    gpui_kit::base::Button::new(id)
+    let button = gpui_kit::base::Button::new(id)
         .debug_selector(move || selector.to_string())
-        .accessibility_label(format!(
-            "{debug_label} {}",
-            effort.clone().unwrap_or_default()
-        ))
+        .accessibility_label(accessibility_label)
         .h(px(COMPOSER_ACTION))
         .min_w_0()
         .px(px(metric::MENU_ITEM_PADDING_INLINE))
@@ -152,7 +143,26 @@ pub fn session_trigger(
         .when(!disabled, |b| {
             b.cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(t.hover).text_color(t.text))
-        })
+        });
+    (button, ink)
+}
+
+/// The composer's session trigger: `[mark] Model  Effort ⌄` in the prompt's
+/// type size and one ink, which lifts to the text colour on hover or while
+/// its menu is open.
+pub fn session_trigger(
+    id: impl Into<ElementId>,
+    selector: impl Into<SharedString>,
+    icon_key: Option<&str>,
+    (label, effort): (String, Option<String>),
+    open: bool,
+    disabled: bool,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let t = cx.palette();
+    let a11y = format!("{} {}", label, effort.clone().unwrap_or_default());
+    let (button, ink) = trigger_button(id, selector.into(), a11y, open, disabled, cx);
+    button
         .when_some(icon_key, |b, key| {
             b.child(launcher_icon(
                 LauncherIdentity::brand(key),
@@ -165,6 +175,41 @@ pub fn session_trigger(
         .when_some(effort, |b, effort| {
             b.child(div().flex_shrink_0().child(effort))
         })
+        .child(
+            Icon::new("chevron-down")
+                .with_size(px(12.))
+                .stroke(2.)
+                .color(ink),
+        )
+}
+
+/// The composer's session trigger while local Agents or models are loading:
+/// `[spinner] Loading models… ⌄` in the exact same slot and geometry as
+/// [`session_trigger`].
+pub fn loading_session_trigger(
+    id: impl Into<ElementId>,
+    selector: impl Into<SharedString>,
+    spinner_id: impl Into<ElementId>,
+    discovery_selector: Option<&'static str>,
+    open: bool,
+    disabled: bool,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let p = cx.palette();
+    let label = t("puppytwo.picker.loadingModels");
+    let (button, ink) = trigger_button(id, selector.into(), label.to_owned(), open, disabled, cx);
+    let indicator = div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(discovery_selector, |d, sel| {
+            d.debug_selector(move || sel.into())
+        })
+        .child(Spinner::new(spinner_id, p.border, p.subtle));
+    button
+        .child(indicator)
+        .child(div().min_w_0().truncate().child(label))
         .child(
             Icon::new("chevron-down")
                 .with_size(px(12.))
@@ -215,9 +260,9 @@ pub fn composer_toolbar() -> Div {
         .px(px(6.))
 }
 
-/// The composer card around the prompt: the product's card radius, the
-/// raised panel and its border (stronger while focused), with no outer drop
-/// shadow.
+/// The composer card around the prompt: the product's card radius, the chat
+/// canvas surface inside its border (stronger while focused), with no outer
+/// drop shadow.
 pub fn composer_frame(a: &AgentTheme, focused: bool) -> Div {
     v_flex()
         .w_full()

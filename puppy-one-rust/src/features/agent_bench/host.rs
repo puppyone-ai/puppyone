@@ -27,6 +27,9 @@ pub struct LauncherContext {
     /// The tab belongs to the window's global tabs (Puppy Two's sidebar
     /// rows), whose new chats pick their own folder.
     pub global: bool,
+    /// Whether the workbench is running in ADE View (`WorkspaceView::Agent`),
+    /// including while showing an isolated hosted Cloud project container.
+    pub ade_view: bool,
 }
 
 /// What the workbench shows after a change. The host hears it once the
@@ -53,6 +56,17 @@ pub trait AgentBenchHost {
     /// launcher (History), and its mark in `color`.
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String>;
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement>;
+    /// Optional trailing action in an unstarted launcher pane's top bar
+    /// (e.g. `Switch to terminal` in ADE View).
+    fn launcher_bar_action(
+        &self,
+        _group: Id,
+        _tab: Id,
+        _can_terminal: bool,
+        _cx: &App,
+    ) -> Option<AnyElement> {
+        None
+    }
     /// The product mark of the Agent a new chat's prompt starts on.
     fn draft_icon_key(&self, _cx: &App) -> Option<String> {
         None

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Editor internal layering and vocabulary guard (TA-10, TA-30, TA-41, TA-42, TA-60, TA-80, MA-03..MA-16).
+"""Editor internal layering and vocabulary guard (TA-10, TA-15, TA-30, TA-41, TA-42, TA-60, TA-80, MA-03..MA-16).
 
-Enforces Rules R1-R15 across `src/` (excluding `#[cfg(test)]` modules, `tests.rs`,
+Enforces Rules R1-R17 across `src/` (excluding `#[cfg(test)]` modules, `tests.rs`,
 `*_tests.rs`, `tests/` directories and `bench.rs`) against the shrink-only
 baseline in `tools/editor-architecture-baseline.json`:
   - Any new violation not in the baseline fails.
@@ -106,7 +106,7 @@ MARKDOWN_IO_PATTERNS = (
 
 def is_allowed_core_syntax_file(rel: str) -> bool:
     """R14 allowlist for non-test `.rs` files under `src/editor/markdown/core/syntax/`."""
-    sub = Path(rel).relative_to("src/editor/markdown/core/syntax").parts
+    sub = Path(rel).relative_to("src/file_bench/viewers/markdown/core/syntax").parts
     if len(sub) == 1:
         name = sub[0]
         return name in CORE_SYNTAX_ALLOWED_FILES or (name.startswith("tree") and name.endswith(".rs"))
@@ -222,7 +222,7 @@ def resolve_crate_segments(
     if not segments:
         return None
     first = segments[0]
-    if first in ("crate", "po_editor"):
+    if first in ("crate", "po_file_bench"):
         return ["crate", *segments[1:]]
     if first == "self":
         return [*here, *segments[1:]]
@@ -342,7 +342,7 @@ def check_r3_view_vocabulary(rel: str, cleaned: str) -> list[Violation]:
 
 def addon_submodules(root: Path, addon: str) -> set[str]:
     """Private/nested submodule files or folders inside `src/editor/markdown/addons/<addon>/`."""
-    addon_dir = root / "src/editor/markdown/addons" / addon
+    addon_dir = root / "src/file_bench/viewers/markdown/addons" / addon
     if not addon_dir.is_dir():
         return set()
     subs: set[str] = set()
@@ -355,7 +355,7 @@ def addon_submodules(root: Path, addon: str) -> set[str]:
 
 
 def markdown_root_submodules(root: Path) -> set[str]:
-    md_mod = root / "src/editor/markdown/mod.rs"
+    md_mod = root / "src/file_bench/viewers/markdown/mod.rs"
     extra: set[str] = set()
     if md_mod.exists():
         cleaned = strip_all_test_mods(md_mod.read_text(encoding="utf-8"))
@@ -392,31 +392,32 @@ def scan_repository(root: Path) -> list[Violation]:
         cleaned = strip_all_test_mods(raw_text)
         refs, uses_gpui = collect_file_references(root, path, cleaned)
 
-        in_text = rel.startswith("src/editor/text/")
-        in_view = rel.startswith("src/editor/view/")
-        in_markdown = rel.startswith("src/editor/markdown/")
-        in_md_core = rel.startswith("src/editor/markdown/core/")
-        in_md_decorations = rel.startswith("src/editor/markdown/core/decorations/")
-        in_md_core_widgets = rel.startswith("src/editor/markdown/core/widgets/")
-        in_md_core_syntax = rel.startswith("src/editor/markdown/core/syntax/")
-        in_md_features = rel.startswith("src/editor/markdown/features/")
-        in_md_html_feature = rel.startswith("src/editor/markdown/features/html/")
-        in_md_composition = rel.startswith("src/editor/markdown/composition/")
-        in_md_shared = rel.startswith("src/editor/markdown/shared/")
-        in_md_platform = rel.startswith("src/editor/markdown/platform/")
-        in_md_io_allowed = rel.startswith("src/editor/markdown/platform/brokers/") or rel.startswith(
-            "src/editor/markdown/platform/policy/"
+        in_engines = rel.startswith("src/file_bench/engines/")
+        in_text = rel.startswith("src/file_bench/engines/text/")
+        in_view = rel.startswith("src/file_bench/engines/view/")
+        in_markdown = rel.startswith("src/file_bench/viewers/markdown/")
+        in_md_core = rel.startswith("src/file_bench/viewers/markdown/core/")
+        in_md_decorations = rel.startswith("src/file_bench/viewers/markdown/core/decorations/")
+        in_md_core_widgets = rel.startswith("src/file_bench/viewers/markdown/core/widgets/")
+        in_md_core_syntax = rel.startswith("src/file_bench/viewers/markdown/core/syntax/")
+        in_md_features = rel.startswith("src/file_bench/viewers/markdown/features/")
+        in_md_html_feature = rel.startswith("src/file_bench/viewers/markdown/features/html/")
+        in_md_composition = rel.startswith("src/file_bench/viewers/markdown/composition/")
+        in_md_shared = rel.startswith("src/file_bench/viewers/markdown/shared/")
+        in_md_platform = rel.startswith("src/file_bench/viewers/markdown/platform/")
+        in_md_io_allowed = rel.startswith("src/file_bench/viewers/markdown/platform/brokers/") or rel.startswith(
+            "src/file_bench/viewers/markdown/platform/policy/"
         )
-        in_md_addons = rel.startswith("src/editor/markdown/addons/")
+        in_md_addons = rel.startswith("src/file_bench/viewers/markdown/addons/")
 
         own_feature = None
         if in_md_features:
-            rest = Path(rel).relative_to("src/editor/markdown/features").parts
+            rest = Path(rel).relative_to("src/file_bench/viewers/markdown/features").parts
             own_feature = Path(rest[0]).stem if rest else None
 
         own_addon = None
         if in_md_addons:
-            rest = Path(rel).relative_to("src/editor/markdown/addons").parts
+            rest = Path(rel).relative_to("src/file_bench/viewers/markdown/addons").parts
             own_addon = Path(rest[0]).stem if rest else None
 
         # R3: generic view vocabulary
@@ -469,7 +470,7 @@ def scan_repository(root: Path) -> list[Violation]:
         # R15 (MA-14): DNS/proxy network checks only in `platform/policy/network.rs`;
         # workspace SVG rasterization only via `platform/policy/svg.rs`.
         if in_markdown:
-            if rel != "src/editor/markdown/platform/policy/network.rs":
+            if rel != "src/file_bench/viewers/markdown/platform/policy/network.rs":
                 has_dns = bool(re.search(r"\bto_socket_addrs\b", cleaned))
                 has_proxy = any(
                     len(s) >= 3 and s[0] == "crate" and s[1] == "platform" and s[2] == "proxy"
@@ -482,7 +483,7 @@ def scan_repository(root: Path) -> list[Violation]:
                         key,
                         f"[R15] {rel}: DNS/proxy checks are only allowed in `markdown/platform/policy/network.rs`",
                     )
-            if rel != "src/editor/markdown/platform/policy/svg.rs":
+            if rel != "src/file_bench/viewers/markdown/platform/policy/svg.rs":
                 has_raw_svg = any(
                     len(s) >= 3 and s[0] == "crate" and s[1] == "platform" and s[2] == "svg"
                     for s in refs
@@ -495,35 +496,77 @@ def scan_repository(root: Path) -> list[Violation]:
                         f"[R15] {rel}: SVG rasterization must route through `markdown/platform/policy/svg.rs`",
                     )
 
+        # R16 (TA-15): GPUI-native synchronous layout — forbid post-prepaint
+        # height-measurement feedback loops (`on_children_prepainted`) in
+        # Markdown widgets and forbid no-op `window.refresh()` inside
+        # `on_children_prepainted` anywhere under `src/editor/`.
+        if in_markdown and re.search(r"\.on_children_prepainted\s*\(", cleaned):
+            key = f"prepaint-measure-loop {rel}"
+            record(
+                "R16",
+                key,
+                f"[R16] {rel}: `on_children_prepainted` forbidden in Markdown; return `BlockLayout::Auto` for synchronous `layout_as_root` sizing",
+            )
+        elif rel.startswith("src/file_bench/") and ".on_children_prepainted(" in cleaned:
+            for match in re.finditer(r"\.on_children_prepainted\s*\(", cleaned):
+                end = rust_paths.matching(cleaned, match.end() - 1)
+                if re.search(r"\.\s*refresh\s*\(\s*\)", cleaned[match.end() : end]):
+                    key = f"prepaint-refresh-noop {rel}"
+                    record(
+                        "R16",
+                        key,
+                        f"[R16] {rel}: `window.refresh()` inside `on_children_prepainted` is a silent GPUI no-op",
+                    )
+                    break
+
         for segs in refs:
-            if len(segs) < 3 or segs[0] != "crate" or segs[1] != "editor":
+            if len(segs) < 3 or segs[0] != "crate" or segs[1] != "file_bench":
                 continue
             area = segs[2]
 
-            # R1: `src/editor/text/` -> no `editor::{view, markdown, csv, code}`
-            if in_text and area in ("view", "markdown", "csv", "code"):
-                key = f"text-import {rel} -> editor/{area}"
-                record("R1", key, f"[R1] {rel}: text kernel imports `editor::{area}`")
+            # R1: `src/file_bench/engines/text/` -> no `engines::view` or `viewers/*`
+            if in_text:
+                if area == "engines" and len(segs) >= 4 and segs[3] == "view":
+                    key = f"text-import {rel} -> engines/view"
+                    record("R1", key, f"[R1] {rel}: text kernel imports `engines::view`")
+                elif area == "viewers":
+                    target = segs[3] if len(segs) >= 4 else "viewers"
+                    key = f"text-import {rel} -> viewers/{target}"
+                    record("R1", key, f"[R1] {rel}: text kernel imports `viewers::{target}`")
 
-            # R2: `src/editor/view/` -> no `editor::{markdown, csv, code}`
-            if in_view and area in ("markdown", "csv", "code"):
-                key = f"view-import {rel} -> editor/{area}"
-                record("R2", key, f"[R2] {rel}: generic view imports format `editor::{area}`")
+            # R2: `src/file_bench/engines/view/` -> no `viewers/{markdown, csv, code}`
+            if in_view and area == "viewers" and len(segs) >= 4 and segs[3] in ("markdown", "csv", "code"):
+                key = f"view-import {rel} -> viewers/{segs[3]}"
+                record("R2", key, f"[R2] {rel}: generic view imports format `viewers::{segs[3]}`")
 
-            if area != "markdown":
+            # R17 (FileBench layer discipline): `src/file_bench/engines/` must not
+            # depend upward on `file_bench::viewers` or outer host modules
+            # (`workbench`, `host`, `registry`). (`engines/view/editor` may use
+            # `document_session::models::ModelHandle` as its document-history port.)
+            if in_engines:
+                if area == "viewers":
+                    target = segs[3] if len(segs) >= 4 else "viewers"
+                    if not (in_view and target in ("markdown", "csv", "code")) and not in_text:
+                        key = f"engine-inversion {rel} -> viewers/{target}"
+                        record("R17", key, f"[R17] {rel}: engine layer imports `file_bench::viewers::{target}`")
+                elif area in ("workbench", "host", "registry"):
+                    key = f"engine-inversion {rel} -> {area}"
+                    record("R17", key, f"[R17] {rel}: engine layer imports FileBench host `file_bench::{area}`")
+
+            if not (area == "viewers" and len(segs) >= 4 and segs[3] == "markdown"):
                 continue
 
-            md_sub = segs[3] if len(segs) >= 4 else None
+            md_sub = segs[4] if len(segs) >= 5 else None
 
             # R13 (MA-07, MA-12): `features::html::render` only imported by `features/html/` and `composition/`.
             if (
                 in_markdown
                 and not in_md_html_feature
                 and not in_md_composition
-                and len(segs) >= 6
-                and segs[3] == "features"
-                and segs[4] == "html"
-                and segs[5] == "render"
+                and len(segs) >= 7
+                and segs[4] == "features"
+                and segs[5] == "html"
+                and segs[6] == "render"
             ):
                 key = f"html-render-boundary {rel} -> features/html/render"
                 record(
@@ -532,32 +575,35 @@ def scan_repository(root: Path) -> list[Violation]:
                     f"[R13] {rel}: `features::html::render` may only be imported by `features/html/` and `composition/` (use `shared::preview`)",
                 )
 
-            # R9: outside `src/editor/markdown/`, only root `editor::markdown` exports may be used.
+            # R9: outside `src/file_bench/viewers/markdown/`, only root `viewers::markdown` exports may be used.
             if not in_markdown and md_sub in md_internals:
                 detail = (
-                    f"markdown/{md_sub}/{segs[4]}"
-                    if len(segs) >= 5 and md_sub in ("core", "features", "addons")
+                    f"markdown/{md_sub}/{segs[5]}"
+                    if len(segs) >= 6 and md_sub in ("core", "features", "addons")
                     else f"markdown/{md_sub}"
                 )
                 key = f"markdown-internal {rel} -> {detail}"
                 record(
                     "R9",
                     key,
-                    f"[R9] {rel}: external module reaches into `editor::markdown::{md_sub}`; use `editor::markdown` root exports",
+                    f"[R9] {rel}: external module reaches into `viewers::markdown::{md_sub}`; use `viewers::markdown` root exports",
                 )
 
             # R8 (host install): outside `markdown/addons/`, only the Markdown extension
             # host (`mod.rs` / `extension.rs`) may reference `markdown::addons`, and only
             # through each add-on's root module.
             if not in_md_addons and md_sub == "addons":
-                addon_name = segs[4] if len(segs) >= 5 else "*"
-                sub_name = segs[5] if len(segs) >= 6 else None
-                if rel not in ("src/editor/markdown/mod.rs", "src/editor/markdown/extension.rs"):
+                addon_name = segs[5] if len(segs) >= 6 else "*"
+                sub_name = segs[6] if len(segs) >= 7 else None
+                if rel not in (
+                    "src/file_bench/viewers/markdown/mod.rs",
+                    "src/file_bench/viewers/markdown/extension.rs",
+                ):
                     key = f"addon-boundary {rel} -> addons/{addon_name}"
                     record(
                         "R8",
                         key,
-                        f"[R8] {rel}: only `src/editor/markdown/{{mod,extension}}.rs` may install `markdown::addons::{addon_name}`",
+                        f"[R8] {rel}: only `src/file_bench/viewers/markdown/{{mod,extension}}.rs` may install `markdown::addons::{addon_name}`",
                     )
                 elif addon_name != "*" and sub_name and sub_name in addon_submodules(root, addon_name):
                     key = f"addon-boundary {rel} -> addons/{addon_name}/{sub_name}"
@@ -570,8 +616,8 @@ def scan_repository(root: Path) -> list[Violation]:
             # R4: `markdown/core/` -> no `features` or `composition`
             if in_md_core and md_sub in ("features", "composition"):
                 target = (
-                    f"features/{segs[4]}"
-                    if md_sub == "features" and len(segs) >= 5
+                    f"features/{segs[5]}"
+                    if md_sub == "features" and len(segs) >= 6
                     else md_sub
                 )
                 key = f"core-import {rel} -> {target}"
@@ -582,8 +628,8 @@ def scan_repository(root: Path) -> list[Violation]:
                 if md_sub == "composition":
                     key = f"feature-import {rel} -> composition"
                     record("R5", key, f"[R5] {rel}: feature `{own_feature}` imports `composition`")
-                elif md_sub == "features" and len(segs) >= 5 and segs[4] != own_feature:
-                    target = f"features/{segs[4]}"
+                elif md_sub == "features" and len(segs) >= 6 and segs[5] != own_feature:
+                    target = f"features/{segs[5]}"
                     key = f"feature-import {rel} -> {target}"
                     record(
                         "R5",
@@ -594,8 +640,8 @@ def scan_repository(root: Path) -> list[Violation]:
             # R6: `markdown/shared/` -> no `markdown/{core, features, composition, platform, addons}`
             if in_md_shared and md_sub in ("core", "features", "composition", "platform", "addons"):
                 target = (
-                    f"features/{segs[4]}"
-                    if md_sub == "features" and len(segs) >= 5
+                    f"features/{segs[5]}"
+                    if md_sub == "features" and len(segs) >= 6
                     else md_sub
                 )
                 key = f"shared-import {rel} -> {target}"
@@ -604,8 +650,8 @@ def scan_repository(root: Path) -> list[Violation]:
             # R7: `markdown/platform/` -> no `markdown/{features, composition}`
             if in_md_platform and md_sub in ("features", "composition"):
                 target = (
-                    f"features/{segs[4]}"
-                    if md_sub == "features" and len(segs) >= 5
+                    f"features/{segs[5]}"
+                    if md_sub == "features" and len(segs) >= 6
                     else md_sub
                 )
                 key = f"platform-import {rel} -> {target}"
@@ -615,14 +661,14 @@ def scan_repository(root: Path) -> list[Violation]:
             if in_md_addons:
                 if md_sub in ("features", "composition", "platform", "shared"):
                     target = (
-                        f"features/{segs[4]}"
-                        if md_sub == "features" and len(segs) >= 5
+                        f"features/{segs[5]}"
+                        if md_sub == "features" and len(segs) >= 6
                         else md_sub
                     )
                     key = f"addon-boundary {rel} -> {target}"
                     record("R8", key, f"[R8] {rel}: add-on `{own_addon}` imports `{target}`")
-                elif md_sub == "addons" and len(segs) >= 5 and segs[4] != own_addon:
-                    target = f"addons/{segs[4]}"
+                elif md_sub == "addons" and len(segs) >= 6 and segs[5] != own_addon:
+                    target = f"addons/{segs[5]}"
                     key = f"addon-boundary {rel} -> {target}"
                     record(
                         "R8",
@@ -630,12 +676,12 @@ def scan_repository(root: Path) -> list[Violation]:
                         f"[R8] {rel}: add-on `{own_addon}` imports sibling `{target}`",
                     )
                 elif md_sub == "core":
-                    tail = tuple(segs[4:])
+                    tail = tuple(segs[5:])
                     allowed = bool(tail) and any(
                         tail[: len(port)] == port for port in ADDON_CORE_PORTS
                     )
                     if not allowed:
-                        sub_desc = "/".join(segs[4:6]) if len(segs) >= 5 else "root"
+                        sub_desc = "/".join(segs[5:7]) if len(segs) >= 6 else "root"
                         key = f"addon-boundary {rel} -> core/{sub_desc}"
                         record(
                             "R8",
@@ -652,15 +698,15 @@ def run_self_tests() -> None:
         (
             "R1",
             {
-                "src/editor/text/bad.rs": "use crate::editor::view::EditorView;\n",
-                "src/editor/text/bad_fmt.rs": "fn f() { let _ = crate::editor::csv::Model; }\n",
+                "src/file_bench/engines/text/bad.rs": "use crate::file_bench::engines::view::EditorView;\n",
+                "src/file_bench/engines/text/bad_fmt.rs": "fn f() { let _ = crate::file_bench::viewers::csv::Model; }\n",
             },
             {"R1"},
         ),
         (
             "R2",
             {
-                "src/editor/view/bad.rs": "use super::super::markdown::MarkdownExtension;\n",
+                "src/file_bench/engines/view/bad.rs": "use super::super::super::viewers::markdown::MarkdownExtension;\n",
             },
             {"R2"},
         ),
@@ -668,47 +714,47 @@ def run_self_tests() -> None:
             "R3",
             {
                 # Font style words outside `actions!` / `EditIntent` must NOT trigger R3.
-                "src/editor/view/style.rs": "pub struct S { pub Italic: bool, pub Underline: bool }\n",
-                "src/editor/view/mod.rs": "actions!(puppy_editor, [MoveLeft, ToggleBold]);\n",
-                "src/editor/view/extension.rs": "pub enum EditIntent { Enter, Heading(u8), Quote }\n",
+                "src/file_bench/engines/view/style.rs": "pub struct S { pub Italic: bool, pub Underline: bool }\n",
+                "src/file_bench/engines/view/mod.rs": "actions!(puppy_editor, [MoveLeft, ToggleBold]);\n",
+                "src/file_bench/engines/view/extension.rs": "pub enum EditIntent { Enter, Heading(u8), Quote }\n",
             },
             {"R3"},
         ),
         (
             "R4",
             {
-                "src/editor/markdown/core/plans.rs": "use crate::editor::markdown::features::math::tex;\n",
+                "src/file_bench/viewers/markdown/core/plans.rs": "use crate::file_bench::viewers::markdown::features::math::tex;\n",
             },
             {"R4"},
         ),
         (
             "R5",
             {
-                "src/editor/markdown/features/callout/mod.rs": "use super::table::TableFeature;\n",
-                "src/editor/markdown/features/callout/widget.rs": "use super::super::composition::FEATURES;\n",
+                "src/file_bench/viewers/markdown/features/callout/mod.rs": "use super::table::TableFeature;\n",
+                "src/file_bench/viewers/markdown/features/callout/widget.rs": "use super::super::composition::FEATURES;\n",
             },
             {"R5"},
         ),
         (
             "R6",
             {
-                "src/editor/markdown/shared/helper.rs": "use crate::editor::markdown::core::plans::Plan;\n",
+                "src/file_bench/viewers/markdown/shared/helper.rs": "use crate::file_bench::viewers::markdown::core::plans::Plan;\n",
             },
             {"R6"},
         ),
         (
             "R7",
             {
-                "src/editor/markdown/platform/broker.rs": "use crate::editor::markdown::features::image::cache;\n",
+                "src/file_bench/viewers/markdown/platform/broker.rs": "use crate::file_bench::viewers::markdown::features::image::cache;\n",
             },
             {"R7"},
         ),
         (
             "R8-inside-addon",
             {
-                "src/editor/markdown/addons/block_drag/mod.rs": (
-                    "use crate::editor::markdown::core::commands::block_move;\n"
-                    "use crate::editor::markdown::core::plans::Plan;\n"
+                "src/file_bench/viewers/markdown/addons/block_drag/mod.rs": (
+                    "use crate::file_bench::viewers::markdown::core::commands::block_move;\n"
+                    "use crate::file_bench::viewers::markdown::core::plans::Plan;\n"
                 ),
             },
             {"R8"},
@@ -716,27 +762,27 @@ def run_self_tests() -> None:
         (
             "R8-cross-addon-and-host",
             {
-                "src/editor/markdown/mod.rs": (
+                "src/file_bench/viewers/markdown/mod.rs": (
                     "pub mod addons;\n"
                     "mod extension;\n"
                 ),
-                "src/editor/markdown/extension.rs": (
+                "src/file_bench/viewers/markdown/extension.rs": (
                     "use super::addons::block_drag::BlockDragAddon;\n"
                     "use super::addons::block_drag::internal::State;\n"
                 ),
-                "src/editor/markdown/addons/block_drag/mod.rs": "pub mod internal;\npub struct BlockDragAddon;\n",
-                "src/editor/markdown/addons/block_drag/internal.rs": "pub struct State;\n",
-                "src/editor/markdown/addons/other/mod.rs": "use super::block_drag::State;\n",
+                "src/file_bench/viewers/markdown/addons/block_drag/mod.rs": "pub mod internal;\npub struct BlockDragAddon;\n",
+                "src/file_bench/viewers/markdown/addons/block_drag/internal.rs": "pub struct State;\n",
+                "src/file_bench/viewers/markdown/addons/other/mod.rs": "use super::block_drag::State;\n",
             },
             {"R8"},
         ),
         (
             "R9",
             {
-                "src/editor/markdown/mod.rs": "pub mod core;\npub struct MarkdownExtension;\n",
+                "src/file_bench/viewers/markdown/mod.rs": "pub mod core;\npub struct MarkdownExtension;\n",
                 "src/app/caller.rs": (
-                    "use crate::editor::markdown::MarkdownExtension;\n"
-                    "use crate::editor::markdown::core::links::find_links;\n"
+                    "use crate::file_bench::viewers::markdown::MarkdownExtension;\n"
+                    "use crate::file_bench::viewers::markdown::core::links::find_links;\n"
                 ),
             },
             {"R9"},
@@ -746,30 +792,30 @@ def run_self_tests() -> None:
             {
                 # `decorations/` and `core/widgets/` may reference `gpui`; `core/plans.rs`, `text/`,
                 # and feature `model.rs` / `plan.rs` may not.
-                "src/editor/markdown/core/decorations/mod.rs": "use gpui::*;\n",
-                "src/editor/markdown/core/widgets/mod.rs": "use gpui::px;\n",
-                "src/editor/markdown/core/plans.rs": "use gpui::px;\n",
-                "src/editor/markdown/features/math/model.rs": "use gpui::Rgba;\n",
-                "src/editor/markdown/features/math/plan.rs": "fn f() { let _ = gpui::px(1.); }\n",
-                "src/editor/text/rope.rs": "fn f() { let _ = gpui::px(1.0); }\n",
+                "src/file_bench/viewers/markdown/core/decorations/mod.rs": "use gpui::*;\n",
+                "src/file_bench/viewers/markdown/core/widgets/mod.rs": "use gpui::px;\n",
+                "src/file_bench/viewers/markdown/core/plans.rs": "use gpui::px;\n",
+                "src/file_bench/viewers/markdown/features/math/model.rs": "use gpui::Rgba;\n",
+                "src/file_bench/viewers/markdown/features/math/plan.rs": "fn f() { let _ = gpui::px(1.); }\n",
+                "src/file_bench/engines/text/rope.rs": "fn f() { let _ = gpui::px(1.0); }\n",
             },
             {"R10"},
         ),
         (
             "R11",
             {
-                "src/editor/markdown/ok.rs": "// ok\n" * MAX_MARKDOWN_FILE_LINES,
-                "src/editor/markdown/too_big.rs": "// big\n" * (MAX_MARKDOWN_FILE_LINES + 1),
-                "src/editor/markdown/tests/big_test.rs": "// test\n" * (MAX_MARKDOWN_FILE_LINES + 50),
+                "src/file_bench/viewers/markdown/ok.rs": "// ok\n" * MAX_MARKDOWN_FILE_LINES,
+                "src/file_bench/viewers/markdown/too_big.rs": "// big\n" * (MAX_MARKDOWN_FILE_LINES + 1),
+                "src/file_bench/viewers/markdown/tests/big_test.rs": "// test\n" * (MAX_MARKDOWN_FILE_LINES + 50),
             },
             {"R11"},
         ),
         (
             "R12",
             {
-                "src/editor/markdown/platform/brokers/assets/fetch.rs": "fn f() { let _ = reqwest::Client::new(); }\n",
-                "src/editor/markdown/platform/policy/asset.rs": "fn f() { let _ = std::fs::metadata(\"a\"); }\n",
-                "src/editor/markdown/features/html/mod.rs": (
+                "src/file_bench/viewers/markdown/platform/brokers/assets/fetch.rs": "fn f() { let _ = reqwest::Client::new(); }\n",
+                "src/file_bench/viewers/markdown/platform/policy/asset.rs": "fn f() { let _ = std::fs::metadata(\"a\"); }\n",
+                "src/file_bench/viewers/markdown/features/html/mod.rs": (
                     "fn f() { let _ = std::fs::read(\"a\"); let _ = reqwest::Client::new(); let _ = std::process::Command::new(\"ls\"); }\n"
                 ),
             },
@@ -778,37 +824,59 @@ def run_self_tests() -> None:
         (
             "R13",
             {
-                "src/editor/markdown/features/html/block/widget.rs": "use crate::editor::markdown::features::html::render::Surface;\n",
-                "src/editor/markdown/composition/preview/mod.rs": "use crate::editor::markdown::features::html::render::Surface;\n",
-                "src/editor/markdown/extension.rs": "use crate::editor::markdown::features::html::render::Surface;\n",
+                "src/file_bench/viewers/markdown/features/html/block/widget.rs": "use crate::file_bench::viewers::markdown::features::html::render::Surface;\n",
+                "src/file_bench/viewers/markdown/composition/preview/mod.rs": "use crate::file_bench::viewers::markdown::features::html::render::Surface;\n",
+                "src/file_bench/viewers/markdown/extension.rs": "use crate::file_bench::viewers::markdown::features::html::render::Surface;\n",
             },
             {"R13"},
         ),
         (
             "R14",
             {
-                "src/editor/markdown/core/syntax/tree_inline.rs": "pub fn f() {}\n",
-                "src/editor/markdown/core/syntax/incremental/patch.rs": "pub fn f() {}\n",
-                "src/editor/markdown/core/syntax/footnotes.rs": "pub fn f() {}\n",
+                "src/file_bench/viewers/markdown/core/syntax/tree_inline.rs": "pub fn f() {}\n",
+                "src/file_bench/viewers/markdown/core/syntax/incremental/patch.rs": "pub fn f() {}\n",
+                "src/file_bench/viewers/markdown/core/syntax/footnotes.rs": "pub fn f() {}\n",
             },
             {"R14"},
         ),
         (
             "R15",
             {
-                "src/editor/markdown/platform/policy/network.rs": (
+                "src/file_bench/viewers/markdown/platform/policy/network.rs": (
                     "use std::net::ToSocketAddrs;\n"
                     "fn f() { let _ = (\"a\", 443).to_socket_addrs(); let _ = crate::platform::proxy::system; }\n"
                 ),
-                "src/editor/markdown/platform/policy/svg.rs": "fn f() { let _ = crate::platform::svg::rasterize_svg; }\n",
-                "src/editor/markdown/platform/brokers/assets/decode.rs": (
+                "src/file_bench/viewers/markdown/platform/policy/svg.rs": "fn f() { let _ = crate::platform::svg::rasterize_svg; }\n",
+                "src/file_bench/viewers/markdown/platform/brokers/assets/decode.rs": (
                     "fn f() { let _ = crate::platform::svg::rasterize_svg; }\n"
                 ),
-                "src/editor/markdown/platform/brokers/assets/fetch.rs": (
+                "src/file_bench/viewers/markdown/platform/brokers/assets/fetch.rs": (
                     "fn f() { let _ = (\"a\", 443).to_socket_addrs(); let _ = crate::platform::proxy::system; }\n"
                 ),
             },
             {"R15"},
+        ),
+        (
+            "R17",
+            {
+                "src/file_bench/engines/table/bad_host.rs": "use crate::file_bench::workbench::Pane;\n",
+                "src/file_bench/engines/view/bad_viewer.rs": "use crate::file_bench::viewers::pdf::PdfSurface;\n",
+                "src/file_bench/engines/view/ok_model.rs": "use crate::file_bench::document_session::models::ModelHandle;\n",
+            },
+            {"R17"},
+        ),
+        (
+            "R16",
+            {
+                "src/file_bench/viewers/markdown/features/html/ok.rs": "fn f() { let _ = BlockLayout::auto(el); }\n",
+                "src/file_bench/viewers/markdown/features/html/bad.rs": (
+                    "fn f() { div().on_children_prepainted(|_, _, _| {}); }\n"
+                ),
+                "src/file_bench/engines/view/bad_prepaint.rs": (
+                    "fn f() { div().on_children_prepainted(|_, window, _| { window.refresh(); }); }\n"
+                ),
+            },
+            {"R16"},
         ),
     ]
 
@@ -832,36 +900,50 @@ def run_self_tests() -> None:
             if label == "R10":
                 flagged_files = {v.key.split()[1] for v in found}
                 expected_r10 = {
-                    "src/editor/markdown/core/plans.rs",
-                    "src/editor/markdown/features/math/model.rs",
-                    "src/editor/markdown/features/math/plan.rs",
-                    "src/editor/text/rope.rs",
+                    "src/file_bench/viewers/markdown/core/plans.rs",
+                    "src/file_bench/viewers/markdown/features/math/model.rs",
+                    "src/file_bench/viewers/markdown/features/math/plan.rs",
+                    "src/file_bench/engines/text/rope.rs",
                 }
                 if flagged_files != expected_r10:
                     raise AssertionError(f"Self-test R10 unexpected files: {flagged_files}")
             if label == "R11":
                 flagged_files = {v.key.split()[1] for v in found}
-                if flagged_files != {"src/editor/markdown/too_big.rs"}:
+                if flagged_files != {"src/file_bench/viewers/markdown/too_big.rs"}:
                     raise AssertionError(f"Self-test R11 unexpected files: {flagged_files}")
             if label == "R12":
                 flagged_files = {v.key.split()[1] for v in found}
-                if flagged_files != {"src/editor/markdown/features/html/mod.rs"}:
+                if flagged_files != {"src/file_bench/viewers/markdown/features/html/mod.rs"}:
                     raise AssertionError(f"Self-test R12 unexpected files: {flagged_files}")
             if label == "R13":
                 flagged_files = {v.key.split()[1] for v in found}
-                if flagged_files != {"src/editor/markdown/extension.rs"}:
+                if flagged_files != {"src/file_bench/viewers/markdown/extension.rs"}:
                     raise AssertionError(f"Self-test R13 unexpected files: {flagged_files}")
             if label == "R14":
                 flagged_files = {v.key.split()[1] for v in found}
-                if flagged_files != {"src/editor/markdown/core/syntax/footnotes.rs"}:
+                if flagged_files != {"src/file_bench/viewers/markdown/core/syntax/footnotes.rs"}:
                     raise AssertionError(f"Self-test R14 unexpected files: {flagged_files}")
             if label == "R15":
                 flagged_files = {v.key.split()[1] for v in found}
                 if flagged_files != {
-                    "src/editor/markdown/platform/brokers/assets/decode.rs",
-                    "src/editor/markdown/platform/brokers/assets/fetch.rs",
+                    "src/file_bench/viewers/markdown/platform/brokers/assets/decode.rs",
+                    "src/file_bench/viewers/markdown/platform/brokers/assets/fetch.rs",
                 }:
                     raise AssertionError(f"Self-test R15 unexpected files: {flagged_files}")
+            if label == "R17":
+                flagged_files = {v.key.split()[1] for v in found}
+                if flagged_files != {
+                    "src/file_bench/engines/table/bad_host.rs",
+                    "src/file_bench/engines/view/bad_viewer.rs",
+                }:
+                    raise AssertionError(f"Self-test R17 unexpected files: {flagged_files}")
+            if label == "R16":
+                flagged_files = {v.key.split()[1] for v in found}
+                if flagged_files != {
+                    "src/file_bench/viewers/markdown/features/html/bad.rs",
+                    "src/file_bench/engines/view/bad_prepaint.rs",
+                }:
+                    raise AssertionError(f"Self-test R16 unexpected files: {flagged_files}")
 
     # Also verify shrink-only baseline comparison (added fails, stale fails, prune shrinks).
     sample_v = Violation("R4", "core-import a.rs -> features/math", "[R4] a.rs")
@@ -874,7 +956,7 @@ def run_self_tests() -> None:
     )
     assert not added and stale == ["feature-import b.rs -> features/image"]
 
-    print(f"Editor architecture self-tests passed ({len(cases)} scenarios covering R1-R15 + shrink-only baseline).")
+    print(f"Editor architecture self-tests passed ({len(cases)} scenarios covering R1-R17 + shrink-only baseline).")
 
 
 def diff_baseline(
@@ -893,7 +975,7 @@ def diff_baseline(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prune", action="store_true", help=f"remove resolved entries from {BASELINE_REL}")
-    parser.add_argument("--self-test", action="store_true", help="run built-in synthetic tests for R1-R15")
+    parser.add_argument("--self-test", action="store_true", help="run built-in synthetic tests for R1-R17")
     args = parser.parse_args()
 
     if args.self_test:
@@ -942,7 +1024,7 @@ def main() -> None:
         sys.exit("\n".join(errors))
 
     print(
-        f"Editor architecture verified: R1-R15 checked, {len(current_set)} baseline exemption(s)"
+        f"Editor architecture verified: R1-R17 checked, {len(current_set)} baseline exemption(s)"
     )
 
 

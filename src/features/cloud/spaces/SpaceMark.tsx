@@ -1,20 +1,41 @@
 import { useLocalization } from "@puppyone/localization";
 import type { CloudSpace } from "../../../lib/workspaceHomeModel";
+import { LiverySwatch, resolveSpaceLivery } from "../livery";
 import { spaceDisplayName, spaceMarkInitial, spaceMarkTone, spacePlanKey } from "./spacePresentation";
 import "./space-mark.css";
 
+const SPACE_MARK_PIXEL_SIZE = { sm: 12, md: 16, lg: 22 } as const;
+
 /**
- * A Space is a rounded square everywhere it appears: the Header, the project
- * menu, the Homepage and Settings. A person is a circle and a computer is a
- * line icon, so the shape alone says which kind of thing is named.
+ * A Space is a rounded square wearing its livery swatch everywhere it appears:
+ * the Header, the project menu, the Homepage and Settings. A person is a circle
+ * and a computer is a line icon, so the shape alone says which kind of thing is named.
  */
 export function SpaceMark({ space, size = "md", className }: {
-  space: Pick<CloudSpace, "id" | "name">;
+  space: Pick<CloudSpace, "id" | "name" | "liveryFamily" | "liverySeed">;
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
-  return <span className={className ? `po-space-mark ${className}` : "po-space-mark"} data-size={size}
-    data-tone={spaceMarkTone(space.id)} aria-hidden="true">{spaceMarkInitial(space.name)}</span>;
+  const livery = resolveSpaceLivery(space);
+  const px = SPACE_MARK_PIXEL_SIZE[size];
+  return (
+    <span
+      className={className ? `po-space-mark ${className}` : "po-space-mark"}
+      data-size={size}
+      data-tone={spaceMarkTone(space.id)}
+      data-livery-family={livery.family}
+      aria-hidden="true"
+    >
+      <LiverySwatch
+        family={livery.family}
+        seed={livery.seed}
+        width={px}
+        height={px}
+        className="po-space-mark-swatch"
+      />
+      <span className="po-space-mark-initial">{spaceMarkInitial(space.name)}</span>
+    </span>
+  );
 }
 
 /** The plan beside a Space's name: where a project lives says who pays for it. */

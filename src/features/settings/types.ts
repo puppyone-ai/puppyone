@@ -14,6 +14,7 @@ export type SettingsViewProps = {
   gitStatusLoading: boolean;
   gitStatusError: string | null;
   subThemeCatalog: SubThemeCatalogController;
+  currentSpace?: CloudSpace | null;
   currentSpaceId?: string | null;
   currentSpaceName?: string | null;
   /** The account's own Space keeps the name "Personal"; it is not renamed. */

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::documents::ClientMessage;
 use crate::documents::HostMessage;
-use crate::editor::host::DocumentEditor;
+use crate::file_bench::host::DocumentEditor;
 use crate::features::settings::PreferencesStore;
 use gpui::{prelude::*, *};
 use std::{
@@ -65,8 +65,8 @@ pub(super) enum EditorEvent {
 pub(super) struct PendingExternalDrop {
     pub path: std::path::PathBuf,
     pub pane: String,
-    pub direction: crate::editor::workbench::layout::Direction,
-    pub placement: crate::editor::workbench::layout::Placement,
+    pub direction: crate::file_bench::workbench::layout::Direction,
+    pub placement: crate::file_bench::workbench::layout::Placement,
 }
 
 pub(super) struct EditorArea {
@@ -243,7 +243,7 @@ impl EditorArea {
     /// Updates `chrome_inset` on every open host: top-row panes clear the
     /// floating 40px header while bottom panes in a vertical split stay at 0.
     fn sync_chrome_inset(&mut self, cx: &mut Context<Self>) {
-        use crate::editor::workbench::layout::{Direction, Node};
+        use crate::file_bench::workbench::layout::{Direction, Node};
         fn top_editors<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
             match node {
                 Node::Pane { editor, .. } => {
@@ -395,7 +395,7 @@ impl EditorArea {
         &self,
         slot: u64,
         cx: &mut App,
-    ) -> Option<crate::editor::navigation::ReferenceContext> {
+    ) -> Option<crate::file_bench::navigation::ReferenceContext> {
         if self.file_mode {
             return None;
         }
@@ -417,7 +417,7 @@ impl EditorArea {
             u64,
             bool,
             bool,
-            Option<crate::editor::workbench::view_state::SurfaceViewState>,
+            Option<crate::file_bench::workbench::view_state::SurfaceViewState>,
         )> = self
             .hosts
             .iter()
@@ -497,7 +497,7 @@ impl EditorArea {
         let retained = self.docs.read(cx).retained_slots();
         let evicted_final: Vec<(
             u64,
-            Option<crate::editor::workbench::view_state::SurfaceViewState>,
+            Option<crate::file_bench::workbench::view_state::SurfaceViewState>,
         )> = self
             .hosts
             .iter()
@@ -573,7 +573,7 @@ impl EditorArea {
             let mut editor = DocumentEditor::new(cx);
             editor.workbench = true;
             editor.file_mode = file_mode;
-            editor.pane_drag = Some(crate::editor::workbench::pane::PaneDrag {
+            editor.pane_drag = Some(crate::file_bench::workbench::pane::PaneDrag {
                 owner,
                 slot,
                 pane: None,
@@ -915,7 +915,7 @@ mod tests {
     use crate::{
         app::{Shell, bind_keys},
         documents::Intent,
-        editor::workbench::runtime::Runtime,
+        file_bench::workbench::runtime::Runtime,
         workspace::{Workspace, testing::Memory},
     };
     use core::prelude::v1::test;
@@ -926,9 +926,9 @@ mod tests {
         cx.update(|cx| {
             bind_keys(cx);
             crate::ui::input::bind_keys(cx);
-            crate::editor::view::bind_keys(cx);
-            crate::editor::csv::bind_keys(cx);
-            crate::editor::host::bind_keys(cx);
+            crate::file_bench::engines::view::bind_keys(cx);
+            crate::file_bench::viewers::csv::bind_keys(cx);
+            crate::file_bench::host::bind_keys(cx);
         });
         let mut content = None;
         let (_, cx) = cx.add_window_view(|w, cx| {
@@ -1123,7 +1123,7 @@ mod tests {
     fn wb21_external_finder_drop_prompts_and_executes_copy_to_workspace_and_open_file_window(
         cx: &mut TestAppContext,
     ) {
-        use crate::editor::workbench::layout::{Direction, Placement};
+        use crate::file_bench::workbench::layout::{Direction, Placement};
         let folder = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("inside.md"), "inside\n").unwrap();

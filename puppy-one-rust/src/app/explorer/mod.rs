@@ -227,6 +227,15 @@ impl Explorer {
             cx.notify();
         }
     }
+    /// Background surface for the Explorer: `canvas` when embedded inside the
+    /// ADE View's right Context Drawer, `sidebar` in the IDE View's left column.
+    fn surface_bg(&self, t: Theme) -> Rgba {
+        if self.embedded_under_header {
+            t.canvas
+        } else {
+            t.sidebar
+        }
+    }
     /// The disclosure motion's frame: the visible rows are committed to it,
     /// and while it runs the Explorer asks for the next frame (its own: a
     /// cached view renders again only when notified).
@@ -343,6 +352,9 @@ impl Explorer {
     pub fn motion(&self) -> &motion::TreeMotion {
         &self.motion
     }
+    pub fn painted_ground(&self, cx: &App) -> Rgba {
+        self.surface_bg(cx.palette())
+    }
 }
 
 impl Render for Explorer {
@@ -455,7 +467,7 @@ impl Render for Explorer {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.sidebar)
+            .bg(self.surface_bg(t))
             .when(pinned, |d| {
                 d.child(
                     div()
@@ -559,7 +571,7 @@ impl Explorer {
             .border_1()
             .border_color(theme::alpha(t.danger, 0.24))
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .bg(theme::mix(t.danger, t.sidebar, 0.08))
+            .bg(theme::mix(t.danger, self.surface_bg(t), 0.08))
             .text_color(t.danger)
             .text_size(px(theme::ty().left.meta))
             .line_height(relative(1.4))
@@ -572,7 +584,7 @@ impl Explorer {
     /// divider. Read at paint time so the fade follows every scroll frame.
     fn tree_bottom_fade(&self, t: Theme, cx: &App) -> impl IntoElement {
         let scroll = self.session.read(cx).scroll().clone();
-        let sidebar = t.sidebar;
+        let ground = self.surface_bg(t);
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -586,7 +598,7 @@ impl Explorer {
                     window,
                     bounds,
                     scroll_edge::Edge::Bottom,
-                    sidebar,
+                    ground,
                     metric::SIDEBAR_NAVIGATION_FADE_SIZE,
                     fade,
                 );
@@ -600,13 +612,13 @@ impl Explorer {
     }
     /// Without the Header (experimental) the sidebar top bar floats
     /// transparently over the tree; rows scrolled up glide smoothly beneath a
-    /// bottom-transparent gradient scrim into `t.sidebar`.
+    /// bottom-transparent gradient scrim into the panel ground.
     fn tree_top_fade(&self, t: Theme) -> impl IntoElement {
-        let sidebar = t.sidebar;
+        let ground = self.surface_bg(t);
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                scroll_edge::paint_header_scrim(window, bounds, sidebar);
+                scroll_edge::paint_header_scrim(window, bounds, ground);
             },
         )
         .absolute()

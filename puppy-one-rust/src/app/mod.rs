@@ -1,6 +1,6 @@
 use crate::{
     documents::Intent,
-    editor::workbench::runtime::Runtime as Documents,
+    file_bench::workbench::runtime::Runtime as Documents,
     features::settings::WorkspaceView,
     geometry::Rect,
     theme::{self, Theme},
@@ -18,6 +18,7 @@ pub use chrome::Popover;
 mod cloud_agents_ui;
 mod cloud_authority;
 mod cloud_computer_ui;
+mod cloud_members_ui;
 mod cloud_publish;
 pub(crate) mod coachmarks;
 mod command;
@@ -206,6 +207,10 @@ impl Shell {
                 cx,
             )
         });
+        let cloud_presence = cloud.read(cx).presence.clone();
+        agent
+            .launcher
+            .update(cx, |l, cx| l.set_cloud_presence(cloud_presence, cx));
         let context_handles = context.handles(explorer_view.clone(), editor.clone(), docs.clone(), cloud.read(cx).screen.clone());
         let sidebar = cx.new(|cx| {
             right_sidebar::RightSidebar::new(
@@ -540,7 +545,7 @@ impl Shell {
                     && !self.right_shows(Surface::Preview, cx)),
             home: self.home_visible(cx),
             dark: self.prefs.dark,
-            theme: crate::editor::tokens::theme_key(),
+            theme: crate::file_bench::tokens::theme_key(),
         }
     }
     fn gate_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -550,6 +555,14 @@ impl Shell {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (gate, start, fm) = (self.editor_gate(cx), self.start_context(cx), self.file_mode());
         window_sync::sync_editor_area(&self.editor, fm, start, gate, true, window, cx);
+        let active_path = self
+            .session
+            .docs
+            .read(cx)
+            .opened()
+            .map(|(_, p)| p.to_string_lossy().into_owned());
+        self.cloud
+            .update(cx, |c, cx| c.set_active_document_path(active_path, cx));
     }
     fn sync_window_title(&mut self, window: &mut Window, cx: &App) {
         let file = self.file.as_ref().map(|f| {
@@ -753,7 +766,15 @@ impl Render for Shell {
             root = root.child(at(self.frame.layout.header).child(self.chrome.clone()));
         }
         if (!home && !file) || (file && !opening && html_chat_shown) {
-            root = root.children(panes::edges(&self.panes, &panes, w, rail, window, cx));
+            root = root.children(panes::edges(
+                &self.panes,
+                &panes,
+                w,
+                rail,
+                !file && is_agent,
+                window,
+                cx,
+            ));
         }
         root = root.children(flying);
         if !home && !opening {

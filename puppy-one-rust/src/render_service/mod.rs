@@ -786,7 +786,7 @@ mod tests {
     }
 
     fn theme(dark: bool) -> MermaidTheme<'static> {
-        let t = crate::editor::tokens::Tokens::get(dark, Default::default());
+        let t = crate::file_bench::tokens::Tokens::get(dark, Default::default());
         MermaidTheme {
             background: t.color("--po-md-mermaid-background"),
             panel: t.color("--po-md-mermaid-panel"),

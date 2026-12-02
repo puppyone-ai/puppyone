@@ -95,7 +95,7 @@ pub fn plain_text(text: &str) -> String {
 /// `resolveMarkdownContentLanguage(text, locale)`: the message's language,
 /// from its own script before the interface's.
 pub fn language(text: &str) -> SharedString {
-    crate::editor::markdown::resolve_content_language(
+    crate::file_bench::viewers::markdown::resolve_content_language(
         text,
         &crate::localization::current().code,
         None,

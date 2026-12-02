@@ -1175,5 +1175,12 @@
   "settings.computer.streamHelp": "Show the desktop in this app. When off, the screen is never sent to this computer.",
   "settings.computer.failed": "Couldn't update the Cloud Computer. Try again.",
   "settings.computer.isolatedAgents": "격리된 Agent 샌드박스",
-  "settings.computer.isolatedAgentsHelp": "각 외부 Agent를 프로젝트 공유 파일이 마운트된 독립 샌드박스에서 실행합니다. 새 Agent 연결부터 적용됩니다."
+  "settings.computer.isolatedAgentsHelp": "각 외부 Agent를 프로젝트 공유 파일이 마운트된 독립 샌드박스에서 실행합니다. 새 Agent 연결부터 적용됩니다.",
+  "livery.members.onSpaceNow": "{space}에 접속 중",
+  "livery.members.hereNow": "현재 접속 중",
+  "livery.members.onlineNow": "이 컴퓨터에 접속 중",
+  "livery.members.runningAgent": "에이전트 작업 중",
+  "livery.members.viewingPath": "{path} 보는 중",
+  "livery.members.you": "나",
+  "livery.members.awayCount": "{count}명 자리 비움"
 }

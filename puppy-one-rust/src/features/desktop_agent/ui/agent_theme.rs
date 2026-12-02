@@ -70,15 +70,14 @@ impl AgentTheme {
             border_subtle,
             control_surface,
             code_header_surface: crate::theme::alpha(control_surface, 0.3),
-            // The composer is a product card: the raised panel inside its
-            // border, stronger while focused; sent prompts are borderless.
-            // In the ADE View the chat leads, so the eye goes to the
-            // composer first, then the person's own messages, and only then
-            // the sidebar's selection: the darker edge at rest as while
-            // focused (the strong border read too faint), and prompts
-            // clearly filled, a step above the sidebar's selected row. The
-            // IDE View's side chat stays quiet.
-            composer_surface: t.panel_raised,
+            // The composer shares the chat session's own ground (`canvas`) inside
+            // its border, stronger while focused; sent prompts are borderless.
+            // In the ADE View the chat leads, so the eye goes to the composer
+            // first, then the person's own messages, and only then the sidebar's
+            // selection: the darker edge at rest as while focused (the strong
+            // border read too faint), and prompts clearly filled, a step above
+            // the sidebar's selected row. The IDE View's side chat stays quiet.
+            composer_surface: canvas,
             composer_border: if t.agent_stage {
                 ade_composer_edge
             } else {
@@ -134,33 +133,41 @@ mod tests {
     use crate::theme::pack_theme;
 
     #[test]
-    fn composer_surface_respects_dark_and_light_polarity() {
-        let dark = pack_theme("default-neutral", true);
-        let dark_agent = AgentTheme::new(&dark);
-        let dark_lum = (dark_agent.composer_surface.r
-            + dark_agent.composer_surface.g
-            + dark_agent.composer_surface.b)
-            / 3.;
-        assert!(
-            dark_lum < 0.25,
-            "dark composer surface must stay dark, got {:?}",
-            dark_agent.composer_surface
-        );
-        assert!(
-            dark_lum > dark.auxiliary().r,
-            "dark composer surface should lift subtly above the dark sidebar"
-        );
+    fn composer_surface_matches_chat_canvas_across_polarities_and_views() {
+        for agent_stage in [false, true] {
+            let dark = pack_theme("default-neutral", true).with_agent_stage(agent_stage);
+            let dark_agent = AgentTheme::new(&dark);
+            assert_eq!(
+                dark_agent.composer_surface,
+                dark.agent(),
+                "dark composer surface must match chat canvas (agent_stage={agent_stage})"
+            );
+            let dark_lum = (dark_agent.composer_surface.r
+                + dark_agent.composer_surface.g
+                + dark_agent.composer_surface.b)
+                / 3.;
+            assert!(
+                dark_lum < 0.25,
+                "dark composer surface must stay dark, got {:?}",
+                dark_agent.composer_surface
+            );
 
-        let light = pack_theme("default-neutral", false);
-        let light_agent = AgentTheme::new(&light);
-        let light_lum = (light_agent.composer_surface.r
-            + light_agent.composer_surface.g
-            + light_agent.composer_surface.b)
-            / 3.;
-        assert!(
-            light_lum > 0.90,
-            "light composer surface must stay bright, got {:?}",
-            light_agent.composer_surface
-        );
+            let light = pack_theme("default-neutral", false).with_agent_stage(agent_stage);
+            let light_agent = AgentTheme::new(&light);
+            assert_eq!(
+                light_agent.composer_surface,
+                light.agent(),
+                "light composer surface must match chat canvas (agent_stage={agent_stage})"
+            );
+            let light_lum = (light_agent.composer_surface.r
+                + light_agent.composer_surface.g
+                + light_agent.composer_surface.b)
+                / 3.;
+            assert!(
+                light_lum > 0.85,
+                "light composer surface must stay light, got {:?}",
+                light_agent.composer_surface
+            );
+        }
     }
 }

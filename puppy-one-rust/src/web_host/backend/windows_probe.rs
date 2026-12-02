@@ -318,7 +318,7 @@ impl DocumentFixture {
     fn new(kind: Kind, marker: &str) -> Self {
         let window = NativeWindow::new();
         let (tx, received) = async_channel::unbounded();
-        let content = crate::editor::viewers::structured::probe_content(
+        let content = crate::file_bench::viewers::structured::probe_content(
             kind.id(),
             kind.name(),
             &kind.text(marker),
@@ -518,7 +518,7 @@ fn run_html_preview() -> Value {
         let window = NativeWindow::new();
         let (tx, received) = async_channel::unbounded::<String>();
         let text = format!("<!doctype html><h1>{marker}</h1>");
-        let content = crate::editor::viewers::html_interact::probe_content(&text, Ipc(tx));
+        let content = crate::file_bench::viewers::html::interact::probe_content(&text, Ipc(tx));
         let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
         host.native()
             .view
@@ -575,7 +575,7 @@ pub(super) fn run_whiteboard_probe(root: &Path) {
     let pack = viewer_packs::load_excalidraw_from(root).expect("verified installed SDK");
     let blank = "{\n  \"type\": \"excalidraw\", \"version\": 2, \"elements\": [], \"appState\": {}, \"files\": {}\n}\n";
     let (tx, received) = async_channel::unbounded::<String>();
-    let content = crate::editor::viewers::whiteboard::probe_content(pack, blank.into(), Ipc(tx));
+    let content = crate::file_bench::viewers::whiteboard::probe_content(pack, blank.into(), Ipc(tx));
     let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
     host.native()
         .view

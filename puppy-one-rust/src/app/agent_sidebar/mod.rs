@@ -462,7 +462,11 @@ impl AgentSidebar {
     /// local work.
     fn render_machine(&self, s: &Sessions, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let hosted = s.hosted_open(cx);
-        let hover_bg = t.hover;
+        let hover_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.6)
+        } else {
+            t.hover
+        };
         h_flex()
             .id("agent-sidebar-machine")
             .debug_selector(|| "agent-sidebar-machine".into())
@@ -779,9 +783,7 @@ impl AgentSidebar {
                 .w_full()
                 .flex_shrink_0()
                 .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
-                .py(px(6.))
-                .border_t_1()
-                .border_color(t.sidebar_divider)
+                .py(px(4.))
                 .child(list)
                 .child(toggle)
                 .into_any_element(),
@@ -879,10 +881,7 @@ impl AgentSidebar {
             .id("agent-sidebar-cloud-projects")
             .debug_selector(|| "agent-sidebar-cloud-projects".into())
             .w_full()
-            .mb(px(8.))
-            .pb(px(8.))
-            .border_b_1()
-            .border_color(t.sidebar_divider);
+            .mb(px(8.));
         if entries.is_empty() {
             match &catalog.state {
                 CatalogState::Loading => {
@@ -961,7 +960,6 @@ impl AgentSidebar {
             let selector = format!("agent-sidebar-cloud-project-{}", entry.id);
             let click_id = entry.id.clone();
             let new_chat_id = entry.id.clone();
-            let hover_bg = t.hover;
             let trailing: AnyElement = if is_opening {
                 div()
                     .pr(px(6.))
@@ -997,6 +995,17 @@ impl AgentSidebar {
                     )
                     .into_any_element()
             };
+            let selected_bg = if t.agent_stage {
+                theme::alpha(t.hover, 0.86)
+            } else {
+                t.selected
+            };
+            let selected_hover = if t.agent_stage { t.hover } else { t.selected };
+            let idle_hover = if t.agent_stage {
+                theme::alpha(t.hover, 0.6)
+            } else {
+                t.hover
+            };
             let header = h_flex()
                 .id(SharedString::from(format!("agent-sidebar-cloud-{}", entry.id)))
                 .debug_selector(move || selector.clone())
@@ -1010,10 +1019,14 @@ impl AgentSidebar {
                 .cursor(theme::clickable_cursor())
                 .text_size(px(theme::ty().left.content))
                 .font_weight(FontWeight::MEDIUM)
-                .when(is_active, |d| d.bg(t.selected).text_color(t.text))
+                .when(is_active, |d| {
+                    d.bg(selected_bg)
+                        .text_color(t.text)
+                        .hover(move |s| s.bg(selected_hover))
+                })
                 .when(!is_active, |d| {
                     d.text_color(t.sidebar_text)
-                        .hover(move |s| s.bg(hover_bg))
+                        .hover(move |s| s.bg(idle_hover))
                 })
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if is_active {
@@ -1179,8 +1192,6 @@ impl AgentSidebar {
                 .flex_shrink_0()
                 .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
                 .py(px(6.))
-                .border_t_1()
-                .border_color(t.sidebar_divider)
                 .child(content)
                 .into_any_element(),
         )

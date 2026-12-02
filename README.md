@@ -61,11 +61,11 @@ It depends on which agent you use and where your folder is.
 
 ## What files can puppyone open?
 
-| | Formats |
-| --- | --- |
-| First-class support | Markdown, CSV, HTML |
-| Official support | DOCX, DOC, ODT, RTF, XLSX, XLS, XLSM, ODS, PPTX, PPSX, ODP, PDF, PNG, JPG, SVG, WEBP, GIF, MP3, WAV, MP4, WEBM, TXT, JSON, JSONL, YAML, TOML, CSS, JS, TS, TSX |
-| Community support | GLB, ZIP, TAR.GZ |
+|                     | Formats                                                                                                                                                        |     |
+| ---                 | ---                                                                                                                                                            | --- |
+| First-class support | Markdown, CSV, HTML                                                                                                                                            |     |
+| Official support    | DOCX, DOC, ODT, RTF, XLSX, XLS, XLSM, ODS, PPTX, PPSX, ODP, PDF, PNG, JPG, SVG, WEBP, GIF, MP3, WAV, MP4, WEBM, TXT, JSON, JSONL, YAML, TOML, CSS, JS, TS, TSX |     |
+| Community support   | GLB, ZIP, TAR.GZ                                                                                                                                               |     |
 
 ## What if an agent breaks something?
 

@@ -23,6 +23,8 @@ export type WindowNavigation = Readonly<{
   spaces: readonly CloudSpace[];
   /** Home, with one place's projects in view: "local" for this computer, else a Space id. */
   onShowPlace?: (place: string) => void;
+  /** Opens Settings directly on a specific Space (e.g., to customize its livery or members). */
+  onOpenSpaceSettings?: (spaceId: string) => void;
   /** The account at the Header's trailing end: Sign in, only while no one is signed in. */
   trailing?: ReactNode;
 }>;

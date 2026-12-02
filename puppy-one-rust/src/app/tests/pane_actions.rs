@@ -3,7 +3,7 @@
 //! leaves the layout alone, and a read that lands after its pane closed
 //! cannot fill a pane.
 use super::*;
-use crate::editor::{
+use crate::file_bench::{
     host::DocumentEditor,
     workbench::{
         layout::{Direction, Placement},
@@ -822,7 +822,7 @@ fn three_panes_keep_their_own_editors_across_focus_and_moves(cx: &mut TestAppCon
 /// that bitmap when it comes, follows the pointer and is gone after the drop.
 #[gpui::test]
 fn a_moved_pane_shows_its_shape_then_its_snapshot_under_the_pointer(cx: &mut TestAppContext) {
-    use crate::editor::workbench::pane_preview::{capture_hook as preview, preview_size};
+    use crate::file_bench::workbench::pane_preview::{capture_hook as preview, preview_size};
     let temp = tempfile::tempdir().unwrap();
     for name in ["a.md", "b.md"] {
         std::fs::write(temp.path().join(name), name).unwrap();

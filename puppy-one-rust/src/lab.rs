@@ -25,7 +25,7 @@ enum Surface {
     Presence,
     Assets(Entity<crate::ui::asset_gallery::AssetGallery>),
     CloudHistory(Entity<crate::features::source_control::CloudHistory>),
-    Editor(Entity<crate::editor::host::DocumentEditor>),
+    Editor(Entity<crate::file_bench::host::DocumentEditor>),
     Gallery(Entity<crate::ui::gallery::Gallery>),
     AgentBench(Entity<AgentBench>),
     Settings(Entity<SettingsWorkspaceSurface>),
@@ -133,7 +133,7 @@ impl Lab {
             // The preview's lease lives as long as the lab.
             std::mem::forget(workspace);
             let editor = cx.new(|cx| {
-                let mut editor = crate::editor::host::DocumentEditor::new(cx);
+                let mut editor = crate::file_bench::host::DocumentEditor::new(cx);
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(
@@ -153,7 +153,7 @@ impl Lab {
             // `tools/reference-editor.mjs`: one active pane (EditorPaneShell)
             // over the same in-memory fixture document.
             let editor = cx.new(|cx| {
-                let mut editor = crate::editor::host::DocumentEditor::new(cx);
+                let mut editor = crate::file_bench::host::DocumentEditor::new(cx);
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(

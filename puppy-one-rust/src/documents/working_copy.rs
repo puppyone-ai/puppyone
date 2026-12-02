@@ -15,7 +15,7 @@ use super::{
     read_budget, reconcile,
 };
 use crate::{
-    editor::{
+    file_bench::{
         document_session::{
             document_editing_session::DocumentEditingSession,
             models::DocumentModels,
@@ -24,7 +24,7 @@ use crate::{
                 WriteOutcome as SessionWriteOutcome,
             },
         },
-        text::buffer::Buffer,
+        engines::text::buffer::Buffer,
     },
     platform::{
         draft_journal::{DraftEntry, DraftJournal},
@@ -1039,9 +1039,9 @@ impl WorkingCopy {
         ctx.after(SNAPSHOT_TIMEOUT);
     }
 
-    /// Builds per-instance [`crate::editor::registry::DocumentContext`] (`RG-10`, `RG-11`)
+    /// Builds per-instance [`crate::file_bench::registry::DocumentContext`] (`RG-10`, `RG-11`)
     /// without mutating global or thread-local tables.
-    pub fn build_context(&self, relative: &Path) -> crate::editor::registry::DocumentContext {
+    pub fn build_context(&self, relative: &Path) -> crate::file_bench::registry::DocumentContext {
         let folder = self
             .workspace
             .as_ref()
@@ -1068,8 +1068,8 @@ impl WorkingCopy {
             .and_then(|ws| {
                 let root = ws.resource_id(Path::new("")).ok()?;
                 let ws = ws.clone();
-                Some(crate::editor::registry::DocumentAssets {
-                    workspace: crate::editor::workbench::catalog::resource_key(&root),
+                Some(crate::file_bench::registry::DocumentAssets {
+                    workspace: crate::file_bench::workbench::catalog::resource_key(&root),
                     document: relative.to_path_buf(),
                     read: Arc::new(move |path: &Path| {
                         ws.markdown_asset_bytes(path, MARKDOWN_ASSET_MAX_BYTES).ok()
@@ -1080,11 +1080,11 @@ impl WorkingCopy {
         let source_kind = self
             .workspace
             .as_ref()
-            .map_or(crate::editor::registry::SourceKind::Local, |ws| {
-                crate::editor::registry::SourceKind::from_workspace(ws)
+            .map_or(crate::file_bench::registry::SourceKind::Local, |ws| {
+                crate::file_bench::registry::SourceKind::from_workspace(ws)
             });
 
-        crate::editor::registry::DocumentContext {
+        crate::file_bench::registry::DocumentContext {
             folder,
             web_source,
             assets,
@@ -1552,7 +1552,7 @@ impl WorkingCopy {
                 let tx = self.copy_tx.clone();
                 let wake = ctx.clone();
                 let admission_ceiling = read_budget(&path.to_string_lossy(), &ws)
-                    .max(crate::editor::registry::READ_ONLY_TEXT_MAX_BYTES)
+                    .max(crate::file_bench::registry::READ_ONLY_TEXT_MAX_BYTES)
                     .max(1);
                 let journal = self.drafts.journal.clone();
                 let owner = self.task_owner(path.to_string_lossy(), self.read_generation);
@@ -1601,7 +1601,7 @@ impl WorkingCopy {
                         // 2. Format resolution + bounded head-byte content sniffing when
                         // extension/name resolves to `unknown` (`RG-01`).
                         let path_str = path.to_string_lossy().into_owned();
-                        let doc_meta = crate::editor::registry::EditorDocument::for_workspace(
+                        let doc_meta = crate::file_bench::registry::EditorDocument::for_workspace(
                             &path_str,
                             Some(&ws),
                         );
@@ -1613,7 +1613,7 @@ impl WorkingCopy {
                             } else {
                                 ws.read_head(&path, crate::formats::SNIFF_HEAD_BYTES).ok()
                             };
-                            let res = crate::editor::registry::resolve_with_head(
+                            let res = crate::file_bench::registry::resolve_with_head(
                                 &doc_meta,
                                 head.as_deref(),
                             );
@@ -1622,7 +1622,7 @@ impl WorkingCopy {
                             }
                             res
                         } else {
-                            crate::editor::registry::resolve_with_format(&doc_meta, by_name)
+                            crate::file_bench::registry::resolve_with_format(&doc_meta, by_name)
                         };
 
                         let can_reveal =
@@ -1638,13 +1638,13 @@ impl WorkingCopy {
 
                         // 3. Stat-first admission (`RG-02` oversized card, `RG-03` read-only large text).
                         if let Some(size_bytes) = stat_size {
-                            match crate::editor::registry::admission::decide(
+                            match crate::file_bench::registry::admission::decide(
                                 &resolved,
                                 size_bytes,
                                 Some(ws.text_limit() as u64),
                                 can_preview_large,
                             ) {
-                                crate::editor::registry::Admission::Oversized {
+                                crate::file_bench::registry::Admission::Oversized {
                                     size_bytes,
                                     limit_bytes,
                                 } => {
@@ -1659,13 +1659,13 @@ impl WorkingCopy {
                                     wake.notify();
                                     return;
                                 }
-                                crate::editor::registry::Admission::ReadOnlyText {
+                                crate::file_bench::registry::Admission::ReadOnlyText {
                                     size_bytes,
                                     edit_limit_bytes,
                                 } => {
                                     let completed = match ws.resource(&path) {
                                         Ok(preview) => match preview
-                                            .bytes(crate::editor::registry::READ_ONLY_TEXT_MAX_BYTES)
+                                            .bytes(crate::file_bench::registry::READ_ONLY_TEXT_MAX_BYTES)
                                         {
                                             Some(raw) => {
                                                 let decoded = String::from_utf8(raw).unwrap_or_else(
@@ -1690,11 +1690,11 @@ impl WorkingCopy {
                                             None => CopyCompleted::Oversized {
                                                 relative: path,
                                                 size_bytes: size_bytes.max(
-                                                    crate::editor::registry::READ_ONLY_TEXT_MAX_BYTES
+                                                    crate::file_bench::registry::READ_ONLY_TEXT_MAX_BYTES
                                                         + 1,
                                                 ),
                                                 limit_bytes:
-                                                    crate::editor::registry::READ_ONLY_TEXT_MAX_BYTES,
+                                                    crate::file_bench::registry::READ_ONLY_TEXT_MAX_BYTES,
                                                 can_reveal_in_finder: can_reveal,
                                                 sniffed,
                                             },
@@ -1709,7 +1709,7 @@ impl WorkingCopy {
                                     wake.notify();
                                     return;
                                 }
-                                crate::editor::registry::Admission::Admit => {}
+                                crate::file_bench::registry::Admission::Admit => {}
                             }
                         }
 
@@ -1746,7 +1746,7 @@ impl WorkingCopy {
                             }
                         } else {
                             let result = ws.resource(&path);
-                            if resolved.viewer.source() != crate::editor::registry::Source::None
+                            if resolved.viewer.source() != crate::file_bench::registry::Source::None
                                 && let Ok(ref preview) = result
                                 && let Ok(workspace::PreviewData::Bytes { bytes, .. }) =
                                     preview.data()

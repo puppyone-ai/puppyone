@@ -14,7 +14,7 @@ mod test_support;
 use gpui::*;
 use po_agent::agent;
 use po_contracts::{clock, file_kind, formats, geometry, model, text, wake};
-use po_editor::{documents, editor, render_service, web_host};
+use po_file_bench::{documents, file_bench, render_service, web_host};
 use po_platform::{localization, platform};
 use po_ui::{assets, theme, typography, ui};
 use po_workspace::{cloud, workspace};
@@ -136,11 +136,11 @@ fn main() {
         // Hooked terminal Agents' file activity, for every window.
         features::agent_presence::init(cx);
         features::sub_theme_catalog::init(cx);
-        editor::actions::bind_keys(cx);
-        editor::view::bind_keys(cx);
-        editor::csv::bind_keys(cx);
-        editor::viewers::pdf::bind_keys(cx);
-        editor::host::bind_keys(cx);
+        file_bench::actions::bind_keys(cx);
+        file_bench::engines::view::bind_keys(cx);
+        file_bench::viewers::csv::bind_keys(cx);
+        file_bench::viewers::pdf::bind_keys(cx);
+        file_bench::host::bind_keys(cx);
         features::desktop_agent::bind_keys(cx);
         cx.set_menus(app::app_menus());
         let dimension = |key, default| {

@@ -3,9 +3,9 @@ name: Rust editor gates
 on:
   pull_request:
     paths:
-      - 'puppy-one-rust/src/editor/**'
+      - 'puppy-one-rust/src/file_bench/**'
       - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-editor/**'
+      - 'puppy-one-rust/crates/po-file-bench/**'
       - 'puppy-one-rust/tools/bench-editor.py'
       - 'puppy-one-rust/tools/editor-frame-budgets.json'
       - 'puppy-one-rust/tools/check-editor-architecture.py'
@@ -14,9 +14,9 @@ on:
   push:
     branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
     paths:
-      - 'puppy-one-rust/src/editor/**'
+      - 'puppy-one-rust/src/file_bench/**'
       - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-editor/**'
+      - 'puppy-one-rust/crates/po-file-bench/**'
       - 'puppy-one-rust/tools/bench-editor.py'
       - 'puppy-one-rust/tools/editor-frame-budgets.json'
       - 'puppy-one-rust/tools/check-editor-architecture.py'
@@ -121,7 +121,7 @@ jobs:
           else
             SEED="$(python3 -c 'import os; rid = int(os.environ["GH_RUN_ID"]); att = int(os.environ["GH_RUN_ATTEMPT"]); print(((rid * 6364136223846793005) + att) & ((1 << 64) - 1))')"
           fi
-          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-editor --lib editor::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
+          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-file-bench --lib file_bench::viewers::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
           echo "=== Markdown pipeline fuzz configuration ===" | tee artifacts/editor-fuzz/fuzz.log
           echo "Seed (u64 decimal): ${SEED}" | tee -a artifacts/editor-fuzz/fuzz.log
           echo "Iterations per dialect: ${ITERATIONS}" | tee -a artifacts/editor-fuzz/fuzz.log
@@ -131,8 +131,8 @@ jobs:
             python3 -c 'import json, os; open("artifacts/editor-fuzz/seed.json", "w").write(json.dumps({"seed": os.environ["SEED"], "iterations": int(os.environ["ITERATIONS"]), "reproduce": os.environ["REPRO"]}, indent=2) + "\n")'
           PUPPYONE_PIPELINE_FUZZ_ITERATIONS="${ITERATIONS}" \
           PUPPYONE_PIPELINE_FUZZ_SEED="${SEED}" \
-            cargo test --release --locked --offline -p po-editor --lib \
-              editor::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline \
+            cargo test --release --locked --offline -p po-file-bench --lib \
+              file_bench::viewers::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline \
               -- --exact --nocapture 2>&1 | tee -a artifacts/editor-fuzz/fuzz.log
       - name: Upload pipeline fuzz seed and log on failure
         if: failure()

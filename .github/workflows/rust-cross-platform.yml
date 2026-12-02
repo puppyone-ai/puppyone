@@ -130,10 +130,10 @@ jobs:
           cargo test --locked -p po-platform --lib a_document_opens_and_renders_pages_when_the_engine_is_installed -- --ignored --nocapture
       - name: Run native Windows WebView2 stream & protocol probe
         run: |
-          cargo test --locked -p po-editor --features dev-capture --test webview_stream_native -- --ignored --nocapture
+          cargo test --locked -p po-file-bench --features dev-capture --test webview_stream_native -- --ignored --nocapture
       - name: Run native Windows WebView2 document pages probe (ContextMap, PuppyFlow, HTML)
         run: |
-          cargo test --locked -p po-editor --features dev-capture --test webview_document_pages_native -- --ignored --nocapture
+          cargo test --locked -p po-file-bench --features dev-capture --test webview_document_pages_native -- --ignored --nocapture
 
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke

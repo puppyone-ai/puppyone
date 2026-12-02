@@ -13,9 +13,11 @@ use crate::features::settings::{AgentRoutePatch, AgentRoutePreference, AgentRout
 use crate::features::agent_bench::Id;
 use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
-use gpui::{Entity, FocusHandle, ImageFormat, Pixels, Point, ScrollHandle, SharedString};
-use std::collections::HashMap;
+use gpui::{Bounds, Entity, FocusHandle, ImageFormat, Pixels, ScrollHandle, SharedString};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Normalizes either a local installation id (`"opencode"`) or a chat runtime
@@ -390,12 +392,25 @@ pub(super) struct LauncherPageState {
     pub attachments: Vec<StagedAttachment>,
     pub next_attachment_id: u64,
     pub scroll: ScrollHandle,
-    /// Where the folder menu under the prompt opened, while it is open.
-    pub place_menu: Option<Point<Pixels>>,
+    /// Whether the computer/folder place menu above the prompt is open.
+    pub place_menu_open: bool,
+    /// Measured screen bounds of the place trigger so its menu hangs flush-left
+    /// directly beneath it.
+    pub place_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Focus target for the open place menu (Escape dismissal).
+    pub place_menu_focus: FocusHandle,
+    /// Scroll state of the place menu's computer/folder tree list.
+    pub place_menu_scroll: ScrollHandle,
+    /// Local folders currently expanded in this tab's place picker tree.
+    pub place_expanded: HashSet<PathBuf>,
+    /// Whether the ADE Cloud livery tray's collaborating-members popover is open.
+    pub members_popover_open: bool,
+    /// Measured screen bounds of the tray's collaborating-members pill.
+    pub members_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl LauncherPageState {
-    pub fn new(heading_focus: FocusHandle) -> Self {
+    pub fn new(heading_focus: FocusHandle, place_menu_focus: FocusHandle) -> Self {
         Self {
             input: None,
             pickers: None,
@@ -408,7 +423,13 @@ impl LauncherPageState {
             attachments: Vec::new(),
             next_attachment_id: 1,
             scroll: ScrollHandle::new(),
-            place_menu: None,
+            place_menu_open: false,
+            place_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+            place_menu_focus,
+            place_menu_scroll: ScrollHandle::new(),
+            place_expanded: HashSet::new(),
+            members_popover_open: false,
+            members_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
         }
     }
 

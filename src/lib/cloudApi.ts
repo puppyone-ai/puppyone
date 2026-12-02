@@ -96,6 +96,8 @@ export type DesktopCloudOrganization = {
   name: string;
   slug: string;
   avatar_url?: string | null;
+  livery_family?: "camo" | "stars" | "tartan" | "topo" | "crackle" | "signal" | null;
+  livery_seed?: number | null;
   plan: string;
   seat_limit: number;
   created_at: string;
@@ -112,6 +114,28 @@ export type DesktopCloudOrgMember = {
   avatar_url?: string | null;
   role: "owner" | "member" | "viewer" | string;
   joined_at: string;
+};
+
+export type DesktopCloudWorkbenchMemberPresence = {
+  user_id: string;
+  display_name?: string | null;
+  email?: string | null;
+  avatar_url?: string | null;
+  role: string;
+  here: boolean;
+  working: boolean;
+  active_agent?: string | null;
+  doing?: string | null;
+  active_path?: string | null;
+  last_seen_at?: string | null;
+};
+
+export type DesktopCloudWorkbenchPresence = {
+  project_id: string;
+  org_id?: string | null;
+  members: DesktopCloudWorkbenchMemberPresence[];
+  activity_buckets: number[];
+  active_runs: number;
 };
 
 export type DesktopCloudOrganizationEntitlements = {
@@ -853,6 +877,48 @@ export function updateCloudSpace(session: DesktopCloudSession, orgId: string, na
   onSessionChange?: MutableSessionHandler, apiBaseUrl?: string | null): Promise<DesktopCloudOrganization> {
   return cloudApiRequest(`/organizations/${encodeURIComponent(orgId)}`, session, onSessionChange,
     { method: "PUT", body: JSON.stringify({ name }) }, apiBaseUrl);
+}
+
+export function updateCloudSpaceLivery(
+  session: DesktopCloudSession,
+  orgId: string,
+  livery: Readonly<{ livery_family: "camo" | "stars" | "tartan" | "topo" | "crackle" | "signal"; livery_seed: number }>,
+  onSessionChange?: MutableSessionHandler,
+  apiBaseUrl?: string | null,
+): Promise<DesktopCloudOrganization> {
+  return cloudApiRequest(`/organizations/${encodeURIComponent(orgId)}`, session, onSessionChange,
+    { method: "PUT", body: JSON.stringify(livery) }, apiBaseUrl);
+}
+
+export function getCloudWorkbenchPresence(
+  session: DesktopCloudSession,
+  projectId: string,
+  onSessionChange?: MutableSessionHandler,
+  apiBaseUrl?: string | null,
+): Promise<DesktopCloudWorkbenchPresence> {
+  return cloudApiRequest<DesktopCloudWorkbenchPresence>(
+    `/projects/${encodeURIComponent(projectId)}/workbench/presence`,
+    session,
+    onSessionChange,
+    {},
+    apiBaseUrl,
+  );
+}
+
+export function heartbeatCloudWorkbenchPresence(
+  session: DesktopCloudSession,
+  projectId: string,
+  body: Readonly<{ active_path?: string | null; leaving?: boolean }>,
+  onSessionChange?: MutableSessionHandler,
+  apiBaseUrl?: string | null,
+): Promise<DesktopCloudWorkbenchPresence> {
+  return cloudApiRequest<DesktopCloudWorkbenchPresence>(
+    `/projects/${encodeURIComponent(projectId)}/workbench/presence`,
+    session,
+    onSessionChange,
+    { method: "POST", body: JSON.stringify(body) },
+    apiBaseUrl,
+  );
 }
 
 export function inviteCloudSpaceMember(session: DesktopCloudSession, orgId: string, email: string, role: "member" | "viewer",

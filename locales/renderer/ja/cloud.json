@@ -1175,5 +1175,12 @@
   "settings.computer.streamHelp": "Show the desktop in this app. When off, the screen is never sent to this computer.",
   "settings.computer.failed": "Couldn't update the Cloud Computer. Try again.",
   "settings.computer.isolatedAgents": "分離された Agent サンドボックス",
-  "settings.computer.isolatedAgentsHelp": "外部 Agent ごとに独立したサンドボックスを起動し、プロジェクトの共有ファイルをマウントします。次の接続から適用されます。"
+  "settings.computer.isolatedAgentsHelp": "外部 Agent ごとに独立したサンドボックスを起動し、プロジェクトの共有ファイルをマウントします。次の接続から適用されます。",
+  "livery.members.onSpaceNow": "{space} に参加中",
+  "livery.members.hereNow": "現在オンライン",
+  "livery.members.onlineNow": "このコンピュータ上",
+  "livery.members.runningAgent": "エージェントが作業中",
+  "livery.members.viewingPath": "{path} を閲覧中",
+  "livery.members.you": "自分",
+  "livery.members.awayCount": "他 {count} 人がオフライン"
 }

@@ -22,7 +22,7 @@ use crate::{
         panes::{PaneFrames, PaneLayout},
         right_sidebar::RightSidebar,
     },
-    editor::host::DocumentEditor,
+    file_bench::host::DocumentEditor,
     geometry::Rect,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, scroll_edge},
@@ -153,6 +153,19 @@ impl WindowChrome {
             (None, doc_title)
         };
         let actions = self.project_actions(cx);
+        let members = (!self.session.opening)
+            .then(|| self.owners.cloud.read(cx).members_control(cx))
+            .flatten();
+        let livery_strip = self.titlebar_livery(cx).map(|livery| {
+            div()
+                .debug_selector(|| "header-livery-strip".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(3.))
+                .child(crate::ui::livery::LiverySurface::new(livery.spec).preview_mode(true))
+        });
         let menu = (leading && rail == 0.)
             .then(|| app_menu::render(cx))
             .flatten();
@@ -164,10 +177,12 @@ impl WindowChrome {
             })
             .min_w(px(metric::TITLEBAR_DRAG_MIN_WIDTH));
         h_flex()
+            .relative()
             .h(px(theme::HEADER))
             .w_full()
             .flex_shrink_0()
             .items_center()
+            .children(livery_strip)
             .when(leading, |d| {
                 d.child(
                     h_flex()
@@ -205,12 +220,13 @@ impl WindowChrome {
                 h_flex()
                     .h_full()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(4.))
                     .pr(px(if has_trailing_controls {
                         metric::TITLEBAR_CAPTION_ACTIONS_GAP
                     } else {
                         metric::TITLEBAR_CONTENT_END
                     }))
+                    .children(members)
                     .children(actions),
             )
             .children(trailing_controls)
@@ -281,6 +297,9 @@ impl WindowChrome {
     ) -> Option<AnyElement> {
         let trailing_controls = window_controls::render(window, cx);
         let has_trailing_controls = trailing_controls.is_some();
+        let members = (!self.session.opening)
+            .then(|| self.owners.cloud.read(cx).members_control(cx))
+            .flatten();
         Some(
             h_flex()
                 .h_full()
@@ -290,12 +309,13 @@ impl WindowChrome {
                     h_flex()
                         .h_full()
                         .items_center()
-                        .gap(px(2.))
+                        .gap(px(6.))
                         .pr(px(if has_trailing_controls {
                             metric::TITLEBAR_CAPTION_ACTIONS_GAP
                         } else {
                             metric::TITLEBAR_CONTENT_END
                         }))
+                        .children(members)
                         .child(self.toggle_right_sidebar_button(false)),
                 )
                 .children(trailing_controls)
@@ -317,11 +337,26 @@ impl WindowChrome {
             .then(|| window_controls::render(window, cx))
             .flatten();
         let has_trailing_controls = trailing_controls.is_some();
+        let members = (captions && !self.session.opening)
+            .then(|| self.owners.cloud.read(cx).members_control(cx))
+            .flatten();
+        let livery_strip = self.titlebar_livery(cx).map(|livery| {
+            div()
+                .debug_selector(|| "header-livery-strip".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(3.))
+                .child(crate::ui::livery::LiverySurface::new(livery.spec).preview_mode(true))
+        });
         h_flex()
+            .relative()
             .h(px(theme::HEADER))
             .w_full()
             .flex_shrink_0()
             .items_center()
+            .children(livery_strip)
             .when(leading, |d| d.child(self.agent_main_leading(rail, cx)))
             .child(
                 title_bar::drag_area("header-drag")
@@ -332,12 +367,13 @@ impl WindowChrome {
                 h_flex()
                     .h_full()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(6.))
                     .pr(px(if has_trailing_controls {
                         metric::TITLEBAR_CAPTION_ACTIONS_GAP
                     } else {
                         metric::TITLEBAR_CONTENT_END
                     }))
+                    .children(members)
                     .when(captions, |d| d.child(self.toggle_right_sidebar_button(false))),
             )
             .children(trailing_controls)

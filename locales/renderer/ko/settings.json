@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "컴퓨터 모드",
   "experimental.computerMode.detail": "클라우드 스페이스와 이 컴퓨터의 작업 환경을 화면이 있는 작은 컴퓨터로 표시하고 일반 폴더는 하단에 조용히 배치합니다.",
   "experimental.isolatedAgentSandboxes.title": "격리된 Agent 샌드박스",
-  "experimental.isolatedAgentSandboxes.detail": "클라우드 컴퓨터 설정에 프로젝트별 스위치를 표시하여 각 외부 Agent가 공유 워크스페이스를 마운트한 독립 샌드박스에서 실행되도록 합니다."
+  "experimental.isolatedAgentSandboxes.detail": "클라우드 컴퓨터 설정에 프로젝트별 스위치를 표시하여 각 외부 Agent가 공유 워크스페이스를 마운트한 독립 샌드박스에서 실행되도록 합니다.",
+  "space.livery.title": "리버리",
+  "space.livery.description": "클라우드 컴퓨터 헤더에 모든 멤버가 함께 보는 패턴이 표시됩니다.",
+  "space.livery.current": "현재 패턴",
+  "space.livery.currentHint": "같은 계열에서 새 패턴을 생성합니다. 번호도 함께 바뀝니다.",
+  "space.livery.reroll": "다시 뽑기",
+  "space.livery.family.camo": "카모",
+  "space.livery.family.stars": "성도",
+  "space.livery.family.tartan": "타탄",
+  "space.livery.family.topo": "등고선",
+  "space.livery.family.crackle": "빙렬",
+  "space.livery.family.signal": "파형"
 }

@@ -482,13 +482,18 @@ impl RightSidebar {
 
     /// ⌘J (`ToggleRightSidebar`):
     /// - In `Files` view (or File Mode): close `AgentBench` when it shows, else reveal it.
-    /// - In `Agent` view: toggle the right Context Drawer on its active surface (defaulting to `Files`).
+    /// - In `Agent` view: toggle the right Context Drawer, defaulting to `Files`
+    ///   whenever reopening from secondary surfaces (`Changes` / `History`) or
+    ///   non-drawer surfaces.
     pub fn toggle_agent(&mut self, cx: &mut Context<Self>) {
         if self.is_agent_shell() {
             if self.open(cx) {
                 return self.set_open(false, cx);
             }
-            if matches!(self.surface, Surface::Agent | Surface::HostTools) {
+            if !matches!(
+                self.surface,
+                Surface::Files | Surface::Preview | Surface::Screen
+            ) {
                 self.set_surface(Surface::Files, cx);
             }
             self.set_open(true, cx);
@@ -609,14 +614,16 @@ impl RightSidebar {
     }
 
     /// Pulled out from the window edge, the sidebar opens on its surface; a
-    /// hosted Project's History only opens from its Header entry.
+    /// hosted Project's History only opens from its Header entry. In ADE View,
+    /// pulling out a closed drawer defaults to `Files` rather than `Changes`.
     pub fn pulled_out(&mut self, cx: &mut Context<Self>) {
         if self.is_agent_shell() {
-            if matches!(
+            if !matches!(
                 self.surface,
-                Surface::CloudHistory | Surface::HostTools | Surface::Agent
+                Surface::Files | Surface::Preview | Surface::Screen
             ) {
                 self.surface = Surface::Files;
+                self.agent_surface = Surface::Files;
             }
         } else if matches!(
             self.surface,
@@ -663,9 +670,9 @@ impl RightSidebar {
         }
     }
 
-    /// Store the surface (`setRightSidebarSurface`).
+    /// Store the surface (`setRightSidebarSurface`, IDE View only).
     pub fn store(&self, cx: &mut App) {
-        if self.file_mode {
+        if self.file_mode || self.is_agent_shell() {
             return;
         }
         let Some(surface) = self.stored(cx) else {
@@ -678,20 +685,20 @@ impl RightSidebar {
 
     /// The stored surface arriving (`readInitialRightSidebarSurface`): once,
     /// and only onto a closed sidebar; later loads are this window's own
-    /// writes.
+    /// writes. In ADE View, the stored IDE surface stays on `files_surface`
+    /// while the Context Drawer keeps `Files` as its default surface.
     pub(super) fn restore(&mut self, stored: RightSidebarSurface, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.restored, true) || self.open(cx) {
             return;
         }
-        let default_primary = if self.is_agent_shell() {
-            Surface::Files
-        } else {
-            Surface::Agent
-        };
-        self.surface = match stored {
-            RightSidebarSurface::Chat => default_primary,
+        let ide_surface = match stored {
+            RightSidebarSurface::Chat => Surface::Agent,
             RightSidebarSurface::Changes | RightSidebarSurface::History => Surface::Git,
         };
+        self.files_surface = ide_surface;
+        if !self.is_agent_shell() {
+            self.surface = ide_surface;
+        }
         let history = stored == RightSidebarSurface::History;
         self.context
             .source_control

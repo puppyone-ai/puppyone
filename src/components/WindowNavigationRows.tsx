@@ -1,10 +1,11 @@
-import { ArrowLeft, Check, LogIn, Plus, Settings, UserRound } from "lucide-react";
+import { ArrowLeft, Check, LogIn, Palette, Plus, Settings, UserRound } from "lucide-react";
 import { useLocalization } from "@puppyone/localization";
 import { LocalIcon } from "@puppyone/shared-ui";
 import { DesktopMenuItem, DesktopMenuSeparator } from "./DesktopMenu";
 import { useWindowNavigation, type WindowNavigation } from "./WindowNavigation";
 import { useDesktopPlatformCapabilities } from "../platform";
 import { SpaceMark, openCloudSignInDialog, useSpaceName } from "../features/cloud";
+import { LiverySwatch, resolveSpaceLivery } from "../features/cloud/livery";
 
 /** This computer's key among the places; a Space's is its id. */
 export const LOCAL_PLACE = "local";
@@ -43,6 +44,12 @@ export function WindowNavigationRows({ current = null, onHome, onDismiss }: Wind
     onClick: choose(() => showPlace?.(place)),
   });
   const createSpace = account?.session ? account.onCreateSpace : undefined;
+  const currentSpace = current
+    ? navigation?.spaces.find((space) => space.id === current) ?? null
+    : null;
+  const openCurrentSpaceSettings = currentSpace && navigation?.onOpenSpaceSettings
+    ? () => navigation.onOpenSpaceSettings?.(currentSpace.id)
+    : undefined;
   const sections = [
     onHome && <DesktopMenuItem key="home" data-window-place="home"
       icon={<ArrowLeft className="po-directional-icon" size={15} />} label={t("shell.workspaceSwitcher.home")}
@@ -53,9 +60,19 @@ export function WindowNavigationRows({ current = null, onHome, onDismiss }: Wind
         label={t(platform?.platform === "macos"
           ? "shell.workspaceSwitcher.location.thisMac"
           : "shell.workspaceSwitcher.location.thisComputer")} />
-      {navigation.spaces.map((space) => <DesktopMenuItem key={space.id} {...row(space.id)}
-        icon={<span className="desktop-window-place-mark" aria-hidden="true"><SpaceMark space={space} size="md" /></span>}
-        label={<bdi>{spaceName(space)}</bdi>} />)}
+      {navigation.spaces.map((space) => {
+        const livery = resolveSpaceLivery(space);
+        const isCurrent = space.id === current;
+        return <DesktopMenuItem key={space.id} {...row(space.id)}
+          icon={<span className="desktop-window-place-mark" aria-hidden="true"><SpaceMark space={space} size="md" /></span>}
+          label={<bdi>{spaceName(space)}</bdi>}
+          trailing={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <LiverySwatch family={livery.family} seed={livery.seed} width={44} height={16} className="po-livery-chip" />
+            {isCurrent && <Check size={14} aria-hidden="true" />}
+          </span>} />;
+      })}
+      {openCurrentSpaceSettings && <DesktopMenuItem data-space-action="livery" icon={<Palette size={15} />}
+        label={t("settings.space.livery.title")} onClick={choose(openCurrentSpaceSettings)} />}
       {createSpace && <DesktopMenuItem data-account-row="create-space" icon={<Plus size={15} />}
         label={t("settings.space.create")} onClick={choose(createSpace)} />}
     </div>,

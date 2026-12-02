@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "小电脑模式",
   "experimental.computerMode.detail": "将云端空间与这台电脑上的工作环境呈现为带屏幕的小电脑，并将普通文件夹收纳在底部。",
   "experimental.isolatedAgentSandboxes.title": "外部 Agent 独立沙盒",
-  "experimental.isolatedAgentSandboxes.detail": "在云电脑设置中显示项目级开关，让每个外部 Agent 在独立的云端沙盒中运行，并挂载共享工作区文件。"
+  "experimental.isolatedAgentSandboxes.detail": "在云电脑设置中显示项目级开关，让每个外部 Agent 在独立的云端沙盒中运行，并挂载共享工作区文件。",
+  "space.livery.title": "涂装",
+  "space.livery.description": "云电脑顶部栏在每个成员的窗口里都会穿上这一身。",
+  "space.livery.current": "这一身",
+  "space.livery.currentHint": "不满意就换一身：同一家族里再算一个，编号跟着变。",
+  "space.livery.reroll": "换一身",
+  "space.livery.family.camo": "迷彩",
+  "space.livery.family.stars": "星图",
+  "space.livery.family.tartan": "格纹",
+  "space.livery.family.topo": "等高线",
+  "space.livery.family.crackle": "冰裂",
+  "space.livery.family.signal": "波形"
 }

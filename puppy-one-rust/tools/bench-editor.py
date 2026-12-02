@@ -35,12 +35,12 @@ root = Path(__file__).resolve().parents[1]
 if platform.system() != 'Darwin':
     sys.exit('The frame benchmarks shape text with Core Text: macOS only.')
 all_surfaces = {
-    'editor': ('po-editor', 'po_editor', 'editor::view::bench::editor_frame_cost', [int(s) for s in args.editor_sections.split(',') if s]),
+    'editor': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_frame_cost', [int(s) for s in args.editor_sections.split(',') if s]),
     'window': ('po-app', 'puppy-one-rust', 'app::dev::bench::window_frame_cost', [int(s) for s in args.sections.split(',') if s]),
-    'edit': ('po-editor', 'po_editor', 'editor::view::bench::editor_edit_cost', [int(s) for s in args.edit_sections.split(',') if s]),
-    'stress': ('po-editor', 'po_editor', 'editor::view::bench::editor_stress_edit_cost', [s.strip() for s in args.stress_shapes.split(',') if s.strip()]),
-    'csv': ('po-editor', 'po_editor', 'editor::csv::bench::csv_table_cost', [int(s) for s in args.csv_shapes.split(',') if s]),
-    'code_edit': ('po-editor', 'po_editor', 'editor::view::bench::code_edit_cost', [int(s) for s in args.code_sizes.split(',') if s]),
+    'edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_edit_cost', [int(s) for s in args.edit_sections.split(',') if s]),
+    'stress': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_stress_edit_cost', [s.strip() for s in args.stress_shapes.split(',') if s.strip()]),
+    'csv': ('po-file-bench', 'po_file_bench', 'file_bench::viewers::csv::bench::csv_table_cost', [int(s) for s in args.csv_shapes.split(',') if s]),
+    'code_edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::code_edit_cost', [int(s) for s in args.code_sizes.split(',') if s]),
 }
 selected = [s.strip() for s in args.surfaces.split(',') if s.strip()]
 for s in selected:
@@ -61,7 +61,7 @@ if build.returncode:
     sys.stderr.write(build.stderr)
     sys.exit(build.returncode)
 
-# The editor's benchmarks are in po-editor's tests, the window's in the app's.
+# The editor's benchmarks are in po-file-bench's tests, the window's in the app's.
 binaries = {
     a['target']['name']: a['executable']
     for a in map(json.loads, filter(lambda l: l.startswith('{'), build.stdout.splitlines()))

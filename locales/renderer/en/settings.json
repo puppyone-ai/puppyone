@@ -698,5 +698,16 @@
   "experimental.computerMode.title": "Computer mode",
   "experimental.computerMode.detail": "Present Cloud spaces and workspaces on this computer as miniature computers with screens, keeping plain folders quiet at the bottom.",
   "experimental.isolatedAgentSandboxes.title": "Isolated Agent sandboxes",
-  "experimental.isolatedAgentSandboxes.detail": "Show a per-project switch in Cloud Computer settings to run each external Agent in its own isolated sandbox mounted onto the shared workspace."
+  "experimental.isolatedAgentSandboxes.detail": "Show a per-project switch in Cloud Computer settings to run each external Agent in its own isolated sandbox mounted onto the shared workspace.",
+  "space.livery.title": "Livery",
+  "space.livery.description": "The Cloud Computer header wears this pattern across every member’s window.",
+  "space.livery.current": "This pattern",
+  "space.livery.currentHint": "Try another pattern in the same family — the number updates with it.",
+  "space.livery.reroll": "Reroll",
+  "space.livery.family.camo": "Camouflage",
+  "space.livery.family.stars": "Star chart",
+  "space.livery.family.tartan": "Tartan",
+  "space.livery.family.topo": "Topographic",
+  "space.livery.family.crackle": "Crackle",
+  "space.livery.family.signal": "Signal"
 }

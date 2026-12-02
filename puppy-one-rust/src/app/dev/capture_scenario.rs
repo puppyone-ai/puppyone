@@ -923,7 +923,7 @@ impl Shell {
                         .any(|t| t.id == "document-editing" && !t.checked)
                     {
                         e.run_title_action(
-                            crate::editor::workbench::pane::Action::Item("document-editing"),
+                            crate::file_bench::workbench::pane::Action::Item("document-editing"),
                             window,
                             cx,
                         );

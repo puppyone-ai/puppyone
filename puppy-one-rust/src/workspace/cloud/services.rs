@@ -138,6 +138,10 @@ pub struct Organization {
     pub plan: String,
     #[serde(default)]
     pub seat_limit: u64,
+    #[serde(default)]
+    pub livery_family: Option<String>,
+    #[serde(default)]
+    pub livery_seed: Option<u32>,
 }
 
 /// `DesktopCloudTreeEntry`: one top-level entry returned by `/content/{id}/ls`.
@@ -334,6 +338,26 @@ impl Client {
         let path = format!("/organizations/{}", segment(org)?);
         self.send(Method::PUT, path, Some(json!({ "name": name })), None)
             .map(|_| ())
+    }
+    /// `updateCloudSpaceLivery`: update a space's livery family and seed.
+    pub fn update_space_livery(
+        &self,
+        org: &str,
+        family: super::livery::LiveryFamily,
+        seed: u32,
+    ) -> Result<()> {
+        let path = format!("/organizations/{}", segment(org)?);
+        let safe_seed = seed % super::livery::LIVERY_SEED_MODULO;
+        self.send(
+            Method::PUT,
+            path,
+            Some(json!({
+                "livery_family": family.key(),
+                "livery_seed": safe_seed,
+            })),
+            None,
+        )
+        .map(|_| ())
     }
     /// `listCloudOrganizationMembers`.
     pub fn members(&self, org: &str) -> Result<Vec<Member>> {

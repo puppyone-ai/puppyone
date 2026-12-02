@@ -6648,7 +6648,7 @@ dependencies = [
  "pdfium-render",
  "po-agent",
  "po-contracts",
- "po-editor",
+ "po-file-bench",
  "po-platform",
  "po-ui",
  "po-workspace",
@@ -6695,7 +6695,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "po-editor"
+name = "po-file-bench"
 version = "0.1.0"
 dependencies = [
  "async-channel",
@@ -6792,6 +6792,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "image",
  "po-contracts",
  "po-platform",
  "po-workspace",

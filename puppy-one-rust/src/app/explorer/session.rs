@@ -8,8 +8,8 @@
 //! what it asks for ([`SessionEvent`]).
 use super::Host;
 use super::clipboard_notice::{Mode, Notice};
-pub(in crate::app) use crate::editor::workbench::resource_operations::Operation as FileOp;
-use crate::editor::workbench::resource_operations::Outcome;
+pub(in crate::app) use crate::file_bench::workbench::resource_operations::Operation as FileOp;
+use crate::file_bench::workbench::resource_operations::Outcome;
 use crate::features::settings::{ExplorerPins, FilesVisibility, PreferencesStore, observe_slice};
 use crate::localization::tf;
 use crate::model::Node;
@@ -96,7 +96,7 @@ pub(in crate::app) struct ExplorerSession {
     retained: std::collections::BTreeMap<String, Retained>,
     refresh: std::collections::HashMap<PathBuf, Task<()>>,
     references:
-        std::collections::BTreeMap<String, (u64, Arc<crate::editor::navigation::ReferenceIndex>)>,
+        std::collections::BTreeMap<String, (u64, Arc<crate::file_bench::navigation::ReferenceIndex>)>,
     /// What the file clipboard says (`FileOperationNotice`), its
     /// generation (a later one outlives an earlier timer), and the paste or
     /// duplicate it reports when it finishes.
@@ -212,10 +212,10 @@ impl ExplorerSession {
         &mut self,
         workspace: &Workspace,
         path: &Path,
-    ) -> Option<crate::editor::navigation::ReferenceContext> {
-        use crate::editor::navigation::{Document, ReferenceContext, ReferenceIndex};
+    ) -> Option<crate::file_bench::navigation::ReferenceContext> {
+        use crate::file_bench::navigation::{Document, ReferenceContext, ReferenceIndex};
         let key = |workspace: &Workspace| {
-            crate::editor::workbench::catalog::resource_key(
+            crate::file_bench::workbench::catalog::resource_key(
                 &workspace
                     .resource_id(Path::new(""))
                     .expect("workspace root"),
@@ -264,7 +264,7 @@ impl ExplorerSession {
         cx: &mut Context<Self>,
     ) {
         let key = |ws: &Workspace| {
-            crate::editor::workbench::catalog::resource_key(
+            crate::file_bench::workbench::catalog::resource_key(
                 &ws.resource_id(Path::new("")).expect("workspace root"),
             )
         };
@@ -646,7 +646,7 @@ impl ExplorerSession {
             .workspace
             .as_ref()
             .and_then(|ws| ws.resource_id(Path::new("")).ok())
-            .map(|id| crate::editor::workbench::catalog::resource_key(&id));
+            .map(|id| crate::file_bench::workbench::catalog::resource_key(&id));
         let is_active = active.as_deref() == Some(owner);
         if is_active {
             self.carry_pins(&outcome.moved, &outcome.removed, cx);

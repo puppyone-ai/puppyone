@@ -9,7 +9,7 @@ use super::{
     explorer,
 };
 use crate::{
-    editor::workbench::layout::{Direction, Node, Placement},
+    file_bench::workbench::layout::{Direction, Node, Placement},
     geometry::Rect,
     theme,
     ui::{
@@ -75,7 +75,7 @@ pub(super) fn split_step(direction: Direction, key: &str) -> Option<f64> {
 /// Which edge of `bounds` the pointer at `position` drops on.
 fn drop_edge(position: Point<Pixels>, bounds: Bounds<Pixels>) -> (Direction, Placement) {
     let point = position - bounds.origin;
-    crate::editor::workbench::layout::drop_edge(
+    crate::file_bench::workbench::layout::drop_edge(
         f32::from(point.x),
         f32::from(point.y),
         f32::from(bounds.size.width),
@@ -630,7 +630,7 @@ impl EditorArea {
                     // its own.
                     .on_drag_move(cx.listener(
                         move |s,
-                              event: &DragMoveEvent<crate::editor::workbench::pane::PaneDrag>,
+                              event: &DragMoveEvent<crate::file_bench::workbench::pane::PaneDrag>,
                               _,
                               cx| {
                             let drag = event.drag(cx);
@@ -721,7 +721,7 @@ impl EditorArea {
                         cx.notify();
                     }))
                     .on_drop(cx.listener(
-                        move |s, drag: &crate::editor::workbench::pane::PaneDrag, w, cx| {
+                        move |s, drag: &crate::file_bench::workbench::pane::PaneDrag, w, cx| {
                             s.drop = None;
                             if drag.owner != cx.entity_id()
                                 || !s.docs.read(cx).visible_slots().contains(&drag.slot)

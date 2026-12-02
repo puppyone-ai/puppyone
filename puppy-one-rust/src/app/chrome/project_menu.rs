@@ -457,6 +457,14 @@ impl WindowChrome {
                         .icon_sized(Icon::new("history").with_size(px(15.)).stroke(1.75))
                         .on_click(command(Command::CloudHistory)),
                 );
+                let space_id = place_menu
+                    .as_ref()
+                    .and_then(|m| m.space.as_ref().map(|s| s.id.clone()));
+                project.push(
+                    MenuItem::new(tr("settings.space.livery.title"))
+                        .icon_sized(Icon::new("sparkles").with_size(px(15.)).stroke(1.75))
+                        .on_click(navigate(Navigate::SpaceLivery(space_id))),
+                );
             }
         } else if let (Some(root), None, false) =
             (self.session.root.clone(), &self.session.device, opening)

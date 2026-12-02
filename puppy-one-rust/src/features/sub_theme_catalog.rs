@@ -156,7 +156,7 @@ impl Catalog {
     }
     fn install(&mut self, snapshot: service::Snapshot, palettes: Vec<crate::theme::InstalledPack>) {
         crate::theme::set_installed(palettes);
-        crate::editor::tokens::set_installed(
+        crate::file_bench::tokens::set_installed(
             snapshot
                 .themes
                 .iter()
