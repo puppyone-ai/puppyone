@@ -1,11 +1,11 @@
 //! JSON persistence & v1/conversation import for the Agent View's [`Library`].
 //! Isolated here so view and store modules never manipulate untyped JSON.
-use super::library::{Card, Chat, Library, Machine, VERSION, legacy};
+use super::library::{Card, Library, Machine, Session, VERSION, legacy};
 use crate::features::agent_bench::RetainedItem;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Reads a saved library value (migrating v1 one-chat-per-row entries into
+/// Reads a saved library value (migrating v1 one-session-per-row entries into
 /// cards).
 pub(super) fn read_library(saved: Value) -> Option<Library> {
     let version = saved.get("version").and_then(|v| v.as_u64())?;
@@ -26,7 +26,7 @@ pub(super) fn to_saved(library: &Library) -> Option<Value> {
     for card in &mut saved.cards {
         card.retain(|c| !c.is_draft());
     }
-    saved.cards.retain(|c| !c.chats.is_empty());
+    saved.cards.retain(|c| !c.sessions.is_empty());
     serde_json::to_value(saved).ok()
 }
 
@@ -39,7 +39,7 @@ pub(super) fn import_conversations_bytes(bytes: &[u8], home: &Path) -> Option<Ve
 
 /// The app's own conversations before the sidebar kept a library
 /// (`agent-runtime/conversations.json`), newest first, one loose card each:
-/// each chat keeps its folder (none when it worked in `home`). Archived ones
+/// each session keeps its folder (none when it worked in `home`). Archived ones
 /// stay out.
 pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
@@ -52,7 +52,7 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
         .filter(|r| r.get("archivedAt").is_none_or(|a| a.is_null()))
         .filter_map(|r| {
             let text = |key: &str| r.get(key).and_then(|v| v.as_str());
-            let (session, runtime_id) = (text("sessionId")?, text("runtimeId")?);
+            let (thread, runtime_id) = (text("sessionId")?, text("runtimeId")?);
             let runtime = Runtime::from_icon_key(
                 crate::features::local_agents::local_agent_id_for_agent_chat_runtime(runtime_id),
             )
@@ -79,17 +79,17 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
                     crate::platform::locale_format::month_day_time(at)
                 );
             }
-            let mut chat = Chat::draft(folder);
-            chat.title = title.clone();
-            chat.saved = Some(RetainedItem::Chat {
+            let mut session = Session::draft(folder);
+            session.title = title.clone();
+            session.saved = Some(RetainedItem::Chat {
                 runtime,
-                thread: Some(session.to_owned()),
+                thread: Some(thread.to_owned()),
                 title,
                 runtime_id: Some(runtime_id.to_owned()),
             });
             Some((
                 text("updatedAt").unwrap_or_default(),
-                Card::of(Machine::Local, None, chat),
+                Card::of(Machine::Local, None, session),
             ))
         })
         .collect();
@@ -103,8 +103,8 @@ mod tests {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
     use crate::app::sessions::{arrangement::Arrangement, library::Place};
 
-    fn chat(title: &str) -> Chat {
-        let mut c = Chat::draft(None);
+    fn session(title: &str) -> Session {
+        let mut c = Session::draft(None);
         c.title = title.into();
         c.saved = Some(RetainedItem::Chat {
             runtime: Runtime::Codex,
@@ -116,7 +116,7 @@ mod tests {
     }
 
     fn card(title: &str) -> Card {
-        Card::of(Machine::Local, None, chat(title))
+        Card::of(Machine::Local, None, session(title))
     }
 
     fn titles(library: &Library, place: &Place) -> Vec<String> {
@@ -134,15 +134,28 @@ mod tests {
         let a = card("a");
         let ia = a.id.clone();
         l.insert_first(a);
-        assert!(l.add_chat(&ia, chat("b"), None));
+        assert!(l.add_session(&ia, session("b"), None));
         let mut saved = to_saved(&l).unwrap();
         saved["cards"][0].as_object_mut().unwrap().remove("layout");
         let back = read_library(saved).unwrap();
         let card = back.card(&ia).unwrap();
-        let ids: Vec<&str> = card.chats.iter().map(|c| c.id.as_str()).collect();
+        let ids: Vec<&str> = card.sessions.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(card.layout(), Arrangement::columns(ids).unwrap());
-        let names: Vec<&str> = card.chats.iter().map(|c| c.title.as_str()).collect();
+        let names: Vec<&str> = card.sessions.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_card_keeps_saving_its_sessions_as_chats() {
+        let mut l = Library::default();
+        let a = card("a");
+        let ia = a.id.clone();
+        l.insert_first(a);
+        let saved = to_saved(&l).unwrap();
+        assert_eq!(saved["cards"][0]["chats"][0]["title"], "a");
+        assert!(saved["cards"][0].get("sessions").is_none());
+        let back = read_library(saved).unwrap();
+        assert_eq!(back.card(&ia).unwrap().sessions.len(), 1);
     }
 
     #[test]
@@ -162,13 +175,13 @@ mod tests {
         let cards = import_conversations(&records, &home);
         let names: Vec<&str> = cards.iter().map(|c| c.title().unwrap()).collect();
         assert_eq!(names, ["Weekly report", "Fix login"]);
-        assert_eq!(cards[0].chats[0].folder, None);
+        assert_eq!(cards[0].sessions[0].folder, None);
         assert_eq!(
-            cards[1].chats[0].folder.as_deref(),
+            cards[1].sessions[0].folder.as_deref(),
             Some(Path::new("/Users/me/project"))
         );
         assert!(matches!(
-            &cards[0].chats[0].saved,
+            &cards[0].sessions[0].saved,
             Some(RetainedItem::Chat { runtime: Runtime::Claude, thread: Some(t), .. }) if t == "b"
         ));
         let stand_in = serde_json::json!({ "records": [
@@ -181,20 +194,20 @@ mod tests {
     }
 
     #[test]
-    fn saved_library_leaves_new_chats_out_and_reads_version_one() {
+    fn saved_library_leaves_new_sessions_out_and_reads_version_one() {
         let mut l = Library::default();
         let a = card("a");
         let ia = a.id.clone();
         l.insert_first(a);
-        assert!(l.add_chat(&ia, Chat::draft(None), None));
-        l.insert_first(Card::of(Machine::Local, None, Chat::draft(None)));
+        assert!(l.add_session(&ia, Session::draft(None), None));
+        l.insert_first(Card::of(Machine::Local, None, Session::draft(None)));
         let mut b = card("b");
         b.space = Some("gone".into());
         l.cards.push(b);
         let back = read_library(to_saved(&l).unwrap()).unwrap();
         let loose = Place::loose(Machine::Local);
         assert_eq!(titles(&back, &loose), ["a", "b"]);
-        assert_eq!(back.card(&ia).unwrap().chats.len(), 1);
+        assert_eq!(back.card(&ia).unwrap().sessions.len(), 1);
         assert!(read_library(serde_json::json!({ "version": 9 })).is_none());
 
         let v1 = serde_json::json!({ "version": 1, "spaces": [], "archived": [], "elements": [
@@ -204,7 +217,7 @@ mod tests {
         let migrated = read_library(v1).unwrap();
         let card = migrated.card("e1").unwrap();
         assert_eq!(card.title(), Some("Old"));
-        assert_eq!(card.chats[0].folder.as_deref(), Some(Path::new("/tmp")));
-        assert!(!card.chats[0].is_draft());
+        assert_eq!(card.sessions[0].folder.as_deref(), Some(Path::new("/tmp")));
+        assert!(!card.sessions[0].is_draft());
     }
 }

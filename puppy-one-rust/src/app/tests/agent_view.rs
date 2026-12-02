@@ -287,7 +287,7 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
     // the untouched new chats left behind go.
     let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let saved = sidebar.update(cx, |s, cx| {
-        let id = s.add_saved_chat_for_test("Weekly report", None);
+        let id = s.add_saved_session_for_test("Weekly report", None);
         cx.notify();
         id
     });
@@ -322,7 +322,7 @@ fn a_new_chat_is_listed_once_it_starts(cx: &mut TestAppContext) {
 
     // A chat saved meanwhile is listed; the new chat still is not.
     sidebar.update(cx, |s, cx| {
-        s.add_saved_chat_for_test("Weekly report", None);
+        s.add_saved_session_for_test("Weekly report", None);
         cx.notify();
     });
     let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
@@ -378,8 +378,8 @@ fn chats_file_into_spaces_come_out_and_archive_by_choice(cx: &mut TestAppContext
     let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let (work, report) = sidebar.update(cx, |s, cx| {
         let work = s.add_space_for_test("Work");
-        s.add_saved_chat_for_test("Weekly report", None);
-        let report = s.add_saved_chat_for_test("Fix login", Some(PathBuf::from("/tmp")));
+        s.add_saved_session_for_test("Weekly report", None);
+        let report = s.add_saved_session_for_test("Fix login", Some(PathBuf::from("/tmp")));
         cx.notify();
         (work, report)
     });
@@ -650,8 +650,8 @@ fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
     let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let (fix, weekly) = sidebar.update(cx, |s, cx| {
-        let weekly = s.add_saved_chat_for_test("Weekly report", None);
-        let fix = s.add_saved_chat_for_test("Fix login", None);
+        let weekly = s.add_saved_session_for_test("Weekly report", None);
+        let fix = s.add_saved_session_for_test("Fix login", None);
         cx.notify();
         (fix, weekly)
     });
@@ -806,7 +806,7 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let card = sessions.update(cx, |s, cx| {
-        let id = s.add_saved_chat_for_test("Weekly report", None);
+        let id = s.add_saved_session_for_test("Weekly report", None);
         cx.notify();
         id
     });
@@ -949,7 +949,7 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
 /// terminal goes with its tab.
 #[gpui::test]
 fn a_closed_chat_tab_sleeps_and_its_card_reopens_it(cx: &mut TestAppContext) {
-    use crate::app::sessions::{ChatState, State};
+    use crate::app::sessions::{AgentState, State};
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1200.), px(760.)));
@@ -958,7 +958,7 @@ fn a_closed_chat_tab_sleeps_and_its_card_reopens_it(cx: &mut TestAppContext) {
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let card = sessions.update(cx, |s, cx| {
-        let id = s.add_saved_chat_for_test("Weekly report", None);
+        let id = s.add_saved_session_for_test("Weekly report", None);
         cx.notify();
         id
     });
@@ -968,7 +968,13 @@ fn a_closed_chat_tab_sleeps_and_its_card_reopens_it(cx: &mut TestAppContext) {
     draw(cx);
     assert!(sessions.read_with(cx, |s, _| s.is_open_for_test(&card)));
     let state = sessions.read_with(cx, |s, _| s.states_for_test(&card))[0];
-    assert!(matches!(state, Some(State::Chat(ChatState::Idle | ChatState::Failed))), "{state:?}");
+    assert!(
+        matches!(
+            state,
+            Some(State::Agent(AgentState::Idle | AgentState::Failed))
+        ),
+        "{state:?}"
+    );
 
     let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
     workbench.update(cx, |w, cx| w.close_tab(tab, cx));
@@ -997,7 +1003,7 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let card = sessions.update(cx, |s, cx| {
-        let id = s.add_saved_chat_for_test("Weekly report", None);
+        let id = s.add_saved_session_for_test("Weekly report", None);
         cx.notify();
         id
     });
@@ -1062,9 +1068,9 @@ fn a_card_keeps_the_sizes_its_dividers_were_dragged_to(cx: &mut TestAppContext) 
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
     let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
     let (fix, weekly, other) = sessions.update(cx, |s, cx| {
-        let other = s.add_saved_chat_for_test("Other", None);
-        let weekly = s.add_saved_chat_for_test("Weekly report", None);
-        let fix = s.add_saved_chat_for_test("Fix login", None);
+        let other = s.add_saved_session_for_test("Other", None);
+        let weekly = s.add_saved_session_for_test("Weekly report", None);
+        let fix = s.add_saved_session_for_test("Fix login", None);
         cx.notify();
         (fix, weekly, other)
     });

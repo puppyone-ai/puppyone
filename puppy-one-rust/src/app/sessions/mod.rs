@@ -1,15 +1,15 @@
-//! Puppy Two's session store: the one owner of every chat and terminal the
+//! Puppy Two's session store: the one owner of every session (Agent conversation or terminal) the
 //! left sidebar lists. It keeps how the user arranged them (machine → Space
 //! → card → sessions, saved), which tab runs each session and how each one
 //! stands ([`State`]), what finished unseen, and the card shown on the
 //! right. The sidebar and the panes only read it and send it commands; the
 //! window's global tab container only lays out and runs what it is given.
 //!
-//! A session binds to the tab running it; a saved chat without one sleeps
+//! A session binds to the tab running it; a saved conversation without one sleeps
 //! and reopens when its card is shown. When a tab goes, the session's kind
-//! says what that means: a terminal (a process) or a chat never sent goes
-//! with it, a chat that ran sleeps. A tab the store did not open joins the
-//! card shown (or a card of its own). A new chat is listed only once its
+//! says what that means: a terminal (a process) or a conversation never sent goes
+//! with it, a conversation that ran sleeps. A tab the store did not open joins the
+//! card shown (or a card of its own). A new conversation is listed only once its
 //! first message goes out (or its Agent starts in a terminal): until then
 //! its card is the composer on the main canvas, and there is at most one.
 mod arrangement;
@@ -18,9 +18,9 @@ mod persistence;
 mod state;
 
 pub(in crate::app) use library::{
-    Archived, CARD_CHATS, Card, Chat, Library, Machine, Place, Space,
+    Archived, CARD_SESSIONS, Card, Library, Machine, Place, Session, Space,
 };
-pub(in crate::app) use state::{ChatState, Mark, State};
+pub(in crate::app) use state::{AgentState, Mark, State};
 
 use super::agent_bench::AgentBenchLauncher;
 use crate::{
@@ -163,8 +163,8 @@ impl Sessions {
                                 self.library = saved;
                             }
                         }
-                        // The first run brings in the app's earlier chats.
-                        Ok(None) => self.import_earlier_chats(cx),
+                        // The first run brings in the app's earlier conversations.
+                        Ok(None) => self.import_earlier_sessions(cx),
                         Err(_) => {}
                     }
                     self.refresh(cx);
@@ -180,7 +180,7 @@ impl Sessions {
 
     /// Reads the app's earlier conversations off the main thread; they join
     /// the loose cards below anything made since.
-    fn import_earlier_chats(&mut self, cx: &mut Context<Self>) {
+    fn import_earlier_sessions(&mut self, cx: &mut Context<Self>) {
         let path = crate::platform::data_dir().join("agent-runtime/conversations.json");
         let home = crate::platform::paths::home_dir();
         let read = cx.background_executor().spawn(async move {
@@ -215,14 +215,14 @@ impl Sessions {
         }
     }
 
-    /// An empty Agent-view window starts on a new chat (unless showing a hosted Cloud Project).
+    /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.launcher.read(cx).is_hosted() {
             return;
         }
         let workbench = self.workbench.read(cx);
         if workbench.is_global_tabs() && workbench.global_tabs(cx).is_empty() {
-            self.new_chat(None, window, cx);
+            self.new_session(None, window, cx);
         }
     }
 
@@ -281,9 +281,9 @@ impl Sessions {
     }
 
     /// Card `card`'s session focused there last, if it is still the card's.
-    pub fn focused<'a>(&self, card: &'a Card) -> Option<&'a Chat> {
+    pub fn focused<'a>(&self, card: &'a Card) -> Option<&'a Session> {
         let id = self.focus.get(&card.id)?;
-        card.chats.iter().find(|c| c.id == *id)
+        card.sessions.iter().find(|c| c.id == *id)
     }
 
     /// How session `id` stands: `None` while it sleeps.
@@ -291,20 +291,26 @@ impl Sessions {
         self.live.get(id).map(|l| l.state)
     }
 
-    /// Whether session `chat` shows: saved, or its tab has left the
+    /// Whether session `session` shows: saved, or its tab has left the
     /// composer (its first message went out, or its Agent started in a
     /// terminal).
-    fn started(&self, chat: &Chat) -> bool {
-        !chat.is_draft() || self.live.get(&chat.id).is_some_and(|l| !l.state.is_draft())
+    fn started(&self, session: &Session) -> bool {
+        !session.is_draft()
+            || self
+                .live
+                .get(&session.id)
+                .is_some_and(|l| !l.state.is_draft())
     }
 
-    fn has_started(&self, chat: &str) -> bool {
-        self.library.chat(chat).is_some_and(|c| self.started(c))
+    fn has_started(&self, session: &str) -> bool {
+        self.library
+            .session(session)
+            .is_some_and(|c| self.started(c))
     }
 
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
-        card.chats.iter().any(|c| self.started(c))
+        card.sessions.iter().any(|c| self.started(c))
     }
 
     /// `place`'s listed cards, in order.
@@ -316,25 +322,25 @@ impl Sessions {
             .collect()
     }
 
-    /// The card of the new chat not sent yet, wherever it was started.
+    /// The card of the new conversation not sent yet, wherever it was started.
     fn unsent(&self) -> Option<String> {
         self.library
             .cards
             .iter()
-            .find(|c| !self.listed(c) && c.chats.iter().any(|x| self.live.contains_key(&x.id)))
+            .find(|c| !self.listed(c) && c.sessions.iter().any(|x| self.live.contains_key(&x.id)))
             .map(|c| c.id.clone())
     }
 
     /// A session's mark: its Agent's, the shell's for a plain terminal, or
-    /// (a new chat) the Agent its prompt starts on.
-    pub fn icon_key(&self, chat: &Chat, cx: &App) -> Option<String> {
-        let seen = self.live.get(&chat.id).and_then(|l| l.seen.as_ref());
+    /// (a new conversation) the Agent its prompt starts on.
+    pub fn icon_key(&self, session: &Session, cx: &App) -> Option<String> {
+        let seen = self.live.get(&session.id).and_then(|l| l.seen.as_ref());
         if let Some(key) = seen.and_then(|t| t.icon_key.clone()) {
             return Some(key);
         }
         let saved = seen
             .and_then(|t| t.retained.as_ref())
-            .or(chat.saved.as_ref());
+            .or(session.saved.as_ref());
         match saved {
             Some(RetainedItem::Chat { runtime, .. }) => Some(runtime.icon_key().into()),
             Some(RetainedItem::Terminal { runtime, .. }) => {
@@ -344,18 +350,18 @@ impl Sessions {
         }
     }
 
-    /// What session `chat`'s row shows.
-    pub fn mark(&self, chat: &str) -> Option<Mark> {
+    /// What session `session`'s row shows.
+    pub fn mark(&self, session: &str) -> Option<Mark> {
         #[cfg(feature = "dev-capture")]
-        if let Some(mark) = self.lab.get(chat) {
+        if let Some(mark) = self.lab.get(session) {
             return Some(*mark);
         }
-        Mark::of(self.state(chat), self.unread.contains(chat))
+        Mark::of(self.state(session), self.unread.contains(session))
     }
 
     /// A card's most pressing mark.
     pub fn card_mark(&self, card: &Card) -> Option<Mark> {
-        card.chats.iter().filter_map(|c| self.mark(&c.id)).max()
+        card.sessions.iter().filter_map(|c| self.mark(&c.id)).max()
     }
 
     /// Whether one of card `card`'s sessions is doing something closing
@@ -363,13 +369,13 @@ impl Sessions {
     pub fn card_busy(&self, card: &Card) -> bool {
         #[cfg(feature = "dev-capture")]
         if card
-            .chats
+            .sessions
             .iter()
             .any(|c| self.lab.get(&c.id).is_some_and(|m| *m >= Mark::Running))
         {
             return true;
         }
-        card.chats
+        card.sessions
             .iter()
             .any(|c| self.state(&c.id).is_some_and(State::busy))
     }
@@ -392,18 +398,19 @@ impl Sessions {
 
         let known: HashSet<Id> = self.live.values().map(|l| l.tab).collect();
         for tab in tabs.iter().filter(|t| !known.contains(&t.tab)) {
-            let mut chat = Chat::draft(None);
-            follow_tab(&mut chat, tab, &home);
-            let id = chat.id.clone();
+            let mut session = Session::draft(None);
+            follow_tab(&mut session, tab, &home);
+            let id = session.id.clone();
             let beside = self.shown.clone().filter(|card| {
                 self.library
                     .card(card)
-                    .is_some_and(|c| c.chats.iter().any(|x| self.live.contains_key(&x.id)))
+                    .is_some_and(|c| c.sessions.iter().any(|x| self.live.contains_key(&x.id)))
             });
             let joined = tab.group.is_some()
-                && beside.is_some_and(|card| self.library.add_chat(&card, chat.clone(), None));
+                && beside
+                    .is_some_and(|card| self.library.add_session(&card, session.clone(), None));
             if !joined {
-                let card = Card::of(Machine::Local, None, chat);
+                let card = Card::of(Machine::Local, None, session);
                 if tab.group.is_some() {
                     self.shown = Some(card.id.clone());
                 }
@@ -428,8 +435,8 @@ impl Sessions {
             let Some(tab) = self.live.get(&id).and_then(|l| by_tab.get(&l.tab)).copied() else {
                 continue;
             };
-            if let Some(chat) = self.library.chat_mut(&id) {
-                changed |= follow_tab(chat, tab, &home);
+            if let Some(session) = self.library.session_mut(&id) {
+                changed |= follow_tab(session, tab, &home);
             }
             if tab.active {
                 focused = Some(id.clone());
@@ -458,10 +465,10 @@ impl Sessions {
         for (card, place) in started {
             changed |= self.library.move_to(&card, place, None);
         }
-        if let Some(chat) = focused
-            && let Some(card) = self.library.card_of(&chat).map(|c| c.id.clone())
+        if let Some(session) = focused
+            && let Some(card) = self.library.card_of(&session).map(|c| c.id.clone())
         {
-            self.focus.insert(card.clone(), chat);
+            self.focus.insert(card.clone(), session);
             self.shown = Some(card);
         }
         if adopted {
@@ -474,7 +481,7 @@ impl Sessions {
     }
 
     /// Tab `tab` is gone. A terminal is a process, so it goes with its tab;
-    /// so does a chat never sent. A chat that ran sleeps and reopens when
+    /// so does a conversation never sent. A conversation that ran sleeps and reopens when
     /// its card is shown. The panes left in the card shown share its width
     /// again.
     fn tab_closed(&mut self, tab: Id, cx: &mut Context<Self>) {
@@ -486,9 +493,10 @@ impl Sessions {
         let Some(card) = self.library.card_of(&id).map(|c| c.id.clone()) else {
             return cx.notify();
         };
-        let goes = live.state.is_terminal() || self.library.chat(&id).is_some_and(Chat::is_draft);
+        let goes =
+            live.state.is_terminal() || self.library.session(&id).is_some_and(Session::is_draft);
         if goes {
-            self.library.remove_chat(&id);
+            self.library.remove_session(&id);
             self.unread.remove(&id);
             self.recent.retain(|r| *r != id);
             if self.focus.get(&card) == Some(&id) {
@@ -507,7 +515,7 @@ impl Sessions {
     }
 
     /// What the panes ask: a pane moved, a card dropped among them, a new
-    /// chat beside one, a pane closed; and the tabs that went.
+    /// conversation beside one, a pane closed; and the tabs that went.
     fn workbench_event(
         &mut self,
         event: &AgentBenchEvent,
@@ -517,7 +525,7 @@ impl Sessions {
         match event {
             AgentBenchEvent::GlobalTabClosed(tab) => self.tab_closed(*tab, cx),
             AgentBenchEvent::PaneDropped { tab, target, edge } => {
-                let (Some(chat), Some(target)) =
+                let (Some(session), Some(target)) =
                     (self.session_of_tab(*tab), self.session_of_tab(*target))
                 else {
                     return;
@@ -525,8 +533,11 @@ impl Sessions {
                 let Some(card) = self.library.card_of(&target).map(|c| c.id.clone()) else {
                     return;
                 };
-                if self.library.move_chat(&chat, &card, Some((&target, *edge))) {
-                    self.show_card(&card, Some(chat), window, cx);
+                if self
+                    .library
+                    .move_session(&session, &card, Some((&target, *edge)))
+                {
+                    self.show_card(&card, Some(session), window, cx);
                 }
             }
             AgentBenchEvent::CardDropped {
@@ -543,7 +554,7 @@ impl Sessions {
                 let first = self
                     .library
                     .card(source)
-                    .and_then(|c| c.chats.first())
+                    .and_then(|c| c.sessions.first())
                     .map(|c| c.id.clone());
                 if self.library.merge(source, &card, Some((&target, *edge))) {
                     self.show_card(&card, first, window, cx);
@@ -601,14 +612,14 @@ impl Sessions {
         }
     }
 
-    /// The new chats of card `card` nobody typed in close, and go with
+    /// The new conversations of card `card` nobody typed in close, and go with
     /// their tabs.
     fn close_untouched(&mut self, card: &str, cx: &mut Context<Self>) {
         let Some(card) = self.library.card(card) else {
             return;
         };
         let untouched: Vec<Id> = card
-            .chats
+            .sessions
             .iter()
             .filter(|c| c.is_draft())
             .filter_map(|c| {
@@ -625,7 +636,7 @@ impl Sessions {
         }
     }
 
-    /// Before another chat opens in `root`: when `root` holds all the chats
+    /// Before another conversation opens in `root`: when `root` holds all the conversations
     /// it may, the unseen one shown longest ago that is doing nothing
     /// sleeps. Only conversations sleep (and reopen); a terminal is a
     /// process.
@@ -645,7 +656,7 @@ impl Sessions {
             })
             .filter(|(id, _)| {
                 self.library
-                    .chat(id)
+                    .session(id)
                     .is_some_and(|c| matches!(c.saved, Some(RetainedItem::Chat { .. })))
             })
             .min_by_key(|(id, _)| rank(id))
@@ -659,7 +670,7 @@ impl Sessions {
 
     /// Shows card `id` on the right, its sleeping sessions reopened (a
     /// terminal as a new shell in its folder), `focus` (else the session
-    /// focused there last) active. The card left behind loses the new chats
+    /// focused there last) active. The card left behind loses the new conversations
     /// nobody typed in.
     pub fn show_card(
         &mut self,
@@ -677,26 +688,26 @@ impl Sessions {
         let home = crate::platform::paths::home_dir();
         let entry_root = focus
             .as_ref()
-            .and_then(|c| card.chats.iter().find(|x| &x.id == c))
+            .and_then(|c| card.sessions.iter().find(|x| &x.id == c))
             .or_else(|| {
                 self.focus
                     .get(&card.id)
-                    .and_then(|c| card.chats.iter().find(|x| &x.id == c))
+                    .and_then(|c| card.sessions.iter().find(|x| &x.id == c))
             })
-            .or(card.chats.first())
+            .or(card.sessions.first())
             .and_then(|c| c.folder.clone())
             .unwrap_or_else(|| home.clone());
         self.ensure_local_bench(entry_root, cx);
-        for chat in &card.chats {
-            if self.live.contains_key(&chat.id) {
+        for session in &card.sessions {
+            if self.live.contains_key(&session.id) {
                 continue;
             }
-            let Some(item) = chat.saved.clone() else {
-                // A new chat whose tab is gone has nothing to show.
-                self.library.remove_chat(&chat.id);
+            let Some(item) = session.saved.clone() else {
+                // A new conversation whose tab is gone has nothing to show.
+                self.library.remove_session(&session.id);
                 continue;
             };
-            let root = chat.folder.clone().unwrap_or_else(|| home.clone());
+            let root = session.folder.clone().unwrap_or_else(|| home.clone());
             self.make_room(&root, cx);
             self.launcher
                 .update(cx, |l, cx| l.allow_root(root.clone(), cx));
@@ -705,21 +716,21 @@ impl Sessions {
                 .workbench
                 .update(cx, |w, cx| w.open_retained(root, item, window, cx))
             {
-                self.live.insert(chat.id.clone(), Live::new(tab, state));
+                self.live.insert(session.id.clone(), Live::new(tab, state));
             }
         }
         let Some(card) = self.library.card(id).cloned() else {
             self.persist();
             return cx.notify();
         };
-        if let Some(chat) = focus {
-            self.focus.insert(card.id.clone(), chat);
+        if let Some(session) = focus {
+            self.focus.insert(card.id.clone(), session);
         }
         self.shown = Some(card.id.clone());
-        for chat in &card.chats {
-            self.unread.remove(&chat.id);
-            self.recent.retain(|r| *r != chat.id);
-            self.recent.push(chat.id.clone());
+        for session in &card.sessions {
+            self.unread.remove(&session.id);
+            self.recent.retain(|r| *r != session.id);
+            self.recent.push(session.id.clone());
         }
         self.arrange(cx);
         self.workbench
@@ -727,19 +738,24 @@ impl Sessions {
         let folder = self
             .focus
             .get(&card.id)
-            .and_then(|c| self.library.chat(c))
-            .or(card.chats.first())
+            .and_then(|c| self.library.session(c))
+            .or(card.sessions.first())
             .and_then(|c| c.folder.clone());
         cx.emit(SessionsEvent::Activated { folder });
         self.persist();
         cx.notify();
     }
 
-    /// A new chat, as a card of its own in its place (loose, or in `space`),
-    /// working in the home folder until the user picks one. The new chat not
+    /// A new conversation, as a card of its own in its place (loose, or in `space`),
+    /// working in the home folder until the user picks one. The new conversation not
     /// sent yet is shown instead, with whatever it holds, moved to that
     /// place.
-    pub fn new_chat(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_session(
+        &mut self,
+        space: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let home = crate::platform::paths::home_dir();
         self.ensure_local_bench(home.clone(), cx);
         if let Some(card) = self.unsent() {
@@ -753,9 +769,9 @@ impl Sessions {
             return self.show_card(&card, None, window, cx);
         }
         self.make_room(&home, cx);
-        let chat = Chat::draft(None);
-        let chat_id = chat.id.clone();
-        let card = Card::of(Machine::Local, space, chat);
+        let session = Session::draft(None);
+        let session_id = session.id.clone();
+        let card = Card::of(Machine::Local, space, session);
         let card_id = card.id.clone();
         self.library.insert_first(card);
         match self
@@ -764,10 +780,10 @@ impl Sessions {
         {
             Some((_, tab)) => {
                 self.live.insert(
-                    chat_id.clone(),
-                    Live::new(tab, State::Chat(ChatState::Draft)),
+                    session_id.clone(),
+                    Live::new(tab, State::Agent(AgentState::Draft)),
                 );
-                self.show_card(&card_id, Some(chat_id), window, cx);
+                self.show_card(&card_id, Some(session_id), window, cx);
             }
             None => {
                 self.library.remove(&card_id);
@@ -776,26 +792,29 @@ impl Sessions {
         }
     }
 
-    /// A new chat on pane `tab`'s `edge`, in its card.
+    /// A new conversation on pane `tab`'s `edge`, in its card.
     fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((card, after)) = self.session_of_tab(tab).and_then(|chat| {
-            let card = self.library.card_of(&chat)?.id.clone();
-            Some((card, chat))
+        let Some((card, after)) = self.session_of_tab(tab).and_then(|session| {
+            let card = self.library.card_of(&session)?.id.clone();
+            Some((card, session))
         }) else {
             return;
         };
         if self
             .library
             .card(&card)
-            .is_some_and(|c| c.chats.len() >= CARD_CHATS)
+            .is_some_and(|c| c.sessions.len() >= CARD_SESSIONS)
         {
             return;
         }
         let home = crate::platform::paths::home_dir();
         self.make_room(&home, cx);
-        let chat = Chat::draft(None);
-        let chat_id = chat.id.clone();
-        if !self.library.add_chat(&card, chat, Some((&after, edge))) {
+        let session = Session::draft(None);
+        let session_id = session.id.clone();
+        if !self
+            .library
+            .add_session(&card, session, Some((&after, edge)))
+        {
             return;
         }
         match self
@@ -804,43 +823,47 @@ impl Sessions {
         {
             Some((_, tab)) => {
                 self.live.insert(
-                    chat_id.clone(),
-                    Live::new(tab, State::Chat(ChatState::Draft)),
+                    session_id.clone(),
+                    Live::new(tab, State::Agent(AgentState::Draft)),
                 );
-                self.show_card(&card, Some(chat_id), window, cx);
+                self.show_card(&card, Some(session_id), window, cx);
             }
             None => {
-                self.library.remove_chat(&chat_id);
+                self.library.remove_session(&session_id);
                 cx.notify();
             }
         }
     }
 
     /// Pane `tab` closes. A terminal ends (asked about first while a command
-    /// runs) and a new chat never sent goes, both with their tabs. A
+    /// runs) and a new conversation never sent goes, both with their tabs. A
     /// conversation stays listed: it leaves a card of several for a card of
-    /// its own, or, alone, gives the window back to a new chat.
+    /// its own, or, alone, gives the window back to a new conversation.
     fn close_pane(&mut self, tab: Id, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.session_of_tab(tab) else {
+        let Some(session) = self.session_of_tab(tab) else {
             return;
         };
         let Some((card, shared)) = self
             .library
-            .card_of(&chat)
-            .map(|c| (c.id.clone(), c.chats.len() > 1))
+            .card_of(&session)
+            .map(|c| (c.id.clone(), c.sessions.len() > 1))
         else {
             return;
         };
-        if self.live.get(&chat).is_some_and(|l| l.state.is_terminal()) {
-            self.close_terminal(&chat, cx);
-        } else if !self.has_started(&chat) {
-            // The new chat the window rests on has nowhere to go.
+        if self
+            .live
+            .get(&session)
+            .is_some_and(|l| l.state.is_terminal())
+        {
+            self.close_terminal(&session, cx);
+        } else if !self.has_started(&session) {
+            // The new conversation the window rests on has nowhere to go.
             if shared {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
             }
         } else if !shared {
-            self.new_chat(None, window, cx);
-        } else if self.library.take_out(&chat, None).is_some() {
+            self.new_session(None, window, cx);
+        } else if self.library.take_out(&session, None).is_some() {
             self.show_card(&card, None, window, cx);
         }
     }
@@ -855,17 +878,17 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A new chat not started stays in the card it was opened in.
-        let Some(chat) = self.session_of_tab(tab).filter(|c| self.has_started(c)) else {
+        // A new conversation not started stays in the card it was opened in.
+        let Some(session) = self.session_of_tab(tab).filter(|c| self.has_started(c)) else {
             return;
         };
-        let Some(from) = self.library.card_of(&chat).map(|c| c.id.clone()) else {
+        let Some(from) = self.library.card_of(&session).map(|c| c.id.clone()) else {
             return;
         };
         let moved = match card {
-            Some(card) if card != from => self.library.move_chat(&chat, card, None),
+            Some(card) if card != from => self.library.move_session(&session, card, None),
             Some(_) => false,
-            None => self.library.take_out(&chat, Some(place)).is_some(),
+            None => self.library.take_out(&session, Some(place)).is_some(),
         };
         if !moved {
             return;
@@ -874,20 +897,20 @@ impl Sessions {
         if self.shown.as_deref() == Some(from.as_str()) && self.library.card(&from).is_some() {
             self.show_card(&from, None, window, cx);
         } else if let Some(card) = card {
-            self.show_card(card, Some(chat), window, cx);
+            self.show_card(card, Some(session), window, cx);
         } else {
             self.persist();
             cx.notify();
         }
     }
 
-    /// Terminal `chat` closes: its process ends (asked about first while a
+    /// Terminal `session` closes: its process ends (asked about first while a
     /// command runs), and it leaves its card with its tab.
-    pub fn close_terminal(&mut self, chat: &str, cx: &mut Context<Self>) {
-        match self.live.get(chat).map(|l| l.tab) {
+    pub fn close_terminal(&mut self, session: &str, cx: &mut Context<Self>) {
+        match self.live.get(session).map(|l| l.tab) {
             Some(tab) => self.workbench.update(cx, |w, cx| w.close_tab(tab, cx)),
             None => {
-                if self.library.remove_chat(chat).is_some() {
+                if self.library.remove_session(session).is_some() {
                     self.persist();
                 }
             }
@@ -905,7 +928,7 @@ impl Sessions {
             return;
         }
         let tabs: Vec<Id> = card
-            .chats
+            .sessions
             .iter()
             .filter_map(|c| self.live.get(&c.id).map(|l| l.tab))
             .collect();
@@ -933,8 +956,8 @@ impl Sessions {
         if !self.library.archive_space(space) {
             return;
         }
-        for chat in cards.iter().flat_map(|c| &c.chats) {
-            if let Some(tab) = self.live.get(&chat.id).map(|l| l.tab) {
+        for session in cards.iter().flat_map(|c| &c.sessions) {
+            if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
             }
         }
@@ -1017,10 +1040,10 @@ impl Sessions {
         let sidebar = self
             .library
             .add_space(Machine::Local, "puppy-two-sidebar".into());
-        let lab_chat = |title: &str, runtime: Option<Runtime>| {
-            let mut chat = Chat::draft(None);
-            chat.title = title.into();
-            chat.saved = Some(match runtime {
+        let lab_session = |title: &str, runtime: Option<Runtime>| {
+            let mut session = Session::draft(None);
+            session.title = title.into();
+            session.saved = Some(match runtime {
                 Some(runtime) => RetainedItem::Chat {
                     runtime,
                     thread: Some(format!("lab-{title}")),
@@ -1032,7 +1055,7 @@ impl Sessions {
                     runtime: None,
                 },
             });
-            chat
+            session
         };
         type LabCard<'a> = (
             Option<&'a String>,
@@ -1093,17 +1116,17 @@ impl Sessions {
                 vec![("Spaces data model", Some(Runtime::Pi), None)],
             ),
         ];
-        for (space, name, chats) in cards {
-            let mut chats = chats.into_iter().map(|(title, runtime, mark)| {
-                let chat = lab_chat(title, runtime);
+        for (space, name, sessions) in cards {
+            let mut sessions = sessions.into_iter().map(|(title, runtime, mark)| {
+                let session = lab_session(title, runtime);
                 if let Some(mark) = mark {
-                    self.lab.insert(chat.id.clone(), mark);
+                    self.lab.insert(session.id.clone(), mark);
                 }
-                chat
+                session
             });
-            let mut card = Card::of(Machine::Local, space.cloned(), chats.next().unwrap());
-            for chat in chats {
-                card.put(chat, None);
+            let mut card = Card::of(Machine::Local, space.cloned(), sessions.next().unwrap());
+            for session in sessions {
+                card.put(session, None);
             }
             card.name = name.map(str::to_owned);
             self.library.insert_first(card);
@@ -1115,7 +1138,7 @@ impl Sessions {
 #[cfg(test)]
 impl Sessions {
     /// Cards in the order they show: their Space's name (none when loose)
-    /// and their sessions' titles ("" for a new chat).
+    /// and their sessions' titles ("" for a new conversation).
     pub(in crate::app) fn cards_for_test(&self) -> Vec<(Option<String>, Vec<String>)> {
         let mut out = Vec::new();
         let named = |c: &Card| {
@@ -1124,7 +1147,7 @@ impl Sessions {
                 .as_ref()
                 .and_then(|s| self.library.space(s))
                 .map(|s| s.name.clone());
-            (space, c.chats.iter().map(|x| x.title.clone()).collect())
+            (space, c.sessions.iter().map(|x| x.title.clone()).collect())
         };
         for space in self.library.spaces_of(Machine::Local) {
             let place = Place {
@@ -1137,7 +1160,7 @@ impl Sessions {
         out
     }
     /// Listed cards in the order they show: their Space's name (none when
-    /// loose), their title, and whether they hold only new chats.
+    /// loose), their title, and whether they hold only new conversations.
     pub(in crate::app) fn rows_for_test(&self) -> Vec<(Option<String>, String, bool)> {
         let named = |c: &Card| {
             let space = c
@@ -1166,34 +1189,34 @@ impl Sessions {
         );
         out
     }
-    /// New chats not sent yet (none of them listed).
+    /// New conversations not sent yet (none of them listed).
     pub(in crate::app) fn unsent_for_test(&self) -> usize {
         self.library
             .cards
             .iter()
             .filter(|c| !self.listed(c))
-            .map(|c| c.chats.len())
+            .map(|c| c.sessions.len())
             .sum()
     }
     pub(in crate::app) fn add_space_for_test(&mut self, name: &str) -> String {
         self.library.add_space(Machine::Local, name.into())
     }
-    /// A card of one saved chat that sleeps (no tab), first among the
+    /// A card of one saved session that sleeps (no tab), first among the
     /// loose cards. Returns the card.
-    pub(in crate::app) fn add_saved_chat_for_test(
+    pub(in crate::app) fn add_saved_session_for_test(
         &mut self,
         title: &str,
         folder: Option<PathBuf>,
     ) -> String {
-        let mut chat = Chat::draft(folder);
-        chat.title = title.into();
-        chat.saved = Some(RetainedItem::Chat {
+        let mut session = Session::draft(folder);
+        session.title = title.into();
+        session.saved = Some(RetainedItem::Chat {
             runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
         });
-        let card = Card::of(Machine::Local, None, chat);
+        let card = Card::of(Machine::Local, None, session);
         let id = card.id.clone();
         self.library.insert_first(card);
         id
@@ -1249,14 +1272,14 @@ impl Sessions {
     pub(in crate::app) fn is_open_for_test(&self, card: &str) -> bool {
         self.library
             .card(card)
-            .is_some_and(|c| c.chats.iter().all(|x| self.live.contains_key(&x.id)))
+            .is_some_and(|c| c.sessions.iter().all(|x| self.live.contains_key(&x.id)))
     }
     /// The tab running each session of card `card`, left to right.
     pub(in crate::app) fn tabs_for_test(&self, card: &str) -> Vec<Id> {
         self.library
             .card(card)
             .map(|c| {
-                c.chats
+                c.sessions
                     .iter()
                     .filter_map(|x| self.live.get(&x.id).map(|l| l.tab))
                     .collect()
@@ -1267,22 +1290,22 @@ impl Sessions {
     pub(in crate::app) fn states_for_test(&self, card: &str) -> Vec<Option<State>> {
         self.library
             .card(card)
-            .map(|c| c.chats.iter().map(|x| self.state(&x.id)).collect())
+            .map(|c| c.sessions.iter().map(|x| self.state(&x.id)).collect())
             .unwrap_or_default()
     }
 }
 
 /// The session follows its tab: the folder it works in, its title and what
 /// it reopens as. Returns whether the session changed.
-fn follow_tab(chat: &mut Chat, tab: &GlobalTab, home: &Path) -> bool {
+fn follow_tab(session: &mut Session, tab: &GlobalTab, home: &Path) -> bool {
     let mut changed = false;
     let folder = (tab.root != home).then(|| tab.root.clone());
-    if chat.folder != folder {
-        chat.folder = folder;
+    if session.folder != folder {
+        session.folder = folder;
         changed = true;
     }
-    if tab.own_title && !tab.title.trim().is_empty() && chat.title != tab.title {
-        chat.title = tab.title.clone();
+    if tab.own_title && !tab.title.trim().is_empty() && session.title != tab.title {
+        session.title = tab.title.clone();
         changed = true;
     }
     let saved = tab.retained.as_ref().filter(|item| match item {
@@ -1291,9 +1314,9 @@ fn follow_tab(chat: &mut Chat, tab: &GlobalTab, home: &Path) -> bool {
         RetainedItem::Launcher => false,
     });
     if let Some(item) = saved
-        && chat.saved.as_ref() != Some(item)
+        && session.saved.as_ref() != Some(item)
     {
-        chat.saved = Some(item.clone());
+        session.saved = Some(item.clone());
         changed = true;
     }
     changed

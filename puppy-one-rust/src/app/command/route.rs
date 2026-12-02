@@ -283,7 +283,7 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.agent
                     .sessions
-                    .update(cx, |s, cx| s.new_chat(None, window, cx));
+                    .update(cx, |s, cx| s.new_session(None, window, cx));
             }
             Command::SetWorkspaceView(next) => {
                 self.set_popover(None, cx);

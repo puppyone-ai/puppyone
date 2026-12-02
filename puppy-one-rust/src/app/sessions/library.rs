@@ -1,8 +1,8 @@
 //! How the user arranged their sessions, as the session store saves it:
 //! each machine's Spaces and loose cards, in the order the user left them,
-//! and what was archived. A card is a workspace: the chats (and terminals)
-//! it shows side by side, left to right. A chat's folder is one of its own
-//! facts; it never decides where the chat sits.
+//! and what was archived. A card is a workspace: the sessions (Agent
+//! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
+//! facts; it never decides where the session sits.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
 use serde::{Deserialize, Serialize};
@@ -13,10 +13,10 @@ pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 2;
 /// Archived entries kept; the oldest leave first.
 const ARCHIVE_LIMIT: usize = 200;
-/// Chats one card shows side by side: as many as its panes.
-pub const CARD_CHATS: usize = MAX_PANES;
+/// Sessions one card shows side by side: as many as its panes.
+pub const CARD_SESSIONS: usize = MAX_PANES;
 
-/// The computer a chat runs on. Only this one for now; Cloud computers and
+/// The computer a session runs on. Only this one for now; Cloud computers and
 /// other hosts join as their own machines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -34,21 +34,22 @@ pub struct Space {
     pub machine: Machine,
 }
 
-/// One chat (or terminal) of a card, or a new one not yet sent.
+/// One session of a card: an Agent conversation or a terminal, or a new
+/// conversation not yet sent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Chat {
+pub struct Session {
     pub id: String,
     /// The folder it works in; `None` runs it in the home folder.
     #[serde(default)]
     pub folder: Option<PathBuf>,
     #[serde(default)]
     pub title: String,
-    /// What it reopens as, once it has run. A new chat has none and is
+    /// What it reopens as, once it has run. A new conversation has none and is
     /// never saved.
     #[serde(default)]
     pub saved: Option<RetainedItem>,
 }
-impl Chat {
+impl Session {
     pub fn draft(folder: Option<PathBuf>) -> Self {
         Self {
             id: new_id(),
@@ -64,13 +65,13 @@ impl Chat {
     pub fn is_terminal(&self) -> bool {
         matches!(self.saved, Some(RetainedItem::Terminal { .. }))
     }
-    /// What an archive keeps of a chat: a conversation that ran.
+    /// What an archive keeps of a session: a conversation that ran.
     fn archivable(&self) -> bool {
         matches!(self.saved, Some(RetainedItem::Chat { .. }))
     }
 }
 
-/// One row: a workspace showing its chats split as the user arranged them.
+/// One row: a workspace showing its sessions split as the user arranged them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub id: String,
@@ -78,66 +79,67 @@ pub struct Card {
     pub machine: Machine,
     #[serde(default)]
     pub space: Option<String>,
-    /// The name the user gave it; otherwise it goes by its first chat's.
+    /// The name the user gave it; otherwise it goes by its first session's.
     #[serde(default)]
     pub name: Option<String>,
     /// In reading order (left to right, top to bottom) as `layout` places
-    /// them. Changed only through the card, which keeps both in step.
-    #[serde(default)]
-    pub chats: Vec<Chat>,
-    /// How the chats share the card; a card saved before cards kept one
+    /// them. Changed only through the card, which keeps both in step. Saved
+    /// as `chats`, the key cards have always had.
+    #[serde(default, rename = "chats")]
+    pub sessions: Vec<Session>,
+    /// How the sessions share the card; a card saved before cards kept one
     /// reads as equal columns.
     #[serde(default)]
     layout: Option<Arrangement>,
 }
 impl Card {
-    pub fn of(machine: Machine, space: Option<String>, chat: Chat) -> Self {
+    pub fn of(machine: Machine, space: Option<String>, session: Session) -> Self {
         Self {
             id: new_id(),
             machine,
             space,
             name: None,
-            layout: Some(Arrangement::pane(&chat.id)),
-            chats: vec![chat],
+            layout: Some(Arrangement::pane(&session.id)),
+            sessions: vec![session],
         }
     }
-    /// How the chats share the card.
+    /// How the sessions share the card.
     pub fn layout(&self) -> Arrangement {
         self.layout
             .clone()
             .filter(|l| self.matches(l))
-            .or_else(|| Arrangement::columns(self.chats.iter().map(|c| c.id.as_str())))
+            .or_else(|| Arrangement::columns(self.sessions.iter().map(|c| c.id.as_str())))
             .unwrap_or_else(|| Arrangement::pane(""))
     }
     pub fn layout_mut(&mut self) -> Option<&mut Arrangement> {
         self.mend();
         self.layout.as_mut()
     }
-    /// Whether `layout` places exactly this card's chats.
+    /// Whether `layout` places exactly this card's sessions.
     fn matches(&self, layout: &Arrangement) -> bool {
         let mut placed = layout.sessions();
         placed.sort_unstable();
-        let mut chats: Vec<&str> = self.chats.iter().map(|c| c.id.as_str()).collect();
-        chats.sort_unstable();
-        placed == chats
+        let mut sessions: Vec<&str> = self.sessions.iter().map(|c| c.id.as_str()).collect();
+        sessions.sort_unstable();
+        placed == sessions
     }
-    /// A layout that is missing or places other chats than the card's
-    /// becomes equal columns; the chats follow the layout's order.
+    /// A layout that is missing or places other sessions than the card's
+    /// becomes equal columns; the sessions follow the layout's order.
     fn mend(&mut self) {
         if !self.layout.as_ref().is_some_and(|l| self.matches(l)) {
-            self.layout = Arrangement::columns(self.chats.iter().map(|c| c.id.as_str()));
+            self.layout = Arrangement::columns(self.sessions.iter().map(|c| c.id.as_str()));
         }
         if let Some(layout) = &self.layout {
             let order = layout.sessions();
-            self.chats
+            self.sessions
                 .sort_by_key(|c| order.iter().position(|s| *s == c.id).unwrap_or(usize::MAX));
         }
     }
-    /// Chat `chat` joins the card on `at`'s edge of a chat (halving its
+    /// Session `session` joins the card on `at`'s edge of a session (halving its
     /// room), or as a last column.
-    pub fn put(&mut self, chat: Chat, at: Option<(&str, Edge)>) {
+    pub fn put(&mut self, session: Session, at: Option<(&str, Edge)>) {
         self.mend();
-        let pane = Arrangement::pane(&chat.id);
+        let pane = Arrangement::pane(&session.id);
         self.layout = Some(match (self.layout.take(), at) {
             (Some(layout), Some((target, edge))) if layout.contains(target) => {
                 layout.insert_at(target, edge, pane)
@@ -145,11 +147,11 @@ impl Card {
             (Some(layout), _) => layout.append(pane),
             (None, _) => pane,
         });
-        self.chats.push(chat);
+        self.sessions.push(session);
         self.mend();
     }
-    /// Card `other`'s chats join this one, split as they were, on `at`'s
-    /// edge of a chat or as a last column.
+    /// Card `other`'s sessions join this one, split as they were, on `at`'s
+    /// edge of a session or as a last column.
     fn take_in(&mut self, mut other: Card, at: Option<(&str, Edge)>) {
         self.mend();
         other.mend();
@@ -163,21 +165,21 @@ impl Card {
             }),
             (layout, joining) => layout.or(joining),
         };
-        self.chats.extend(other.chats);
+        self.sessions.extend(other.sessions);
         self.mend();
     }
-    /// Chat `id` leaves the card; its room goes to its neighbours.
-    pub fn take(&mut self, id: &str) -> Option<Chat> {
-        let at = self.chats.iter().position(|c| c.id == id)?;
-        let chat = self.chats.remove(at);
+    /// Session `id` leaves the card; its room goes to its neighbours.
+    pub fn take(&mut self, id: &str) -> Option<Session> {
+        let at = self.sessions.iter().position(|c| c.id == id)?;
+        let session = self.sessions.remove(at);
         self.layout = self.layout.take().and_then(|l| l.without(id));
         self.mend();
-        Some(chat)
+        Some(session)
     }
-    /// Only the chats `keep` keeps stay.
-    pub(super) fn retain(&mut self, keep: impl Fn(&Chat) -> bool) {
+    /// Only the sessions `keep` keeps stay.
+    pub(super) fn retain(&mut self, keep: impl Fn(&Session) -> bool) {
         let gone: Vec<String> = self
-            .chats
+            .sessions
             .iter()
             .filter(|c| !keep(c))
             .map(|c| c.id.clone())
@@ -186,17 +188,17 @@ impl Card {
             self.take(&id);
         }
     }
-    /// Its name, or its first named chat's; `None` for new chats only.
+    /// Its name, or its first named session's; `None` for new conversations only.
     pub fn title(&self) -> Option<&str> {
         self.name.as_deref().or_else(|| {
-            self.chats
+            self.sessions
                 .iter()
                 .map(|c| c.title.trim())
                 .find(|t| !t.is_empty())
         })
     }
     pub fn is_draft(&self) -> bool {
-        self.chats.iter().all(Chat::is_draft)
+        self.sessions.iter().all(Session::is_draft)
     }
     pub fn place(&self) -> Place {
         Place {
@@ -259,7 +261,7 @@ impl Library {
             }
             card.mend();
         }
-        self.cards.retain(|c| !c.chats.is_empty());
+        self.cards.retain(|c| !c.sessions.is_empty());
         self
     }
 
@@ -269,22 +271,22 @@ impl Library {
     pub fn card_mut(&mut self, id: &str) -> Option<&mut Card> {
         self.cards.iter_mut().find(|c| c.id == id)
     }
-    /// The card showing chat `id`.
-    pub fn card_of(&self, chat: &str) -> Option<&Card> {
+    /// The card showing session `id`.
+    pub fn card_of(&self, session: &str) -> Option<&Card> {
         self.cards
             .iter()
-            .find(|c| c.chats.iter().any(|x| x.id == chat))
+            .find(|c| c.sessions.iter().any(|x| x.id == session))
     }
-    pub fn chat(&self, id: &str) -> Option<&Chat> {
+    pub fn session(&self, id: &str) -> Option<&Session> {
         self.cards
             .iter()
-            .flat_map(|c| &c.chats)
+            .flat_map(|c| &c.sessions)
             .find(|c| c.id == id)
     }
-    pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
+    pub fn session_mut(&mut self, id: &str) -> Option<&mut Session> {
         self.cards
             .iter_mut()
-            .flat_map(|c| &mut c.chats)
+            .flat_map(|c| &mut c.sessions)
             .find(|c| c.id == id)
     }
     pub fn space(&self, id: &str) -> Option<&Space> {
@@ -353,64 +355,64 @@ impl Library {
         true
     }
 
-    /// Chat `chat` joins card `card` on `at`'s edge of one of its chats
+    /// Session `session` joins card `card` on `at`'s edge of one of its sessions
     /// (a last column when `None`); a card it leaves empty goes. A full
     /// card takes nothing from another.
-    pub fn move_chat(&mut self, chat: &str, card: &str, at: Option<(&str, Edge)>) -> bool {
-        if at.is_some_and(|(target, _)| target == chat) {
+    pub fn move_session(&mut self, session: &str, card: &str, at: Option<(&str, Edge)>) -> bool {
+        if at.is_some_and(|(target, _)| target == session) {
             return false;
         }
-        let Some(source) = self.card_of(chat).map(|c| c.id.clone()) else {
+        let Some(source) = self.card_of(session).map(|c| c.id.clone()) else {
             return false;
         };
         let Some(target) = self.card(card) else {
             return false;
         };
-        if source != card && target.chats.len() >= CARD_CHATS {
+        if source != card && target.sessions.len() >= CARD_SESSIONS {
             return false;
         }
-        let Some(moved) = self.take_chat(chat, source != card) else {
+        let Some(moved) = self.take_session(session, source != card) else {
             return false;
         };
         let target = self.card_mut(card).expect("the target card is kept");
         target.put(moved, at);
         true
     }
-    /// A new chat in card `card`, on `at`'s edge of one of its chats (a
+    /// A new session in card `card`, on `at`'s edge of one of its sessions (a
     /// last column when `None`).
-    pub fn add_chat(&mut self, card: &str, chat: Chat, at: Option<(&str, Edge)>) -> bool {
+    pub fn add_session(&mut self, card: &str, session: Session, at: Option<(&str, Edge)>) -> bool {
         let Some(target) = self.card_mut(card) else {
             return false;
         };
-        if target.chats.len() >= CARD_CHATS {
+        if target.sessions.len() >= CARD_SESSIONS {
             return false;
         }
-        target.put(chat, at);
+        target.put(session, at);
         true
     }
-    /// Chat `id` leaves its card; the card goes with its last chat.
-    pub fn remove_chat(&mut self, id: &str) -> Option<Chat> {
-        self.take_chat(id, true)
+    /// Session `id` leaves its card; the card goes with its last session.
+    pub fn remove_session(&mut self, id: &str) -> Option<Session> {
+        self.take_session(id, true)
     }
-    fn take_chat(&mut self, id: &str, drop_empty: bool) -> Option<Chat> {
+    fn take_session(&mut self, id: &str, drop_empty: bool) -> Option<Session> {
         let at = self
             .cards
             .iter()
-            .position(|c| c.chats.iter().any(|x| x.id == id))?;
+            .position(|c| c.sessions.iter().any(|x| x.id == id))?;
         let card = &mut self.cards[at];
-        let chat = card.take(id)?;
-        if drop_empty && card.chats.is_empty() {
+        let session = card.take(id)?;
+        if drop_empty && card.sessions.is_empty() {
             self.cards.remove(at);
         }
-        Some(chat)
+        Some(session)
     }
-    /// Chat `id` leaves a card it shares for a card of its own in `place`
+    /// Session `id` leaves a card it shares for a card of its own in `place`
     /// (right after the card it left when that is in `place`, else first).
     /// Returns the new card.
     pub fn take_out(&mut self, id: &str, place: Option<Place>) -> Option<String> {
         let source = self.card_of(id)?;
         let (source_id, home) = (source.id.clone(), source.place());
-        if source.chats.len() < 2 && place.as_ref().is_none_or(|p| *p == home) {
+        if source.sessions.len() < 2 && place.as_ref().is_none_or(|p| *p == home) {
             return None;
         }
         let place = place.unwrap_or(home.clone());
@@ -421,8 +423,8 @@ impl Library {
         {
             return None;
         }
-        let chat = self.remove_chat(id)?;
-        let card = Card::of(place.machine, place.space.clone(), chat);
+        let session = self.remove_session(id)?;
+        let card = Card::of(place.machine, place.space.clone(), session);
         let new = card.id.clone();
         match self.cards.iter().position(|c| c.id == source_id) {
             Some(at) if place == home => self.cards.insert(at + 1, card),
@@ -430,8 +432,8 @@ impl Library {
         }
         Some(new)
     }
-    /// Card `source`'s chats join card `target`, split as they were, on
-    /// `at`'s edge of one of its chats (a last column when `None`), and
+    /// Card `source`'s sessions join card `target`, split as they were, on
+    /// `at`'s edge of one of its sessions (a last column when `None`), and
     /// `source` goes. A card that would overflow takes nothing.
     pub fn merge(&mut self, source: &str, target: &str, at: Option<(&str, Edge)>) -> bool {
         if source == target {
@@ -440,7 +442,8 @@ impl Library {
         let (Some(from), Some(into)) = (self.card(source), self.card(target)) else {
             return false;
         };
-        if from.machine != into.machine || from.chats.len() + into.chats.len() > CARD_CHATS {
+        if from.machine != into.machine || from.sessions.len() + into.sessions.len() > CARD_SESSIONS
+        {
             return false;
         }
         let Some(from) = self.remove(source) else {
@@ -481,14 +484,14 @@ impl Library {
     }
 
     /// Card `id` leaves its place for the Archived list with its
-    /// conversations; new chats and terminals are not kept (a card of those
+    /// conversations; new conversations and terminals are not kept (a card of those
     /// only is just dropped).
     pub fn archive_card(&mut self, id: &str) -> bool {
         let Some(mut card) = self.remove(id) else {
             return false;
         };
-        card.retain(Chat::archivable);
-        if !card.chats.is_empty() {
+        card.retain(Session::archivable);
+        if !card.sessions.is_empty() {
             self.push_archived(Archived::Card { card });
         }
         true
@@ -510,8 +513,8 @@ impl Library {
         let cards = cards
             .into_iter()
             .filter_map(|mut c| {
-                c.retain(Chat::archivable);
-                (!c.chats.is_empty()).then_some(c)
+                c.retain(Session::archivable);
+                (!c.sessions.is_empty()).then_some(c)
             })
             .collect();
         self.push_archived(Archived::Space {
@@ -568,7 +571,7 @@ impl Library {
     }
 }
 
-/// Version 1: one chat per row ("element").
+/// Version 1: one session per row ("element").
 pub(super) mod legacy {
     use super::*;
     #[derive(Deserialize)]
@@ -590,7 +593,7 @@ pub(super) mod legacy {
             let mut card = super::Card::of(
                 self.machine,
                 self.space,
-                super::Chat {
+                super::Session {
                     id: new_id(),
                     folder: self.folder,
                     title: self.title,
@@ -661,8 +664,8 @@ mod tests {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
     use crate::app::sessions::arrangement::Arrangement;
 
-    fn chat(title: &str) -> Chat {
-        let mut c = Chat::draft(None);
+    fn session(title: &str) -> Session {
+        let mut c = Session::draft(None);
         c.title = title.into();
         c.saved = Some(RetainedItem::Chat {
             runtime: Runtime::Codex,
@@ -673,7 +676,7 @@ mod tests {
         c
     }
     fn card(title: &str) -> Card {
-        Card::of(Machine::Local, None, chat(title))
+        Card::of(Machine::Local, None, session(title))
     }
     fn titles(library: &Library, place: &Place) -> Vec<String> {
         library
@@ -681,11 +684,11 @@ mod tests {
             .map(|c| c.title().unwrap_or_default().to_owned())
             .collect()
     }
-    fn chats(library: &Library, card: &str) -> Vec<String> {
+    fn sessions(library: &Library, card: &str) -> Vec<String> {
         library
             .card(card)
             .unwrap()
-            .chats
+            .sessions
             .iter()
             .map(|c| c.title.clone())
             .collect()
@@ -738,47 +741,47 @@ mod tests {
     }
 
     #[test]
-    fn chats_team_up_rearrange_and_come_out() {
+    fn sessions_team_up_rearrange_and_come_out() {
         let mut l = Library::default();
         let (a, b, c) = (card("a"), card("b"), card("c"));
         let (ia, ib, ic) = (a.id.clone(), b.id.clone(), c.id.clone());
-        let chat_b = b.chats[0].id.clone();
+        let session_b = b.sessions[0].id.clone();
         l.insert_first(c);
         l.insert_first(b);
         l.insert_first(a);
-        // Card b's chat joins card a, and card b goes.
+        // Card b's session joins card a, and card b goes.
         assert!(l.merge(&ib, &ia, None));
         assert!(l.card(&ib).is_none());
-        assert_eq!(chats(&l, &ia), ["a", "b"]);
-        // Card c's chat moves in on b's left; c, left empty, goes.
-        let chat_c = l.card(&ic).unwrap().chats[0].id.clone();
-        assert!(l.move_chat(&chat_c, &ia, Some((&chat_b, Edge::Left))));
+        assert_eq!(sessions(&l, &ia), ["a", "b"]);
+        // Card c's session moves in on b's left; c, left empty, goes.
+        let session_c = l.card(&ic).unwrap().sessions[0].id.clone();
+        assert!(l.move_session(&session_c, &ia, Some((&session_b, Edge::Left))));
         assert!(l.card(&ic).is_none());
-        assert_eq!(chats(&l, &ia), ["a", "c", "b"]);
+        assert_eq!(sessions(&l, &ia), ["a", "c", "b"]);
         // Rearranged within the card: b under c, then c last again.
-        assert!(l.move_chat(&chat_b, &ia, Some((&chat_c, Edge::Bottom))));
-        assert_eq!(chats(&l, &ia), ["a", "c", "b"]);
+        assert!(l.move_session(&session_b, &ia, Some((&session_c, Edge::Bottom))));
+        assert_eq!(sessions(&l, &ia), ["a", "c", "b"]);
         assert!(matches!(
             l.card(&ia).unwrap().layout(),
             Arrangement::Split { ref parts, .. } if parts.len() == 2
         ));
-        assert!(l.move_chat(&chat_b, &ia, Some((&chat_c, Edge::Left))));
-        assert_eq!(chats(&l, &ia), ["a", "b", "c"]);
+        assert!(l.move_session(&session_b, &ia, Some((&session_c, Edge::Left))));
+        assert_eq!(sessions(&l, &ia), ["a", "b", "c"]);
         // Nothing lands on itself.
-        assert!(!l.move_chat(&chat_b, &ia, Some((&chat_b, Edge::Top))));
+        assert!(!l.move_session(&session_b, &ia, Some((&session_b, Edge::Top))));
         // Taken out: a card of its own right after the one it left.
-        let out = l.take_out(&chat_b, None).unwrap();
-        assert_eq!(chats(&l, &ia), ["a", "c"]);
+        let out = l.take_out(&session_b, None).unwrap();
+        assert_eq!(sessions(&l, &ia), ["a", "c"]);
         let loose = Place::loose(Machine::Local);
         assert_eq!(titles(&l, &loose), ["a", "b"]);
-        assert_eq!(chats(&l, &out), ["b"]);
-        // A chat alone in its card has nothing to come out of.
-        assert!(l.take_out(&chat_b, None).is_none());
+        assert_eq!(sessions(&l, &out), ["b"]);
+        // A session alone in its card has nothing to come out of.
+        assert!(l.take_out(&session_b, None).is_none());
         // A full card takes no more.
         for n in 0..4 {
-            assert!(l.add_chat(&ia, chat(&format!("n{n}")), None));
+            assert!(l.add_session(&ia, session(&format!("n{n}")), None));
         }
-        assert!(!l.add_chat(&ia, chat("too many"), None));
+        assert!(!l.add_session(&ia, session("too many"), None));
         assert!(!l.merge(&out, &ia, None));
     }
 
@@ -788,19 +791,19 @@ mod tests {
         let a = card("a");
         let ia = a.id.clone();
         l.insert_first(a);
-        let mut shell = Chat::draft(None);
+        let mut shell = Session::draft(None);
         shell.saved = Some(RetainedItem::Terminal {
             title: "zsh".into(),
             runtime: None,
         });
         assert!(shell.is_terminal());
-        assert!(l.add_chat(&ia, shell, None));
+        assert!(l.add_session(&ia, shell, None));
         assert!(l.archive_card(&ia));
         let Archived::Card { card } = &l.archived[0] else {
             panic!("the card is archived");
         };
-        assert_eq!(card.chats.len(), 1, "the terminal is closed, not kept");
-        let mut lone = Chat::draft(None);
+        assert_eq!(card.sessions.len(), 1, "the terminal is closed, not kept");
+        let mut lone = Session::draft(None);
         lone.saved = Some(RetainedItem::Terminal {
             title: "zsh".into(),
             runtime: None,
@@ -827,7 +830,7 @@ mod tests {
         l.insert_first(Card::of(
             Machine::Local,
             Some(other.clone()),
-            Chat::draft(None),
+            Session::draft(None),
         ));
 
         assert!(l.archive_card(&ia));

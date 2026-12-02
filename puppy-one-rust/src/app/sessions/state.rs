@@ -1,12 +1,12 @@
-//! How a session stands, one state at a time. A chat and a terminal each
+//! How a session stands, one state at a time. An Agent conversation and a terminal each
 //! have their own states; they never share one set of switches ("running"
-//! meant an Agent at work for a chat but a live process for a terminal, so
+//! meant an Agent at work for a conversation but a live process for a terminal, so
 //! an idle shell could not close).
 use crate::features::agent_bench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
 
-/// A chat's state.
+/// An Agent conversation's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChatState {
+pub enum AgentState {
     /// Opened, its first message not sent: the composer only, never listed
     /// or saved.
     Draft,
@@ -33,7 +33,7 @@ pub enum TerminalState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    Chat(ChatState),
+    Agent(AgentState),
     Terminal(TerminalState),
 }
 
@@ -41,15 +41,15 @@ impl State {
     /// How the session in `tab` stands.
     pub fn of(tab: &GlobalTab) -> Self {
         match tab.kind {
-            None => Self::Chat(ChatState::Draft),
-            Some(ItemKind::Chat) => Self::Chat(if tab.waiting {
-                ChatState::Waiting
+            None => Self::Agent(AgentState::Draft),
+            Some(ItemKind::Chat) => Self::Agent(if tab.waiting {
+                AgentState::Waiting
             } else if tab.running {
-                ChatState::Working
+                AgentState::Working
             } else if tab.status == Some(ItemStatus::Error) {
-                ChatState::Failed
+                AgentState::Failed
             } else {
-                ChatState::Idle
+                AgentState::Idle
             }),
             Some(ItemKind::Terminal) => Self::Terminal(match tab.status {
                 None | Some(ItemStatus::Starting) => TerminalState::Starting,
@@ -64,8 +64,8 @@ impl State {
     pub fn reopening(item: &RetainedItem) -> Self {
         match item {
             RetainedItem::Terminal { .. } => Self::Terminal(TerminalState::Starting),
-            RetainedItem::Chat { .. } => Self::Chat(ChatState::Idle),
-            RetainedItem::Launcher => Self::Chat(ChatState::Draft),
+            RetainedItem::Chat { .. } => Self::Agent(AgentState::Idle),
+            RetainedItem::Launcher => Self::Agent(AgentState::Draft),
         }
     }
 
@@ -73,7 +73,7 @@ impl State {
     pub fn busy(self) -> bool {
         matches!(
             self,
-            Self::Chat(ChatState::Working | ChatState::Waiting)
+            Self::Agent(AgentState::Working | AgentState::Waiting)
                 | Self::Terminal(TerminalState::Busy)
         )
     }
@@ -83,12 +83,12 @@ impl State {
     }
 
     pub fn is_draft(self) -> bool {
-        self == Self::Chat(ChatState::Draft)
+        self == Self::Agent(AgentState::Draft)
     }
 
-    /// A chat that may sleep to make room: one doing nothing.
+    /// A conversation that may sleep to make room: one doing nothing.
     pub fn may_sleep(self) -> bool {
-        matches!(self, Self::Chat(ChatState::Idle | ChatState::Failed))
+        matches!(self, Self::Agent(AgentState::Idle | AgentState::Failed))
     }
 }
 
@@ -106,9 +106,9 @@ impl Mark {
     /// The mark of a session in `state`, `unread` or not.
     pub fn of(state: Option<State>, unread: bool) -> Option<Self> {
         match state {
-            Some(State::Chat(ChatState::Waiting)) => Some(Self::Waiting),
+            Some(State::Agent(AgentState::Waiting)) => Some(Self::Waiting),
             Some(s) if s.busy() => Some(Self::Running),
-            Some(State::Chat(ChatState::Failed)) => Some(Self::Failed),
+            Some(State::Agent(AgentState::Failed)) => Some(Self::Failed),
             _ => unread.then_some(Self::Unread),
         }
     }
@@ -143,29 +143,29 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_and_a_terminal_read_their_own_states() {
+    fn an_agent_and_a_terminal_read_their_own_states() {
         use ItemStatus as S;
-        let chat = Some(ItemKind::Chat);
+        let session = Some(ItemKind::Chat);
         let term = Some(ItemKind::Terminal);
         assert_eq!(
             State::of(&tab(None, None, false, false)),
-            State::Chat(ChatState::Draft)
+            State::Agent(AgentState::Draft)
         );
         assert_eq!(
-            State::of(&tab(chat, Some(S::Running), true, false)),
-            State::Chat(ChatState::Working)
+            State::of(&tab(session, Some(S::Running), true, false)),
+            State::Agent(AgentState::Working)
         );
         assert_eq!(
-            State::of(&tab(chat, Some(S::Running), true, true)),
-            State::Chat(ChatState::Waiting)
+            State::of(&tab(session, Some(S::Running), true, true)),
+            State::Agent(AgentState::Waiting)
         );
         assert_eq!(
-            State::of(&tab(chat, Some(S::Error), false, false)),
-            State::Chat(ChatState::Failed)
+            State::of(&tab(session, Some(S::Error), false, false)),
+            State::Agent(AgentState::Failed)
         );
         assert_eq!(
-            State::of(&tab(chat, Some(S::Idle), false, false)),
-            State::Chat(ChatState::Idle)
+            State::of(&tab(session, Some(S::Idle), false, false)),
+            State::Agent(AgentState::Idle)
         );
         assert_eq!(
             State::of(&tab(term, None, false, false)),
@@ -186,9 +186,9 @@ mod tests {
 
     #[test]
     fn marks_put_the_most_pressing_first() {
-        let working = Some(State::Chat(ChatState::Working));
+        let working = Some(State::Agent(AgentState::Working));
         assert_eq!(
-            Mark::of(Some(State::Chat(ChatState::Waiting)), true),
+            Mark::of(Some(State::Agent(AgentState::Waiting)), true),
             Some(Mark::Waiting)
         );
         assert_eq!(Mark::of(working, true), Some(Mark::Running));
@@ -197,11 +197,11 @@ mod tests {
             Some(Mark::Running)
         );
         assert_eq!(
-            Mark::of(Some(State::Chat(ChatState::Failed)), true),
+            Mark::of(Some(State::Agent(AgentState::Failed)), true),
             Some(Mark::Failed)
         );
         assert_eq!(
-            Mark::of(Some(State::Chat(ChatState::Idle)), true),
+            Mark::of(Some(State::Agent(AgentState::Idle)), true),
             Some(Mark::Unread)
         );
         assert_eq!(Mark::of(None, false), None);

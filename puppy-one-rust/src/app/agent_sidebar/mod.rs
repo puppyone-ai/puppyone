@@ -6,7 +6,7 @@
 //! on the panes to bring their sessions in, and archived instead of closed;
 //! a pane's name bar is dragged to rearrange the card's sessions, onto
 //! another card to move it there, or onto the sidebar to give it a card of
-//! its own. The folder a chat works in is the chat's own fact, never what
+//! its own. The folder a session works in is the session's own fact, never what
 //! groups it.
 //!
 //! The sidebar only draws: what it lists and how each session stands come
@@ -162,10 +162,10 @@ impl AgentSidebar {
             .update(cx, |s, cx| s.show_card(id, focus, window, cx));
     }
 
-    fn new_chat(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn new_session(&mut self, space: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.sessions
-            .update(cx, |s, cx| s.new_chat(space, window, cx));
+            .update(cx, |s, cx| s.new_session(space, window, cx));
     }
 
     fn drop_pane(
@@ -286,9 +286,9 @@ impl AgentSidebar {
     /// out above it. The mark stays legible and the stack says there are
     /// more; every row's name starts at the same place.
     fn card_mark(s: &Sessions, card: &Card, t: &Theme, cx: &App) -> AnyElement {
-        let front = s.focused(card).or(card.chats.first());
+        let front = s.focused(card).or(card.sessions.first());
         let mark = Self::row_mark(front.and_then(|c| s.icon_key(c, cx)).as_deref(), t);
-        let behind = card.chats.len().saturating_sub(1).min(2);
+        let behind = card.sessions.len().saturating_sub(1).min(2);
         if behind == 0 {
             return mark.into_any_element();
         }
@@ -369,7 +369,7 @@ impl AgentSidebar {
         let drag = CardDrag {
             card: id.clone(),
             title: title.clone(),
-            icon: card.chats.first().and_then(|c| s.icon_key(c, cx)),
+            icon: card.sessions.first().and_then(|c| s.icon_key(c, cx)),
             grab: Point::default(),
         };
         let (click, menu_id, right_id, drop_id, pane_id) =
@@ -453,7 +453,7 @@ impl AgentSidebar {
         let shown = self.sessions.read(cx).shown().map(str::to_owned);
         match shown {
             Some(id) => self.show_card(&id, None, window, cx),
-            None => self.new_chat(None, window, cx),
+            None => self.new_session(None, window, cx),
         }
     }
 
@@ -616,7 +616,7 @@ impl AgentSidebar {
             .label(tr("puppytwo.sidebar.newChatHere"))
             .on_click(cx.listener(move |s, _, window, cx| {
                 cx.stop_propagation();
-                s.new_chat(Some(new_in.clone()), window, cx);
+                s.new_session(Some(new_in.clone()), window, cx);
             }))
             .into_any_element(),
             RowActionButton::more(SharedString::from(format!(
@@ -718,10 +718,10 @@ impl AgentSidebar {
                     Archived::Card { card } => (
                         Self::card_mark(s, card, t, cx),
                         card.title().unwrap_or_default().to_owned(),
-                        (card.chats.len() > 1).then(|| {
+                        (card.sessions.len() > 1).then(|| {
                             tf(
                                 "puppytwo.sidebar.cardChats",
-                                &[("count", Arg::Number(card.chats.len() as i64))],
+                                &[("count", Arg::Number(card.sessions.len() as i64))],
                             )
                         }),
                     ),
@@ -737,7 +737,7 @@ impl AgentSidebar {
                             &[(
                                 "count",
                                 Arg::Number(
-                                    cards.iter().map(|c| c.chats.len()).sum::<usize>() as i64
+                                    cards.iter().map(|c| c.sessions.len()).sum::<usize>() as i64
                                 ),
                             )],
                         )),
@@ -1268,8 +1268,8 @@ impl AgentSidebar {
                     );
                 }
                 // A card that is one terminal closes it; others archive.
-                let terminal = (card.chats.len() == 1 && card.chats[0].is_terminal())
-                    .then(|| card.chats[0].id.clone());
+                let terminal = (card.sessions.len() == 1 && card.sessions[0].is_terminal())
+                    .then(|| card.sessions[0].id.clone());
                 let last = match terminal {
                     Some(chat) => MenuItem::new(tr("puppytwo.pane.closeTerminal"))
                         .icon("x")
@@ -1301,7 +1301,7 @@ impl AgentSidebar {
                             .on_click(act(
                                 |s, window, cx, space| {
                                     s.menu = None;
-                                    s.new_chat(Some(space.to_owned()), window, cx)
+                                    s.new_session(Some(space.to_owned()), window, cx)
                                 },
                                 space.clone(),
                             )),
