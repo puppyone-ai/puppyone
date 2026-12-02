@@ -13,15 +13,16 @@ fn a_session_is_titled_by_its_folder() {
 }
 
 #[test]
-fn cells_follow_xterm_for_menlo_at_one_and_two_device_pixels() {
+fn cells_follow_ghostty_for_menlo_at_one_and_two_device_pixels() {
     // Menlo 13px: "W" advances 7.8267; ascent 12.0669, descent 3.0659.
+    // Ghostty and Rex draw it in 8 × 15 cells (16 × 30 device pixels).
     assert_eq!(
         cell_metrics(7.82666, 12.066895, 3.065918, 2.),
-        (7.5, 18.5, 14.)
+        (8., 15., 12.)
     );
     assert_eq!(
         cell_metrics(7.82666, 12.066895, 3.065918, 1.),
-        (7., 18., 14.)
+        (8., 15., 12.)
     );
 }
 

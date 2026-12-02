@@ -49,9 +49,7 @@ pub(super) const THUMB_INSET: f32 = 2.;
 pub(super) const THUMB_MIN: f32 = 20.;
 /// `po-scrollbar-active` lingers this long after a scroll.
 pub(super) const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
-/// `lineHeight`, `scrollback`, `fontWeight` and `fontWeightBold`
-/// (terminalRuntime.ts).
-pub(super) const LINE_HEIGHT: f32 = 1.24;
+/// `scrollback`, `fontWeight` and `fontWeightBold` (terminalRuntime.ts).
 pub(super) const SCROLLBACK: usize = 6000;
 pub(super) const WEIGHT: FontWeight = FontWeight(450.);
 /// xterm's cursor blink: the phase, and the idle time after which the
@@ -59,10 +57,10 @@ pub(super) const WEIGHT: FontWeight = FontWeight(450.);
 pub(super) const BLINK: Duration = Duration::from_millis(600);
 pub(super) const BLINK_IDLE: Duration = Duration::from_secs(5 * 60);
 
-/// xterm's cell for the terminal font (WebGL renderer): the "W" advance
-/// floored to device pixels, and the canvas font box — Blink rounds the
-/// ascent and descent to whole pixels — rounded up to device pixels,
-/// multiplied by the line height and floored.
+/// Ghostty's cell for the terminal font: the "W" advance rounded to device
+/// pixels and the font box (ascent and descent rounded to whole pixels)
+/// rounded up to device pixels, with no added leading. Block and
+/// box-drawing art then keeps its proportions, as in Ghostty and Rex.
 #[derive(Clone)]
 pub(super) struct Grid {
     pub(super) font: Font,
@@ -112,16 +110,13 @@ impl Grid {
         }
     }
 }
-/// The cell width, height and baseline in pixels. The glyph box (Blink's
-/// whole-pixel ascent plus descent) is centred in the cell on device
-/// pixels, and glyphs stand on its ideographic baseline (the box bottom
-/// less the descent at device size), as xterm's texture atlas draws them.
+/// The cell width, height and baseline in pixels. The cell is the glyph
+/// box (whole-pixel ascent plus descent), and glyphs stand on its bottom
+/// less the descent at device size.
 pub(super) fn cell_metrics(advance: f32, ascent: f32, descent: f32, scale: f32) -> (f32, f32, f32) {
-    let width = (advance * scale).floor().max(1.);
-    let char_height = ((ascent.round() + descent.round()) * scale).ceil().max(1.);
-    let height = (char_height * LINE_HEIGHT).floor().max(1.);
-    let top = ((height - char_height) / 2.).round();
-    let baseline = top + char_height - (descent * scale).round();
+    let width = (advance * scale).round().max(1.);
+    let height = ((ascent.round() + descent.round()) * scale).ceil().max(1.);
+    let baseline = height - (descent * scale).round();
     (width / scale, height / scale, baseline / scale)
 }
 /// FitAddon: rows and columns that fit the session inside its padding.
