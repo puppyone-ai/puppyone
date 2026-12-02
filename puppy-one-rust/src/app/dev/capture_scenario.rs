@@ -194,6 +194,11 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "location-menu" => Step::Command(crate::app::Command::LocationMenu),
                 "changes" => Step::Command(crate::app::Command::Changes),
                 "agent" => Step::Command(crate::app::Command::ToggleRightSidebar),
+                // `view:agent` / `view:files`: the window's workspace view.
+                "view" => Step::Command(crate::app::Command::SetWorkspaceView(match arg.trim() {
+                    "agent" => crate::features::settings::WorkspaceView::Agent,
+                    _ => crate::features::settings::WorkspaceView::Files,
+                })),
                 "toggle-explorer" => Step::Command(crate::app::Command::ToggleExplorer),
                 "home" => Step::Command(crate::app::Command::Home),
                 "wait" => Step::Wait(arg.trim().parse().ok()?),

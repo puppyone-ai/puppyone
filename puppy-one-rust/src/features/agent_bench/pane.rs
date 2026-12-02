@@ -70,11 +70,13 @@ pub const SHELL_MARK: &str = "shell";
 const GRIP: f32 = 22.;
 
 /// An Agent's product mark, the shell's (`LauncherIdentity::brand` reads
-/// any other key as the shell), or a chat bubble for none.
+/// any other key as the shell), or a chat bubble for none: the compact mark,
+/// the size the composer's model button shows, so a pane's name bar and
+/// its composer name the Agent alike.
 pub fn agent_mark(icon_key: Option<&str>, t: &Theme) -> AnyElement {
     match icon_key {
         Some(key) => {
-            launcher_icon(LauncherIdentity::brand(key), false, t.dark, t.muted).into_any_element()
+            launcher_icon(LauncherIdentity::brand(key), true, t.dark, t.muted).into_any_element()
         }
         None => Icon::new("message-square")
             .small()
