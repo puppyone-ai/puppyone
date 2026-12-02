@@ -1,6 +1,6 @@
 //! `protocols/pi-rpc/pi-rpc-client.mjs`: a strict LF-delimited client for
 //! Pi's official, non-JSON-RPC RPC protocol.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult, DeliveryOutcome};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js;
 use crate::agent::runtime::tasks::spawn_after;
@@ -33,40 +33,38 @@ static COMMAND_TYPE: LazyLock<Regex> =
 static REQUEST_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^puppyone-([1-9][0-9]*)$").expect("pattern"));
 
-fn command_error(code: &str, name: &str, message: String, command: &str) -> AgentError {
-    let mut error = AgentError::coded(code, message).with_name(name);
+fn command_error(code: AgentErrorCode, name: &str, message: String, command: &str) -> AgentError {
+    let mut error = AgentError::with_typed_code(code, message).with_name(name);
     error.extra = Some(json!({ "command": command }));
     error
 }
 
 /// `PiRpcRequestTimeoutError`.
 pub fn pi_rpc_request_timeout_error(command: &str) -> AgentError {
-    let mut error = command_error(
-        "PI_RPC_TIMEOUT",
+    command_error(
+        AgentErrorCode::PiRpcTimeout,
         "PiRpcRequestTimeoutError",
         format!("Pi RPC request timed out: {command}"),
         command,
-    );
-    error.delivery_outcome = Some("unknown".into());
-    error
+    )
+    .with_delivery_outcome(DeliveryOutcome::Unknown)
 }
 
 /// `PiRpcDeliveryUnknownError`.
 pub fn pi_rpc_delivery_unknown_error(command: &str, message: &str) -> AgentError {
-    let mut error = command_error(
-        "PI_RPC_DELIVERY_UNKNOWN",
+    command_error(
+        AgentErrorCode::PiRpcDeliveryUnknown,
         "PiRpcDeliveryUnknownError",
         redact_secret_text(message),
         command,
-    );
-    error.delivery_outcome = Some("unknown".into());
-    error
+    )
+    .with_delivery_outcome(DeliveryOutcome::Unknown)
 }
 
 /// `PiRpcErrorResponse`.
 pub fn pi_rpc_error_response(command: &str, message: &str) -> AgentError {
     command_error(
-        "PI_RPC_ERROR",
+        AgentErrorCode::PiRpcError,
         "PiRpcErrorResponse",
         format!("{command}: {message}"),
         command,
@@ -647,7 +645,7 @@ impl PiRpcClient {
 
     fn reject_pending(&self, error: &AgentError) {
         self.0.requests.close(|method| {
-            if error.delivery_outcome.as_deref() == Some("unknown") {
+            if error.has_unknown_delivery_outcome() {
                 error.clone()
             } else {
                 pi_rpc_delivery_unknown_error(method, &error.message)

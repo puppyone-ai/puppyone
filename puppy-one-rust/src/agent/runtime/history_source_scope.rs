@@ -1,6 +1,6 @@
 //! `runtime/history-source-scope.mjs`: runtime-specific callers supply only
 //! storage/profile selectors, never credentials.
-use crate::agent::domain::agent_error::AgentError;
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -50,8 +50,8 @@ pub fn history_storage_path(value: Option<&str>, fallback: &str, home: &Path) ->
 /// `assertHistorySourceScope(actual, expected)`.
 pub fn assert_history_source_scope(actual: &str, expected: &str) -> Result<(), AgentError> {
     if actual != expected {
-        return Err(AgentError::coded(
-            "HISTORY_SOURCE_CHANGED",
+        return Err(AgentError::with_typed_code(
+            AgentErrorCode::HistorySourceChanged,
             "The Agent history source changed. Restore the original profile or refresh History.",
         )
         .with_retryable(false));

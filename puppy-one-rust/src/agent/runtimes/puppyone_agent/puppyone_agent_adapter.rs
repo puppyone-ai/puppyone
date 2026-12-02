@@ -11,7 +11,7 @@ use super::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_DESCRIPTOR;
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;
 use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::model_connections::schema::{connection_error, parse_model_route};
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
     PI_CAPABILITIES, PiAdapterOptions, PiRpcRuntimeAdapter,
@@ -248,7 +248,7 @@ impl PuppyOneAgentAdapter {
             // Main compares the durable history fence, never a
             // renderer-supplied value.
             if let Err(error) = binding.acquire(model.as_deref()).await {
-                if !error.is("MODEL_BINDING_CHANGED") {
+                if !error.is_code(AgentErrorCode::ModelBindingChanged) {
                     return Err(error);
                 }
                 binding_changed = true;

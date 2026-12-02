@@ -1,7 +1,7 @@
 //! `protocols/acp/acp-native-values.mjs`: ACP values in their public
 //! shapes.
 use super::acp_session_config::ConfigState;
-use crate::agent::domain::agent_error::AgentError;
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode};
 use crate::agent::contract::native_session_id::native_session_id;
 use crate::clock;
 use crate::text;
@@ -29,7 +29,7 @@ pub struct SessionConfig {
 
 /// `isUnavailableAcpSessionError(error)`.
 pub fn is_unavailable_acp_session_error(error: &AgentError) -> bool {
-    error.code.as_deref() == Some("-32602") || UNAVAILABLE_SESSION.is_match(&error.message)
+    error.is_code(AgentErrorCode::InvalidParams) || UNAVAILABLE_SESSION.is_match(&error.message)
 }
 
 /// `publicModels(config, fallbackProviderId)`.

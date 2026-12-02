@@ -1,6 +1,6 @@
 //! `application/session/agent-session-open-errors.mjs`: provider-specific
 //! diagnostics stay behind one bounded product error contract.
-use crate::agent::domain::agent_error::AgentError;
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::text;
 use regex::Regex;
@@ -43,29 +43,31 @@ pattern!(
 /// `classifySessionOpenFailure(error)`.
 pub fn classify_session_open_failure(error: &AgentError) -> Value {
     let message = text::head16(&redact_secret_text(&error.message), 1_000).to_string();
-    let code = error.code.as_deref().unwrap_or("");
-    if code == "HISTORY_SOURCE_CHANGED" {
+    let code = error.error_code();
+    if code == Some(AgentErrorCode::HistorySourceChanged) {
         return session_open_failure(
             "SOURCE_CHANGED",
             "The Agent history source changed. Restore the original profile or refresh History.",
             false,
         );
     }
-    if code == "AUTHENTICATION_EXPIRED" || AUTH_EXPIRED.is_match(&message) {
+    if code == Some(AgentErrorCode::AuthenticationExpired) || AUTH_EXPIRED.is_match(&message) {
         return session_open_failure(
             "AUTH_EXPIRED",
             "The Agent login has expired. Reconnect the Agent and try again.",
             true,
         );
     }
-    if code == "AUTHENTICATION_REQUIRED" || AUTH_REQUIRED.is_match(&message) {
+    if code == Some(AgentErrorCode::AuthenticationRequired) || AUTH_REQUIRED.is_match(&message) {
         return session_open_failure(
             "AUTH_REQUIRED",
             "Sign in to this Agent before opening the saved session.",
             true,
         );
     }
-    if error.stage.as_deref() == Some("history-read") || code == "HISTORY_READ_FAILED" {
+    if error.stage.as_deref() == Some("history-read")
+        || code == Some(AgentErrorCode::HistoryReadFailed)
+    {
         return session_open_failure(
             "HISTORY_READ_FAILED",
             "History messages could not be loaded. Try again.",

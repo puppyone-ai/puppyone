@@ -9,7 +9,7 @@ use super::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry,
     get_local_agent_installation_definition,
 };
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::discovery_io_budget::run_discovery_io;
 use crate::agent::tooling::discovery::executable_discovery_port::ExecutableDiscoveryPort;
@@ -447,7 +447,7 @@ pub async fn resolve_executable_observation(
             Ok(validation) => validation,
             Err(error) => {
                 signal_check(signal.as_ref())?;
-                return Ok(failed(if error.is("filesystem-busy") {
+                return Ok(failed(if error.is_code(AgentErrorCode::FilesystemBusy) {
                     "filesystem-busy"
                 } else {
                     "filesystem-timeout"

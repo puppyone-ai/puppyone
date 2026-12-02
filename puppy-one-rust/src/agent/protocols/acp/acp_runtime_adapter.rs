@@ -1500,7 +1500,7 @@ impl AcpRuntimeAdapter {
                             ));
                         }
                     }
-                    Err(error) if error.delivery_outcome.as_deref() == Some("unknown") => {
+                    Err(error) if error.has_unknown_delivery_outcome() => {
                         (inner.on_exit)(json!({
                             "expected": false,
                             "error": redact_secret_text(&error.message),

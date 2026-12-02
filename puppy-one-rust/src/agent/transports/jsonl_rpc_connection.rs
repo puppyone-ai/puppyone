@@ -3,7 +3,7 @@
 use super::jsonl_stream::{Framed, JsonlFramer};
 use super::managed_agent_process::{ManagedProcessParts, create_managed_agent_process};
 use super::native_request_ledger::{LateResponse, NativeRequestLedger, Taken};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult, DeliveryOutcome};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::runtime::tasks::{CancelSignal, spawn_after};
@@ -25,21 +25,24 @@ const DEFAULT_FORCE_KILL_TIMEOUT_MS: u64 = 2_000;
 
 /// `JsonlRpcRequestTimeoutError`.
 pub fn jsonl_rpc_request_timeout_error(method: &str) -> AgentError {
-    let mut error = AgentError::coded(
-        "JSONL_RPC_TIMEOUT",
+    let mut error = AgentError::with_typed_code(
+        AgentErrorCode::JsonlRpcTimeout,
         format!("JSONL-RPC request timed out: {method}"),
     )
-    .with_name("JsonlRpcRequestTimeoutError");
-    error.delivery_outcome = Some("unknown".into());
+    .with_name("JsonlRpcRequestTimeoutError")
+    .with_delivery_outcome(DeliveryOutcome::Unknown);
     error.extra = Some(json!({ "method": method }));
     error
 }
 
 /// `JsonlRpcDeliveryUnknownError`.
 pub fn jsonl_rpc_delivery_unknown_error(method: &str, message: &str) -> AgentError {
-    let mut error = AgentError::coded("JSONL_RPC_DELIVERY_UNKNOWN", redact_secret_text(message))
-        .with_name("JsonlRpcDeliveryUnknownError");
-    error.delivery_outcome = Some("unknown".into());
+    let mut error = AgentError::with_typed_code(
+        AgentErrorCode::JsonlRpcDeliveryUnknown,
+        redact_secret_text(message),
+    )
+    .with_name("JsonlRpcDeliveryUnknownError")
+    .with_delivery_outcome(DeliveryOutcome::Unknown);
     error.extra = Some(json!({ "method": method }));
     error
 }
@@ -720,7 +723,7 @@ impl JsonlRpcConnection {
 
     fn reject_pending(&self, error: &AgentError) {
         self.0.requests.close(|method| {
-            if error.delivery_outcome.as_deref() == Some("unknown") {
+            if error.has_unknown_delivery_outcome() {
                 error.clone()
             } else {
                 jsonl_rpc_delivery_unknown_error(method, &error.message)

@@ -896,7 +896,7 @@ impl CodexAppServerAdapter {
         }
         .await;
         let outcome = outcome.map_err(|mut error| {
-            if error.delivery_outcome.as_deref() == Some("unknown") {
+            if error.has_unknown_delivery_outcome() {
                 pending.uncertain.set(true);
             }
             // The request identity remains useful even when delivery is

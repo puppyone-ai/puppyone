@@ -8,7 +8,7 @@ use super::super::runtime_resolution::runtime_resolution_coordinator::ResolvedRu
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_open_errors::{classify_session_open_failure, session_open_failure};
 use super::agent_session_runtime::AgentSessionRuntime;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::domain::agent_session_model::{
     SessionRecordInput, SessionRef, apply_provider_session, create_agent_session_record,
     persisted_record_from_session, session_metadata, session_snapshot,
@@ -501,7 +501,8 @@ impl AgentSessionLifecycle {
     }
 
     fn record_runtime_failure(&self, session: &SessionRef, error: &AgentError) {
-        if is_agent_provider_session_unavailable_error(error) || error.is("HISTORY_SOURCE_CHANGED")
+        if is_agent_provider_session_unavailable_error(error)
+            || error.is_code(AgentErrorCode::HistorySourceChanged)
         {
             return;
         }

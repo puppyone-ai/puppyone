@@ -5,7 +5,7 @@
 use super::agent_session_history_port::{
     SessionHistoryPort, assert_agent_session_history_capabilities,
 };
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::contract::js;
 use crate::agent::contract::runtime_schema::{
     assert_agent_inspection, assert_agent_runtime_capabilities,
@@ -105,8 +105,8 @@ pub trait AgentRuntimeAdapter {
 /// points at a provider thread that no longer exists. This is a recoverable
 /// cache miss, not a runtime-readiness failure.
 pub fn agent_provider_session_unavailable_error(message: Option<&str>) -> AgentError {
-    AgentError::coded(
-        "AGENT_PROVIDER_SESSION_UNAVAILABLE",
+    AgentError::with_typed_code(
+        AgentErrorCode::ProviderSessionUnavailable,
         message.unwrap_or("The native Agent session is no longer available."),
     )
     .with_name("AgentProviderSessionUnavailableError")
@@ -114,7 +114,7 @@ pub fn agent_provider_session_unavailable_error(message: Option<&str>) -> AgentE
 
 /// `isAgentProviderSessionUnavailableError(error)`.
 pub fn is_agent_provider_session_unavailable_error(error: &AgentError) -> bool {
-    error.is("AGENT_PROVIDER_SESSION_UNAVAILABLE")
+    error.is_code(AgentErrorCode::ProviderSessionUnavailable)
 }
 
 /// `assertAgentRuntimeInspection(adapter, inspection, runtimeId)`.

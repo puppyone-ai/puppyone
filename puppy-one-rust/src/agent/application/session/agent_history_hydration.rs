@@ -1,7 +1,7 @@
 //! `application/session/agent-history-hydration.mjs`: opening a
 //! conversation uses its existing Actor and its own adapter connection.
 use super::super::agent_event_journal::AgentEventJournal;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_session_model::SessionRef;
 use crate::agent::runtime::agent_history_read_result::assert_agent_history_read_result;
@@ -99,7 +99,7 @@ pub async fn hydrate_agent_session(
             error
                 .code
                 .clone()
-                .unwrap_or_else(|| "HISTORY_READ_FAILED".into()),
+                .unwrap_or_else(|| AgentErrorCode::HistoryReadFailed.as_str().into()),
         );
         wrapped.stage = Some("history-read".into());
         wrapped.retryable = Some(true);

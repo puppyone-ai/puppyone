@@ -7,7 +7,7 @@ use super::pi_prompt_input::{
 use super::pi_rpc_client::{
     PiClient, PiClientEvent, PiClientFactory, PiClientOptions, pi_rpc_client_factory,
 };
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::application::agent_input_policy::requires_runtime_setup;
 use crate::agent::contract::js::{self, Obj};
@@ -1226,7 +1226,7 @@ impl PiRpcRuntimeAdapter {
                 self.connect(vec!["--session".into(), thread_id.into()])
                     .await
                     .map_err(|error| {
-                        if error.is("AGENT_PROVIDER_SESSION_UNAVAILABLE")
+                        if error.is_code(AgentErrorCode::ProviderSessionUnavailable)
                             || SESSION_UNAVAILABLE.is_match(&error_text(&error))
                         {
                             unavailable()
@@ -1449,7 +1449,7 @@ impl PiRpcRuntimeAdapter {
         }
         .await;
         result.map_err(|error| {
-            if error.is("AGENT_PROVIDER_SESSION_UNAVAILABLE")
+            if error.is_code(AgentErrorCode::ProviderSessionUnavailable)
                 || SESSION_UNAVAILABLE.is_match(&error_text(&error))
             {
                 unavailable()
@@ -1582,7 +1582,7 @@ impl PiRpcRuntimeAdapter {
                 inner.accept_turn(&state, model, effort);
                 Ok(json!({ "turnId": turn_id }))
             }
-            Err(error) if error.delivery_outcome.as_deref() == Some("unknown") => {
+            Err(error) if error.has_unknown_delivery_outcome() => {
                 if state.borrow().start_accepted {
                     Ok(json!({ "turnId": turn_id }))
                 } else {
