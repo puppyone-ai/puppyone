@@ -511,44 +511,39 @@ impl AgentBenchLauncher {
             cx,
         );
         let a = AgentTheme::new(&t);
-        // "Switch to terminal": the chosen Agent's own CLI in a terminal tab
-        // instead of a chat, for a local Agent that has one.
-        let terminal_switch: Option<AnyElement> = active
-            .as_ref()
-            .filter(|i| !cloud && terminals && !i.bundled())
-            .cloned()
-            .map(|target| {
-                let (rest, hover) = (a.text_subtle, a.text);
-                h_flex()
-                    .flex_shrink_0()
-                    .child(
-                        gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
-                            .debug_selector(|| "launcher-switch-terminal".into())
-                            .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
-                            .h(px(24.))
-                            .px(px(6.))
-                            .gap(px(6.))
-                            .rounded(px(theme::metric::CONTROL_RADIUS))
-                            .text_size(px(m.ui.caption))
-                            .line_height(px(m.right.caption_line_height))
-                            .text_color(rest)
-                            .cursor(theme::clickable_cursor())
-                            .hover(move |s| s.text_color(hover))
-                            .on_click(cx.listener(move |s, _, window, cx| {
-                                s.set_picker_open(slot, false, cx);
-                                s.chat_mode = false;
-                                s.launch(group, tab, Some(target.clone()), window, cx);
-                            }))
-                            .child(
-                                Icon::new("square-terminal")
-                                    .with_size(px(13.))
-                                    .stroke(1.75)
-                                    .color(rest),
-                            )
-                            .child(tr("puppytwo.launcher.switchToTerminal")),
-                    )
-                    .into_any_element()
-            });
+        // "Switch to terminal": a plain shell in a terminal tab instead of a
+        // chat; no Agent starts in it.
+        let terminal_switch: Option<AnyElement> = (!cloud && terminals).then(|| {
+            let (rest, hover) = (a.text_subtle, a.text);
+            h_flex()
+                .flex_shrink_0()
+                .child(
+                    gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
+                        .debug_selector(|| "launcher-switch-terminal".into())
+                        .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
+                        .h(px(24.))
+                        .px(px(6.))
+                        .gap(px(6.))
+                        .rounded(px(theme::metric::CONTROL_RADIUS))
+                        .text_size(px(m.ui.caption))
+                        .line_height(px(m.right.caption_line_height))
+                        .text_color(rest)
+                        .cursor(theme::clickable_cursor())
+                        .hover(move |s| s.text_color(hover))
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            s.set_picker_open(slot, false, cx);
+                            s.launch(group, tab, None, window, cx);
+                        }))
+                        .child(
+                            Icon::new("square-terminal")
+                                .with_size(px(13.))
+                                .stroke(1.75)
+                                .color(rest),
+                        )
+                        .child(tr("puppytwo.launcher.switchToTerminal")),
+                )
+                .into_any_element()
+        });
         // Place on the left, the terminal switch on the right; a narrow pane
         // wraps the switch onto its own line.
         let controls_row = (place_row.is_some() || terminal_switch.is_some()).then(|| {

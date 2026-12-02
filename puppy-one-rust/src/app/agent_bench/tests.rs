@@ -57,6 +57,28 @@ fn a_history_chat_that_cannot_resume_goes_back_to_the_launcher(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn switch_to_terminal_opens_a_plain_shell_without_starting_an_agent(cx: &mut TestAppContext) {
+    let (workbench, launcher, cx) = compose(cx);
+    let root = tempfile::tempdir().unwrap();
+    launcher.update(cx, |l, cx| l.show_local(root.path().to_path_buf(), cx));
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    cx.run_until_parked();
+    // Offered on a local launcher whether or not an Agent is chosen.
+    let switch = cx
+        .debug_bounds("launcher-switch-terminal")
+        .expect("Switch to terminal on a local launcher");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    workbench.update(cx, |w, cx| {
+        assert!(!w.is_launcher(root.path(), tab));
+        assert!(w.active_item_view(ItemKind::Terminal).is_some());
+        assert!(w.active_item_view(ItemKind::Chat).is_none());
+        w.shutdown(cx);
+    });
+}
+
+#[gpui::test]
 fn the_shell_launcher_refuses_a_33rd_terminal(cx: &mut TestAppContext) {
     let (workbench, launcher, cx) = compose(cx);
     launcher.update(cx, |l, cx| l.show_local(PathBuf::from("/project"), cx));
