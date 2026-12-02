@@ -118,6 +118,12 @@ impl TranscriptView {
             row.into_any_element()
         };
         let selector = format!("agent-user-message:{}", part.id);
+        let sender_name = part
+            .sender_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let is_teammate = sender_name.is_some() && part.sender_is_self == Some(false);
         let bubble = v_flex()
             .debug_selector(move || selector)
             .min_w_0()
@@ -126,7 +132,14 @@ impl TranscriptView {
             .px(px(12.))
             .py(px(8.))
             .rounded(px(metric::CARD_RADIUS))
-            .bg(a.user_message_surface)
+            .bg(if is_teammate {
+                a.control_surface
+            } else {
+                a.user_message_surface
+            })
+            .when(is_teammate, |d| {
+                d.border_1().border_color(a.border_subtle)
+            })
             .when(!media.is_empty(), |d| {
                 d.child(
                     h_flex()
@@ -174,6 +187,67 @@ impl TranscriptView {
                     .text_color(a.text_muted)
                     .child(label)
             }));
+        if let Some(name) = sender_name {
+            let sender_key = part.sender_id.as_deref().unwrap_or(name);
+            let tint = sender_tint(sender_key, &palette);
+            let initial = name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "?".into());
+            let label = if part.sender_is_self == Some(true) {
+                t("cloud.agent.sender.you").to_string()
+            } else {
+                name.to_owned()
+            };
+            let sender_selector = format!("agent-user-sender:{}", part.id);
+            let header = h_flex()
+                .debug_selector(move || sender_selector)
+                .items_center()
+                .gap(px(6.))
+                .mb(px(4.))
+                .when(!is_teammate, |d| d.justify_end())
+                .when(is_teammate, |d| {
+                    d.child(
+                        div()
+                            .size(px(16.))
+                            .rounded_full()
+                            .bg(theme::alpha(tint, 0.18))
+                            .border_1()
+                            .border_color(theme::alpha(tint, 0.36))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tint)
+                            .child(initial),
+                    )
+                })
+                .child(
+                    div()
+                        .text_size(px(m.left.meta))
+                        .line_height(px(m.right.meta_line_height))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(a.text_muted)
+                        .child(label),
+                );
+            let column = v_flex()
+                .min_w_0()
+                .max_w_full()
+                .when(is_teammate, |d| d.items_start())
+                .when(!is_teammate, |d| d.items_end())
+                .child(header)
+                .child(bubble);
+            return div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .when(is_teammate, |d| d.justify_start())
+                .when(!is_teammate, |d| d.justify_end())
+                .child(column)
+                .into_any_element();
+        }
         div()
             .w_full()
             .min_w_0()
@@ -182,4 +256,19 @@ impl TranscriptView {
             .child(bubble)
             .into_any_element()
     }
+}
+
+/// Deterministic muted badge accent for a teammate's speaker identity,
+/// strictly derived from the active [`theme::Theme`] semantic palette.
+fn sender_tint(key: &str, palette: &theme::Theme) -> Rgba {
+    let choices = [
+        palette.accent,
+        palette.success,
+        palette.warning,
+        palette.danger,
+        palette.muted,
+    ];
+    let hash = blake3::hash(key.as_bytes());
+    let idx = (hash.as_bytes()[0] as usize) % choices.len();
+    choices[idx]
 }

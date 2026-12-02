@@ -93,17 +93,67 @@ fn tool_status(tool: &Tool) -> &'static str {
 
 /// `projectCloudAgentRuns(runs)`.
 pub fn project_cloud_agent_runs(runs: &[Run]) -> AgentProjection {
+    project_cloud_agent_runs_with_context(runs, None, false)
+}
+
+/// Projects hosted runs into the shared Agent display, optionally attaching
+/// per-message speaker identity when the conversation is a shared team channel
+/// or contains messages from multiple teammates.
+pub fn project_cloud_agent_runs_with_context(
+    runs: &[Run],
+    current_user: Option<&str>,
+    shared: bool,
+) -> AgentProjection {
     let mut messages = Vec::new();
     let mut activities = Vec::new();
     let mut approvals = Vec::new();
     let current = runs.last();
     let active = current.is_some_and(Run::active);
+    let distinct_senders = {
+        let mut seen = std::collections::HashSet::new();
+        for run in runs {
+            if let Some(uid) = run.user_id.as_deref().filter(|s| !s.is_empty()) {
+                seen.insert(uid);
+            }
+        }
+        seen.len()
+    };
+    let show_senders = shared || runs.iter().any(Run::is_shared) || distinct_senders > 1;
     for (index, run) in runs.iter().enumerate() {
         let sequence = index as u64 * 1000;
         let updated = sequence + run.sequence;
+        let is_self = current_user
+            .filter(|me| !me.is_empty())
+            .and_then(|me| run.user_id.as_deref().map(|uid| uid == me));
+        let sender_name = if show_senders {
+            run.sender_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    if is_self == Some(true) {
+                        Some("You".into())
+                    } else {
+                        run.user_id
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .map(|uid| uid.chars().take(8).collect())
+                    }
+                })
+        } else {
+            None
+        };
+        let sender_id = if show_senders {
+            run.user_id.clone()
+        } else {
+            None
+        };
+        let sender_is_self = if show_senders { is_self } else { None };
         messages.push(json!({
             "turnId": run.id, "itemId": null, "updatedSequence": updated,
             "id": format!("{}:user", run.id), "role": "user", "submissionId": run.request_id,
+            "senderId": sender_id, "senderName": sender_name, "senderIsSelf": sender_is_self,
             "text": run.prompt, "streaming": false, "terminalState": null, "sequence": sequence + 1,
         }));
         for (tool_index, tool) in run.tools.iter().flatten().enumerate() {
@@ -222,5 +272,44 @@ mod tests {
                 assert_eq!(projection.running_turn_id.as_deref(), Some("run"));
             }
         }
+    }
+
+    #[test]
+    fn shared_team_channel_projects_sender_names_and_self_vs_teammate_flags() {
+        let alice: Run = serde_json::from_value(json!({
+            "id": "run-1", "project_id": "p", "agent_id": "a", "session_id": "s", "request_id": "req-1",
+            "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
+            "prompt": "Check API latency", "state": "succeeded", "sequence": 2, "stop_requested": false,
+            "snapshot": {"text": "Latency looks healthy."}, "publication": null,
+            "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:01Z"
+        }))
+        .unwrap();
+        let bob: Run = serde_json::from_value(json!({
+            "id": "run-2", "project_id": "p", "agent_id": "a", "session_id": "s", "request_id": "req-2",
+            "user_id": "user-bob", "sender_name": "Bob", "session_visibility": "project",
+            "prompt": "Now check error rate", "state": "running", "sequence": 1, "stop_requested": false,
+            "snapshot": {"text": ""}, "publication": null,
+            "created_at": "2026-12-02T05:01:00Z", "updated_at": "2026-12-02T05:01:01Z"
+        }))
+        .unwrap();
+
+        let projection = project_cloud_agent_runs_with_context(&[alice.clone(), bob], Some("user-bob"), true);
+        let user_msgs: Vec<_> = projection
+            .messages
+            .iter()
+            .filter(|m| m.role == "user")
+            .collect();
+        assert_eq!(user_msgs.len(), 2);
+        assert_eq!(user_msgs[0].sender_name.as_deref(), Some("Alice"));
+        assert_eq!(user_msgs[0].sender_is_self, Some(false));
+        assert_eq!(user_msgs[1].sender_name.as_deref(), Some("Bob"));
+        assert_eq!(user_msgs[1].sender_is_self, Some(true));
+
+        // Private single-user session omits sender badges completely.
+        let mut private = alice;
+        private.session_visibility = Some("private".into());
+        let private_proj = project_cloud_agent_runs_with_context(&[private], Some("user-alice"), false);
+        assert_eq!(private_proj.messages[0].sender_name, None);
+        assert_eq!(private_proj.messages[0].sender_is_self, None);
     }
 }

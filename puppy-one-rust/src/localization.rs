@@ -153,7 +153,20 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.pane.closeTerminal": "Close terminal",
     "puppytwo.pane.dragToMove": "Drag to move",
     "puppytwo.pane.restartTerminal": "Start again",
-    "puppytwo.terminal.restartHint": "Press Enter to start it again."
+    "puppytwo.terminal.restartHint": "Press Enter to start it again.",
+    "cloud.agent.sender.you": "You",
+    "cloud.agent.channel.team": "Team channel",
+    "cloud.agent.channel.teamShort": "Team",
+    "cloud.agent.channel.private": "Private",
+    "cloud.agent.channel.teamHint": "Everyone in this project can read, reply, and take over.",
+    "cloud.agent.channel.activeTeammate": "{name} is chatting with {agent}…",
+    "cloud.agent.channel.activeSomeone": "A teammate is chatting with {agent}…",
+    "cloud.agent.channel.stopAndTakeOver": "Stop & take over",
+    "cloud.agent.channel.stopAndSend": "Stop & send",
+    "cloud.agent.channel.takingOver": "Taking over…",
+    "cloud.agent.channel.upgradeRequired": "Update the cloud backend to enable Team Channels.",
+    "cloud.agent.sidebar.channels": "Cloud channels",
+    "cloud.agent.sidebar.newTeamChat": "New team chat"
   },
   "zh-Hans": {
     "puppytwo.brand.name": "PuppyOne",
@@ -227,7 +240,20 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.pane.closeTerminal": "关闭终端",
     "puppytwo.pane.dragToMove": "拖动来移动",
     "puppytwo.pane.restartTerminal": "重新开始",
-    "puppytwo.terminal.restartHint": "按回车重新开始。"
+    "puppytwo.terminal.restartHint": "按回车重新开始。",
+    "cloud.agent.sender.you": "你",
+    "cloud.agent.channel.team": "团队群聊",
+    "cloud.agent.channel.teamShort": "群聊",
+    "cloud.agent.channel.private": "仅自己可见",
+    "cloud.agent.channel.teamHint": "项目成员均可阅读、发言，并随时停止并接管当前对话。",
+    "cloud.agent.channel.activeTeammate": "{name} 正在与 {agent} 对话…",
+    "cloud.agent.channel.activeSomeone": "队友正在与 {agent} 对话…",
+    "cloud.agent.channel.stopAndTakeOver": "停止并接管",
+    "cloud.agent.channel.stopAndSend": "停止并发送",
+    "cloud.agent.channel.takingOver": "正在接管…",
+    "cloud.agent.channel.upgradeRequired": "请先更新云端后端服务以启用团队群聊。",
+    "cloud.agent.sidebar.channels": "云端频道",
+    "cloud.agent.sidebar.newTeamChat": "新建团队群聊"
   }
 }"#;
 

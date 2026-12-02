@@ -11,7 +11,7 @@ use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu, tooltip};
 use crate::ui::resource_drag::ResourceDrag;
-use gpui_kit::base::Disableable as _;
+use gpui_kit::base::{Disableable as _, h_flex};
 use gpui_kit::component::Sizable as _;
 
 impl WorkbenchLauncher {
@@ -46,26 +46,77 @@ impl WorkbenchLauncher {
         let has_visual = visual.is_some();
 
         // Leading `+` (local mode only): files from this computer, through
-        // the system file picker. Project files come in by `@` or drag.
-        let attach = (!cloud).then(|| {
-            div()
-                .debug_selector(|| "launcher-attach-trigger".into())
-                .child(
-                    IconButton::new(
-                        ("launcher-attach-trigger", key_id),
-                        Icon::new("plus").with_size(px(16.)).stroke(1.75),
+        // the system file picker. In Cloud mode, offer a compact toggle to
+        // start either a Private thread or a project-shared Team Channel.
+        let hosted_shared = self.hosted_shared;
+        let attach = if !cloud {
+            Some(
+                div()
+                    .debug_selector(|| "launcher-attach-trigger".into())
+                    .child(
+                        IconButton::new(
+                            ("launcher-attach-trigger", key_id),
+                            Icon::new("plus").with_size(px(16.)).stroke(1.75),
+                        )
+                        .label(tr("agent.reference.addFromComputer"))
+                        .with_size(px(COMPOSER_ACTION))
+                        .size(px(COMPOSER_ACTION))
+                        .rounded(px(metric::CONTROL_RADIUS))
+                        .color(a.text_subtle)
+                        .disabled(!chats)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.pick_external_files(slot, group, tab, w, cx);
+                        })),
                     )
-                    .label(tr("agent.reference.addFromComputer"))
-                    .with_size(px(COMPOSER_ACTION))
-                    .size(px(COMPOSER_ACTION))
+                    .into_any_element(),
+            )
+        } else {
+            let fg = if hosted_shared { a.text } else { a.text_muted };
+            let bg = if hosted_shared {
+                a.user_message_surface
+            } else {
+                theme::fade(t.hover, 0.)
+            };
+            let icon = if hosted_shared {
+                "users"
+            } else {
+                "lock-keyhole"
+            };
+            let label = tr(if hosted_shared {
+                "cloud.agent.channel.team"
+            } else {
+                "cloud.agent.channel.private"
+            });
+            Some(
+                h_flex()
+                    .id(("launcher-cloud-team-toggle", key_id))
+                    .debug_selector(|| "launcher-cloud-team-toggle".into())
+                    .h(px(COMPOSER_ACTION))
+                    .px(px(8.))
+                    .gap(px(5.))
+                    .items_center()
                     .rounded(px(metric::CONTROL_RADIUS))
-                    .color(a.text_subtle)
-                    .disabled(!chats)
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.pick_external_files(slot, group, tab, w, cx);
-                    })),
-                )
-        });
+                    .bg(bg)
+                    .border_1()
+                    .border_color(if hosted_shared {
+                        a.border_subtle
+                    } else {
+                        theme::fade(a.border_subtle, 0.)
+                    })
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(fg)
+                    .when(hosted_shared, |d| d.font_weight(FontWeight::MEDIUM))
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(a.user_message_surface).text_color(a.text))
+                    .tooltip(tooltip(tr("cloud.agent.channel.teamHint")))
+                    .child(Icon::new(icon).with_size(px(13.)).color(fg))
+                    .child(label)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.set_hosted_shared(!hosted_shared, cx);
+                    }))
+                    .into_any_element(),
+            )
+        };
 
         // `[mark] Model  Effort ⌄`, opening the shared session menu.
         let trigger = session_trigger(

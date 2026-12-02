@@ -6,7 +6,7 @@ use crate::{
 };
 use core::prelude::v1::test;
 use serde_json::{Value, json};
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 type Handler = Box<dyn Fn(&ApiRequest) -> Result<Value, Error> + Send + Sync>;
 /// A scripted Cloud: every request is recorded; `handler` answers.
@@ -709,4 +709,193 @@ fn structured_refusal_code_and_request_id_survive_and_clear_on_recovery() {
     assert_eq!(recovered.error_status, None);
     assert_eq!(recovered.error_code, None);
     assert_eq!(recovered.error_request_id, None);
+}
+
+#[test]
+fn shared_channel_submission_sends_project_visibility_and_idle_sync_picks_up_teammate_runs() {
+    let teammate_posted = Arc::new(AtomicBool::new(false));
+    let teammate_flag = teammate_posted.clone();
+    let fake = Fake::new(move |r| {
+        if r.path == "/agents/runs" {
+            let body = r.body.as_ref().unwrap();
+            let req = body["request_id"].as_str().unwrap();
+            return Ok(json!({
+                "id": "run-1", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": req,
+                "user_id": "user-bob", "sender_name": "Bob", "session_visibility": "project",
+                "prompt": body["prompt"].as_str().unwrap(), "state": "succeeded",
+                "sequence": 2, "snapshot": {"text": "Done for Bob"},
+                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:01Z"
+            }));
+        }
+        if r.path == "/agents/sessions/session-team/runs" {
+            let mut list = vec![json!({
+                "id": "run-1", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-1",
+                "user_id": "user-bob", "sender_name": "Bob", "session_visibility": "project",
+                "prompt": "Hi team", "state": "succeeded",
+                "sequence": 2, "snapshot": {"text": "Done for Bob"},
+                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:01Z"
+            })];
+            if teammate_flag.load(Ordering::SeqCst) {
+                list.push(json!({
+                    "id": "run-2", "project_id": "project-a", "workbench_id": "wb-1",
+                    "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-2",
+                    "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
+                    "prompt": "Follow up from Alice", "state": "succeeded",
+                    "sequence": 3, "snapshot": {"text": "Done for Alice"},
+                    "created_at": "2026-12-02T05:01:00Z", "updated_at": "2026-12-02T05:01:02Z"
+                }));
+            }
+            return Ok(json!(list));
+        }
+        Ok(json!([]))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new_with_user(
+        Client::new(fake.clone(), "project-a".into(), "wb-1".into()),
+        "puppyone-cloud://api/user-bob/project-a/root/".into(),
+        dir.path().to_path_buf(),
+        Some("user-bob".into()),
+        Box::new(|| {}),
+    );
+    hub.set_idle_poll_ms(40);
+    let (wake, _rx) = Wake::channel();
+    let c = CloudAgentController::new_with_shared(hub, "team-tab", None, true, wake).unwrap();
+    assert!(c.snapshot().is_shared());
+    c.submit("Hi team".into());
+    settle(&c, "bob's first shared turn", |s| {
+        s.session_id.as_deref() == Some("session-team") && !s.running()
+    });
+    let body = &fake.bodies("/agents/runs")[0];
+    assert_eq!(body["session_visibility"], "project");
+
+    // Teammate Alice submits a run from another client; idle polling merges it automatically.
+    teammate_posted.store(true, Ordering::SeqCst);
+    settle(&c, "alice's teammate run arrives via idle sync", |s| {
+        s.runs.iter().any(|r| r.id == "run-2" && r.sender_name.as_deref() == Some("Alice"))
+    });
+    assert_eq!(c.snapshot().runs.len(), 2);
+}
+
+#[test]
+fn take_over_stops_teammate_run_and_submits_followup_once_settled() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopped_flag = stopped.clone();
+    let fake = Fake::new(move |r| {
+        if r.path == "/agents/sessions/session-team/runs" {
+            let state = if stopped_flag.load(Ordering::SeqCst) {
+                "stopped"
+            } else {
+                "running"
+            };
+            return Ok(json!([{
+                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
+                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
+                "prompt": "Long task", "state": state, "stop_requested": stopped_flag.load(Ordering::SeqCst),
+                "sequence": 1, "snapshot": {"text": "Working…"},
+                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:01Z"
+            }]));
+        }
+        if r.path == "/agents/runs/run-alice/stop" {
+            stopped_flag.store(true, Ordering::SeqCst);
+            return Ok(json!({
+                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
+                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
+                "prompt": "Long task", "state": "stopped", "stop_requested": true,
+                "sequence": 2, "snapshot": {"text": "Working…"},
+                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:02Z"
+            }));
+        }
+        if r.path == "/agents/runs/run-alice" {
+            let is_stopped = stopped_flag.load(Ordering::SeqCst);
+            return Ok(json!({
+                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
+                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
+                "prompt": "Long task", "state": if is_stopped { "stopped" } else { "running" },
+                "stop_requested": is_stopped, "sequence": if is_stopped { 2 } else { 1 },
+                "snapshot": {"text": "Working…"},
+                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:02Z"
+            }));
+        }
+        if r.path == "/agents/runs" {
+            let body = r.body.as_ref().unwrap();
+            let req = body["request_id"].as_str().unwrap();
+            return Ok(json!({
+                "id": "run-bob", "project_id": "project-a", "workbench_id": "wb-1",
+                "agent_id": "agent-1", "session_id": "session-team", "request_id": req,
+                "user_id": "user-bob", "sender_name": "Bob", "session_visibility": "project",
+                "prompt": body["prompt"].as_str().unwrap(), "state": "succeeded",
+                "sequence": 2, "snapshot": {"text": "Bob took over"},
+                "created_at": "2026-12-02T05:01:00Z", "updated_at": "2026-12-02T05:01:01Z"
+            }));
+        }
+        Ok(json!([]))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new_with_user(
+        Client::new(fake.clone(), "project-a".into(), "wb-1".into()),
+        "puppyone-cloud://api/user-bob/project-a/root/".into(),
+        dir.path().to_path_buf(),
+        Some("user-bob".into()),
+        Box::new(|| {}),
+    );
+    let session = Session {
+        id: "session-team".into(),
+        agent_id: "agent-1".into(),
+        title: Some("Team Standup".into()),
+        mode: "cloud_pi".into(),
+        visibility: Some("project".into()),
+        owner_user_id: Some("user-alice".into()),
+        owner_name: Some("Alice".into()),
+        updated_at: "2026-12-02T05:00:00Z".into(),
+    };
+    let (wake, _rx) = Wake::channel();
+    let c = CloudAgentController::new(hub, "team-tab", Some(session), wake).unwrap();
+    settle(&c, "alice's active run loaded", |s| {
+        s.running() && s.active_run_is_teammate()
+    });
+    assert_eq!(c.snapshot().active_sender_name().as_deref(), Some("Alice"));
+
+    // Bob takes over with a follow-up prompt.
+    c.take_over(Some("My turn now".into()));
+    settle(&c, "bob's takeover run completed", |s| {
+        s.runs.iter().any(|r| r.id == "run-bob" && r.prompt == "My turn now")
+    });
+    assert_eq!(fake.count("POST", "/agents/runs/run-alice/stop"), 1);
+    assert_eq!(fake.bodies("/agents/runs").len(), 1);
+    assert!(fake.bodies("/agents/runs")[0].get("session_visibility").is_none());
+}
+
+#[test]
+fn history_discovers_project_agents_when_cache_is_empty() {
+    let fake = Fake::new(|r| {
+        if r.path == "/projects/project-a/access/surfaces" {
+            return Ok(json!([{"id": "agent-discovered", "kind": "agent"}]));
+        }
+        if r.path == "/agents/sessions" {
+            return Ok(json!([{
+                "id": "session-shared", "agent_id": "agent-discovered", "mode": "cloud_pi",
+                "title": "Launch Room", "visibility": "project",
+                "owner_user_id": "user-alice", "owner_name": "Alice",
+                "updated_at": "2026-12-02T05:00:00Z"
+            }]));
+        }
+        Ok(json!([]))
+    });
+    let s = setup(fake);
+    s.hub.refresh_history();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !s.hub.history().loaded {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sessions = s.hub.history().sessions;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, "session-shared");
+    assert!(sessions[0].is_shared());
+    assert_eq!(s.fake.count("GET", "/projects/project-a/access/surfaces"), 1);
 }

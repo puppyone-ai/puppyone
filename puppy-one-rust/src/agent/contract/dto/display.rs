@@ -25,6 +25,12 @@ pub struct TranscriptMessage {
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub submission_id: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub sender_id: Option<String>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub sender_name: Option<String>,
+    #[serde(default, deserialize_with = "super::lenient::optional_flag")]
+    pub sender_is_self: Option<bool>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub delivery_status: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_flag")]
     pub truncated: Option<bool>,
@@ -271,6 +277,12 @@ pub struct Part {
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub submission_id: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub sender_id: Option<String>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub sender_name: Option<String>,
+    #[serde(default, deserialize_with = "super::lenient::optional_flag")]
+    pub sender_is_self: Option<bool>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub delivery_status: Option<String>,
     pub references: Option<Vec<ReferenceDisplay>>,
     pub prompt_mentions: Option<Vec<PromptMention>>,
@@ -337,6 +349,9 @@ impl Part {
             updated_sequence: message.updated_sequence,
             text: message.text.clone(),
             submission_id: message.submission_id.clone(),
+            sender_id: message.sender_id.clone(),
+            sender_name: message.sender_name.clone(),
+            sender_is_self: message.sender_is_self,
             delivery_status: message.delivery_status.clone(),
             references: message.references.clone(),
             prompt_mentions: message.prompt_mentions.clone(),

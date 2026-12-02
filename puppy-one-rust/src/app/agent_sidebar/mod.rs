@@ -701,6 +701,100 @@ impl AgentSidebar {
         )
     }
 
+    fn open_hosted_channel(
+        &mut self,
+        session: crate::workspace::cloud::agent::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.sessions
+            .update(cx, |s, cx| s.open_hosted_channel(session, window, cx));
+    }
+
+    fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.sessions
+            .update(cx, |s, cx| s.new_hosted_team_chat(window, cx));
+    }
+
+    fn render_cloud_channels(
+        &self,
+        s: &Sessions,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !s.hosted_open(cx) {
+            return None;
+        }
+        let channels = s.hosted_sessions(cx);
+        let heading = h_flex()
+            .w_full()
+            .h(px(26.))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+            .pr(px(4.))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(theme::ty().left.meta))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.muted)
+                    .child(tr("cloud.agent.sidebar.channels")),
+            )
+            .child(
+                RowActionButton::new(
+                    "agent-sidebar-new-team-chat",
+                    Icon::new("plus").small().stroke(1.9),
+                )
+                .label(tr("cloud.agent.sidebar.newTeamChat"))
+                .on_click(cx.listener(|s, _, window, cx| {
+                    cx.stop_propagation();
+                    s.new_hosted_team_chat(window, cx);
+                })),
+            );
+        let mut section = v_flex()
+            .w_full()
+            .mb(px(8.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(t.sidebar_divider)
+            .child(heading);
+        for (idx, session) in channels.into_iter().enumerate() {
+            let shared = session.is_shared();
+            let title = session
+                .title
+                .clone()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    tr(if shared {
+                        "cloud.agent.channel.team"
+                    } else {
+                        "agent.header.newChat"
+                    })
+                    .to_string()
+                });
+            let icon_name = if shared { "users" } else { "message-square" };
+            let mark = Self::tile(t)
+                .items_center()
+                .justify_center()
+                .child(Icon::new(icon_name).with_size(px(12.)).stroke(1.8).color(t.muted))
+                .into_any_element();
+            let click_session = session.clone();
+            section = section.child(
+                SidebarRow::new(SharedString::from(format!("agent-sidebar-cloud-{idx}")))
+                    .debug_selector(move || format!("agent-sidebar-cloud-channel-{idx}"))
+                    .variant(RowVariant::Nav)
+                    .leading(mark)
+                    .label(title)
+                    .on_click(cx.listener(move |s, _, window, cx| {
+                        s.open_hosted_channel(click_session.clone(), window, cx);
+                    })),
+            );
+        }
+        Some(section.into_any_element())
+    }
+
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
         let open = self.menu.as_ref()?;
         let this = cx.weak_entity();
@@ -884,6 +978,7 @@ impl Render for AgentSidebar {
             .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
             .pt(px(8.))
             .pb(px(12.))
+            .children(self.render_cloud_channels(s, &t, cx))
             .child(self.render_machine(&t, cx));
         // Cards are numbered in the order they show, for captures and tests.
         let mut index = 0;

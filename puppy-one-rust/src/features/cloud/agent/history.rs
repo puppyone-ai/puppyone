@@ -35,11 +35,16 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
         .sessions
         .iter()
         .map(|session| {
-            let title = session
+            let base_title = session
                 .title
                 .clone()
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| tr("agent.header.newChat").to_string());
+            let title = if session.is_shared() {
+                format!("[{}] {base_title}", tr("cloud.agent.channel.teamShort"))
+            } else {
+                base_title
+            };
             SessionMetadata {
                 id: session.id.clone(),
                 provider: "cloud-pi".into(),

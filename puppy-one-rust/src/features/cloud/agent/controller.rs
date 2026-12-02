@@ -44,10 +44,19 @@ pub fn storage_dir() -> PathBuf {
     }
 }
 
+/// Background sync interval while a shared team channel is idle (waiting for
+/// teammates to post new runs).
+const IDLE_SHARED_POLL_MS: u64 = 2_000;
+/// Maximum time `take_over` waits for an active run to transition out of an
+/// active state after requesting Stop.
+const TAKEOVER_WAIT_MS: u64 = 10_000;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     session_id: Option<String>,
     agent_id: Option<String>,
+    #[serde(default)]
+    visibility: Option<String>,
     pending: Option<Submission>,
 }
 
@@ -66,6 +75,8 @@ pub struct Hub {
     client: Client,
     dir: PathBuf,
     storage: String,
+    current_user: Option<String>,
+    idle_poll_ms: AtomicU64,
     agents: Mutex<BTreeSet<String>>,
     open: Mutex<HashMap<u64, String>>,
     history: Mutex<CloudHistory>,
@@ -81,11 +92,24 @@ impl Hub {
         dir: PathBuf,
         on_publication: Box<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
+        Self::new_with_user(client, storage, dir, None, on_publication)
+    }
+    /// Like [`Hub::new`], also recording the signed-in user's ID so shared
+    /// team channels can distinguish self vs teammate messages.
+    pub fn new_with_user(
+        client: Client,
+        storage: String,
+        dir: PathBuf,
+        current_user: Option<String>,
+        on_publication: Box<dyn Fn() + Send + Sync>,
+    ) -> Arc<Self> {
         let agents: BTreeSet<String> = read_json(&agents_path(&dir, &storage)).unwrap_or_default();
         Arc::new(Self {
             client,
             dir,
             storage,
+            current_user,
+            idle_poll_ms: AtomicU64::new(IDLE_SHARED_POLL_MS),
             agents: Mutex::new(agents),
             open: Mutex::default(),
             history: Mutex::default(),
@@ -93,6 +117,14 @@ impl Hub {
             next_actor: AtomicU64::new(1),
             on_publication,
         })
+    }
+    /// Signed-in user's ID, when known.
+    pub fn current_user(&self) -> Option<&str> {
+        self.current_user.as_deref()
+    }
+    #[cfg(test)]
+    pub(crate) fn set_idle_poll_ms(&self, ms: u64) {
+        self.idle_poll_ms.store(ms.max(20), Ordering::SeqCst);
     }
     fn notify_all(&self) {
         for wake in self.wakes.lock().unwrap().values() {
@@ -120,7 +152,15 @@ impl Hub {
         self.notify_all();
         let hub = self.clone();
         std::thread::spawn(move || {
-            let agents: Vec<String> = hub.agents.lock().unwrap().iter().cloned().collect();
+            let mut agents: Vec<String> = hub.agents.lock().unwrap().iter().cloned().collect();
+            if agents.is_empty()
+                && let Ok(discovered) = hub.client.project_agents()
+            {
+                for agent in discovered {
+                    hub.remember_agent(&agent);
+                    agents.push(agent);
+                }
+            }
             let mut rows: HashMap<String, Session> = HashMap::new();
             let mut error = None;
             for agent in agents {
@@ -167,6 +207,9 @@ impl Hub {
                     title: Some(first.prompt.chars().take(80).collect::<String>())
                         .filter(|t| !t.is_empty()),
                     mode: "cloud_pi".into(),
+                    visibility: first.session_visibility.clone(),
+                    owner_user_id: first.user_id.clone(),
+                    owner_name: first.sender_name.clone(),
                     updated_at: runs.last()?.updated_at.clone(),
                 })
             });
@@ -319,6 +362,9 @@ impl Core {
     }
     /// A newer copy of a run; receipts without tools keep the known ones.
     fn accept(state: &mut CoreState, run: Run) {
+        if run.is_shared() {
+            state.saved.visibility = Some("project".into());
+        }
         let old = state.runs.iter().find(|r| r.id == run.id);
         if old.is_some_and(|old| old.sequence > run.sequence) {
             return;
@@ -328,9 +374,29 @@ impl Core {
             .clone()
             .or_else(|| old.and_then(|o| o.tools.clone()))
             .unwrap_or_default();
+        let user_id = run
+            .user_id
+            .clone()
+            .or_else(|| old.and_then(|o| o.user_id.clone()));
+        let sender_name = run
+            .sender_name
+            .clone()
+            .or_else(|| old.and_then(|o| o.sender_name.clone()));
+        let sender_avatar_url = run
+            .sender_avatar_url
+            .clone()
+            .or_else(|| old.and_then(|o| o.sender_avatar_url.clone()));
+        let session_visibility = run
+            .session_visibility
+            .clone()
+            .or_else(|| old.and_then(|o| o.session_visibility.clone()));
         state.runs.retain(|r| r.id != run.id);
         state.runs.push(Run {
             tools: Some(tools),
+            user_id,
+            sender_name,
+            sender_avatar_url,
+            session_visibility,
             ..run
         });
         state.runs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
@@ -445,11 +511,21 @@ impl Core {
                 self.wake.notify();
                 return;
             }
-            let input = pending.clone().unwrap_or_else(|| Submission {
-                request_id: uuid::Uuid::new_v4().to_string(),
-                prompt: prompt.clone(),
-                session_id: s.saved.session_id.clone(),
-                agent_id: s.saved.agent_id.clone(),
+            let input = pending.clone().unwrap_or_else(|| {
+                let session_visibility = if s.saved.session_id.is_none()
+                    && s.saved.visibility.as_deref() == Some("project")
+                {
+                    Some("project".into())
+                } else {
+                    None
+                };
+                Submission {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    prompt: prompt.clone(),
+                    session_id: s.saved.session_id.clone(),
+                    agent_id: s.saved.agent_id.clone(),
+                    session_visibility,
+                }
             });
             s.saved.pending = Some(input.clone());
             s.submitting = true;
@@ -524,6 +600,99 @@ impl Core {
         };
         self.command("stop".into(), |client| client.stop(&run));
     }
+    /// Stops the active run (including a teammate's run in a shared team
+    /// channel), waits for it to settle, and optionally submits `prompt` right
+    /// afterward so takeover feels single-step and never drops user text.
+    fn take_over(self: &Arc<Self>, prompt: Option<String>) {
+        let prompt = prompt.filter(|p| !p.trim().is_empty());
+        let (active_run, revision) = {
+            let s = self.state.lock().unwrap();
+            match s.runs.last() {
+                Some(run) if run.active() => (Some((run.id.clone(), run.stop_requested)), s.revision),
+                _ => (None, s.revision),
+            }
+        };
+        let Some((run_id, already_stopping)) = active_run else {
+            if let Some(text) = prompt {
+                self.submit(text);
+            }
+            return;
+        };
+        let Some(text) = prompt else {
+            self.stop();
+            return;
+        };
+        self.patch(|s| {
+            if s.revision == revision {
+                s.resolving = Some("takeover".into());
+                s.clear_error();
+            }
+        });
+        if !already_stopping {
+            match self.hub.client.stop(&run_id) {
+                Ok(run) => {
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            Self::accept(s, run);
+                        }
+                    });
+                }
+                Err(error) => {
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            s.sending = false;
+                            s.resolving = None;
+                            s.set_error(&error);
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(TAKEOVER_WAIT_MS);
+        let mut settled = false;
+        while self.alive() && self.revision() == revision && std::time::Instant::now() < deadline {
+            match self.hub.client.snapshot(&run_id) {
+                Ok(next) => {
+                    let done = !next.active();
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            Self::accept(s, next);
+                        }
+                    });
+                    if done {
+                        settled = true;
+                        break;
+                    }
+                }
+                Err(error) if error.terminal() => {
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            s.sending = false;
+                            s.resolving = None;
+                            s.set_error(&error);
+                        }
+                    });
+                    return;
+                }
+                Err(_) => {}
+            }
+            if !self.pause(150) {
+                break;
+            }
+        }
+        self.patch(|s| {
+            if s.revision == revision {
+                s.resolving = None;
+                if !settled {
+                    s.sending = false;
+                }
+            }
+        });
+        if settled && self.alive() && self.revision() == revision {
+            self.submit(text);
+        }
+    }
     /// The same decision UUID for a retried answer; a different answer to
     /// the same call is refused.
     fn approve(self: &Arc<Self>, call: String, allow: bool) {
@@ -565,19 +734,99 @@ impl Core {
         }
     }
     /// `observe`: bounded batches by sequence; EOF still asks for the
-    /// server's fact; 401/403/404 end observation.
+    /// server's fact; 401/403/404 end observation. In shared team channels,
+    /// idle observation also polls the session for teammates' new runs and
+    /// immediately attaches to their SSE event stream.
     fn observe(self: &Arc<Self>) {
         self.load();
+        let mut last_idle_sync = std::time::Instant::now();
         while self.alive() {
             let revision = self.revision();
-            let run = self.state.lock().unwrap().runs.last().cloned();
+            let (run, shared_session) = {
+                let s = self.state.lock().unwrap();
+                let is_shared = s.saved.visibility.as_deref() == Some("project")
+                    || s.runs.iter().any(Run::is_shared);
+                let session = is_shared.then(|| s.saved.session_id.clone()).flatten();
+                (s.runs.last().cloned(), session)
+            };
             self.notify_publications();
             let Some(run) = run.filter(Run::active) else {
+                if let Some(session_id) = shared_session {
+                    let poll_every =
+                        Duration::from_millis(self.hub.idle_poll_ms.load(Ordering::SeqCst));
+                    if last_idle_sync.elapsed() >= poll_every {
+                        last_idle_sync = std::time::Instant::now();
+                        match self.hub.client.runs(&session_id) {
+                            Ok(runs) => {
+                                if !self.alive() || self.revision() != revision {
+                                    continue;
+                                }
+                                let latest_active =
+                                    runs.last().filter(|r| r.active()).map(|r| r.id.clone());
+                                let changed = {
+                                    let s = self.state.lock().unwrap();
+                                    runs.iter().any(|incoming| {
+                                        s.runs
+                                            .iter()
+                                            .find(|existing| existing.id == incoming.id)
+                                            .is_none_or(|existing| {
+                                                existing.sequence < incoming.sequence
+                                                    || existing.state != incoming.state
+                                                    || existing.stop_requested
+                                                        != incoming.stop_requested
+                                            })
+                                    })
+                                };
+                                if changed {
+                                    self.patch(|s| {
+                                        if s.revision == revision {
+                                            for run in runs {
+                                                Self::accept(s, run);
+                                            }
+                                            s.reconnecting = false;
+                                        }
+                                    });
+                                    if let Some(active_id) = latest_active
+                                        && let Ok(next) = self.hub.client.snapshot(&active_id)
+                                    {
+                                        self.patch(|s| {
+                                            if s.revision == revision {
+                                                Self::accept(s, next);
+                                            }
+                                        });
+                                    }
+                                    self.notify_publications();
+                                    continue;
+                                }
+                            }
+                            Err(error) if error.terminal() => {
+                                self.patch(|s| {
+                                    if s.revision == revision {
+                                        s.set_error(&error);
+                                        s.reconnecting = false;
+                                    }
+                                });
+                                break;
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    let slice = self
+                        .hub
+                        .idle_poll_ms
+                        .load(Ordering::SeqCst)
+                        .min(200);
+                    if !self.pause(slice) {
+                        break;
+                    }
+                    continue;
+                }
                 if !self.pause(500) {
                     break;
                 }
                 continue;
             };
+            last_idle_sync = std::time::Instant::now();
             let step =
                 (|| -> crate::workspace::cloud::agent::Result<bool> {
                     let events = self
@@ -649,6 +898,8 @@ impl Core {
 pub struct CloudAgentState {
     pub session_id: Option<String>,
     pub agent_id: Option<String>,
+    pub visibility: Option<String>,
+    pub current_user: Option<String>,
     pub pending: Option<Submission>,
     pub draft: String,
     pub runs: Vec<Run>,
@@ -666,6 +917,33 @@ impl CloudAgentState {
     /// The latest run, while it is the server's to finish.
     pub fn running(&self) -> bool {
         self.runs.last().is_some_and(Run::active)
+    }
+    /// Whether this conversation is a project-shared team channel.
+    pub fn is_shared(&self) -> bool {
+        self.visibility.as_deref() == Some("project") || self.runs.iter().any(Run::is_shared)
+    }
+    /// Whether the currently active run was started by a teammate rather than
+    /// the signed-in user.
+    pub fn active_run_is_teammate(&self) -> bool {
+        let Some(run) = self.runs.last().filter(|r| r.active()) else {
+            return false;
+        };
+        let Some(me) = self.current_user.as_deref().filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        run.user_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .is_some_and(|uid| uid != me)
+    }
+    /// Display name of the person who owns the currently active run, if any.
+    pub fn active_sender_name(&self) -> Option<String> {
+        let run = self.runs.last().filter(|r| r.active())?;
+        run.sender_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
     }
 }
 
@@ -685,6 +963,18 @@ impl CloudAgentController {
         session: Option<Session>,
         wake: Wake,
     ) -> Result<Self, String> {
+        Self::new_with_shared(hub, key, session, false, wake)
+    }
+
+    /// Like [`CloudAgentController::new`], optionally starting a fresh session
+    /// as a project-shared team channel (`shared = true`).
+    pub fn new_with_shared(
+        hub: Arc<Hub>,
+        key: &str,
+        session: Option<Session>,
+        shared: bool,
+        wake: Wake,
+    ) -> Result<Self, String> {
         let actor = hub.next_actor.fetch_add(1, Ordering::SeqCst);
         if let Some(session) = &session
             && hub.open_elsewhere(actor).contains(&session.id)
@@ -700,8 +990,11 @@ impl CloudAgentController {
             saved = Saved {
                 session_id: Some(session.id.clone()),
                 agent_id: Some(session.agent_id.clone()),
+                visibility: session.visibility.clone(),
                 pending: None,
             };
+        } else if shared && saved.session_id.is_none() {
+            saved.visibility = Some("project".into());
         }
         if let Some(agent) = &saved.agent_id {
             hub.remember_agent(agent);
@@ -746,6 +1039,8 @@ impl CloudAgentController {
         CloudAgentState {
             session_id: s.saved.session_id.clone(),
             agent_id: s.saved.agent_id.clone(),
+            visibility: s.saved.visibility.clone(),
+            current_user: self.core.hub.current_user().map(str::to_owned),
             pending: s.saved.pending.clone(),
             draft: s.draft.clone(),
             runs: s.runs.clone(),
@@ -758,6 +1053,17 @@ impl CloudAgentController {
             error_request_id: s.error_request_id.clone(),
             reconnecting: s.reconnecting,
         }
+    }
+
+    /// Toggles project-shared team channel mode before the first message is
+    /// sent; once a session exists on the server, its visibility is immutable.
+    pub fn set_shared(&self, shared: bool) {
+        self.core.patch(|s| {
+            if s.saved.session_id.is_none() && s.runs.is_empty() && !s.submitting {
+                s.saved.visibility = shared.then(|| "project".into());
+            }
+        });
+        self.core.save();
     }
 
     /// `setDraft(draft)`.
@@ -775,6 +1081,15 @@ impl CloudAgentController {
 
     pub fn stop(&self) {
         self.spawn(|core| core.stop());
+    }
+
+    /// Stops the active run (including a teammate's run) and optionally sends
+    /// `prompt` as soon as the stopped run settles.
+    pub fn take_over(&self, prompt: Option<String>) {
+        if prompt.as_ref().is_some_and(|p| !p.trim().is_empty()) {
+            self.core.patch(|s| s.sending = true);
+        }
+        self.spawn(move |core| core.take_over(prompt));
     }
 
     /// `approve(call, allow)`.

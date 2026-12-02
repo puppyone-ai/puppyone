@@ -230,6 +230,35 @@ impl Sessions {
         &self.library
     }
 
+    /// Whether a hosted Cloud Project Agent is currently open in this window.
+    pub fn hosted_open(&self, cx: &App) -> bool {
+        self.launcher.read(cx).is_hosted()
+    }
+
+    /// Hosted Cloud sessions (Team Channels first, then private threads) for
+    /// the current Cloud Project.
+    pub fn hosted_sessions(&self, cx: &App) -> Vec<crate::workspace::cloud::agent::Session> {
+        self.launcher.read(cx).hosted_sessions()
+    }
+
+    /// Opens a hosted Cloud session (Team Channel or private thread) in the
+    /// main workbench.
+    pub fn open_hosted_channel(
+        &mut self,
+        session: crate::workspace::cloud::agent::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.launcher
+            .update(cx, |l, cx| l.open_hosted_session_direct(session, window, cx));
+    }
+
+    /// Opens a fresh empty hosted Team Channel tab in the main workbench.
+    pub fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.launcher
+            .update(cx, |l, cx| l.new_hosted_team_chat(window, cx));
+    }
+
     /// The card shown on the right.
     pub fn shown(&self) -> Option<&str> {
         self.shown.as_deref()

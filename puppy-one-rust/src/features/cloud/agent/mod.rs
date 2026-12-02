@@ -13,4 +13,4 @@ pub use controller::*;
 #[cfg(test)]
 pub use conversation::CloudAgentConversation;
 pub use history::HostedHistory;
-pub use projection::project_cloud_agent_runs;
+pub use projection::{project_cloud_agent_runs, project_cloud_agent_runs_with_context};

@@ -75,6 +75,14 @@ pub struct Run {
     pub workbench_id: Option<String>,
     pub agent_id: String,
     pub session_id: String,
+    #[serde(default)]
+    pub user_id: Option<String>,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    #[serde(default)]
+    pub sender_avatar_url: Option<String>,
+    #[serde(default)]
+    pub session_visibility: Option<String>,
     pub request_id: String,
     #[serde(default)]
     pub prompt: String,
@@ -104,6 +112,10 @@ impl Run {
             "queued" | "running" | "waiting_approval" | "publishing"
         )
     }
+    /// Whether this run belongs to a project-shared team channel.
+    pub fn is_shared(&self) -> bool {
+        self.session_visibility.as_deref() == Some("project")
+    }
     /// `publication.status === "committed"`: the run's changes were accepted.
     pub fn committed(&self) -> bool {
         self.publication
@@ -122,7 +134,19 @@ pub struct Session {
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub owner_user_id: Option<String>,
+    #[serde(default)]
+    pub owner_name: Option<String>,
+    #[serde(default)]
     pub updated_at: String,
+}
+impl Session {
+    /// Whether this session is shared across Project members.
+    pub fn is_shared(&self) -> bool {
+        self.visibility.as_deref() == Some("project")
+    }
 }
 /// A durable submission: the request UUID and body are kept until the server
 /// confirms or definitely refuses them.
@@ -134,6 +158,8 @@ pub struct Submission {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_visibility: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -573,6 +599,27 @@ impl Client {
                 Ok(run)
             })
             .collect()
+    }
+    /// Discovers agent surface IDs belonging to this Project so a teammate who
+    /// has not yet sent a message on this device can still list project-shared
+    /// team channels.
+    pub fn project_agents(&self) -> Result<Vec<String>> {
+        let path = format!("/projects/{}/access/surfaces", segment(&self.project)?);
+        let value = unwrap(self.call(
+            Method::GET,
+            path,
+            vec![("kind".into(), "agent".into())],
+            None,
+        )?);
+        let Some(items) = value.as_array() else {
+            return Ok(Vec::new());
+        };
+        Ok(items
+            .iter()
+            .filter_map(|item| item.get("id").and_then(Value::as_str))
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect())
     }
     /// One named query per Agent (at most 200 sessions).
     pub fn sessions(&self, agent: &str) -> Result<Vec<Session>> {

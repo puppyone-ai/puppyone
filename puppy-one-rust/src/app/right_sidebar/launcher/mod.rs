@@ -73,6 +73,11 @@ pub(crate) struct WorkbenchLauncher {
     chats: AgentChats,
     /// The hosted Agent's contribution: its Hubs and the location shown.
     hosted: HostedChats,
+    /// Whether new hosted Cloud chats started from this launcher open as
+    /// project-shared Team Channels (`visibility = "project"`).
+    hosted_shared: bool,
+    /// Active history-watch deregistration closure for the current hosted Hub.
+    hosted_watch: Option<Box<dyn FnOnce()>>,
     installations: Vec<Installation>,
     /// Local agent ids hidden in Settings → Local Agents.
     hidden_agents: Vec<String>,
@@ -154,6 +159,8 @@ impl WorkbenchLauncher {
             workbench,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
             hosted: HostedChats::default(),
+            hosted_shared: false,
+            hosted_watch: None,
             installations: found.installations,
             hidden_agents: vec![],
             observations: found.observations,
@@ -307,6 +314,9 @@ impl WorkbenchLauncher {
     /// A local folder's workbench: this machine's Agents and terminals.
     pub fn show_local(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let was_hosted = self.hosted.is_open();
+        if let Some(unwatch) = self.hosted_watch.take() {
+            unwatch();
+        }
         self.hosted.close();
         let is_global = self
             .workbench
@@ -337,6 +347,9 @@ impl WorkbenchLauncher {
         target: crate::workspace::cloud::agent::AgentTarget,
         cx: &mut Context<Self>,
     ) {
+        if let Some(unwatch) = self.hosted_watch.take() {
+            unwatch();
+        }
         let (flag, wake) = (self.cloud_published.clone(), self.wake.clone());
         let root = self.hosted.open(
             target,
@@ -345,6 +358,10 @@ impl WorkbenchLauncher {
                 wake.notify();
             }),
         );
+        if let Some(hub) = self.hosted.hub() {
+            let id = hub.watch_history(self.wake.clone());
+            self.hosted_watch = Some(Box::new(move || hub.unwatch(id)));
+        }
         self.show_with_mode(root, true, cx);
     }
     /// A hosted Agent conversation a link names (`?session=`): shown in a
@@ -1216,11 +1233,12 @@ impl WorkbenchLauncher {
         else {
             return;
         };
-        match self.hosted.chat_with_prompt(
+        match self.hosted.chat_with_options(
             &root,
             &format!("tab:{id}"),
             None,
             Some(prompt),
+            self.hosted_shared,
             window,
             cx,
         ) {
@@ -1235,14 +1253,75 @@ impl WorkbenchLauncher {
         }
         cx.notify();
     }
+    /// Toggles whether new Cloud chats created from the launcher start as
+    /// project-shared Team Channels.
+    pub(super) fn set_hosted_shared(&mut self, shared: bool, cx: &mut Context<Self>) {
+        if self.hosted_shared != shared {
+            self.hosted_shared = shared;
+            cx.notify();
+        }
+    }
     /// The hosted Project whose Agent the launcher shows.
     pub fn hosted_project(&self) -> Option<String> {
         self.hosted.project()
     }
     /// Whether the hosted Agent is shown.
-    #[cfg(test)]
-    pub fn is_hosted(&self) -> bool {
+    pub(crate) fn is_hosted(&self) -> bool {
         self.hosted.is_open()
+    }
+    /// Cached hosted Cloud sessions (Team Channels first, then private threads)
+    /// for the Agent-view sidebar.
+    pub(crate) fn hosted_sessions(&self) -> Vec<crate::workspace::cloud::agent::Session> {
+        let Some(hub) = self.hosted.hub() else {
+            return Vec::new();
+        };
+        let mut sessions = hub.history().sessions;
+        sessions.sort_by(|a, b| {
+            b.is_shared()
+                .cmp(&a.is_shared())
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        sessions
+    }
+    /// Opens an already-loaded hosted Cloud session directly in the workbench.
+    pub(crate) fn open_hosted_session_direct(
+        &mut self,
+        session: crate::workspace::cloud::agent::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.place_hosted_session(session, window, cx);
+    }
+    /// Opens a fresh empty hosted Team Channel tab in the workbench.
+    pub(crate) fn new_hosted_team_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.hosted.is_open() {
+            return;
+        }
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let Some(root) = workbench.read(cx).root().cloned() else {
+            return;
+        };
+        if !workbench.read(cx).can_create(ItemKind::Chat) {
+            return;
+        }
+        let Some((group, launcher)) = workbench.update(cx, |w, cx| w.prepare_launch_slot(cx))
+        else {
+            return;
+        };
+        let Some(tab) =
+            launcher.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
+        else {
+            return;
+        };
+        if let Ok(item) =
+            self.hosted
+                .chat_with_options(&root, &format!("tab:{tab}"), None, None, true, window, cx)
+        {
+            workbench.update(cx, |w, cx| w.place(group, Some(tab), Rc::new(item), cx));
+        }
+        cx.notify();
     }
 
     /// Installations offered by launchers: detected agents the user has not

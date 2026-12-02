@@ -55,14 +55,16 @@ impl HostedChats {
                     cancel: Default::default(),
                     wait: crate::workspace::cloud::agent::BATCH_WAIT,
                 });
-                Hub::new(
+                Hub::new_with_user(
                     Client::new(transport, target.project.clone(), target.workbench.clone()),
                     target.storage.clone(),
                     storage_dir(),
+                    Some(target.binding.user.clone()),
                     published,
                 )
             })
             .clone();
+        hub.refresh_history();
         self.hosted = Some(hub);
         PathBuf::from(format!(
             "puppyone-cloud-agent-{}",
@@ -121,12 +123,28 @@ impl HostedChats {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<CloudAgentItem, String> {
+        self.chat_with_options(root, key, session, initial_prompt, false, window, cx)
+    }
+
+    /// Creates a hosted chat tab with explicit team-channel visibility (`shared`)
+    /// and optional initial prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn chat_with_options(
+        &mut self,
+        root: &Path,
+        key: &str,
+        session: Option<Session>,
+        initial_prompt: Option<String>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<CloudAgentItem, String> {
         let hub = self
             .hosted
             .clone()
             .ok_or_else(|| String::from("The hosted Agent is not open."))?;
         let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new(hub, key, session, wake)?;
+        let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
         if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
             chat.submit(prompt);
         }

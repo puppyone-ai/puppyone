@@ -220,6 +220,15 @@ fn hash_part(hasher: &mut blake3::Hasher, part: &Part) {
         hasher.update(v.as_bytes());
     }
     hasher.update(&[0]);
+    if let Some(v) = &part.sender_id {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
+    if let Some(v) = &part.sender_name {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[part.sender_is_self.map_or(2, u8::from)]);
+    hasher.update(&[0]);
     if let Some(v) = &part.terminal_state {
         hasher.update(v.as_bytes());
     }
