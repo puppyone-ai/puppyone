@@ -27,6 +27,7 @@ export type SettingsSidebarItem = {
   disabled: boolean;
   requiresLocalWorkspace?: boolean;
   requiresCloud?: boolean;
+  requiresPayments?: boolean;
   requiresAccount?: boolean;
   requiresSpace?: boolean;
   requiresOtherAppImports?: boolean;
@@ -45,6 +46,7 @@ export type SettingsSidebarGroupModel = {
 
 export type SettingsVisibilityContext = {
   cloudEnabled: boolean;
+  paymentsEnabled?: boolean;
   currentSpaceAvailable?: boolean;
   /** The build offers a PuppyOne account, with or without Cloud. */
   accountAvailable: boolean;
@@ -70,7 +72,7 @@ export const SETTINGS_SIDEBAR_GROUPS: readonly SettingsSidebarGroupModel[] = [
     items: [
       { id: "space", labelId: "settings.space.membersAndSettings", icon: UsersRound, disabled: false, requiresSpace: true },
       // Keep the historical route for billing links and the standalone Plan preview.
-      { id: "seats", labelId: "settings.sidebar.seats", icon: CreditCard, disabled: false },
+      { id: "seats", labelId: "settings.sidebar.seats", icon: CreditCard, disabled: false, requiresPayments: true },
     ],
   },
   {
@@ -114,6 +116,7 @@ export const SETTINGS_SIDEBAR_GROUPS: readonly SettingsSidebarGroupModel[] = [
 
 export function resolveSettingsSidebarGroups({
   cloudEnabled,
+  paymentsEnabled = true,
   currentSpaceAvailable = false,
   accountAvailable,
   otherAppImportsEnabled = false,
@@ -128,6 +131,7 @@ export function resolveSettingsSidebarGroups({
       labelId: !cloudEnabled && group.labelWithoutCloudId ? group.labelWithoutCloudId : group.labelId,
       items: group.items.filter((item) => (
         (!item.requiresCloud || cloudEnabled)
+        && (!item.requiresPayments || paymentsEnabled)
         && (!item.requiresAccount || accountAvailable)
         && (!item.requiresSpace || currentSpaceAvailable)
         && (!item.requiresLocalWorkspace || localWorkspaceAvailable)

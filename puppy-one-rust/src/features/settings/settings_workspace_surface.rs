@@ -225,11 +225,14 @@ impl SettingsWorkspaceSurface {
     /// `AccountAICredits`: read the wallet when Account shows, then every
     /// 30 s while it stays on screen.
     pub(super) fn refresh_compute(&mut self, cx: &mut Context<Self>) {
+        self.refresh_compute_now(false, cx);
+    }
+    pub(super) fn refresh_compute_now(&mut self, force: bool, cx: &mut Context<Self>) {
         if !crate::features::flags::payments_enabled(&self.preferences, cx) {
             return;
         }
         let compute = crate::features::model_connections::global_compute(cx);
-        compute.update(cx, |c, cx| c.refresh(false, cx));
+        compute.update(cx, |c, cx| c.refresh(force, cx));
         if self.compute_timer.is_none() {
             self.compute_timer = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -307,10 +310,16 @@ impl SettingsWorkspaceSurface {
             })
             .detach();
         }
-        // `useAccountPlan`: coming back to the window reads Plan again.
+        // `useAccountPlan` / `AccountAICredits`: coming back to the window
+        // reads Plan or AI balance again so Polar checkouts settle immediately.
         cx.observe_window_activation(window, |s, window, cx| {
-            if window.is_window_active() && s.page == Page::Plan {
+            if !window.is_window_active() {
+                return;
+            }
+            if s.page == Page::Plan {
                 s.activate_plan(cx);
+            } else if s.page == Page::Account {
+                s.refresh_compute_now(true, cx);
             }
         })
         .detach();
@@ -378,6 +387,7 @@ impl SettingsWorkspaceSurface {
                 other_app_imports: true,
                 host_devices: crate::workspace::hosts::AVAILABLE,
                 cloud_enabled: true,
+                payments_enabled: true,
                 account_available: true,
                 scope: Some(scope),
                 cloud_computer_available: true,
@@ -483,6 +493,7 @@ impl SettingsWorkspaceSurface {
                 .other_app_imports,
             host_devices: crate::workspace::hosts::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
+            payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
             scope: self.settings_space(cx).map(|space| {
                 if space.is_default {

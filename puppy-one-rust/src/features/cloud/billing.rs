@@ -114,10 +114,17 @@ pub struct Loaded {
 /// or everything when `force`. Each is held to `org`.
 pub fn fetch(client: &billing::Client, org: &str, cached: &Cached, force: bool) -> Loaded {
     let stale = |fresh: Option<bool>| force || fresh != Some(true);
+    let access = stale(cached.access.as_ref().map(|c| c.1)).then(|| client.access(org));
+    let can_manage = match &access {
+        Some(Ok(value)) => Some(value.can_manage_billing),
+        Some(Err(_)) | None => cached.access.as_ref().map(|c| c.0.can_manage_billing),
+    };
+    let owner_reads_allowed = can_manage != Some(false);
     Loaded {
         catalog: stale(cached.catalog.as_ref().map(|c| c.1)).then(|| client.catalog()),
-        summary: stale(cached.summary.as_ref().map(|c| c.1)).then(|| client.summary(org)),
-        usage: stale(cached.usage.as_ref().map(|c| c.1)).then(|| {
+        summary: (owner_reads_allowed && stale(cached.summary.as_ref().map(|c| c.1)))
+            .then(|| client.summary(org)),
+        usage: (owner_reads_allowed && stale(cached.usage.as_ref().map(|c| c.1))).then(|| {
             client.usage(org).and_then(|usage| {
                 if usage.runtime.org_id == org {
                     Ok(usage)
@@ -126,7 +133,7 @@ pub fn fetch(client: &billing::Client, org: &str, cached: &Cached, force: bool) 
                 }
             })
         }),
-        access: stale(cached.access.as_ref().map(|c| c.1)).then(|| client.access(org)),
+        access,
     }
 }
 /// Keeps what arrived and makes the snapshot: an answer, else the reading
@@ -177,13 +184,14 @@ pub fn settle(
     let summary = settle_one!(summary);
     let usage = settle_one!(usage);
     let access = settle_one!(access);
+    let can_manage_billing = access.map(|a| a.can_manage_billing);
     PlanSnapshot {
-        error: failed || summary.is_none(),
+        error: failed || (summary.is_none() && can_manage_billing != Some(false)),
         catalog,
         summary,
         usage,
         organization: Some(org.to_owned()),
-        can_manage_billing: access.map(|a| a.can_manage_billing),
+        can_manage_billing,
         loading: false,
         catalog_unavailable,
     }
@@ -292,6 +300,34 @@ mod tests {
             let snapshot = settle("ns", "o1", first, loaded, cx);
             assert!(snapshot.error);
             assert_eq!(snapshot.usage, None);
+        });
+    }
+
+    /// A non-owner team member reads access + catalog without hitting owner-only
+    /// summary/usage endpoints or entering a load-error retry loop.
+    #[gpui::test]
+    fn non_owner_member_skips_owner_reads_and_has_no_error(cx: &mut gpui::TestAppContext) {
+        let (client, server) = client(|path| match path {
+            "/organizations/o1/access" => Ok(
+                json!({"org_id": "o1", "user_id": "u2", "role": "member", "can_manage_billing": false}),
+            ),
+            "/billing/organizations/o1/summary" | "/billing/organizations/o1/usage" => {
+                Err(Error::Status(403))
+            }
+            path => answers(path),
+        });
+        cx.update(|cx| {
+            let first = cached("ns", "o1", cx);
+            let loaded = fetch(&client, "o1", &first, false);
+            let snapshot = settle("ns", "o1", first, loaded, cx);
+            assert!(!snapshot.error);
+            assert_eq!(snapshot.can_manage_billing, Some(false));
+            assert!(snapshot.summary.is_none());
+            assert!(snapshot.catalog.is_some());
+            assert_eq!(
+                *server.0.lock().unwrap(),
+                vec!["/organizations/o1/access", "/billing/catalog"]
+            );
         });
     }
 }

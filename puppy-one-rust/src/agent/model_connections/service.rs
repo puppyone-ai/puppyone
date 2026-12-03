@@ -126,7 +126,9 @@ impl ModelConnectionService {
                     service.adopt_broker_binding(binding);
                 }
             });
-            service.refresh_managed(false);
+            // Do not refresh managed compute here: `payments_enabled` starts `false`
+            // until Preferences are hydrated via `set_payments(...)`, which triggers
+            // `refresh_managed(false)` only when Payments is enabled.
         }
         // Warm custom connection catalogs off-thread so Ollama/LM Studio
         // tool-capable models become available immediately on startup.
@@ -224,29 +226,37 @@ impl ModelConnectionService {
     }
 
     pub fn adopt_session(self: &Arc<Self>, session: Option<ManagedSession>) {
-        let changed = {
+        let (changed, payments_enabled) = {
             let mut state = self.state.lock().unwrap();
-            if state.managed.adopt(session) {
+            let changed = if state.managed.adopt(session) {
                 self.publish_locked(&mut state);
                 true
             } else {
                 false
-            }
+            };
+            (changed, state.payments_enabled)
         };
         if changed {
             self.revoke_managed_leases();
-            self.refresh_managed(false);
+            if payments_enabled {
+                self.refresh_managed(false);
+            }
         }
     }
 
     /// Triggers an asynchronous refresh of `/ai/catalog`, `/ai/balance`,
     /// optional `/ai/trial`, and `/ai/usage/{reservation}`.
+    /// No-ops while `payments_enabled` is false so opting out of Payments never
+    /// hits billing endpoints or auto-claims lifetime trial credits.
     pub fn refresh_managed(self: &Arc<Self>, force: bool) {
         let Some(gateway) = self.gateway.clone() else {
             return;
         };
         let plan = {
             let mut state = self.state.lock().unwrap();
+            if !state.payments_enabled {
+                return;
+            }
             let plan = state.managed.begin_refresh(force);
             if plan.is_some() {
                 self.publish_locked(&mut state);
@@ -274,7 +284,7 @@ impl ModelConnectionService {
             let (next_plan, receipt_job) = {
                 let mut state = self.state.lock().unwrap();
                 let (rerun, receipt_job) = state.managed.finish_refresh(generation, user, outcome);
-                let next_plan = if rerun {
+                let next_plan = if rerun && state.payments_enabled {
                     state.managed.begin_refresh(true)
                 } else {
                     None
@@ -313,6 +323,9 @@ impl ModelConnectionService {
                 }
             }
             let mut state = self.state.lock().unwrap();
+            if !state.payments_enabled {
+                return;
+            }
             if state.managed.pending {
                 continue;
             }
@@ -364,6 +377,9 @@ impl ModelConnectionService {
         };
         let validated = {
             let mut state = self.state.lock().unwrap();
+            if !state.payments_enabled {
+                return;
+            }
             let v = state.managed.validate_checkout_pack(&pack_id);
             if v.is_some() {
                 state.managed.pending = true;
