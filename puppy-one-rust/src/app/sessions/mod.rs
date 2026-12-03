@@ -25,7 +25,8 @@ pub(in crate::app) use state::{AgentState, Mark, State};
 use super::agent_bench::AgentBenchLauncher;
 use crate::{
     features::agent_bench::{
-        Edge, GlobalTab, Id, ItemKind, RetainedItem, SHELL_MARK, AgentBench, AgentBenchEvent,
+        AgentBench, AgentBenchEvent, Edge, GlobalTab, Id, ItemKind, PendingCard, RetainedItem,
+        SHELL_MARK,
     },
     platform::ui_state_store::{self, ResultEvent},
     wake::Wake,
@@ -49,7 +50,22 @@ pub(in crate::app) enum ActivationTarget {
 pub(in crate::app) enum SessionsEvent {
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
-    Activated { target: ActivationTarget },
+    Activated {
+        target: ActivationTarget,
+        card_id: Option<String>,
+        is_draft: bool,
+    },
+}
+
+/// A sleeping Cloud Card clicked while its Cloud Machine was still `Cold` or
+/// `Connecting` in `MachinePool`; wakes deterministically once `Live` as long
+/// as `generation` matches the latest user navigation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingCloudCard {
+    project_id: String,
+    card_id: String,
+    focus: Option<String>,
+    generation: u64,
 }
 
 /// The tab running a session, and how the session stands there.
@@ -92,7 +108,10 @@ pub(in crate::app) struct Sessions {
     focus: HashMap<String, String>,
     /// A sleeping Cloud Card clicked while its Cloud Machine was still Cold or
     /// Connecting in `MachinePool`; automatically wakes once `Live`.
-    pending_cloud_card: Option<(String, String, Option<String>)>,
+    pending_cloud_card: Option<PendingCloudCard>,
+    /// Monotonic navigation epoch incremented on every user card activation so
+    /// late completions never steal `shown` or wake an abandoned Cloud Card.
+    nav_generation: u64,
     /// Dev captures: sessions shown as running, waiting or unread.
     #[cfg(feature = "dev-capture")]
     lab: HashMap<String, Mark>,
@@ -153,6 +172,7 @@ impl Sessions {
             shown: None,
             focus: HashMap::new(),
             pending_cloud_card: None,
+            nav_generation: 0,
             #[cfg(feature = "dev-capture")]
             lab: HashMap::new(),
         }
@@ -230,9 +250,10 @@ impl Sessions {
         }
     }
 
-    /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project).
+    /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project
+    /// or waiting on a clicked historical Cloud Card to finish connecting).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.launcher.read(cx).is_cloud_target() {
+        if self.has_pending_card() || self.launcher.read(cx).is_cloud_target() {
             return;
         }
         let workbench = self.workbench.read(cx);
@@ -288,14 +309,25 @@ impl Sessions {
         if changed {
             self.persist();
         }
-        if let Some((pending_pid, card_id, focus)) = self.pending_cloud_card.clone()
-            && self.launcher.read(cx).is_cloud_live(&pending_pid)
-        {
-            self.pending_cloud_card = None;
-            self.show_card(&card_id, focus, window, cx);
-            return;
+        if let Some(pending) = self.pending_cloud_card.clone() {
+            if pending.generation != self.nav_generation {
+                self.pending_cloud_card = None;
+            } else if self.launcher.read(cx).is_cloud_live(&pending.project_id) {
+                self.pending_cloud_card = None;
+                self.show_card(&pending.card_id, pending.focus, window, cx);
+                return;
+            } else {
+                // Keep the main-canvas pending view refreshed (e.g. Connecting -> Failed).
+                self.workbench.update(cx, |_, cx| cx.notify());
+            }
         }
         cx.notify();
+    }
+
+    /// Whether a clicked historical Cloud Card is currently waiting on its
+    /// Cloud Machine to connect (used to suppress ghost blank-tab auto-creation).
+    pub fn has_pending_card(&self) -> bool {
+        self.pending_cloud_card.is_some()
     }
 
     /// Opens a fresh empty hosted Team Channel tab on `project_id` (or the
@@ -320,9 +352,13 @@ impl Sessions {
         cx: &mut Context<Self>,
     ) {
         if new_team_chat && self.launcher.read(cx).is_cloud_live(&project_id) {
+            self.pending_cloud_card = None;
+            self.workbench.update(cx, |w, cx| w.set_pending_card(None, cx));
             self.new_hosted_team_chat(Some(&project_id), window, cx);
             cx.emit(SessionsEvent::Activated {
                 target: ActivationTarget::Cloud(project_id),
+                card_id: self.shown.clone(),
+                is_draft: true,
             });
             return;
         }
@@ -550,7 +586,8 @@ impl Sessions {
                 changed |= self.library.move_to(&card, place, None);
             }
         }
-        if let Some(session) = focused
+        if self.pending_cloud_card.is_none()
+            && let Some(session) = focused
             && let Some(card) = self.library.card_of(&session).map(|c| c.id.clone())
         {
             self.focus.insert(card.clone(), session);
@@ -717,7 +754,8 @@ impl Sessions {
             })
             .collect();
         for tab in untouched {
-            self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+            self.workbench
+                .update(cx, |w, cx| w.close_tab_silently(tab, cx));
         }
     }
 
@@ -764,6 +802,8 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.nav_generation = self.nav_generation.wrapping_add(1).max(1);
+        let nav_gen = self.nav_generation;
         if let Some(left) = self.shown.clone().filter(|c| c != id) {
             self.close_untouched(&left, cx);
         }
@@ -783,9 +823,15 @@ impl Sessions {
             };
             if let Some(project_id) = &session.cloud_project {
                 if !self.launcher.read(cx).is_cloud_live(project_id) {
-                    // Defer reopening until MachinePool marks this Cloud Machine Live.
-                    self.pending_cloud_card =
-                        Some((project_id.clone(), card.id.clone(), focus.clone()));
+                    // Defer reopening until MachinePool marks this Cloud Machine Live,
+                    // keeping left-sidebar selection locked on this card and rendering
+                    // a dedicated pending skeleton instead of an empty blank composer.
+                    self.pending_cloud_card = Some(PendingCloudCard {
+                        project_id: project_id.clone(),
+                        card_id: card.id.clone(),
+                        focus: focus.clone(),
+                        generation: nav_gen,
+                    });
                     continue;
                 }
                 let root = Machine::cloud_tab_root(project_id);
@@ -812,6 +858,8 @@ impl Sessions {
             }
         }
         let Some(card) = self.library.card(id).cloned() else {
+            self.workbench
+                .update(cx, |w, cx| w.set_pending_card(None, cx));
             self.persist();
             return cx.notify();
         };
@@ -824,9 +872,20 @@ impl Sessions {
             self.recent.retain(|r| *r != session.id);
             self.recent.push(session.id.clone());
         }
-        self.arrange(cx);
+        let pending_view = self.pending_cloud_card.as_ref().map(|pending| PendingCard {
+            root: Machine::cloud_tab_root(&pending.project_id),
+            title: card
+                .title()
+                .map(str::to_owned)
+                .unwrap_or_else(|| crate::localization::t("puppytwo.sidebar.newChat").to_owned()),
+        });
         self.workbench
-            .update(cx, |w, cx| w.focus_active(window, cx));
+            .update(cx, |w, cx| w.set_pending_card(pending_view, cx));
+        self.arrange(cx);
+        if self.pending_cloud_card.is_none() {
+            self.workbench
+                .update(cx, |w, cx| w.focus_active(window, cx));
+        }
         let focused_session = self
             .focus
             .get(&card.id)
@@ -839,7 +898,11 @@ impl Sessions {
                 _ => ActivationTarget::Local(focused_session.and_then(|s| s.folder.clone())),
             },
         };
-        cx.emit(SessionsEvent::Activated { target });
+        cx.emit(SessionsEvent::Activated {
+            target,
+            card_id: Some(card.id.clone()),
+            is_draft: card.is_draft(),
+        });
         self.persist();
         cx.notify();
     }
@@ -864,6 +927,9 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pending_cloud_card = None;
+        self.workbench
+            .update(cx, |w, cx| w.set_pending_card(None, cx));
         let home = crate::platform::paths::home_dir();
         if let Some(card_id) = self.unsent() {
             let needs_rehome = self
@@ -1462,6 +1528,27 @@ impl Sessions {
             .card(card)
             .map(|c| c.sessions.iter().map(|x| self.state(&x.id)).collect())
             .unwrap_or_default()
+    }
+    /// Seeds a persisted sleeping Cloud Card (as restored from disk on restart
+    /// before its Cloud Machine has connected).
+    pub(in crate::app) fn insert_saved_cloud_for_test(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        title: &str,
+    ) -> String {
+        let mut session = Session::cloud_draft(project_id);
+        session.title = title.into();
+        session.saved = Some(RetainedItem::Chat {
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+            thread: Some(session_id.into()),
+            title: title.into(),
+            runtime_id: Some("cloud-pi".into()),
+        });
+        let card = Card::of(Machine::cloud(project_id), None, session);
+        let id = card.id.clone();
+        self.library.insert_first(card);
+        id
     }
 }
 

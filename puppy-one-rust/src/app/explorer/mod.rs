@@ -43,6 +43,7 @@ use menus::ExplorerMenu;
 pub(super) use menus::MenuKind;
 pub(super) use menus::{MenuAt, RowTrigger};
 pub(in crate::app) use rows::DragNodes;
+pub(in crate::app) use session::SwitchingTarget;
 use session::FileOp;
 pub(in crate::app) use session::{Activation, ExplorerSession, FileClipboard, SessionEvent};
 

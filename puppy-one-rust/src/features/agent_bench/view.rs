@@ -134,7 +134,12 @@ impl AgentBench {
                 }
                 None => div().into_any_element(),
             },
-            None => div().size_full().bg(t.agent()).into_any_element(),
+            None => match (self.pending_card.as_ref(), self.host.clone()) {
+                (Some(pending), Some(host)) => host
+                    .pending_view(pending, window, cx)
+                    .unwrap_or_else(|| div().size_full().bg(t.agent()).into_any_element()),
+                _ => div().size_full().bg(t.agent()).into_any_element(),
+            },
         };
         let group = v_flex()
             .id(("group", id))

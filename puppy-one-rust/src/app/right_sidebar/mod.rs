@@ -393,6 +393,24 @@ impl RightSidebar {
         cx.notify();
     }
 
+    /// Frame-0 atomic context update when ADE View switches to another Machine:
+    /// updates `hosted_project` immediately so the right drawer's path bar and
+    /// Files skeleton reflect the target Machine, and exits any stale file
+    /// `Preview` from the previous Machine back to `Surface::Files`.
+    pub fn begin_context_switch(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
+        if !self.is_agent_shell() {
+            return;
+        }
+        let machine_changed = self.hosted_project != hosted_project;
+        self.hosted_project = hosted_project;
+        if machine_changed && self.surface == Surface::Preview {
+            self.surface = Surface::Files;
+            self.agent_surface = Surface::Files;
+        }
+        self.sync_shells(cx);
+        cx.notify();
+    }
+
     /// Configures the right column for an HTML File Mode window (Agent surface only).
     pub fn enter_file_mode(&mut self, cx: &mut Context<Self>) {
         self.context

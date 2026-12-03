@@ -98,7 +98,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count, plural, one {# item} other {# items}}",
     "ade.files.loading": "Loading folder…",
     "ade.files.emptyFolder": "This folder is empty",
-    "ade.files.noMatches": "No matching files"
+    "ade.files.noMatches": "No matching files",
+    "ade.switch.connectingMachine": "Connecting to {machine}…"
   },
   "zh-CN": {
     "ade.files.back": "返回",
@@ -116,7 +117,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count} 项",
     "ade.files.loading": "正在加载文件夹…",
     "ade.files.emptyFolder": "此文件夹为空",
-    "ade.files.noMatches": "没有匹配的文件"
+    "ade.files.noMatches": "没有匹配的文件",
+    "ade.switch.connectingMachine": "正在连接 {machine}…"
   },
   "zh-TW": {
     "ade.files.back": "返回",
@@ -134,7 +136,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count} 個項目",
     "ade.files.loading": "正在載入資料夾…",
     "ade.files.emptyFolder": "此資料夾為空",
-    "ade.files.noMatches": "沒有符合的檔案"
+    "ade.files.noMatches": "沒有符合的檔案",
+    "ade.switch.connectingMachine": "正在連線到 {machine}…"
   },
   "ja": {
     "ade.files.back": "戻る",
@@ -152,7 +155,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count} 項目",
     "ade.files.loading": "フォルダを読み込み中…",
     "ade.files.emptyFolder": "このフォルダは空です",
-    "ade.files.noMatches": "一致するファイルがありません"
+    "ade.files.noMatches": "一致するファイルがありません",
+    "ade.switch.connectingMachine": "{machine} に接続中…"
   },
   "ko": {
     "ade.files.back": "뒤로",
@@ -170,7 +174,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count}개 항목",
     "ade.files.loading": "폴더 불러오는 중…",
     "ade.files.emptyFolder": "이 폴더가 비어 있습니다",
-    "ade.files.noMatches": "일치하는 파일이 없습니다"
+    "ade.files.noMatches": "일치하는 파일이 없습니다",
+    "ade.switch.connectingMachine": "{machine}에 연결 중…"
   },
   "de": {
     "ade.files.back": "Zurück",
@@ -188,7 +193,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count, plural, one {# Objekt} other {# Objekte}}",
     "ade.files.loading": "Ordner wird geladen…",
     "ade.files.emptyFolder": "Dieser Ordner ist leer",
-    "ade.files.noMatches": "Keine passenden Dateien"
+    "ade.files.noMatches": "Keine passenden Dateien",
+    "ade.switch.connectingMachine": "Verbindung zu {machine} wird hergestellt…"
   },
   "es": {
     "ade.files.back": "Atrás",
@@ -206,7 +212,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count, plural, one {# elemento} other {# elementos}}",
     "ade.files.loading": "Cargando carpeta…",
     "ade.files.emptyFolder": "Esta carpeta está vacía",
-    "ade.files.noMatches": "No hay archivos coincidentes"
+    "ade.files.noMatches": "No hay archivos coincidentes",
+    "ade.switch.connectingMachine": "Conectando a {machine}…"
   },
   "fr": {
     "ade.files.back": "Précédent",
@@ -224,7 +231,8 @@ const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
     "ade.files.itemCount": "{count, plural, one {# élément} other {# éléments}}",
     "ade.files.loading": "Chargement du dossier…",
     "ade.files.emptyFolder": "Ce dossier est vide",
-    "ade.files.noMatches": "Aucun fichier correspondant"
+    "ade.files.noMatches": "Aucun fichier correspondant",
+    "ade.switch.connectingMachine": "Connexion à {machine}…"
   }
 }"#;
 
@@ -2922,6 +2930,7 @@ mod tests {
             "ade.files.loading",
             "ade.files.emptyFolder",
             "ade.files.noMatches",
+            "ade.switch.connectingMachine",
         ];
         for (code, _) in Locale::choices() {
             let locale = Locale { code: code.into() };

@@ -143,6 +143,20 @@ pub struct Session {
     pub updated_at: String,
 }
 impl Session {
+    /// Deterministic seed handle for reopening a known Cloud conversation by
+    /// `id` before `Hub::history()` finishes its initial asynchronous fetch.
+    pub fn by_id(id: impl Into<String>, title: Option<String>) -> Self {
+        Self {
+            id: id.into(),
+            agent_id: String::new(),
+            title,
+            mode: String::new(),
+            visibility: None,
+            owner_user_id: None,
+            owner_name: None,
+            updated_at: String::new(),
+        }
+    }
     /// Whether this session is shared across Project members.
     pub fn is_shared(&self) -> bool {
         self.visibility.as_deref() == Some("project")

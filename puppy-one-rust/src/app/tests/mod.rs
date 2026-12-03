@@ -31,6 +31,7 @@ mod file_window_parity;
 mod folder_availability;
 mod home_groups;
 mod homepage;
+mod multi_machine_switch;
 mod native_surface_sash;
 mod other_computers;
 mod pane_actions;

@@ -46,10 +46,28 @@ pub struct AgentBenchView {
 /// A contribution's `retryCreation`.
 pub type CreationRetry = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Contribution-neutral descriptor of a clicked historical conversation card
+/// whose underlying target (e.g. a cold Cloud Machine) is still connecting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCard {
+    pub root: PathBuf,
+    pub title: String,
+}
+
 /// The shell's part of the workbench.
 pub trait AgentBenchHost {
     /// A launcher tab's content (`renderLauncher(context)`).
     fn launcher(&self, context: LauncherContext, window: &mut Window, cx: &mut App) -> AnyElement;
+    /// Optional pending-conversation view shown while a clicked card's target
+    /// is connecting, so a historical thread never falls back to a blank launcher.
+    fn pending_view(
+        &self,
+        _pending: &PendingCard,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
     /// Move keyboard focus into the launcher of `(group, tab)` (e.g. its hero prompt input).
     fn focus_launcher(&self, _group: Id, _tab: Option<Id>, _window: &mut Window, _cx: &mut App) {}
     /// A launcher tab's own title while it shows something other than the

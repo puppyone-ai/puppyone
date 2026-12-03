@@ -108,6 +108,8 @@ pub(super) struct Pumped {
     pub operations: Vec<(String, Outcome)>,
     /// A project was entered: its workspace and first listing.
     pub entered: Option<(Arc<Workspace>, Vec<Node>)>,
+    /// Cloud workspaces speculatively pre-warmed off the critical path.
+    pub prewarmed: Vec<(Arc<Workspace>, Vec<Node>)>,
     /// A folder's listing.
     pub children: Option<(PathBuf, workspace::Result<Vec<Node>>)>,
     /// Another document came to the front: its path in the project.
@@ -264,6 +266,7 @@ impl ProjectLifecycle {
                 close_refused: std::mem::take(&mut d.close_refused),
                 operations: std::mem::take(&mut d.operation_results),
                 entered: None,
+                prewarmed: d.take_prewarmed(),
                 children: d.children_update.take(),
                 revealed: None,
             }

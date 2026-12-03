@@ -128,8 +128,15 @@ impl FilesBrowser {
     }
 
     fn root_name(&self, cx: &App) -> String {
-        self.session
-            .read(cx)
+        let session = self.session.read(cx);
+        if let Some(name) = session
+            .switching_target()
+            .or_else(|| session.preview_target())
+            .and_then(|t| t.display_name())
+        {
+            return name;
+        }
+        session
             .workspace()
             .map(|ws| ws.name().to_owned())
             .filter(|n| !n.trim().is_empty())
@@ -234,50 +241,70 @@ impl Render for FilesBrowser {
         let root_name = self.root_name(cx);
         let title = self.nav.folder_title(&root_name, tree_mode);
 
-        let (body, item_count): (AnyElement, Option<usize>) = if tree_mode {
+        let (switching_target, switching_error) = {
+            let session = self.session.read(cx);
             (
-                div()
-                    .id("ade-files-tree")
-                    .debug_selector(|| "ade-files-tree".into())
-                    .size_full()
-                    .child(self.explorer.clone().cached(fill()))
-                    .into_any_element(),
-                None,
+                session.switching_target().cloned(),
+                session
+                    .switching_error()
+                    .map(|(t, msg)| (t.clone(), msg.to_owned())),
             )
-        } else {
-            let (current_error, loaded) = {
-                let session = self.session.read(cx);
-                let tree = session.tree();
-                let current_error = (!self.nav.current.as_os_str().is_empty())
-                    .then(|| tree.find(&self.nav.current).and_then(|n| n.error.clone()))
-                    .flatten();
-                let loaded = tree.visible_children(&self.nav.current).map(|children| {
-                    filter_items(children, &self.search_query)
-                        .into_iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                });
-                (current_error, loaded)
-            };
-            match loaded {
-                None => (
-                    self.render_state_body(current_error.is_none(), current_error, false, cx),
-                    None,
-                ),
-                Some(items) => {
-                    let filtered = !self.search_query.trim().is_empty();
-                    let count = items.len();
-                    let content = if items.is_empty() {
-                        self.render_state_body(false, current_error, filtered, cx)
-                    } else if view_mode == AdeFilesView::Grid {
-                        self.render_grid(&items, cx)
-                    } else {
-                        self.render_list(&items, cx)
-                    };
-                    (content, Some(count))
-                }
-            }
         };
+        let effective_title = if switching_target.is_some() {
+            root_name.clone()
+        } else {
+            title
+        };
+
+        let (body, item_count): (AnyElement, Option<usize>) =
+            if let Some((_, err)) = switching_error {
+                (self.render_switching_error(err, cx), None)
+            } else if switching_target.is_some() {
+                (self.render_switching_skeleton(view_mode, cx), None)
+            } else if tree_mode {
+                (
+                    div()
+                        .id("ade-files-tree")
+                        .debug_selector(|| "ade-files-tree".into())
+                        .size_full()
+                        .child(self.explorer.clone().cached(fill()))
+                        .into_any_element(),
+                    None,
+                )
+            } else {
+                let (current_error, loaded) = {
+                    let session = self.session.read(cx);
+                    let tree = session.tree();
+                    let current_error = (!self.nav.current.as_os_str().is_empty())
+                        .then(|| tree.find(&self.nav.current).and_then(|n| n.error.clone()))
+                        .flatten();
+                    let loaded = tree.visible_children(&self.nav.current).map(|children| {
+                        filter_items(children, &self.search_query)
+                            .into_iter()
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    });
+                    (current_error, loaded)
+                };
+                match loaded {
+                    None => (
+                        self.render_state_body(current_error.is_none(), current_error, false, cx),
+                        None,
+                    ),
+                    Some(items) => {
+                        let filtered = !self.search_query.trim().is_empty();
+                        let count = items.len();
+                        let content = if items.is_empty() {
+                            self.render_state_body(false, current_error, filtered, cx)
+                        } else if view_mode == AdeFilesView::Grid {
+                            self.render_grid(&items, cx)
+                        } else {
+                            self.render_list(&items, cx)
+                        };
+                        (content, Some(count))
+                    }
+                }
+            };
 
         v_flex()
             .id("ade-files-browser")
@@ -291,7 +318,7 @@ impl Render for FilesBrowser {
                     s.close_search(window, cx);
                 }
             }))
-            .child(self.render_toolbar(view_mode, title, cx))
+            .child(self.render_toolbar(view_mode, effective_title, cx))
             .children(self.render_search_bar(cx))
             .child(div().relative().flex_1().min_h_0().w_full().child(body))
             .child(self.render_pathbar(view_mode, root_name, item_count, cx))

@@ -33,8 +33,10 @@ pub mod drafts;
 pub mod io;
 pub mod reconcile;
 pub mod working_copy;
+pub mod workspace_pool;
 
 pub use working_copy::{SNAPSHOT_TIMEOUT, WorkingCopy};
+pub use workspace_pool::{AuthorityKey, WorkspacePool};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -480,6 +482,29 @@ impl Documents {
         project_id: String,
         ctx: &Wake,
     ) {
+        self.open_cloud_on_lane(broker, binding, project_id, io::IoLane::InteractiveOpen, ctx);
+    }
+
+    /// Speculatively prepares a Cloud workspace on the low-priority background
+    /// lane without competing with interactive opens or saves.
+    pub fn prewarm_cloud(
+        &mut self,
+        broker: Arc<crate::cloud::auth::Broker>,
+        binding: crate::cloud::auth::model::Binding,
+        project_id: String,
+        ctx: &Wake,
+    ) {
+        self.open_cloud_on_lane(broker, binding, project_id, io::IoLane::Observation, ctx);
+    }
+
+    fn open_cloud_on_lane(
+        &mut self,
+        broker: Arc<crate::cloud::auth::Broker>,
+        binding: crate::cloud::auth::model::Binding,
+        project_id: String,
+        lane: io::IoLane,
+        ctx: &Wake,
+    ) {
         use crate::workspace::cloud::{Target, opening};
         use std::sync::atomic::Ordering;
         self.cancel_cloud();
@@ -493,7 +518,7 @@ impl Documents {
         *failure_slot.lock().unwrap() = None;
         let tx = self.folder_tx.clone();
         let ctx = ctx.clone();
-        io::submit_serialized(None, io::IoLane::InteractiveOpen, move || {
+        io::submit_serialized(None, lane, move || {
             let progress_phase = phase.clone();
             let progress_ctx = ctx.clone();
             let result = opening::prepare(

@@ -899,3 +899,73 @@ fn history_discovers_project_agents_when_cache_is_empty() {
     assert!(sessions[0].is_shared());
     assert_eq!(s.fake.count("GET", "/projects/project-a/access/surfaces"), 1);
 }
+
+#[test]
+fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
+    let hold_runs = Arc::new(AtomicBool::new(false));
+    let serve_seq = Arc::new(AtomicUsize::new(1));
+    let fake = Fake::new({
+        let hold_runs = hold_runs.clone();
+        let serve_seq = serve_seq.clone();
+        move |r| {
+            if r.path == "/agents/sessions/session-1/runs" {
+                while hold_runs.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let seq = serve_seq.load(Ordering::SeqCst) as u64;
+                return Ok(json!([run("run-1", "req-1", "completed", seq)]));
+            }
+            Ok(json!([]))
+        }
+    });
+    let s = setup(fake);
+    // Brand-new Hub: history has never been fetched or populated.
+    assert!(!s.hub.history().loaded);
+    assert!(s.hub.history().sessions.is_empty());
+
+    let (wake, _rx) = Wake::channel();
+    let stub = Session::by_id("session-1", Some("Release Planning".into()));
+    let c1 = CloudAgentController::new(s.hub.clone(), "tab-a", Some(stub.clone()), wake).unwrap();
+    // Immediately bound to session-1 with seed title on frame 0.
+    let initial = c1.snapshot();
+    assert_eq!(initial.session_id.as_deref(), Some("session-1"));
+    assert_eq!(initial.seed_title.as_deref(), Some("Release Planning"));
+
+    // Observer fetches GET /runs directly without waiting for /agents/sessions
+    // and hydrates agent_id + runs + transcript cache.
+    settle(&c1, "deterministic reopen runs loaded", |st| {
+        !st.loading && st.runs.len() == 1
+    });
+    let loaded = c1.snapshot();
+    assert_eq!(loaded.agent_id.as_deref(), Some("agent-1"));
+    assert_eq!(
+        texts(&loaded),
+        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 1".into())]
+    );
+    assert_eq!(s.fake.count("GET", "/agents/sessions/session-1/runs"), 1);
+    drop(c1);
+
+    // Reopen the same session while the network is stalled: SWR cache hydrates
+    // cached runs synchronously at 0ms before GET /runs returns.
+    hold_runs.store(true, Ordering::SeqCst);
+    serve_seq.store(2, Ordering::SeqCst);
+    let (wake2, _rx2) = Wake::channel();
+    let c2 = CloudAgentController::new(s.hub.clone(), "tab-b", Some(stub), wake2).unwrap();
+    let cached = c2.snapshot();
+    assert_eq!(
+        texts(&cached),
+        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 1".into())],
+        "reopened Cloud session renders cached transcript at 0ms while revalidating"
+    );
+    assert_eq!(cached.agent_id.as_deref(), Some("agent-1"));
+
+    // Unblock network revalidation -> smoothly updates to sequence 2.
+    hold_runs.store(false, Ordering::SeqCst);
+    settle(&c2, "SWR revalidation settled", |st| {
+        !st.loading && st.runs.last().is_some_and(|r| r.sequence == 2)
+    });
+    assert_eq!(
+        texts(&c2.snapshot()),
+        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 2".into())]
+    );
+}

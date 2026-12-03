@@ -126,6 +126,26 @@ impl DocumentSession {
     ) {
         self.files.open_cloud(broker, binding, project, &self.wake);
     }
+    pub fn prewarm_cloud(
+        &mut self,
+        broker: std::sync::Arc<crate::cloud::auth::Broker>,
+        binding: crate::cloud::auth::model::Binding,
+        project: String,
+    ) {
+        self.files
+            .prewarm_cloud(broker, binding, project, &self.wake);
+    }
+    pub fn clear_cloud_pool(&mut self) {
+        self.files.clear_cloud_pool();
+    }
+    pub fn take_prewarmed(
+        &mut self,
+    ) -> Vec<(
+        std::sync::Arc<crate::workspace::Workspace>,
+        Vec<crate::model::Node>,
+    )> {
+        std::mem::take(&mut self.files.prewarmed)
+    }
     pub fn recover_cloud(
         &mut self,
         broker: std::sync::Arc<crate::cloud::auth::Broker>,
@@ -142,10 +162,28 @@ pub(super) struct WindowSession {
     pub docs: Entity<DocumentSession>,
     /// The project this window shows and how it came to show it.
     pub project: Entity<super::project::ProjectLifecycle>,
+    /// Single authoritative active machine/workspace/card navigation state.
+    pub active_context: super::active_context::ActiveContext,
     /// This window's budget owner (`ownerId`), shared with its hosts.
     pub key: String,
     /// The window title, represented file and edited mark last applied.
     pub title: Option<(String, Option<PathBuf>, bool)>,
+}
+
+impl WindowSession {
+    pub fn new(
+        docs: Entity<DocumentSession>,
+        project: Entity<super::project::ProjectLifecycle>,
+        key: String,
+    ) -> Self {
+        Self {
+            docs,
+            project,
+            active_context: super::active_context::ActiveContext::default(),
+            key,
+            title: None,
+        }
+    }
 }
 
 /// What the window's features read of its session, handed to them when it

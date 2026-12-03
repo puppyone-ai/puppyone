@@ -269,6 +269,7 @@ impl Shell {
         if current.is_none() {
             self.session.docs.update(cx, |d, _| {
                 d.clear_hosted_drafts();
+                d.clear_cloud_pool();
             });
         }
         let Some(hosted) = self
@@ -279,6 +280,7 @@ impl Shell {
             return;
         };
         if hosted {
+            self.session.docs.update(cx, |d, _| d.clear_cloud_pool());
             self.agent.leave_hosted(cx);
             self.dialogs
                 .update(cx, |d, cx| d.set_cloud_project(None, cx));
@@ -703,6 +705,20 @@ impl Shell {
         if self.file_mode() {
             return;
         }
+        if !self.session.active_context.matches_local(&root) {
+            self.session
+                .active_context
+                .browse_workspace(super::super::active_context::WorkspaceTarget::Local(
+                    root.clone(),
+                ));
+        }
+        if self.is_agent_view(cx) {
+            self.explorer.session.update(cx, |e, cx| {
+                e.begin_switch(explorer::SwitchingTarget::Local(root.clone()), cx);
+            });
+            self.sidebar
+                .update(cx, |s, cx| s.begin_context_switch(None, cx));
+        }
         if self.workspace_root(cx).as_deref() == Some(root.as_path()) {
             let mut cancelled_cloud = false;
             self.session.project.update(cx, |p, cx| {
@@ -728,6 +744,30 @@ impl Shell {
             self.receive(window, cx);
         }
     }
+    /// Speculatively warms a Cloud Machine (`WorkspacePool` + `ExplorerSession`
+    /// retained tree + `MachinePool` Hub) on the low-priority background lane
+    /// without altering the window's active context or focus.
+    pub(in crate::app) fn prewarm_cloud_machine(
+        &mut self,
+        project_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() || !self.is_agent_view(cx) {
+            return;
+        }
+        if self.agent.launcher.read(cx).is_cloud_live(&project_id)
+            && self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+        {
+            return;
+        }
+        let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+        else {
+            return;
+        };
+        self.session
+            .docs
+            .update(cx, |d, _| d.prewarm_cloud(broker, binding, project_id));
+    }
     /// Quietly connects a Cloud Machine in `MachinePool` (if not already `Live`)
     /// and syncs the window's file workspace (Explorer / Cloud History / Screen)
     /// to `project_id` in the background without disturbing the live ADE canvas.
@@ -739,6 +779,42 @@ impl Shell {
     ) {
         if self.file_mode() {
             return;
+        }
+        if !self.session.active_context.matches_cloud(&project_id) {
+            self.session
+                .active_context
+                .browse_workspace(super::super::active_context::WorkspaceTarget::Cloud(
+                    project_id.clone(),
+                ));
+        }
+        let nav_gen = self.session.active_context.generation();
+        crate::platform::diagnostics::note(
+            "[context-switch] cloud",
+            &[
+                ("project", &project_id),
+                ("generation", &nav_gen.to_string()),
+            ],
+        );
+        if self.is_agent_view(cx) {
+            let label = match &self.cloud.read(cx).catalog.read(cx).state {
+                crate::features::cloud::CatalogState::Ready(entries) => entries
+                    .iter()
+                    .find(|e| e.id == project_id)
+                    .map(|e| e.name.clone()),
+                _ => None,
+            };
+            self.explorer.session.update(cx, |e, cx| {
+                e.begin_switch(
+                    explorer::SwitchingTarget::Cloud {
+                        project_id: project_id.clone(),
+                        label,
+                    },
+                    cx,
+                );
+            });
+            self.sidebar.update(cx, |s, cx| {
+                s.begin_context_switch(Some(project_id.clone()), cx);
+            });
         }
         if self.hosted_project(cx).as_deref() == Some(project_id.as_str())
             && self.files(cx).cloud_opening().is_none()
@@ -775,11 +851,36 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use super::super::active_context::WorkspaceTarget;
         use sessions::{ActivationTarget, SessionsEvent};
         match event {
-            SessionsEvent::Activated { target } => {
+            SessionsEvent::Activated {
+                target,
+                card_id,
+                is_draft,
+            } => {
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                let ws_target = match target {
+                    ActivationTarget::Local(Some(folder)) => WorkspaceTarget::Local(folder.clone()),
+                    ActivationTarget::Local(None) => {
+                        WorkspaceTarget::Local(crate::platform::paths::home_dir())
+                    }
+                    ActivationTarget::Cloud(project_id) => {
+                        WorkspaceTarget::Cloud(project_id.clone())
+                    }
+                };
+                if *is_draft {
+                    self.session
+                        .active_context
+                        .activate_new_draft(card_id.clone(), ws_target);
+                } else if let Some(id) = card_id {
+                    self.session
+                        .active_context
+                        .activate_card(id.clone(), ws_target);
+                } else {
+                    self.session.active_context.browse_workspace(ws_target);
+                }
                 match target {
                     ActivationTarget::Local(Some(folder)) => {
                         self.sync_local_workspace_silently(folder.clone(), window, cx);
@@ -835,6 +936,10 @@ impl Shell {
                 });
                 self.sync_cloud_workspace_silently(project_id.clone(), window, cx);
             }
+            AgentSidebarEvent::PrewarmCloudMachine(project_id) => {
+                self.prewarm_cloud_machine(project_id.clone(), cx);
+                return;
+            }
             AgentSidebarEvent::RefreshCloudCatalog => {
                 self.refresh_cloud_catalog(true, cx);
             }
@@ -879,8 +984,11 @@ impl Shell {
             }
             AgentBenchEvent::ClosedLastTab => {
                 if self.is_agent_view(cx) {
-                    // Main Agent canvas always keeps a fresh New thread composer ready.
-                    self.agent.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
+                    // Never spawn a ghost blank composer while a clicked
+                    // historical Cloud Card is awaiting its Machine connection.
+                    if !self.agent.sessions.read(cx).has_pending_card() {
+                        self.agent.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
+                    }
                 } else {
                     self.sidebar.update(cx, |s, cx| s.collapse(cx));
                     self.frame.focus.focus(window, cx);
@@ -888,7 +996,7 @@ impl Shell {
                 cx.notify();
             }
             AgentBenchEvent::ActiveProjectChanged(root) => {
-                if self.is_agent_view(cx) {
+                if self.is_agent_view(cx) && !self.agent.sessions.read(cx).has_pending_card() {
                     if let Some(project_id) =
                         crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                     {

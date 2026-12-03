@@ -109,7 +109,7 @@ fn hosted_view(view: &mut AgentChatViewModel, chat: &CloudAgentState) {
     view.working = running;
     view.running = running;
     view.submission_pending = chat.submitting;
-    view.composer_disabled = chat.loading || chat.submitting;
+    view.composer_disabled = (chat.loading && chat.runs.is_empty()) || chat.submitting;
     view.configuration_disabled = true;
     view.show_ready_empty_state = !chat.loading && chat.runs.is_empty() && !chat.submitting;
     view.composer_placeholder = t("agent.composer.placeholder.default").into();
@@ -200,6 +200,7 @@ fn hosted_presentation(chat: &CloudAgentState, history: &CloudHistory) -> AgentC
         .map(|run| run.prompt.chars().take(80).collect::<String>())
         .filter(|t| !t.is_empty())
         .or_else(|| chat.session_id.as_deref().and_then(titled))
+        .or_else(|| chat.seed_title.clone().filter(|t| !t.trim().is_empty()))
         .unwrap_or_else(|| LABEL.into());
     let running = chat.running();
     let status = if chat.error.is_some() {

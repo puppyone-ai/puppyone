@@ -7,6 +7,7 @@ mod conversation;
 mod history;
 mod item;
 mod projection;
+mod transcript_cache;
 
 pub use chats::{HostedChats, hosted_installation};
 pub use controller::*;

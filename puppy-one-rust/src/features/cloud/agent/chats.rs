@@ -144,6 +144,7 @@ impl HostedChats {
         self.hosted = None;
         self.by_project.clear();
         self.hubs.clear();
+        super::transcript_cache::clear_memory();
     }
 
     /// The hosted location's Hub.

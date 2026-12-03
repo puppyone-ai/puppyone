@@ -541,6 +541,171 @@ impl FilesBrowser {
             .into_any_element()
     }
 
+    /// View-matched Finder skeleton shown at frame 0 while cold-switching to a
+    /// different Machine whose file tree is not cached yet (prevents freezing on
+    /// the previous Machine's folder).
+    pub(super) fn render_switching_skeleton(
+        &self,
+        view_mode: AdeFilesView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = cx.palette();
+        let machine = self.resolve_machine_origin(cx);
+        let status = tf(
+            "ade.switch.connectingMachine",
+            &[("machine", Arg::from(machine.label.as_str()))],
+        );
+        let shimmer = theme::alpha(t.hover, if t.dark { 0.65 } else { 0.88 });
+        let shimmer_soft = theme::alpha(t.hover, if t.dark { 0.42 } else { 0.62 });
+        let zebra = theme::alpha(t.hover, if t.dark { 0.32 } else { 0.48 });
+
+        let skeleton_body: AnyElement = match view_mode {
+            AdeFilesView::Grid => {
+                let cols = grid_columns(self.pane_width.get());
+                let mut rows = v_flex()
+                    .w_full()
+                    .px(px(14.))
+                    .pt(px(10.))
+                    .gap(px(8.));
+                for _ in 0..2 {
+                    let mut row = h_flex().w_full().gap(px(4.)).items_start();
+                    for _ in 0..cols {
+                        row = row.child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(10.))
+                                .child(
+                                    div()
+                                        .w(px(52.))
+                                        .h(px(42.))
+                                        .rounded(px(8.))
+                                        .bg(shimmer),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(64.))
+                                        .h(px(10.))
+                                        .rounded(px(5.))
+                                        .bg(shimmer_soft),
+                                ),
+                        );
+                    }
+                    rows = rows.child(row);
+                }
+                rows.into_any_element()
+            }
+            AdeFilesView::List => {
+                let mut list = v_flex().w_full().px(px(8.)).pt(px(4.)).gap(px(2.));
+                let header = h_flex()
+                    .w_full()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .mb(px(2.))
+                    .gap(px(12.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.divider)
+                    .text_size(px(11.))
+                    .text_color(t.muted)
+                    .child(div().flex_1().min_w_0().child(tr("ade.files.col.name")))
+                    .child(
+                        div()
+                            .w(px(116.))
+                            .flex_none()
+                            .child(tr("ade.files.col.modified")),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .flex_none()
+                            .text_right()
+                            .child(tr("ade.files.col.size")),
+                    );
+                list = list.child(header);
+                for idx in 0..5 {
+                    let name_w = if idx % 2 == 0 { 132. } else { 96. };
+                    list = list.child(
+                        h_flex()
+                            .w_full()
+                            .h(px(30.))
+                            .px(px(10.))
+                            .gap(px(12.))
+                            .items_center()
+                            .rounded(px(7.))
+                            .when(idx % 2 == 0, |d| d.bg(zebra))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().size(px(16.)).rounded(px(4.)).bg(shimmer))
+                                    .child(
+                                        div()
+                                            .w(px(name_w))
+                                            .h(px(11.))
+                                            .rounded(px(5.))
+                                            .bg(shimmer),
+                                    ),
+                            )
+                            .child(div().w(px(74.)).h(px(10.)).rounded(px(5.)).bg(shimmer_soft))
+                            .child(div().w(px(40.)).h(px(10.)).rounded(px(5.)).bg(shimmer_soft)),
+                    );
+                }
+                list.into_any_element()
+            }
+            AdeFilesView::Tree => div().into_any_element(),
+        };
+
+        v_flex()
+            .id("ade-files-switching")
+            .debug_selector(|| "ade-files-switching".into())
+            .size_full()
+            .child(skeleton_body)
+            .child(
+                h_flex()
+                    .w_full()
+                    .pt(px(14.))
+                    .px(px(16.))
+                    .gap(px(8.))
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(t.muted)
+                    .child(LoadingMark::new("ade-files-switching-loading").beside(status.clone()))
+                    .child(status),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_switching_error(
+        &self,
+        err: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = cx.palette();
+        v_flex()
+            .id("ade-files-switching-error")
+            .debug_selector(|| "ade-files-switching-error".into())
+            .size_full()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .max_w(px(280.))
+                    .text_center()
+                    .text_size(px(12.5))
+                    .text_color(t.danger)
+                    .child(err),
+            )
+            .into_any_element()
+    }
+
     /// Quiet loading / empty / error body when a folder is reading or has no items.
     pub(super) fn render_state_body(
         &self,
@@ -628,7 +793,7 @@ impl FilesBrowser {
         let t = cx.palette();
         let tree_mode = view_mode == AdeFilesView::Tree;
         let machine = self.resolve_machine_origin(cx);
-        let crumbs = if tree_mode {
+        let crumbs = if tree_mode || self.session.read(cx).switching_target().is_some() {
             Vec::new()
         } else {
             self.nav.breadcrumbs()

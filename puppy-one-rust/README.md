@@ -87,9 +87,10 @@ python3 tools/verify-ui-assets.py --binary /path/to/dev-capture/puppy-one-rust -
 
 ### 窗口（`src/app/`）
 
-`Shell`（`app/mod.rs`，≤ 800 行）是窗口的组合根：持有各 entity 的句柄，把 `Command` 路由给对应 entity（`app/command/{route,events,pump}.rs`），在 render 中组装界面；render 只读不写。`impl Shell` 只出现在这几个文件（以及只在 `dev-capture` 下编译的 `app/dev/capture_scenario.rs`），由边界检查强制。
+`Shell`（`app/mod.rs`，≤ 800 行）是窗口的组合根：持有对称的双内核（`AgentCore` 与 `ContextCore`）及各 entity 句柄，把 `Command` 路由给对应 entity（`app/command/{route,events,pump}.rs`），在 render 中组装界面；render 只读不写。`impl Shell` 只出现在这几个文件（以及只在 `dev-capture` 下编译的 `app/dev/capture_scenario.rs`），由边界检查强制。**窗口双内核、多机器原子切换（`ActiveContext`）、对称热池（`MachinePool` ↔ `WorkspacePool`）、确定性会话恢复与双层 SWR 缓存契约见 [`src/app/ARCHITECTURE.md`](src/app/ARCHITECTURE.md)。**
 
-- `session.rs` `DocumentSession`：文档运行时与 worker 唤醒（`Woke`）。
+- `active_context.rs` `ActiveContext`：窗口级单一权威导航状态机（带单调递增 `generation` 防过期回包），原子驱动左栏选中、中间画布（区分 `NewDraft` 与 `ShowCard/PendingCard`）与右侧 `ContextDrawer` 目标切换。
+- `session.rs` `DocumentSession`：文档运行时、多机器热 `WorkspacePool`（`documents/workspace_pool.rs`）与 worker 唤醒（`Woke`）。
 - `project/` `ProjectLifecycle`：项目记录、打开中的项目、文件夹选择、恢复、失败。
 - `editor_area.rs`、`editor_workbench.rs` `EditorArea`：编辑器宿主、分屏几何、拖放、保存提示。
 - `file_mode.rs` `FileWindow`：单文件窗口。

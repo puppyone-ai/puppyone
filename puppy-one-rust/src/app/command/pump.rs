@@ -69,6 +69,9 @@ impl Shell {
                 .reason
                 .map(str::to_owned)
                 .unwrap_or_else(|| failure.code.to_owned());
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.fail_switch(&project, reason.clone(), cx));
             self.agent
                 .launcher
                 .update(cx, |l, cx| l.fail_cloud_switch(&project, reason, cx));
@@ -93,7 +96,28 @@ impl Shell {
         for (owner, outcome) in pumped.operations {
             explorer.update(cx, |e, cx| e.finish_op(&owner, outcome, cx));
         }
+        for (ws, nodes) in pumped.prewarmed {
+            if !self.file_mode() {
+                explorer.update(cx, |e, _| e.seed_retained(&ws, nodes));
+                if self.is_agent_view(cx) {
+                    self.agent.enter_workspace(&ws, true, cx);
+                }
+            }
+        }
         if let Some((ws, nodes)) = pumped.entered {
+            if self.session.active_context.workspace().is_none() {
+                if let Some(target) = ws.agent_target() {
+                    self.session
+                        .active_context
+                        .browse_workspace(active_context::WorkspaceTarget::Cloud(target.project));
+                } else if let Some(root) = ws.local_root() {
+                    self.session
+                        .active_context
+                        .browse_workspace(active_context::WorkspaceTarget::Local(
+                            root.to_path_buf(),
+                        ));
+                }
+            }
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
             }
@@ -373,8 +397,16 @@ impl Shell {
         self.agent.sidebar.update(cx, |s, cx| {
             s.set_cloud_context(opening_cloud, active_cloud_name, cx)
         });
+        let sidebar_hosted = if self.is_agent_view(cx) && self.session.active_context.workspace().is_some() {
+            self.session
+                .active_context
+                .hosted_project()
+                .map(str::to_owned)
+        } else {
+            hosted_id
+        };
         self.sidebar
-            .update(cx, |s, cx| s.set_window_context(home, hosted_id, cx));
+            .update(cx, |s, cx| s.set_window_context(home, sidebar_hosted, cx));
         let popover = self.chrome.read(cx).popover;
         let sandbox = (!home && !self.file_mode())
             .then(|| self.files(cx).workspace.as_ref()?.sandbox_target())

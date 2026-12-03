@@ -18,6 +18,7 @@ mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
 mod machine_pool;
+mod pending;
 mod place;
 mod provider_popover;
 mod state;
@@ -43,8 +44,8 @@ use crate::features::local_agents::agent_chat_runtime_id;
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 use crate::features::terminal::TerminalItem;
 use crate::features::agent_bench::{
-    Id, ItemKind, LauncherContext, RetainedItem, AgentBench, AgentBenchHost, AgentBenchItem,
-    AgentBenchView,
+    AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
+    PendingCard, RetainedItem,
 };
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
@@ -441,6 +442,15 @@ impl AgentBenchLauncher {
             });
         }
         self.sync_placeholders(cx);
+        cx.notify();
+    }
+
+    /// Marks `project_id` as connecting again and asks the window to retry
+    /// opening the Cloud Machine from an inline pending-card recovery button.
+    pub(super) fn request_cloud_retry(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.pool.begin_connect(&project_id);
+        self.active_cloud_target = Some(project_id.clone());
+        cx.emit(LauncherEvent::OpenCloudProject { project_id });
         cx.notify();
     }
 
@@ -2124,11 +2134,16 @@ impl AgentBenchLauncher {
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());
         match item {
-            RetainedItem::Chat { thread, .. } if cloud_project.is_some() => {
+            RetainedItem::Chat { title, thread, .. } if cloud_project.is_some() => {
                 let project_id = cloud_project.unwrap();
-                let session = thread
-                    .as_deref()
-                    .and_then(|id| self.pool.session_for_project(&project_id, id));
+                let session = thread.as_deref().map(|id| {
+                    self.pool
+                        .session_for_project(&project_id, id)
+                        .unwrap_or_else(|| {
+                            let fallback = (!title.trim().is_empty()).then(|| title.clone());
+                            crate::workspace::cloud::agent::Session::by_id(id, fallback)
+                        })
+                });
                 self.hosted_chat_for(&project_id, root, tab, session, window, cx)
             }
             RetainedItem::Chat {
@@ -2190,6 +2205,14 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
             .history
             .contains_key(&tab)
             .then(|| crate::localization::t("agent.history.title").into())
+    }
+    fn pending_view(
+        &self,
+        pending: &PendingCard,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.read(cx).render_pending_card(self.clone(), pending, cx)
     }
     fn draft_icon_key(&self, cx: &App) -> Option<String> {
         self.read(cx).draft_icon_key().map(str::to_owned)

@@ -66,6 +66,36 @@ pub(in crate::app) enum Activation {
     Folder,
 }
 
+/// Target machine/workspace currently being switched to in ADE View before the
+/// underlying `Workspace` finishes opening.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum SwitchingTarget {
+    Local(PathBuf),
+    Cloud {
+        project_id: String,
+        label: Option<String>,
+    },
+}
+
+impl SwitchingTarget {
+    pub fn cloud_project(&self) -> Option<&str> {
+        match self {
+            Self::Cloud { project_id, .. } => Some(project_id.as_str()),
+            Self::Local(_) => None,
+        }
+    }
+
+    pub fn display_name(&self) -> Option<String> {
+        match self {
+            Self::Cloud { label, .. } => label.clone().filter(|s| !s.trim().is_empty()),
+            Self::Local(path) => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|s| !s.trim().is_empty()),
+        }
+    }
+}
+
 /// A project the window showed before: its session, kept to come back to.
 struct Retained {
     tree: Tree,
@@ -93,7 +123,22 @@ pub(in crate::app) struct ExplorerSession {
     operation_error: Option<SharedString>,
     /// Directory subscription of the shown workspace (dropped on switch).
     watch: Option<(crate::workspace::Subscription, Task<()>)>,
+    /// Resource key of the workspace that currently owns `self.tree` (normally
+    /// matches `self.workspace`, or points to a cached target during an
+    /// optimistic 0ms warm switch).
+    tree_owner: Option<String>,
     retained: std::collections::BTreeMap<String, Retained>,
+    /// Secondary indexes into `retained` so switching machines restores cached
+    /// trees synchronously on frame 0 before `load_workspace` arrives.
+    retained_cloud: std::collections::HashMap<String, String>,
+    retained_local: std::collections::HashMap<PathBuf, String>,
+    /// Set during a cold machine/folder switch when no cached tree exists yet.
+    switching_target: Option<SwitchingTarget>,
+    /// Inline failure message if the active cold switch failed.
+    switching_error: Option<(SwitchingTarget, String)>,
+    /// Set when `begin_switch` optimistically swapped to a cached tree on
+    /// frame 0 while the backing `Workspace` is rebinding/revalidating.
+    preview_target: Option<SwitchingTarget>,
     refresh: std::collections::HashMap<PathBuf, Task<()>>,
     references:
         std::collections::BTreeMap<String, (u64, Arc<crate::file_bench::navigation::ReferenceIndex>)>,
@@ -143,7 +188,13 @@ impl ExplorerSession {
             op_inline: false,
             operation_error: None,
             watch: None,
+            tree_owner: None,
             retained: Default::default(),
+            retained_cloud: Default::default(),
+            retained_local: Default::default(),
+            switching_target: None,
+            switching_error: None,
+            preview_target: None,
             refresh: Default::default(),
             references: Default::default(),
             notice: None,
@@ -173,9 +224,24 @@ impl ExplorerSession {
     pub fn workspace(&self) -> Option<&Arc<Workspace>> {
         self.workspace.as_ref()
     }
+    pub fn switching_target(&self) -> Option<&SwitchingTarget> {
+        self.switching_target.as_ref()
+    }
+    pub fn switching_error(&self) -> Option<(&SwitchingTarget, &str)> {
+        self.switching_error
+            .as_ref()
+            .map(|(t, msg)| (t, msg.as_str()))
+    }
+    pub fn preview_target(&self) -> Option<&SwitchingTarget> {
+        self.preview_target.as_ref()
+    }
     #[cfg(test)]
     pub fn clear_workspace(&mut self, cx: &mut Context<Self>) {
         self.workspace = None;
+        self.tree_owner = None;
+        self.switching_target = None;
+        self.switching_error = None;
+        self.preview_target = None;
         self.tree = Tree::new();
         cx.notify();
     }
@@ -275,6 +341,144 @@ impl ExplorerSession {
     }
 
     // ------------------------------------------------------------- workspace
+    fn workspace_key(ws: &Workspace) -> String {
+        crate::file_bench::workbench::catalog::resource_key(
+            &ws.resource_id(Path::new("")).expect("workspace root"),
+        )
+    }
+
+    fn index_workspace_key(&mut self, ws: &Workspace, key: &str) {
+        if let Some(target) = ws.agent_target() {
+            self.retained_cloud.insert(target.project, key.to_owned());
+        }
+        if let Some(root) = ws.local_root() {
+            self.retained_local.insert(root.to_owned(), key.to_owned());
+        }
+    }
+
+    fn lookup_cached_key(&self, target: &SwitchingTarget) -> Option<String> {
+        match target {
+            SwitchingTarget::Cloud { project_id, .. } => {
+                self.retained_cloud.get(project_id).cloned()
+            }
+            SwitchingTarget::Local(path) => self.retained_local.get(path).cloned(),
+        }
+    }
+
+    fn workspace_matches_target(ws: &Workspace, target: &SwitchingTarget) -> bool {
+        match target {
+            SwitchingTarget::Cloud { project_id, .. } => ws
+                .agent_target()
+                .is_some_and(|t| t.project == *project_id),
+            SwitchingTarget::Local(path) => ws.local_root() == Some(path.as_path()),
+        }
+    }
+
+    /// Frame-0 optimistic switch notification from `Shell`:
+    /// - If `target` is already active, clears any pending switch banner.
+    /// - If `target`'s tree is cached in `retained`, swaps `self.tree`
+    ///   synchronously at `0ms` while the backing workspace rebinds.
+    /// - Otherwise stashes the outgoing tree into `retained` and enters an
+    ///   explicit `switching_target` state so the right sidebar renders a
+    ///   view-matched skeleton for `target` instead of freezing on stale files.
+    pub fn begin_switch(&mut self, target: SwitchingTarget, cx: &mut Context<Self>) -> bool {
+        self.switching_error = None;
+        if let Some(ws) = &self.workspace
+            && Self::workspace_matches_target(ws, &target)
+            && self.tree_owner.as_deref() == Some(Self::workspace_key(ws).as_str())
+        {
+            self.switching_target = None;
+            self.preview_target = None;
+            cx.notify();
+            return true;
+        }
+        if let Some(cached_key) = self.lookup_cached_key(&target) {
+            if self.tree_owner.as_deref() == Some(cached_key.as_str()) {
+                self.switching_target = None;
+                self.preview_target = Some(target);
+                cx.notify();
+                return true;
+            }
+            if let Some(restored) = self.retained.remove(&cached_key) {
+                let previous = Retained {
+                    tree: std::mem::replace(&mut self.tree, restored.tree),
+                    scroll: std::mem::replace(&mut self.scroll, restored.scroll),
+                    clipboard: std::mem::replace(&mut self.clipboard, restored.clipboard),
+                    op: std::mem::replace(&mut self.op, restored.op),
+                };
+                if let Some(owner) = self.tree_owner.replace(cached_key) {
+                    self.retained.insert(owner, previous);
+                }
+                self.switching_target = None;
+                self.preview_target = Some(target);
+                self.tree.rebuild();
+                let files = self.preferences.read(cx).state.files.clone();
+                self.apply_visibility(&files, cx);
+                cx.notify();
+                return true;
+            }
+        }
+        if let Some(owner) = self.tree_owner.take() {
+            let visibility = self.tree.visibility.clone();
+            let previous = Retained {
+                tree: std::mem::replace(
+                    &mut self.tree,
+                    Tree {
+                        visibility,
+                        ..Tree::new()
+                    },
+                ),
+                scroll: std::mem::replace(&mut self.scroll, UniformListScrollHandle::new()),
+                clipboard: self.clipboard.take(),
+                op: std::mem::replace(&mut self.op, false),
+            };
+            self.retained.insert(owner, previous);
+        }
+        self.preview_target = None;
+        self.switching_target = Some(target);
+        cx.notify();
+        false
+    }
+
+    /// Records an inline error if a cold switch for `project_id` failed.
+    pub fn fail_switch(&mut self, project_id: &str, message: String, cx: &mut Context<Self>) {
+        if let Some(target) = self
+            .switching_target
+            .as_ref()
+            .filter(|t| t.cloud_project() == Some(project_id))
+            .cloned()
+        {
+            self.switching_error = Some((target, message));
+            cx.notify();
+        }
+    }
+
+    /// Silently seeds `retained` with a speculatively pre-warmed workspace's
+    /// root listing without disturbing the currently shown workspace.
+    pub fn seed_retained(&mut self, workspace: &Arc<Workspace>, roots: Vec<Node>) {
+        let key = Self::workspace_key(workspace);
+        self.index_workspace_key(workspace, &key);
+        if self.tree_owner.as_deref() == Some(key.as_str()) || self.retained.contains_key(&key) {
+            return;
+        }
+        let visibility = self.tree.visibility.clone();
+        let mut tree = Tree {
+            roots,
+            visibility,
+            ..Tree::new()
+        };
+        tree.rebuild();
+        self.retained.insert(
+            key,
+            Retained {
+                tree,
+                scroll: UniformListScrollHandle::new(),
+                clipboard: None,
+                op: false,
+            },
+        );
+    }
+
     /// Restore the workspace's session, then revalidate its listings.
     pub fn load_workspace(
         &mut self,
@@ -282,24 +486,31 @@ impl ExplorerSession {
         roots: Vec<Node>,
         cx: &mut Context<Self>,
     ) {
-        let key = |ws: &Workspace| {
-            crate::file_bench::workbench::catalog::resource_key(
-                &ws.resource_id(Path::new("")).expect("workspace root"),
-            )
-        };
-        let next = key(&workspace);
-        if let Some(current) = self.workspace.clone()
-            && key(&current) == next
-        {
-            // The same storage under a new lease: keep the tree, bind it to
-            // the new provider and revalidate what is loaded.
-            if !Arc::ptr_eq(&current, &workspace) {
+        let next = Self::workspace_key(&workspace);
+        self.index_workspace_key(&workspace, &next);
+        self.switching_target = None;
+        self.switching_error = None;
+        self.preview_target = None;
+        if self.tree_owner.as_deref() == Some(next.as_str()) {
+            // `self.tree` already holds this workspace's tree (either same active
+            // workspace under a new lease, or optimistically restored by
+            // `begin_switch`): rebind provider and revalidate silently.
+            let same_ptr = self
+                .workspace
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, &workspace));
+            if !same_ptr {
                 self.workspace = Some(workspace.clone());
                 self.watch = None;
                 if !self.fixture || cfg!(test) {
                     self.subscribe_tree(&workspace, cx);
                 }
-                self.refresh_loaded_folders(cx);
+                if self.tree.roots.is_empty() && !roots.is_empty() {
+                    self.tree.roots = roots;
+                    self.tree.rebuild();
+                } else {
+                    self.refresh_loaded_folders(cx);
+                }
                 cx.notify();
             }
             return;
@@ -328,13 +539,14 @@ impl ExplorerSession {
             clipboard: std::mem::replace(&mut self.clipboard, restored.clipboard),
             op: std::mem::replace(&mut self.op, restored.op),
         };
+        if let Some(owner) = self.tree_owner.replace(next) {
+            self.retained.insert(owner, previous);
+        }
         self.watch = None;
         if !self.fixture || cfg!(test) {
             self.subscribe_tree(&workspace, cx);
         }
-        if let Some(old) = self.workspace.replace(workspace) {
-            self.retained.insert(key(&old), previous);
-        }
+        self.workspace = Some(workspace);
         self.tree.rebuild();
         let files = self.preferences.read(cx).state.files.clone();
         self.apply_visibility(&files, cx);

@@ -145,6 +145,18 @@ pub struct Runtime {
     /// Mapping of recently hibernated `SlotId -> (workspace_key, resource_key)` so `EditorArea::sync`
     /// can capture one final `SurfaceViewState` right before dropping `DocumentEditor` (`WB-01`, `WB-10`).
     evicted_slot_keys: BTreeMap<SlotId, (String, String)>,
+    /// Multi-machine warm Cloud workspace index (`WorkspacePool`), symmetric with
+    /// `MachinePool` so revisiting a Cloud Machine switches in 0ms without
+    /// rerunning `opening::prepare`.
+    cloud_pool: crate::documents::WorkspacePool,
+    /// `(project_id, authority)` currently being prepared by `self.preparing`, if Cloud.
+    preparing_cloud: Option<(String, crate::documents::AuthorityKey)>,
+    /// Speculatively pre-warming Cloud workspaces (`project_id -> (authority, Documents)`)
+    /// running on `IoLane::Observation` without disturbing the active workspace.
+    prewarming: BTreeMap<String, (crate::documents::AuthorityKey, Documents)>,
+    /// Newly pre-warmed Cloud workspaces ready for `Shell` to seed into
+    /// `ExplorerSession::retained` and `MachinePool` silently.
+    pub prewarmed: Vec<(std::sync::Arc<crate::workspace::Workspace>, Vec<Node>)>,
 }
 impl Deref for Runtime {
     type Target = Documents;
@@ -385,8 +397,12 @@ impl Runtime {
         }
     }
     /// Explicit Cloud opening in this window (`useCloudWorkspaceSwitch`):
-    /// prepared beside the visible host, which stays retained and keeps its
-    /// drafts; only a read root replaces what the window shows.
+    /// - Warm `WorkspacePool` hit (`0ms`): reuses the already-authorized live
+    ///   `Host` in `self.hosts` without rerunning `opening::prepare`.
+    /// - In-flight pre-warm hit: promotes the running background preparation so
+    ///   no network work is duplicated.
+    /// - Cold miss: prepares beside the visible host, which stays retained and
+    ///   keeps its drafts; only a read root replaces what the window shows.
     pub fn open_cloud(
         &mut self,
         broker: std::sync::Arc<crate::cloud::auth::Broker>,
@@ -397,13 +413,103 @@ impl Runtime {
         if self.quitting {
             return;
         }
+        let authority = crate::documents::AuthorityKey::from_binding(&binding);
+        // 1. Warm WorkspacePool hit: 0ms switch when host is live and healthy.
+        if let Some(host_key) = self.cloud_pool.lookup(&authority, &project) {
+            let healthy = self
+                .hosts
+                .get(&host_key)
+                .and_then(|h| h.empty.workspace.as_deref())
+                .is_some_and(|ws| !ws.lost());
+            if healthy {
+                self.navigation += 1;
+                self.revoke_preparing();
+                self.activate_workspace(host_key);
+                wake.notify();
+                return;
+            }
+            self.cloud_pool.evict_project(&project);
+        }
         self.navigation += 1;
         self.revoke_preparing();
+        // 2. Promote an already-running speculative pre-warm if matching authority.
+        if let Some((pre_auth, pre_docs)) = self.prewarming.remove(&project) {
+            if pre_auth == authority {
+                self.preparing = Some(pre_docs);
+                self.preparing_cloud = Some((project, authority));
+                self.generation += 1;
+                wake.notify();
+                return;
+            }
+            let mut stale = pre_docs;
+            stale.cancel_cloud();
+        }
+        // 3. Cold Cloud preparation.
         let mut preparing = Documents::default();
-        preparing.open_cloud(broker, binding, project, wake);
+        preparing.open_cloud(broker, binding, project.clone(), wake);
         self.preparing = Some(preparing);
+        self.preparing_cloud = Some((project, authority));
         self.generation += 1;
         wake.notify();
+    }
+
+    /// Speculatively warms a Cloud Machine workspace on the low-priority
+    /// background lane without disturbing the active workspace or `preparing`.
+    pub fn prewarm_cloud(
+        &mut self,
+        broker: std::sync::Arc<crate::cloud::auth::Broker>,
+        binding: crate::cloud::auth::model::Binding,
+        project: String,
+        wake: &Wake,
+    ) {
+        const MAX_CONCURRENT_PREWARMS: usize = 2;
+        if self.quitting || self.file_window {
+            return;
+        }
+        let authority = crate::documents::AuthorityKey::from_binding(&binding);
+        if let Some(host_key) = self.cloud_pool.lookup(&authority, &project)
+            && self
+                .hosts
+                .get(&host_key)
+                .and_then(|h| h.empty.workspace.as_deref())
+                .is_some_and(|ws| !ws.lost())
+        {
+            return;
+        }
+        if self
+            .preparing_cloud
+            .as_ref()
+            .is_some_and(|(p, a)| *p == project && *a == authority)
+        {
+            return;
+        }
+        if self
+            .prewarming
+            .get(&project)
+            .is_some_and(|(a, _)| *a == authority)
+        {
+            return;
+        }
+        if self.prewarming.len() >= MAX_CONCURRENT_PREWARMS
+            && let Some(oldest_key) = self.prewarming.keys().next().cloned()
+            && let Some((_, mut oldest)) = self.prewarming.remove(&oldest_key)
+        {
+            oldest.cancel_cloud();
+        }
+        let mut docs = Documents::default();
+        docs.prewarm_cloud(broker, binding, project.clone(), wake);
+        self.prewarming.insert(project, (authority, docs));
+    }
+
+    /// Clears every pooled Cloud workspace and cancels in-flight speculative
+    /// pre-warms (called when Cloud authority changes or is revoked).
+    pub fn clear_cloud_pool(&mut self) {
+        self.cloud_pool.clear();
+        self.preparing_cloud = None;
+        for (_, (_, mut docs)) in std::mem::take(&mut self.prewarming) {
+            docs.cancel_cloud();
+        }
+        self.prewarmed.clear();
     }
     /// Another computer's folder opens here; what shows stays until it is in.
     pub fn open_device(
@@ -441,6 +547,7 @@ impl Runtime {
     fn revoke_preparing(&mut self) {
         self.preparing_root = None;
         self.preparing_device = None;
+        self.preparing_cloud = None;
         if let Some(mut previous) = self.preparing.take() {
             previous.cancel_cloud();
         }
@@ -535,6 +642,7 @@ impl Runtime {
         {
             preparing.cancel_cloud();
             self.preparing = None;
+            self.preparing_cloud = None;
         }
         self.scratch.cancel_cloud();
         self.generation += 1;
@@ -956,6 +1064,7 @@ impl Runtime {
                 }
                 self.preparing = None;
                 self.preparing_device = None;
+                self.preparing_cloud = None;
             } else if let Some(rows) = preparing.tree_update.take() {
                 let ws = preparing.workspace.clone().unwrap();
                 let key = resource_key(&ws.resource_id(std::path::Path::new("")).unwrap());
@@ -986,10 +1095,68 @@ impl Runtime {
                         },
                     );
                 }
+                if let Some((project, authority)) = self.preparing_cloud.take() {
+                    self.cloud_pool.record(authority, project, key.clone());
+                }
                 self.preparing = None;
                 self.preparing_root = None;
                 self.preparing_device = None;
                 self.activate_workspace(key);
+            }
+        }
+        if !self.prewarming.is_empty() {
+            let projects: Vec<String> = self.prewarming.keys().cloned().collect();
+            for project in projects {
+                let mut finished: Option<
+                    Option<(
+                        crate::documents::AuthorityKey,
+                        std::sync::Arc<crate::workspace::Workspace>,
+                        Vec<Node>,
+                    )>,
+                > = None;
+                if let Some((authority, docs)) = self.prewarming.get_mut(&project) {
+                    docs.poll(wake);
+                    if docs.error.take().is_some() {
+                        finished = Some(None);
+                    } else if let Some(rows) = docs.tree_update.take()
+                        && let Some(ws) = docs.workspace.clone()
+                    {
+                        finished = Some(Some((authority.clone(), ws, rows)));
+                    }
+                }
+                if let Some(outcome) = finished {
+                    self.prewarming.remove(&project);
+                    if let Some((authority, ws, rows)) = outcome {
+                        let key = resource_key(&ws.resource_id(std::path::Path::new("")).unwrap());
+                        if !self.rebind_host(&key, &ws, &rows, wake) {
+                            let mut empty = Documents::in_workspace_with_journal(
+                                ws.clone(),
+                                self.draft_journal.clone(),
+                            );
+                            empty.task_scope = self.scratch.task_scope.clone();
+                            self.hosts.insert(
+                                key.clone(),
+                                Host {
+                                    empty,
+                                    state: Workbench::default(),
+                                    slots: BTreeMap::new(),
+                                    hibernated: BTreeMap::new(),
+                                    view_states: super::view_state::ViewStateStore::new(),
+                                    recent_files: Vec::new(),
+                                    rows: rows.clone(),
+                                    starting: false,
+                                    metadata_loaded: true,
+                                    metadata_value: None,
+                                    metadata_due: None,
+                                    pane_lifetimes: BTreeMap::new(),
+                                    pane_serial: 0,
+                                },
+                            );
+                        }
+                        self.cloud_pool.record(authority, project, key);
+                        self.prewarmed.push((ws, rows));
+                    }
+                }
             }
         }
         if let Some(recovering) = &mut self.recovering {
@@ -1579,6 +1746,7 @@ impl Runtime {
             ws.revoke();
         }
         self.host_mru.retain(|k| k != workspace_key);
+        self.cloud_pool.evict_host(workspace_key);
         self.evicted_slot_keys
             .retain(|_, (ws_k, _)| ws_k != workspace_key);
         self.generation += 1;

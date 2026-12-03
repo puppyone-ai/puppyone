@@ -265,6 +265,9 @@ fn write_json<T: Serialize>(path: &std::path::Path, value: &T) {
 #[derive(Default)]
 struct CoreState {
     saved: Saved,
+    /// Optional known title carried when reopening a Cloud session directly by
+    /// `session_id` before `Hub::history()` or `runs` arrive.
+    seed_title: Option<String>,
     runs: Vec<Run>,
     loading: bool,
     submitting: bool,
@@ -341,6 +344,15 @@ impl Core {
         }
         write_json(&self.path, &saved);
     }
+    fn persist_transcript_cache(&self) {
+        let (session_id, runs) = {
+            let s = self.state.lock().unwrap();
+            (s.saved.session_id.clone(), s.runs.clone())
+        };
+        if let Some(sid) = session_id {
+            super::transcript_cache::store(&self.hub.dir, &self.hub.storage, &sid, &runs);
+        }
+    }
     fn revision(&self) -> u64 {
         self.state.lock().unwrap().revision
     }
@@ -364,6 +376,15 @@ impl Core {
     fn accept(state: &mut CoreState, run: Run) {
         if run.is_shared() {
             state.saved.visibility = Some("project".into());
+        }
+        if state
+            .saved
+            .agent_id
+            .as_deref()
+            .is_none_or(|a| a.trim().is_empty())
+            && !run.agent_id.trim().is_empty()
+        {
+            state.saved.agent_id = Some(run.agent_id.clone());
         }
         let old = state.runs.iter().find(|r| r.id == run.id);
         if old.is_some_and(|old| old.sequence > run.sequence) {
@@ -425,6 +446,7 @@ impl Core {
         if confirmed {
             self.hub.remember_agent(&agent);
             self.save();
+            self.persist_transcript_cache();
         }
         confirmed
     }
@@ -453,11 +475,20 @@ impl Core {
                     return Ok(());
                 }
                 let last = runs.last().map(|r| r.id.clone());
+                let learned_agent = runs
+                    .iter()
+                    .rev()
+                    .find(|r| !r.agent_id.trim().is_empty())
+                    .map(|r| r.agent_id.clone());
                 self.patch(|s| {
                     for run in runs {
                         Self::accept(s, run);
                     }
                 });
+                if let Some(agent) = learned_agent {
+                    self.hub.remember_agent(&agent);
+                    self.save();
+                }
                 if let Some(last) = last {
                     let next = self.hub.client.snapshot(&last)?;
                     self.patch(|s| {
@@ -477,6 +508,7 @@ impl Core {
                 s.loading = false;
             }
         });
+        self.persist_transcript_cache();
     }
     fn busy(s: &CoreState) -> bool {
         s.submitting || s.loading || s.runs.last().is_some_and(Run::active)
@@ -795,6 +827,7 @@ impl Core {
                                             }
                                         });
                                     }
+                                    self.persist_transcript_cache();
                                     self.notify_publications();
                                     continue;
                                 }
@@ -899,6 +932,7 @@ pub struct CloudAgentState {
     pub session_id: Option<String>,
     pub agent_id: Option<String>,
     pub visibility: Option<String>,
+    pub seed_title: Option<String>,
     pub current_user: Option<String>,
     pub pending: Option<Submission>,
     pub draft: String,
@@ -986,17 +1020,53 @@ impl CloudAgentController {
             blake3::hash(format!("{}\u{0}{key}", hub.storage).as_bytes()).to_hex()
         ));
         let mut saved: Saved = read_json(&path).unwrap_or_default();
+        let seed_title = session
+            .as_ref()
+            .and_then(|s| s.title.clone())
+            .filter(|t| !t.trim().is_empty());
         if let Some(session) = &session {
+            let previous_agent = saved
+                .agent_id
+                .clone()
+                .filter(|_| saved.session_id.as_deref() == Some(session.id.as_str()));
+            let agent_id = (!session.agent_id.trim().is_empty())
+                .then(|| session.agent_id.clone())
+                .or(previous_agent);
+            let visibility = session.visibility.clone().or_else(|| {
+                (saved.session_id.as_deref() == Some(session.id.as_str()))
+                    .then(|| saved.visibility.clone())
+                    .flatten()
+            });
             saved = Saved {
                 session_id: Some(session.id.clone()),
-                agent_id: Some(session.agent_id.clone()),
-                visibility: session.visibility.clone(),
+                agent_id,
+                visibility,
                 pending: None,
             };
         } else if shared && saved.session_id.is_none() {
             saved.visibility = Some("project".into());
         }
-        if let Some(agent) = &saved.agent_id {
+        let initial_runs = saved
+            .session_id
+            .as_deref()
+            .map(|sid| super::transcript_cache::load(&hub.dir, &hub.storage, sid))
+            .unwrap_or_default();
+        if saved
+            .agent_id
+            .as_deref()
+            .is_none_or(|a| a.trim().is_empty())
+            && let Some(agent) = initial_runs
+                .iter()
+                .rev()
+                .find(|r| !r.agent_id.trim().is_empty())
+                .map(|r| r.agent_id.clone())
+        {
+            saved.agent_id = Some(agent);
+        }
+        if saved.visibility.is_none() && initial_runs.iter().any(Run::is_shared) {
+            saved.visibility = Some("project".into());
+        }
+        if let Some(agent) = saved.agent_id.as_deref().filter(|a| !a.trim().is_empty()) {
             hub.remember_agent(agent);
         }
         hub.wakes.lock().unwrap().insert(actor, wake.clone());
@@ -1011,6 +1081,8 @@ impl CloudAgentController {
             path,
             state: Mutex::new(CoreState {
                 saved,
+                seed_title,
+                runs: initial_runs,
                 draft,
                 loading: true,
                 ..Default::default()
@@ -1040,6 +1112,7 @@ impl CloudAgentController {
             session_id: s.saved.session_id.clone(),
             agent_id: s.saved.agent_id.clone(),
             visibility: s.saved.visibility.clone(),
+            seed_title: s.seed_title.clone(),
             current_user: self.core.hub.current_user().map(str::to_owned),
             pending: s.saved.pending.clone(),
             draft: s.draft.clone(),
@@ -1116,6 +1189,7 @@ impl CloudAgentController {
 impl Drop for CloudAgentController {
     /// Closing the view ends its subscription; the run stays the server's.
     fn drop(&mut self) {
+        self.core.persist_transcript_cache();
         self.core.cancel.cancel();
         self.core.hub.wakes.lock().unwrap().remove(&self.core.actor);
         self.core.hub.open.lock().unwrap().remove(&self.core.actor);

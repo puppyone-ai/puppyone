@@ -23,7 +23,7 @@ mod tests;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
-pub use host::{CreationRetry, LauncherContext, AgentBenchHost, AgentBenchView};
+pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
 pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, AgentBenchItem};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
@@ -269,6 +269,12 @@ pub struct AgentBench {
     /// Optional window-top-bar chrome provider when mounted at `y = 0` on a
     /// headerless main canvas.
     top_chrome: Option<TopChromeProvider>,
+    /// Clicked historical card awaiting its target runtime (rendered via
+    /// `AgentBenchHost::pending_view` instead of an empty void or blank launcher).
+    pending_card: Option<PendingCard>,
+    /// Suppresses `ClosedLastTab` while `Sessions` quietly retires an untouched
+    /// draft during an atomic card transition.
+    suppress_closed_last: bool,
 }
 /// `AuxiliaryWorkbenchCreationFailure`: the tab, the item it was to be
 /// (`label`) and the contribution's retry (`retryCreation`).
@@ -334,6 +340,8 @@ impl AgentBench {
             shown: AgentBenchView::default(),
             content_visible: true,
             top_chrome: None,
+            pending_card: None,
+            suppress_closed_last: false,
         }
     }
     /// Enables or disables global cross-project temporary tabs (unbound from

@@ -145,10 +145,22 @@ impl AgentBench {
         p.layout = Layout::from_tree(tree.as_ref(), active, next);
         p.loading = false;
         p.ensure_tab_on_load = false;
+        if tree.is_some() {
+            self.pending_card = None;
+        }
         self.bounds.clear();
         self.overflow = None;
         self.pane_drop = None;
         cx.notify();
+    }
+
+    /// Sets (or clears) the pending-card placeholder shown when a clicked
+    /// historical card's target runtime is still connecting.
+    pub fn set_pending_card(&mut self, pending: Option<PendingCard>, cx: &mut Context<Self>) {
+        if self.pending_card != pending {
+            self.pending_card = pending;
+            cx.notify();
+        }
     }
 
     /// The global container's panes as they show.
@@ -338,6 +350,15 @@ impl AgentBench {
         self.close(tab, false, cx);
     }
 
+    /// Closes an untouched draft tab during an atomic card transition without
+    /// emitting [`AgentBenchEvent::ClosedLastTab`], preventing the shell from
+    /// spawning a ghost blank conversation mid-switch.
+    pub fn close_tab_silently(&mut self, tab: Id, cx: &mut Context<Self>) {
+        let prev = std::mem::replace(&mut self.suppress_closed_last, true);
+        self.close(tab, false, cx);
+        self.suppress_closed_last = prev;
+    }
+
     /// The shown project's active group id, if a project is attached.
     #[allow(dead_code)]
     pub fn active_group_id(&self) -> Option<Id> {
@@ -469,6 +490,9 @@ impl AgentBench {
     /// the "1 tab = 1 page" invariant. If saved state is still loading, defers
     /// creation until restore finishes so persisted tabs are never overwritten.
     pub fn ensure_open_tab(&mut self, cx: &mut Context<Self>) {
+        if self.pending_card.is_some() {
+            return;
+        }
         // A global tab's new chat works in the home folder until the user
         // picks one; the project shown never chooses it.
         let target_root = self
@@ -1092,7 +1116,7 @@ impl AgentBench {
         if global {
             cx.emit(AgentBenchEvent::GlobalTabClosed(id));
         }
-        if closed_last {
+        if closed_last && !self.suppress_closed_last {
             cx.emit(AgentBenchEvent::ClosedLastTab);
         }
         cx.notify();

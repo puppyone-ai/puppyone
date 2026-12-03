@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
+mod active_context;
 pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
@@ -254,12 +255,7 @@ impl Shell {
         })
         .detach();
         let mut s = Self {
-            session: session::WindowSession {
-                docs,
-                project,
-                key: key.clone(),
-                title: None,
-            },
+            session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
                 view: explorer_view,

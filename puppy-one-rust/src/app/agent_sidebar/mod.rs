@@ -52,6 +52,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted Team Channel once inside).
     OpenCloudProject { project_id: String, new_chat: bool },
+    /// Speculatively warms a folded Cloud Machine in the background when the
+    /// user expands its sidebar group, without changing the active context.
+    PrewarmCloudMachine(String),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
@@ -657,8 +660,23 @@ impl AgentSidebar {
         cx.notify();
     }
 
+    fn prewarm_if_cold(&self, project_id: &str, cx: &mut Context<Self>) {
+        if !self.sessions.read(cx).is_cloud_live(project_id, cx)
+            && matches!(
+                self.sessions.read(cx).cloud_state(project_id, cx),
+                CloudConnectionState::Cold
+            )
+        {
+            cx.emit(AgentSidebarEvent::PrewarmCloudMachine(
+                project_id.to_owned(),
+            ));
+        }
+    }
+
     fn toggle_cloud_project_collapsed(&mut self, project_id: String, cx: &mut Context<Self>) {
-        if !self.collapsed_cloud.remove(&project_id) {
+        if self.collapsed_cloud.remove(&project_id) {
+            self.prewarm_if_cold(&project_id, cx);
+        } else {
             self.collapsed_cloud.insert(project_id);
         }
         cx.notify();
