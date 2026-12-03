@@ -207,6 +207,11 @@ impl Explorer {
             renders: 0,
         }
     }
+    /// Shared model backing this Explorer view (`FilesBrowser` reads the same
+    /// tree, visibility filters, and directory watcher without duplicating state).
+    pub(in crate::app) fn session(&self) -> &Entity<ExplorerSession> {
+        &self.session
+    }
     /// The owner window (`agent_presence::owner`).
     pub fn with_presence_owner(mut self, owner: String) -> Self {
         self.presence_owner = owner;

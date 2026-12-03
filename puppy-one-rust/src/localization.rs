@@ -58,6 +58,7 @@ fn native() -> &'static Value {
             CLOUD_AUTH_ERROR_MESSAGES,
             PUPPY_TWO_AGENT_VIEW_MESSAGES,
             SPACE_LIVERY_MESSAGES,
+            ADE_FILES_BROWSER_MESSAGES,
         ] {
             let extra: Value = serde_json::from_str(raw).expect("native extension catalogs");
             let extra_obj = extra.as_object().unwrap();
@@ -78,6 +79,154 @@ fn native() -> &'static Value {
         data
     })
 }
+
+/// Localized copy for the ADE View right-sidebar Finder-style 3-view `Files` browser.
+const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
+  "en": {
+    "ade.files.back": "Back",
+    "ade.files.forward": "Forward",
+    "ade.files.view.icons": "Icons",
+    "ade.files.view.list": "List",
+    "ade.files.view.outline": "Outline",
+    "ade.files.search": "Filter files",
+    "ade.files.searchPlaceholder": "Filter current folder…",
+    "ade.files.col.name": "Name",
+    "ade.files.col.modified": "Date Modified",
+    "ade.files.col.size": "Size",
+    "ade.files.today": "Today",
+    "ade.files.yesterday": "Yesterday",
+    "ade.files.itemCount": "{count, plural, one {# item} other {# items}}",
+    "ade.files.loading": "Loading folder…",
+    "ade.files.emptyFolder": "This folder is empty",
+    "ade.files.noMatches": "No matching files"
+  },
+  "zh-CN": {
+    "ade.files.back": "返回",
+    "ade.files.forward": "前进",
+    "ade.files.view.icons": "图标",
+    "ade.files.view.list": "列表",
+    "ade.files.view.outline": "树形",
+    "ade.files.search": "筛选文件",
+    "ade.files.searchPlaceholder": "筛选当前文件夹…",
+    "ade.files.col.name": "名称",
+    "ade.files.col.modified": "修改日期",
+    "ade.files.col.size": "大小",
+    "ade.files.today": "今天",
+    "ade.files.yesterday": "昨天",
+    "ade.files.itemCount": "{count} 项",
+    "ade.files.loading": "正在加载文件夹…",
+    "ade.files.emptyFolder": "此文件夹为空",
+    "ade.files.noMatches": "没有匹配的文件"
+  },
+  "zh-TW": {
+    "ade.files.back": "返回",
+    "ade.files.forward": "前進",
+    "ade.files.view.icons": "圖示",
+    "ade.files.view.list": "列表",
+    "ade.files.view.outline": "樹狀",
+    "ade.files.search": "篩選檔案",
+    "ade.files.searchPlaceholder": "篩選目前資料夾…",
+    "ade.files.col.name": "名稱",
+    "ade.files.col.modified": "修改日期",
+    "ade.files.col.size": "大小",
+    "ade.files.today": "今天",
+    "ade.files.yesterday": "昨天",
+    "ade.files.itemCount": "{count} 個項目",
+    "ade.files.loading": "正在載入資料夾…",
+    "ade.files.emptyFolder": "此資料夾為空",
+    "ade.files.noMatches": "沒有符合的檔案"
+  },
+  "ja": {
+    "ade.files.back": "戻る",
+    "ade.files.forward": "進む",
+    "ade.files.view.icons": "アイコン",
+    "ade.files.view.list": "リスト",
+    "ade.files.view.outline": "ツリー",
+    "ade.files.search": "ファイルを絞り込む",
+    "ade.files.searchPlaceholder": "現在のフォルダを絞り込む…",
+    "ade.files.col.name": "名前",
+    "ade.files.col.modified": "変更日",
+    "ade.files.col.size": "サイズ",
+    "ade.files.today": "今日",
+    "ade.files.yesterday": "昨日",
+    "ade.files.itemCount": "{count} 項目",
+    "ade.files.loading": "フォルダを読み込み中…",
+    "ade.files.emptyFolder": "このフォルダは空です",
+    "ade.files.noMatches": "一致するファイルがありません"
+  },
+  "ko": {
+    "ade.files.back": "뒤로",
+    "ade.files.forward": "앞으로",
+    "ade.files.view.icons": "아이콘",
+    "ade.files.view.list": "목록",
+    "ade.files.view.outline": "트리",
+    "ade.files.search": "파일 필터",
+    "ade.files.searchPlaceholder": "현재 폴더 필터링…",
+    "ade.files.col.name": "이름",
+    "ade.files.col.modified": "수정한 날짜",
+    "ade.files.col.size": "크기",
+    "ade.files.today": "오늘",
+    "ade.files.yesterday": "어제",
+    "ade.files.itemCount": "{count}개 항목",
+    "ade.files.loading": "폴더 불러오는 중…",
+    "ade.files.emptyFolder": "이 폴더가 비어 있습니다",
+    "ade.files.noMatches": "일치하는 파일이 없습니다"
+  },
+  "de": {
+    "ade.files.back": "Zurück",
+    "ade.files.forward": "Vorwärts",
+    "ade.files.view.icons": "Symbole",
+    "ade.files.view.list": "Liste",
+    "ade.files.view.outline": "Baum",
+    "ade.files.search": "Dateien filtern",
+    "ade.files.searchPlaceholder": "Aktuellen Ordner filtern…",
+    "ade.files.col.name": "Name",
+    "ade.files.col.modified": "Geändert",
+    "ade.files.col.size": "Größe",
+    "ade.files.today": "Heute",
+    "ade.files.yesterday": "Gestern",
+    "ade.files.itemCount": "{count, plural, one {# Objekt} other {# Objekte}}",
+    "ade.files.loading": "Ordner wird geladen…",
+    "ade.files.emptyFolder": "Dieser Ordner ist leer",
+    "ade.files.noMatches": "Keine passenden Dateien"
+  },
+  "es": {
+    "ade.files.back": "Atrás",
+    "ade.files.forward": "Adelante",
+    "ade.files.view.icons": "Iconos",
+    "ade.files.view.list": "Lista",
+    "ade.files.view.outline": "Árbol",
+    "ade.files.search": "Filtrar archivos",
+    "ade.files.searchPlaceholder": "Filtrar carpeta actual…",
+    "ade.files.col.name": "Nombre",
+    "ade.files.col.modified": "Fecha de modificación",
+    "ade.files.col.size": "Tamaño",
+    "ade.files.today": "Hoy",
+    "ade.files.yesterday": "Ayer",
+    "ade.files.itemCount": "{count, plural, one {# elemento} other {# elementos}}",
+    "ade.files.loading": "Cargando carpeta…",
+    "ade.files.emptyFolder": "Esta carpeta está vacía",
+    "ade.files.noMatches": "No hay archivos coincidentes"
+  },
+  "fr": {
+    "ade.files.back": "Précédent",
+    "ade.files.forward": "Suivant",
+    "ade.files.view.icons": "Icônes",
+    "ade.files.view.list": "Liste",
+    "ade.files.view.outline": "Arborescence",
+    "ade.files.search": "Filtrer les fichiers",
+    "ade.files.searchPlaceholder": "Filtrer le dossier actuel…",
+    "ade.files.col.name": "Nom",
+    "ade.files.col.modified": "Date de modification",
+    "ade.files.col.size": "Taille",
+    "ade.files.today": "Aujourd’hui",
+    "ade.files.yesterday": "Hier",
+    "ade.files.itemCount": "{count, plural, one {# élément} other {# éléments}}",
+    "ade.files.loading": "Chargement du dossier…",
+    "ade.files.emptyFolder": "Ce dossier est vide",
+    "ade.files.noMatches": "Aucun fichier correspondant"
+  }
+}"#;
 
 /// Localized copy for Space Livery (涂装) and Cloud Computer collaborator presence.
 const SPACE_LIVERY_MESSAGES: &str = r#"{
@@ -2743,6 +2892,36 @@ mod tests {
             "cloud.presence.working",
             "cloud.presence.idle",
             "cloud.presence.awayCount",
+        ];
+        for (code, _) in Locale::choices() {
+            let locale = Locale { code: code.into() };
+            for key in keys {
+                let value = locale.text(key);
+                assert_ne!(value, key, "{code} lacks {key}");
+                assert!(!value.trim().is_empty(), "{code} has empty {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn ade_files_browser_messages_resolve_in_every_product_locale() {
+        let keys = [
+            "ade.files.back",
+            "ade.files.forward",
+            "ade.files.view.icons",
+            "ade.files.view.list",
+            "ade.files.view.outline",
+            "ade.files.search",
+            "ade.files.searchPlaceholder",
+            "ade.files.col.name",
+            "ade.files.col.modified",
+            "ade.files.col.size",
+            "ade.files.today",
+            "ade.files.yesterday",
+            "ade.files.itemCount",
+            "ade.files.loading",
+            "ade.files.emptyFolder",
+            "ade.files.noMatches",
         ];
         for (code, _) in Locale::choices() {
             let locale = Locale { code: code.into() };

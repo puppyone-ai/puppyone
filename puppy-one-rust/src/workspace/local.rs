@@ -506,10 +506,21 @@ impl Workspace {
             if nodes.len() == MAX_DIRECTORY_ENTRIES {
                 return Err(crate::localization::t("native.workspace.folderLimit").into());
             }
+            let meta = entry.metadata().ok();
+            let size = (!ty.is_dir())
+                .then(|| meta.as_ref().map(|m| m.len()))
+                .flatten();
+            let modified_ms = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64);
             nodes.push(Node {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 folder: ty.is_dir(),
                 path: relative.join(entry.file_name()),
+                size,
+                modified_ms,
                 ..Default::default()
             });
         }

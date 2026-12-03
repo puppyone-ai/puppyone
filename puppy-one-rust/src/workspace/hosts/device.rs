@@ -342,10 +342,18 @@ impl DataPort for DeviceFolder {
             .map(|item| {
                 let entry: super::protocol::Entry = serde_json::from_value(item.clone())
                     .map_err(|_| Error::from("Invalid remote directory entry"))?;
+                let folder = entry.kind == Kind::Directory;
+                let modified_ms = entry
+                    .modified_ns
+                    .parse::<i128>()
+                    .ok()
+                    .map(|ns| (ns / 1_000_000) as i64);
                 Ok(Entry {
                     path: child(path, &entry.name)?,
                     name: entry.name,
-                    folder: entry.kind == Kind::Directory,
+                    folder,
+                    size: (!folder).then_some(entry.size),
+                    modified_ms,
                 })
             })
             .collect()

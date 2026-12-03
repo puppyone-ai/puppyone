@@ -12,6 +12,7 @@
 //! all live as first-class cores on `Shell`). Whether the right column is open
 //! and how wide is owned by [`super::panes::PaneLayout`].
 mod context_drawer;
+mod files_browser;
 mod files_shell;
 
 pub(in crate::app) use context_drawer::INSPECTOR_HEADER_HEIGHT;
@@ -138,6 +139,7 @@ impl RightSidebar {
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
+            ContextDrawerEvent::OpenFile(path) => cx.emit(SidebarEvent::OpenFile(path.clone())),
             ContextDrawerEvent::OpenScreen => s.open_screen(cx),
             ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
             ContextDrawerEvent::OpenCloudComputerSettings => {

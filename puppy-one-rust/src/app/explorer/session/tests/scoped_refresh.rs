@@ -62,6 +62,8 @@ impl DataPort for Listings {
                     path: RelativePath::new(&path.join(name))?,
                     name: name.into(),
                     folder,
+                    size: None,
+                    modified_ms: None,
                 })
             })
             .collect()

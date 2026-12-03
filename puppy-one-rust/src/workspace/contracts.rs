@@ -259,6 +259,9 @@ pub struct Entry {
     pub path: RelativePath,
     pub name: String,
     pub folder: bool,
+    pub size: Option<u64>,
+    /// Last modification timestamp in Unix epoch milliseconds, if provided.
+    pub modified_ms: Option<i64>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {

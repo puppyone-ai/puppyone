@@ -1313,6 +1313,8 @@ impl workspace::ports::DataPort for HostedFake {
                         .unwrap_or(key)
                         .to_string(),
                     folder: false,
+                    size: None,
+                    modified_ms: None,
                 });
             } else if prefix.is_empty()
                 && let Some(first) = rel_path.components().next()
@@ -1323,6 +1325,8 @@ impl workspace::ports::DataPort for HostedFake {
                         path: workspace::contracts::RelativePath::new(Path::new(&dir_name))?,
                         name: dir_name,
                         folder: true,
+                        size: None,
+                        modified_ms: None,
                     });
                 }
             }

@@ -13,7 +13,11 @@
 //!
 //! Renders **borrowed** handles to the window's first-class Context core and
 //! has zero coupling to `AgentBench`.
-use super::Surface;
+use super::{
+    Surface,
+    files_browser::{FilesBrowser, FilesBrowserEvent},
+};
+use std::path::PathBuf;
 use crate::{
     app::{
         chrome::window_frame::title_bar,
@@ -42,6 +46,7 @@ pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
     OpenFiles,
+    OpenFile(PathBuf),
     OpenScreen,
     OpenHistory,
     OpenCloudComputerSettings,
@@ -52,6 +57,7 @@ pub(super) enum ContextDrawerEvent {
 /// Dedicated outer right-drawer view for `WorkspaceView::Agent` (ADE View).
 pub(super) struct ContextDrawer {
     context: ContextHandles,
+    files_browser: Entity<FilesBrowser>,
     preferences: Entity<PreferencesStore>,
     surface: Surface,
     hosted_project: Option<String>,
@@ -66,6 +72,14 @@ impl ContextDrawer {
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
+        let explorer = context.explorer.clone();
+        let prefs = preferences.clone();
+        let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, cx));
+        cx.subscribe(&files_browser, |_, _, event: &FilesBrowserEvent, cx| {
+            let FilesBrowserEvent::OpenFile(path) = event;
+            cx.emit(ContextDrawerEvent::OpenFile(path.clone()));
+        })
+        .detach();
         cx.observe(&context.docs, |_, _, cx| cx.notify()).detach();
         cx.observe(&context.cloud_screen, |_, _, cx| cx.notify())
             .detach();
@@ -76,6 +90,7 @@ impl ContextDrawer {
         cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
         Self {
             context,
+            files_browser,
             preferences,
             surface,
             hosted_project: None,
@@ -91,7 +106,9 @@ impl ContextDrawer {
 
     pub fn set_hosted_project(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         if self.hosted_project != hosted_project {
-            self.hosted_project = hosted_project;
+            self.hosted_project = hosted_project.clone();
+            self.files_browser
+                .update(cx, |fb, cx| fb.set_hosted_project(hosted_project, cx));
             cx.notify();
         }
     }
@@ -103,9 +120,9 @@ impl ContextDrawer {
         cx.palette().canvas
     }
 
-    /// Workspace-relative path of the active document split into optional
-    /// parent segments (`"docs / guide / "`) and filename (`"README.md"`).
-    fn preview_path(&self, cx: &App) -> Option<(Option<String>, String)> {
+    /// Active document's return folder label and filename for the Finder `.back`
+    /// return bar above the opened editor inside `Files`.
+    fn preview_path(&self, cx: &App) -> Option<(String, String)> {
         let docs = self.context.docs.read(cx);
         let relative = docs
             .loading_active_pane()
@@ -118,18 +135,11 @@ impl ContextDrawer {
         if name.is_empty() {
             return None;
         }
-        let parent = relative
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| {
-                let joined = p
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(" / ");
-                format!("{joined} / ")
-            });
-        Some((parent, name))
+        let return_label = self
+            .files_browser
+            .read(cx)
+            .preview_return_label(&relative, cx);
+        Some((return_label, name))
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -330,62 +340,66 @@ impl ContextDrawer {
             .into_any_element()
     }
 
-    /// Quiet, borderless inline path caption above an opened document inside
-    /// `Files` (no second header bar or divider); clicking returns to the tree.
+    /// Finder-style 40px `.back` bar above an opened document inside `Files`
+    /// (`< {folder}` `/` **`{filename}`**); clicking `< {folder}` returns to the
+    /// active Finder view at the exact folder you opened the file from.
     fn render_preview_path(
         &self,
-        parent: Option<String>,
+        parent: String,
         filename: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
-        let ty = theme::ty().ui;
+        let tint = theme::alpha(t.hover, 0.9);
+        let sep_color = theme::mix(t.subtle, t.border, 0.45);
+        let back_fg = theme::mix(t.text, t.muted, 0.45);
         h_flex()
             .id("context-preview-bar")
             .debug_selector(|| "context-preview-bar".into())
             .w_full()
+            .h(px(40.))
             .flex_shrink_0()
-            .px(px(14.))
-            .pt(px(10.))
-            .pb(px(2.))
+            .px(px(8.))
+            .gap(px(6.))
             .items_center()
             .bg(t.canvas)
+            .border_b_1()
+            .border_color(t.divider)
             .child(
                 h_flex()
                     .id("context-preview-back")
-                    .group("context-preview-back")
                     .debug_selector(|| "context-preview-back".into())
-                    .min_w_0()
-                    .max_w_full()
+                    .flex_shrink_0()
+                    .max_w(px(180.))
+                    .h(px(28.))
+                    .pl(px(4.))
+                    .pr(px(8.))
                     .gap(px(4.))
                     .items_center()
-                    .text_size(px(ty.caption))
-                    .line_height(px(16.))
+                    .rounded(px(7.))
+                    .text_size(px(13.))
+                    .text_color(back_fg)
                     .cursor(theme::navigation_cursor())
+                    .hover(move |s| s.bg(tint).text_color(t.text))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)))
                     .child(
                         Icon::new("chevron-left")
-                            .with_size(px(12.))
-                            .stroke(1.6)
-                            .color(t.subtle),
+                            .with_size(px(15.))
+                            .stroke(1.65)
+                            .color(back_fg),
                     )
-                    .when_some(parent, |d, prefix| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(t.subtle)
-                                .group_hover("context-preview-back", move |s| s.text_color(t.text))
-                                .child(prefix),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(t.muted)
-                            .group_hover("context-preview-back", move |s| s.text_color(t.text))
-                            .child(filename),
-                    ),
+                    .child(div().min_w_0().truncate().child(parent)),
+            )
+            .child(div().flex_shrink_0().text_color(sep_color).child("/"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(filename),
             )
             .into_any_element()
     }
@@ -468,7 +482,7 @@ impl Render for ContextDrawer {
                 .into_any_element();
         }
         let body = match self.surface {
-            Surface::Files => self.context.explorer.clone().cached(fill()).into_any_element(),
+            Surface::Files => self.files_browser.clone().into_any_element(),
             Surface::Preview => match self.preview_path(cx) {
                 Some((parent, filename)) => v_flex()
                     .size_full()

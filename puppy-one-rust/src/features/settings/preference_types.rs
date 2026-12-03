@@ -319,6 +319,16 @@ pub struct RecentProject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fs_identity: Option<String>,
 }
+/// How the ADE View right-sidebar `Files` browser displays a folder (`ade-computer-identity` v2.1):
+/// Icons (`Grid`), List (`List`), or Outline (`Tree` — the classic Explorer tree).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AdeFilesView {
+    #[default]
+    Grid,
+    List,
+    Tree,
+}
 /// `HOMEPAGE_PROJECT_LAYOUTS`: how the Homepage arranges its projects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -406,6 +416,9 @@ pub struct Preferences {
     /// Active outer workspace shell (`files` or `agent`).
     #[serde(default)]
     pub workspace_view: WorkspaceView,
+    /// Active ADE View right-sidebar `Files` browser mode (`grid`, `list`, `tree`).
+    #[serde(default)]
+    pub ade_files_view: AdeFilesView,
 }
 /// A file pinned above a project's tree: enough to open it again without
 /// the tree loaded.
@@ -515,6 +528,7 @@ impl Default for Preferences {
             copied_template_checked: false,
             explorer_pins: Default::default(),
             workspace_view: WorkspaceView::Files,
+            ade_files_view: AdeFilesView::Grid,
         }
     }
 }

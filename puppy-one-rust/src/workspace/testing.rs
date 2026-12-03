@@ -75,6 +75,8 @@ impl DataPort for Memory {
             path: RelativePath::new("note.md".as_ref())?,
             name: "note.md".into(),
             folder: false,
+            size: None,
+            modified_ms: None,
         }])
     }
 }

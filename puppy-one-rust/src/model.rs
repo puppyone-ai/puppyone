@@ -26,6 +26,12 @@ pub struct Node {
     pub path: PathBuf,
     #[serde(skip)]
     pub loaded: bool,
+    /// File byte size when known (`None` for folders or providers without size metadata).
+    #[serde(skip)]
+    pub size: Option<u64>,
+    /// Last modification time in Unix epoch milliseconds, when provided.
+    #[serde(skip)]
+    pub modified_ms: Option<i64>,
     /// Last failed child read (`tree-folder-error`); cleared by a successful load.
     #[serde(skip)]
     pub error: Option<String>,
@@ -327,6 +333,37 @@ impl Tree {
             find(&self.roots, path)
         }
     }
+    /// Visibility-filtered, Finder-sorted (folders first, case-insensitive name)
+    /// immediate children of `path` (`""` for root or any loaded folder).
+    pub fn visible_children(&self, path: &Path) -> Option<Vec<&Node>> {
+        let children = self.loaded_children(path)?;
+        let mut visible: Vec<&Node> = children
+            .iter()
+            .filter(|n| !self.visibility.excluded(&n.path))
+            .collect();
+        visible.sort_by(|a, b| {
+            b.folder
+                .cmp(&a.folder)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Some(visible)
+    }
+    /// Read-only lookup of a node at `path`.
+    pub fn find(&self, path: &Path) -> Option<&Node> {
+        fn search<'a>(nodes: &'a [Node], path: &Path) -> Option<&'a Node> {
+            for n in nodes {
+                if n.path == path {
+                    return Some(n);
+                }
+                if let Some(found) = search(&n.children, path) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        search(&self.roots, path)
+    }
     pub fn attach_children(&mut self, path: &Path, children: Vec<Node>) {
         if let Some(node) = self.find_mut(path).filter(|node| node.folder) {
             node.children = children;
@@ -388,10 +425,13 @@ impl Tree {
         // entries that are still there instead of being copied.
         fn carry(old: Vec<Node>, new: &mut [Node]) -> bool {
             let changed = old.len() != new.len()
-                || old
-                    .iter()
-                    .zip(new.iter())
-                    .any(|(o, n)| o.path != n.path || o.name != n.name || o.folder != n.folder);
+                || old.iter().zip(new.iter()).any(|(o, n)| {
+                    o.path != n.path
+                        || o.name != n.name
+                        || o.folder != n.folder
+                        || o.size != n.size
+                        || o.modified_ms != n.modified_ms
+                });
             let mut old: HashMap<(PathBuf, bool), Node> = old
                 .into_iter()
                 .map(|o| ((o.path.clone(), o.folder), o))

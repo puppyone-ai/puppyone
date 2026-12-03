@@ -147,6 +147,18 @@ struct Listed {
     name: String,
     kind: String,
     size: u64,
+    #[serde(default)]
+    mtime_ms: Option<i64>,
+    #[serde(default, alias = "updated_at")]
+    modified_at: Option<String>,
+}
+fn parse_modified_ms(mtime_ms: Option<i64>, modified_at: Option<&str>) -> Option<i64> {
+    if let Some(ms) = mtime_ms {
+        return Some(ms);
+    }
+    modified_at
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.timestamp_millis())
 }
 pub(super) fn entries(value: serde_json::Value, parent: &RelativePath) -> Result<Vec<Entry>> {
     let values = value
@@ -168,11 +180,13 @@ pub(super) fn entries(value: serde_json::Value, parent: &RelativePath) -> Result
             {
                 return Err(invalid());
             }
-            let _ = row.size;
+            let folder = row.kind == "directory";
             Ok(Entry {
                 path: child(parent, &row.name)?,
                 name: row.name,
-                folder: row.kind == "directory",
+                folder,
+                size: (!folder).then_some(row.size),
+                modified_ms: parse_modified_ms(row.mtime_ms, row.modified_at.as_deref()),
             })
         })
         .collect()

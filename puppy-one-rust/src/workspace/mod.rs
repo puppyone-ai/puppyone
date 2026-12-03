@@ -436,6 +436,8 @@ impl Workspace {
                     name: row.name,
                     path: row.path.as_path().to_owned(),
                     folder: row.folder,
+                    size: row.size,
+                    modified_ms: row.modified_ms,
                     ..Default::default()
                 })
             })

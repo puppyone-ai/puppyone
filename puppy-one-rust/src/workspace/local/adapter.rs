@@ -160,6 +160,8 @@ impl DataPort for LocalProvider {
                     path: RelativePath::new(&n.path)?,
                     name: n.name,
                     folder: n.folder,
+                    size: n.size,
+                    modified_ms: n.modified_ms,
                 })
             })
             .collect()

@@ -206,6 +206,25 @@ impl ExplorerSession {
     pub fn is_folder(&self, path: &Path) -> bool {
         self.tree.is_folder(path)
     }
+    /// Ensures `path` (`""` for root, or a workspace-relative folder) has its
+    /// children loaded in the tree, emitting [`SessionEvent::LoadChildren`] if
+    /// not yet read. Returns `true` when already loaded.
+    pub fn ensure_loaded(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        if path.as_os_str().is_empty() || self.tree.loaded_children(path).is_some() {
+            return true;
+        }
+        if self.tree.find(path).is_some_and(|n| n.folder) {
+            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+        }
+        false
+    }
+    /// Retries a failed folder listing for `path`.
+    pub fn retry_folder_load(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.tree.retry_folder(path) {
+            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+            cx.notify();
+        }
+    }
     /// Metadata uses every hydrated node, including collapsed descendants.
     /// Retained editors resolve against their owner, never the active project.
     pub fn reference_context(
