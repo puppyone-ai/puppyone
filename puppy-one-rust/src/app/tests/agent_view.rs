@@ -765,6 +765,42 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
 /// panes rearrange on any edge (beside or above and below one another), and
 /// a pane closed gets a card of its own again (its chat keeps running,
 /// unseen).
+/// A computer is the list's outer group, set as a heading over its cards:
+/// shorter than a card, above them, and clicking it folds them away and
+/// brings them back.
+#[gpui::test]
+fn a_computer_is_a_heading_over_its_cards(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    sidebar.update(cx, |s, cx| {
+        s.add_saved_session_for_test("Weekly report", None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let heading = cx
+        .debug_bounds("agent-sidebar-machine")
+        .expect("This Mac's heading");
+    let card = cx.debug_bounds("agent-sidebar-row-0").expect("the card");
+    assert!(heading.bottom() <= card.top(), "the computer heads its cards");
+    assert!(
+        heading.size.height < card.size.height,
+        "a heading, not a row: {heading:?} vs {card:?}"
+    );
+
+    cx.simulate_click(heading.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-0").is_none(),
+        "folded, its cards go"
+    );
+    let heading = cx.debug_bounds("agent-sidebar-machine").unwrap();
+    cx.simulate_click(heading.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
+}
+
 #[gpui::test]
 fn cards_team_up_rearrange_and_take_out(cx: &mut TestAppContext) {
     use crate::features::agent_bench::{Axis, Edge, PaneTree, AgentBenchEvent};

@@ -36,7 +36,8 @@
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
-//! becomes a recorded conversation), `scroll-y:<by>,<x>,<y>` (a
+//! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
+//! Spaces and cards), `cloud-fixture` (its Cloud Machines), `scroll-y:<by>,<x>,<y>` (a
 //! wheel at a window point), `scroll-x:<by>,<x>,<y>` (a
 //! horizontal wheel at a window point), and in a file window `file-menu:<view|settings>` (a
 //! title bar menu), `file-edit` (a space typed at the end of the first
@@ -161,6 +162,11 @@ enum Step {
     AgentHistoryOpen,
     /// `chat-fixture`: the new chat becomes a recorded conversation.
     ChatFixture,
+    /// `sidebar-fixture`: the ADE sidebar's Spaces and cards, some running,
+    /// waiting or unread.
+    SidebarFixture,
+    /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
+    CloudFixture,
 }
 fn parse(text: &str) -> VecDeque<Step> {
     text.split(';')
@@ -269,6 +275,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-history" => Step::AgentHistory,
                 "agent-history-open" => Step::AgentHistoryOpen,
                 "chat-fixture" => Step::ChatFixture,
+                "sidebar-fixture" => Step::SidebarFixture,
+                "cloud-fixture" => Step::CloudFixture,
                 other => {
                     po_platform::diagnosticln!("Unknown capture step {other:?}");
                     return None;
@@ -666,6 +674,8 @@ impl Shell {
                     return false;
                 }
             }
+            Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
+            Step::CloudFixture => self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx)),
             Step::HostsFixture => {
                 const THIS: &str = "11111111-1111-4111-8111-111111111111";
                 let folder = |id: &str, name: &str, write: bool| {

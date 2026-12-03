@@ -13,6 +13,8 @@ use gpui::{prelude::*, *};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MachineMarkSize {
     Small,
+    /// A list heading's mark: smaller than the rows under it.
+    Compact,
     #[default]
     Medium,
     Large,
@@ -51,6 +53,7 @@ impl RenderOnce for MachineMark {
         // Side, corner radius and letter size by `data-size`.
         let (side, radius, text) = match self.size {
             MachineMarkSize::Small => (12., 3., ui.glyph),
+            MachineMarkSize::Compact => (14., 3.5, ui.glyph),
             MachineMarkSize::Medium => (16., 4., ui.micro),
             MachineMarkSize::Large => (22., 6., ui.meta),
         };
