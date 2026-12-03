@@ -159,6 +159,30 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_space_is_saved_folded() {
+        let mut l = Library::default();
+        let work = l.add_space(Machine::Local, "Work".into());
+        let home = l.add_space(Machine::Local, "Home".into());
+        l.insert_first(card("a"));
+        assert!(l.fold_space(&work, true));
+        assert!(!l.fold_space(&work, true), "already folded");
+        let saved = to_saved(&l).unwrap();
+        let back = read_library(saved.clone()).unwrap();
+        assert!(back.space(&work).unwrap().folded);
+        assert!(!back.space(&home).unwrap().folded);
+        let open_space = saved["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == home.as_str())
+            .unwrap();
+        assert!(
+            open_space.get("folded").is_none(),
+            "an open Space saves as before"
+        );
+    }
+
+    #[test]
     fn earlier_conversations_come_in_newest_first_with_their_folders() {
         let home = PathBuf::from("/Users/me");
         let records = serde_json::json!({ "version": 2, "records": [

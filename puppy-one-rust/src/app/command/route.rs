@@ -40,6 +40,7 @@ impl Shell {
                     | Command::ToggleFiles
                     | Command::TogglePreview
                     | Command::NewThread
+                    | Command::SearchSessions
                     | Command::SetWorkspaceView(_)
                     | Command::ToggleWorkspaceView
                     | Command::Changes
@@ -284,6 +285,16 @@ impl Shell {
                 self.agent
                     .sessions
                     .update(cx, |s, cx| s.new_session(None, window, cx));
+            }
+            Command::SearchSessions => {
+                if self.is_agent_view(cx) {
+                    if !self.panes.read(cx).explorer().open {
+                        self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
+                    }
+                    self.agent
+                        .sidebar
+                        .update(cx, |s, cx| s.focus_search(window, cx));
+                }
             }
             Command::SetWorkspaceView(next) => {
                 self.set_popover(None, cx);

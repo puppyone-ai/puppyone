@@ -37,7 +37,8 @@
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
-//! Spaces and cards), `cloud-fixture` (its Cloud Machines), `scroll-y:<by>,<x>,<y>` (a
+//! Spaces and cards), `cloud-fixture` (its Cloud Machines),
+//! `sidebar-search:<words>` (its search holds the words), `scroll-y:<by>,<x>,<y>` (a
 //! wheel at a window point), `scroll-x:<by>,<x>,<y>` (a
 //! horizontal wheel at a window point), and in a file window `file-menu:<view|settings>` (a
 //! title bar menu), `file-edit` (a space typed at the end of the first
@@ -167,6 +168,8 @@ enum Step {
     SidebarFixture,
     /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
     CloudFixture,
+    /// `sidebar-search:<words>`: the ADE sidebar's search holds the words.
+    SidebarSearch(String),
 }
 fn parse(text: &str) -> VecDeque<Step> {
     text.split(';')
@@ -277,6 +280,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "cloud-fixture" => Step::CloudFixture,
+                "sidebar-search" => Step::SidebarSearch(arg.to_string()),
                 other => {
                     po_platform::diagnosticln!("Unknown capture step {other:?}");
                     return None;
@@ -676,6 +680,12 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::CloudFixture => self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx)),
+            Step::SidebarSearch(words) => {
+                let words = words.clone();
+                self.agent
+                    .sidebar
+                    .update(cx, |s, cx| s.lab_search(&words, window, cx));
+            }
             Step::HostsFixture => {
                 const THIS: &str = "11111111-1111-4111-8111-111111111111";
                 let folder = |id: &str, name: &str, write: bool| {

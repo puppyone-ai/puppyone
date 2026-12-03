@@ -27,6 +27,9 @@ pub struct Space {
     pub name: String,
     #[serde(default)]
     pub machine: Machine,
+    /// The user folded it: the sidebar shows its heading only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
 }
 
 /// One session of a card: an Agent conversation or a terminal, or a new
@@ -591,9 +594,21 @@ impl Library {
                 id: id.clone(),
                 name,
                 machine,
+                folded: false,
             },
         );
         id
+    }
+    /// Space `id` folds to its heading, or opens again. Returns whether it
+    /// changed.
+    pub fn fold_space(&mut self, id: &str, folded: bool) -> bool {
+        match self.spaces.iter_mut().find(|s| s.id == id) {
+            Some(space) if space.folded != folded => {
+                space.folded = folded;
+                true
+            }
+            _ => false,
+        }
     }
     pub fn rename_space(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();

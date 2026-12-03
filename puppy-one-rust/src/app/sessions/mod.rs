@@ -1173,6 +1173,13 @@ impl Sessions {
         space
     }
 
+    pub fn fold_space(&mut self, id: &str, folded: bool, cx: &mut Context<Self>) {
+        if self.library.fold_space(id, folded) {
+            self.persist();
+        }
+        cx.notify();
+    }
+
     pub fn rename_space(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if self.library.rename_space(id, name) {
             self.persist();

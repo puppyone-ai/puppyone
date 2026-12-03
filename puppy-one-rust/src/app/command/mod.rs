@@ -47,6 +47,8 @@ pub enum Command {
     TogglePreview,
     /// Create a fresh Agent thread in Agent view (⌘T).
     NewThread,
+    /// Search the Agent view's sidebar (⌘K).
+    SearchSessions,
     /// Switch outer workspace shell explicitly (`Files` vs `Agent`).
     SetWorkspaceView(crate::features::settings::WorkspaceView),
     /// Toggle between `Files` and `Agent` outer workspace shells (⌘⇧A).
@@ -141,6 +143,7 @@ shell_actions! {
     ToggleFiles => ToggleFiles,
     TogglePreview => TogglePreview,
     NewThread => NewThread,
+    SearchSessions => SearchSessions,
     ToggleWorkspaceView => ToggleWorkspaceView,
     OpenSettings => Settings,
     OpenFolder => OpenFolder,

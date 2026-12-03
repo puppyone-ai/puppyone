@@ -45,6 +45,8 @@ use gpui_kit::{
 };
 use std::collections::HashSet;
 
+mod list;
+
 /// What Puppy Two's Agent sidebar asks of the window shell.
 pub(in crate::app) enum AgentSidebarEvent {
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
@@ -111,6 +113,10 @@ pub(super) struct AgentSidebar {
     renaming: Option<(Naming, Entity<TextInput>)>,
     archived_open: bool,
     scroll: ScrollHandle,
+    /// The search over the list (⌘K).
+    search: Entity<TextInput>,
+    /// Where each computer's block was last painted, for pinning headings.
+    seen: list::SeenBlocks,
     /// Dev captures (`cloud-fixture`): Cloud Machines listed without an
     /// account, and the one in use.
     #[cfg(feature = "dev-capture")]
@@ -156,6 +162,8 @@ impl AgentSidebar {
             renaming: None,
             archived_open: false,
             scroll: ScrollHandle::new(),
+            search: Self::search_input(window, cx),
+            seen: Default::default(),
             #[cfg(feature = "dev-capture")]
             lab_cloud: None,
         };
@@ -530,335 +538,6 @@ impl AgentSidebar {
         }
     }
 
-    /// A computer's heading, the list's outer group. It is set as a
-    /// heading, not a row: the meta size, semibold and grey, a mark smaller
-    /// than a card's tile, no fill. So the cards under it lead. Its status
-    /// gives way to its actions on hover.
-    fn machine_heading(
-        key: &str,
-        mark: AnyElement,
-        name: SharedString,
-        status: Option<AnyElement>,
-        actions: Vec<AnyElement>,
-        t: &Theme,
-    ) -> Stateful<Div> {
-        let group = SharedString::from(format!("agent-sidebar-machine-{key}"));
-        let has_actions = !actions.is_empty();
-        let hover_text = t.text;
-        h_flex()
-            .id(group.clone())
-            .group(group.clone())
-            .relative()
-            .flex_shrink_0()
-            .h(px(HEADING_HEIGHT))
-            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + 2.))
-            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .gap(px(7.))
-            .items_center()
-            .text_size(px(theme::ty().left.meta))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::mix(t.muted, t.subtle, 0.6))
-            .hover(move |s| s.text_color(hover_text))
-            .child(
-                div()
-                    .size(px(HEADING_GLYPH))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(mark),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .children(status.map(|status| {
-                div()
-                    .flex_shrink_0()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(has_actions, |d| {
-                        d.group_hover(group.clone(), |s| s.invisible())
-                    })
-                    .child(status)
-            }))
-            .when(has_actions, |d| {
-                d.child(
-                    h_flex()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(2.))
-                        .items_center()
-                        .gap(px(metric::TREE_ROW_ACTION_GAP))
-                        .invisible()
-                        .group_hover(group, |s| s.visible())
-                        .children(actions),
-                )
-            })
-    }
-
-    /// The most pressing mark among `machine`'s listed cards: what its
-    /// heading shows while its block is folded.
-    fn machine_status(s: &Sessions, machine: &Machine) -> Option<Mark> {
-        s.library()
-            .cards
-            .iter()
-            .filter(|c| &c.machine == machine && s.listed(c))
-            .filter_map(|c| s.card_mark(c))
-            .max()
-    }
-
-    /// This Mac's block: its heading, then its Spaces and loose cards unless
-    /// folded. Hovering the heading offers a new Space. While a hosted Cloud
-    /// Project is active, clicking the heading returns to local work;
-    /// otherwise it folds the block.
-    fn render_local_block(
-        &self,
-        s: &Sessions,
-        index: &mut usize,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> (AnyElement, bool) {
-        let machine = Machine::Local;
-        let hosted = s.hosted_open(cx);
-        let expanded = !self.local_folded;
-        let status = (!expanded)
-            .then(|| Self::machine_status(s, &machine))
-            .flatten()
-            .map(|mark| Self::status_mark(mark, "machine-local", t));
-        let new_space = RowActionButton::new(
-            "agent-sidebar-new-space",
-            Icon::new("plus").small().stroke(1.8),
-        )
-        .label(tr("puppytwo.sidebar.newSpace"))
-        .on_click(cx.listener(|s, _, window, cx| {
-            cx.stop_propagation();
-            s.new_space(Machine::Local, None, window, cx);
-        }))
-        .into_any_element();
-        let mark = Icon::product(ProductIcon::Local)
-            .with_size(px(HEADING_GLYPH))
-            .stroke(1.8)
-            .color(t.muted)
-            .into_any_element();
-        let heading = Self::machine_heading(
-            "local",
-            mark,
-            super::agent_bench::this_machine_label().into(),
-            status,
-            vec![new_space],
-            t,
-        )
-        .debug_selector(|| "agent-sidebar-machine".into())
-        .cursor(theme::clickable_cursor())
-        .on_click(cx.listener(move |s, _, window, cx| {
-            if hosted {
-                s.return_to_local(window, cx);
-            } else {
-                s.local_folded = !s.local_folded;
-                cx.notify();
-            }
-        }));
-        let mut block = v_flex().w_full().child(heading);
-        let first = *index;
-        let mut shows = false;
-        if expanded {
-            let spaces: Vec<Space> = s.library().spaces_of(&machine).cloned().collect();
-            for space in &spaces {
-                block = block.child(self.render_space(s, space, index, t, cx));
-            }
-            let loose = Place::loose(machine);
-            let cards = s.listed_rows(&loose);
-            if !spaces.is_empty() {
-                block = block.child(self.render_heading(
-                    "chats",
-                    tr("puppytwo.sidebar.chats").into(),
-                    loose.clone(),
-                    Vec::new(),
-                    t,
-                    cx,
-                ));
-            }
-            for card in &cards {
-                block = block.child(self.render_row(s, card, &loose, *index, t, cx));
-                *index += 1;
-            }
-            shows |= !spaces.is_empty();
-        }
-        // Open, for the hairlines between computers, when it shows a row.
-        (block.into_any_element(), shows || *index > first)
-    }
-
-    /// A quiet heading (a Space's name, or "Chats"): a card dropped on it
-    /// goes first in its place; a pane dropped on it becomes a card there.
-    fn render_heading(
-        &self,
-        key: &str,
-        name: SharedString,
-        place: Place,
-        actions: Vec<AnyElement>,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let group = SharedString::from(format!("agent-sidebar-heading-{key}"));
-        let renaming = place
-            .space
-            .as_ref()
-            .and_then(|s| {
-                self.renaming
-                    .as_ref()
-                    .filter(|(n, _)| *n == Naming::Space(s.clone()))
-            })
-            .map(|(_, input)| input.clone());
-        let label: AnyElement = match renaming {
-            Some(input) => div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(theme::ty().left.content))
-                .text_color(t.text)
-                .child(input)
-                .into_any_element(),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(name)
-                .into_any_element(),
-        };
-        let selector = format!("agent-sidebar-heading-{key}");
-        let pane_place = place.clone();
-        h_flex()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .group(group.clone())
-            .mt(px(6.))
-            .h(px(26.))
-            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
-            .pr(px(2.))
-            .items_center()
-            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .text_size(px(theme::ty().left.meta))
-            .text_color(t.subtle)
-            .drag_over::<CardDrag>({
-                let hover = t.hover;
-                move |style, _, _, _| style.bg(hover)
-            })
-            .drag_over::<PaneDrag>({
-                let hover = t.hover;
-                move |style, _, _, _| style.bg(hover)
-            })
-            .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
-                s.move_card(&drag.card, place.clone(), None, cx);
-            }))
-            .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
-                s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
-            }))
-            .child(label)
-            .child(
-                h_flex()
-                    .gap(px(metric::TREE_ROW_ACTION_GAP))
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .children(actions),
-            )
-            .into_any_element()
-    }
-
-    fn render_space(
-        &self,
-        s: &Sessions,
-        space: &Space,
-        index: &mut usize,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let place = Place {
-            machine: space.machine.clone(),
-            space: Some(space.id.clone()),
-        };
-        let (new_in, menu_for) = (space.id.clone(), space.id.clone());
-        let actions = vec![
-            RowActionButton::new(
-                SharedString::from(format!("agent-sidebar-space-new-{}", space.id)),
-                Icon::new("plus").small().stroke(1.8),
-            )
-            .label(tr("puppytwo.sidebar.newChatHere"))
-            .on_click(cx.listener(move |s, _, window, cx| {
-                cx.stop_propagation();
-                s.new_session(Some(new_in.clone()), window, cx);
-            }))
-            .into_any_element(),
-            RowActionButton::more(SharedString::from(format!(
-                "agent-sidebar-space-more-{}",
-                space.id
-            )))
-            .label(tr("puppytwo.sidebar.more"))
-            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                s.open_menu(MenuTarget::Space(menu_for.clone()), e.position(), cx);
-            }))
-            .into_any_element(),
-        ];
-        let right_click = space.id.clone();
-        let heading = div()
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    s.open_menu(MenuTarget::Space(right_click.clone()), e.position, cx);
-                }),
-            )
-            .child(self.render_heading(
-                &space.id,
-                space.name.clone().into(),
-                place.clone(),
-                actions,
-                t,
-                cx,
-            ));
-        let cards = s.listed_rows(&place);
-        let mut block = v_flex().w_full().child(heading);
-        if cards.is_empty() {
-            let (drop_place, pane_place) = (place.clone(), place.clone());
-            block = block.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "agent-sidebar-space-empty-{}",
-                        space.id
-                    )))
-                    .h(px(28.))
-                    .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT
-                        + metric::SIDEBAR_ICON_SLOT
-                        + 8.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-                    .text_size(px(theme::ty().left.meta))
-                    .text_color(theme::alpha(t.subtle, 0.8))
-                    .drag_over::<CardDrag>({
-                        let hover = t.hover;
-                        move |style, _, _, _| style.bg(hover)
-                    })
-                    .drag_over::<PaneDrag>({
-                        let hover = t.hover;
-                        move |style, _, _, _| style.bg(hover)
-                    })
-                    .on_drop(cx.listener(move |s, drag: &CardDrag, _, cx| {
-                        s.move_card(&drag.card, drop_place.clone(), None, cx);
-                    }))
-                    .on_drop(cx.listener(move |s, drag: &PaneDrag, window, cx| {
-                        s.drop_pane(drag.tab, None, pane_place.clone(), window, cx);
-                    }))
-                    .child(tr("puppytwo.sidebar.dropHere")),
-            );
-        }
-        for card in &cards {
-            block = block.child(self.render_row(s, card, &place, *index, t, cx));
-            *index += 1;
-        }
-        block.into_any_element()
-    }
-
     fn render_archived(&self, s: &Sessions, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
         if s.library().archived.is_empty() {
             return None;
@@ -983,288 +662,6 @@ impl AgentSidebar {
             self.collapsed_cloud.insert(project_id);
         }
         cx.notify();
-    }
-
-    /// One Cloud Machine (`CloudEntry`), a peer of This Mac: its heading,
-    /// wearing its owning Org's livery, then its Spaces and loose cards. The
-    /// machine in use (or holding the card shown) opens; the others fold to
-    /// their heading and its status. Clicking a folded machine switches to
-    /// it; clicking the open one folds it.
-    #[allow(clippy::too_many_arguments)]
-    fn render_cloud_machine_block(
-        &self,
-        s: &Sessions,
-        entry: &CloudEntry,
-        owning_org: Option<&CloudMachine>,
-        active_hosted: Option<&str>,
-        index: &mut usize,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> (AnyElement, bool) {
-        let is_active = active_hosted == Some(entry.id.as_str());
-        let is_live = s.is_cloud_live(&entry.id, cx);
-        let is_connecting = !is_live
-            && (self.opening_cloud.as_deref() == Some(entry.id.as_str())
-                || matches!(
-                    s.cloud_state(&entry.id, cx),
-                    CloudConnectionState::Connecting { .. }
-                ));
-        let machine_id = Machine::Cloud(entry.id.clone());
-        let holds_shown = s
-            .shown()
-            .and_then(|id| s.library().card(id))
-            .is_some_and(|card| card.machine == machine_id);
-        let expanded = (is_active || holds_shown) && !self.collapsed_cloud.contains(&entry.id);
-        let folded_mark = (!expanded)
-            .then(|| Self::machine_status(s, &machine_id))
-            .flatten();
-        let status: Option<AnyElement> = if is_connecting {
-            Some(
-                Spinner::new(
-                    SharedString::from(format!("agent-sidebar-cloud-opening-{}", entry.id)),
-                    theme::alpha(t.muted, 0.35),
-                    t.text,
-                )
-                .into_any_element(),
-            )
-        } else if let Some(mark) = folded_mark {
-            Some(Self::status_mark(mark, &format!("machine-{}", entry.id), t))
-        } else {
-            is_live.then(|| dot(6., t.success).into_any_element())
-        };
-        let new_chat_id = entry.id.clone();
-        let new_chat = RowActionButton::new(
-            SharedString::from(format!("agent-sidebar-cloud-new-{}", entry.id)),
-            Icon::new("plus").small().stroke(1.8),
-        )
-        .label(tr("cloud.agent.sidebar.newTeamChat"))
-        .on_click(cx.listener(move |s, _, window, cx| {
-            cx.stop_propagation();
-            s.open_cloud_project(new_chat_id.clone(), true, window, cx);
-        }))
-        .into_any_element();
-        let mark: AnyElement = match owning_org {
-            Some(org) => crate::features::cloud::machine_mark(org)
-                .size(MachineMarkSize::Compact)
-                .into_any_element(),
-            None => Icon::product(ProductIcon::Cloud)
-                .with_size(px(HEADING_GLYPH))
-                .stroke(1.8)
-                .color(if is_active { t.brand_blue } else { t.muted })
-                .into_any_element(),
-        };
-        let selector = format!("agent-sidebar-cloud-project-{}", entry.id);
-        let (click_id, right_id) = (entry.id.clone(), entry.id.clone());
-        let heading = Self::machine_heading(
-            &entry.id,
-            mark,
-            entry.name.clone().into(),
-            status,
-            vec![new_chat],
-            t,
-        )
-        .debug_selector(move || selector.clone())
-        .cursor(theme::clickable_cursor())
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                s.open_menu(MenuTarget::CloudMachine(right_id.clone()), e.position, cx);
-            }),
-        )
-        .on_click(cx.listener(move |s, _, window, cx| {
-            if is_active {
-                s.toggle_cloud_project_collapsed(click_id.clone(), cx);
-            } else {
-                s.open_cloud_project(click_id.clone(), false, window, cx);
-            }
-        }));
-        let mut block = v_flex().w_full().child(heading);
-        let first = *index;
-        let mut shows = false;
-        if expanded {
-            let spaces: Vec<Space> = s.library().spaces_of(&machine_id).cloned().collect();
-            shows = !spaces.is_empty();
-            for space in &spaces {
-                block = block.child(self.render_space(s, space, index, t, cx));
-            }
-            let loose = Place::loose(machine_id);
-            let loose_cards = s.listed_rows(&loose);
-            if !spaces.is_empty() && !loose_cards.is_empty() {
-                block = block.child(self.render_heading(
-                    &format!("cloud-chats-{}", entry.id),
-                    tr("puppytwo.sidebar.chats").into(),
-                    loose.clone(),
-                    Vec::new(),
-                    t,
-                    cx,
-                ));
-            }
-            for card in &loose_cards {
-                block = block.child(self.render_row(s, card, &loose, *index, t, cx));
-                *index += 1;
-            }
-        }
-        (block.into_any_element(), shows || *index > first)
-    }
-
-    /// Every Cloud Machine's block (see [`Self::render_cloud_machine_block`]),
-    /// or one heading saying the list is loading or failed. Personal/Team Org
-    /// is ownership and livery, never a tier of its own.
-    fn render_cloud_machines(
-        &self,
-        s: &Sessions,
-        index: &mut usize,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> Vec<(AnyElement, bool)> {
-        #[cfg(feature = "dev-capture")]
-        if let Some((entries, active)) = &self.lab_cloud {
-            return self.cloud_blocks(s, entries, Some(active), index, t, cx);
-        }
-        let cloud_on = crate::features::flags::cloud_enabled(&self.preferences, cx);
-        let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let active_hosted = s.hosted_project(cx);
-        if !(cloud_on && signed_in) && active_hosted.is_none() {
-            return Vec::new();
-        }
-        let catalog = self.catalog.read(cx);
-        let mut entries: Vec<CloudEntry> = match &catalog.state {
-            CatalogState::Ready(list) => list.clone(),
-            _ => Vec::new(),
-        };
-        entries.sort_by(|a, b| {
-            let at = catalog.activity.get(&a.id).copied().or(a.updated);
-            let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-        });
-        if let Some(active_id) = &active_hosted
-            && !entries.iter().any(|e| &e.id == active_id)
-        {
-            let name = self
-                .active_cloud_name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
-            entries.insert(
-                0,
-                CloudEntry {
-                    id: active_id.clone(),
-                    name,
-                    org: None,
-                    updated: None,
-                    can_rename: false,
-                    can_delete: false,
-                },
-            );
-        }
-        let cloud_mark = || {
-            Icon::product(ProductIcon::Cloud)
-                .with_size(px(HEADING_GLYPH))
-                .stroke(1.8)
-                .color(t.muted)
-                .into_any_element()
-        };
-        if entries.is_empty() {
-            let heading = match &catalog.state {
-                CatalogState::Loading => Self::machine_heading(
-                    "cloud-loading",
-                    cloud_mark(),
-                    tr("cloud.home.loading").into(),
-                    Some(
-                        Spinner::new(
-                            "agent-sidebar-cloud-loading-spinner",
-                            theme::alpha(t.muted, 0.35),
-                            t.muted,
-                        )
-                        .into_any_element(),
-                    ),
-                    Vec::new(),
-                    t,
-                )
-                .debug_selector(|| "agent-sidebar-cloud-loading".into()),
-                CatalogState::Failed => Self::machine_heading(
-                    "cloud-retry",
-                    cloud_mark(),
-                    format!(
-                        "{} · {}",
-                        tr("cloud.home.location.cloud"),
-                        tr("common.action.retry")
-                    )
-                    .into(),
-                    None,
-                    Vec::new(),
-                    t,
-                )
-                .debug_selector(|| "agent-sidebar-cloud-retry".into())
-                .cursor(theme::clickable_cursor())
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::RefreshCloudCatalog);
-                })),
-                CatalogState::Idle | CatalogState::Ready(_) => return Vec::new(),
-            };
-            return vec![(heading.into_any_element(), false)];
-        }
-        self.cloud_blocks(s, &entries, active_hosted.as_deref(), index, t, cx)
-    }
-
-    fn cloud_blocks(
-        &self,
-        s: &Sessions,
-        entries: &[CloudEntry],
-        active_hosted: Option<&str>,
-        index: &mut usize,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> Vec<(AnyElement, bool)> {
-        let cloud_orgs: Vec<CloudMachine> = crate::features::cloud::global_machines_read(cx)
-            .map(|m| m.machines().to_vec())
-            .unwrap_or_default();
-        entries
-            .iter()
-            .map(|entry| {
-                let owning_org = entry
-                    .org
-                    .as_deref()
-                    .and_then(|org_id| cloud_orgs.iter().find(|org| org.id == org_id));
-                self.render_cloud_machine_block(s, entry, owning_org, active_hosted, index, t, cx)
-            })
-            .collect()
-    }
-
-    /// Dev captures (`cloud-fixture`): five Cloud Machines, the first in
-    /// use.
-    #[cfg(feature = "dev-capture")]
-    pub(in crate::app) fn lab_cloud(&mut self, cx: &mut Context<Self>) {
-        let entry = |id: &str, name: &str| CloudEntry {
-            id: id.into(),
-            name: name.into(),
-            org: None,
-            updated: None,
-            can_rename: false,
-            can_delete: false,
-        };
-        let entries = vec![
-            entry("lab-puppy-issues", "puppy-issues"),
-            entry("lab-5d5c", "My project 5D5C"),
-            entry("lab-68d5", "My project 68D5"),
-            entry("lab-44f1", "My project 44F1"),
-            entry("lab-to-do", "To-Do-List"),
-        ];
-        self.lab_cloud = Some((entries, "lab-puppy-issues".into()));
-        cx.notify();
-    }
-
-    /// The hairline between two computers when either shows its cards;
-    /// folded computers stack without one.
-    fn rule(t: &Theme) -> Div {
-        div()
-            .flex_shrink_0()
-            .mx(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
-            .my(px(8.))
-            .h(px(HAIRLINE))
-            .bg(t.border)
     }
 
     /// Shared User / Account footer decoupled from IDE View's chrome and
@@ -1586,34 +983,7 @@ impl Render for AgentSidebar {
         let cx: &Context<Self> = cx;
         let s = self.sessions.read(cx);
         let t = cx.palette();
-        // Cards are numbered in the order they show, for captures and tests.
-        let mut index = 0;
-        let (local, mut open) = self.render_local_block(s, &mut index, &t, cx);
-        let clouds = self.render_cloud_machines(s, &mut index, &t, cx);
-        let mut list = v_flex()
-            .w_full()
-            .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
-            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-            .pt(px(8.))
-            .pb(px(12.))
-            .child(local);
-        if let Some(&(_, first_open)) = clouds.first() {
-            if open || first_open {
-                list = list.child(Self::rule(&t));
-            }
-            let mut section = v_flex()
-                .id("agent-sidebar-cloud-projects")
-                .debug_selector(|| "agent-sidebar-cloud-projects".into())
-                .w_full();
-            for (at, (block, block_open)) in clouds.into_iter().enumerate() {
-                if at > 0 && (open || block_open) {
-                    section = section.child(Self::rule(&t));
-                }
-                section = section.child(block);
-                open = block_open;
-            }
-            list = list.child(section);
-        }
+        let (list, pinned) = self.render_list(s, &t, cx);
         // The space below the cards takes a pane as a card of This Mac's own.
         let pane_place = Place::loose(Machine::Local);
         let rest = div()
@@ -1637,6 +1007,7 @@ impl Render for AgentSidebar {
             .size_full()
             .bg(t.sidebar)
             .text_color(t.sidebar_text)
+            .child(self.render_search(&t, cx))
             .child(
                 div()
                     .id("agent-sidebar-scroll-frame")
@@ -1649,9 +1020,12 @@ impl Render for AgentSidebar {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            // A scroll moves the pinned heading: draw again.
+                            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
                             .child(list)
                             .child(rest),
                     )
+                    .children(pinned)
                     .child(crate::ui::scrollbar::vertical(
                         "agent-sidebar-scrollbar",
                         &self.scroll,

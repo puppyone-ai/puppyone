@@ -1,8 +1,8 @@
 //! Global shell keybindings and application-scoped menu actions.
 use crate::app::command::{
     CloseWindow, Escape, Minimize, NewThread, NewWindow, NextEditor, OpenSettings,
-    PasteTemplateLink, PreviousEditor, Quit, Save, ToggleExplorer, ToggleFiles, ToggleFullScreen,
-    ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
+    PasteTemplateLink, PreviousEditor, Quit, Save, SearchSessions, ToggleExplorer, ToggleFiles,
+    ToggleFullScreen, ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
 };
 use gpui::*;
 
@@ -28,6 +28,7 @@ pub fn bind_keys_for_conventions(
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-n", NewWindow, None),
         KeyBinding::new("secondary-t", NewThread, None),
+        KeyBinding::new("secondary-k", SearchSessions, None),
         KeyBinding::new("secondary-\\", ToggleExplorer, None),
         KeyBinding::new("secondary-j", ToggleRightSidebar, None),
         KeyBinding::new("secondary-shift-e", ToggleFiles, None),

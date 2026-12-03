@@ -783,7 +783,10 @@ fn a_computer_is_a_heading_over_its_cards(cx: &mut TestAppContext) {
         .debug_bounds("agent-sidebar-machine")
         .expect("This Mac's heading");
     let card = cx.debug_bounds("agent-sidebar-row-0").expect("the card");
-    assert!(heading.bottom() <= card.top(), "the computer heads its cards");
+    assert!(
+        heading.bottom() <= card.top(),
+        "the computer heads its cards"
+    );
     assert!(
         heading.size.height < card.size.height,
         "a heading, not a row: {heading:?} vs {card:?}"
@@ -799,6 +802,130 @@ fn a_computer_is_a_heading_over_its_cards(cx: &mut TestAppContext) {
     cx.simulate_click(heading.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
+}
+
+/// A Space folds to its heading, which then counts its cards; the fold is
+/// the user's arrangement and is kept with it.
+#[gpui::test]
+fn a_space_folds_to_its_heading(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let work = sessions.update(cx, |s, cx| {
+        let work = s.add_space_for_test("Work");
+        s.add_saved_session_for_test("Weekly report", None);
+        s.add_saved_session_for_test("Fix login", None);
+        cx.notify();
+        work
+    });
+    for title in ["Weekly report", "Fix login"] {
+        let card = sessions
+            .read_with(cx, |s, _| s.card_for_test(title))
+            .unwrap();
+        sessions.update(cx, |s, cx| s.move_for_test(&card, Some(work.clone()), cx));
+    }
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-1").is_some());
+
+    let heading = Box::leak(format!("agent-sidebar-heading-{work}").into_boxed_str());
+    let at = cx.debug_bounds(heading).expect("the Space's heading");
+    cx.simulate_click(at.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-0").is_none(),
+        "folded, its cards go"
+    );
+    assert!(sessions.read_with(cx, |s, _| s.library().space(&work).unwrap().folded));
+
+    let at = cx.debug_bounds(heading).unwrap();
+    cx.simulate_click(at.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-1").is_some());
+    assert!(!sessions.read_with(cx, |s, _| s.library().space(&work).unwrap().folded));
+}
+
+/// ⌘K puts the keys in the sidebar's search: the list keeps the cards it
+/// finds, says so when it finds none, Enter shows the first one found and
+/// Escape brings the whole list back.
+#[gpui::test]
+fn the_search_keeps_the_cards_it_finds(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    sessions.update(cx, |s, cx| {
+        s.add_saved_session_for_test("Weekly report", None);
+        s.add_saved_session_for_test("Fix login", None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-1").is_some());
+
+    command(&view, cx, Command::SearchSessions);
+    cx.simulate_input("LOGIN");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-1").is_none(),
+        "only the card found stays"
+    );
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let fix = sessions.read_with(cx, |s, _| s.card_for_test("Fix login"));
+    assert_eq!(sessions.read_with(cx, |s, _| s.shown_for_test()), fix);
+
+    // The card took the keys; ⌘K gives them back to the search.
+    command(&view, cx, Command::SearchSessions);
+    cx.simulate_input("zzz");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-no-matches").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-row-0").is_none());
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-1").is_some(),
+        "the whole list again"
+    );
+}
+
+/// Scrolled past, a computer's heading stays at the top of the list while
+/// its cards still show.
+#[gpui::test]
+fn a_scrolled_computers_heading_stays_on_top(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(420.)));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    sessions.update(cx, |s, cx| {
+        for n in 0..24 {
+            s.add_saved_session_for_test(&format!("Chat {n}"), None);
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-pinned").is_none());
+    let first = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    cx.simulate_event(ScrollWheelEvent {
+        position: first.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
+        ..Default::default()
+    });
+    draw(cx);
+    draw(cx);
+    let pinned = cx
+        .debug_bounds("agent-sidebar-pinned")
+        .expect("This Mac's heading stays on top");
+    let frame = cx.debug_bounds("agent-sidebar-search").unwrap();
+    assert!(
+        (pinned.top() - frame.bottom()).abs() < px(8.),
+        "pinned under the search: {pinned:?} vs {frame:?}"
+    );
 }
 
 #[gpui::test]
