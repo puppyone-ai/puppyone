@@ -2,7 +2,10 @@
 //! `LogicalPosition`/`LogicalSize`, async custom protocol handlers for
 //! `puppyone-preview` & `puppyone-local`, and WebView2 runtime detection).
 use super::{allow_navigation, prepare_protocol_response, response};
-use crate::platform::webview::{Content, LOCAL_SCHEME, PreparedContent, SCHEME, entry_url};
+use crate::{
+    platform::webview::{Content, LOCAL_SCHEME, PreparedContent, SCHEME, entry_url},
+    web_host::compositor::LocalOcclusion,
+};
 use std::{borrow::Cow, cell::Cell};
 
 pub(super) const SUPPORTED: bool = true;
@@ -236,10 +239,12 @@ impl BackendHost {
         let _ = self.view.set_visible(show);
     }
 
-    pub(super) fn apply_cutouts(&self, holes: &[[f32; 5]], _size: (f32, f32)) -> bool {
+    pub(super) fn apply_occlusion(&self, occlusion: &LocalOcclusion) -> bool {
         // Win32 child HWNDs cannot cut rounded floating-menu holes cleanly;
-        // hide the child HWND whenever a floating surface intersects it.
-        holes.is_empty()
+        // hide the child HWND only when an opaque floating overlay (`visual_holes`)
+        // intersects it. Transparent resize lanes (`passthrough_rects`) and
+        // `drag_shield` must NEVER hide the WebView.
+        occlusion.visual_holes.is_empty()
     }
 
     pub(super) fn yield_focus_to_window(&self) {}

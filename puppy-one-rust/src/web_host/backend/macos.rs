@@ -4,7 +4,10 @@
 use super::{allow_navigation, macos_stream};
 use crate::{
     platform::webview::{Content, PreparedContent, entry_url},
-    web_host::{crop_png_bytes, in_holes},
+    web_host::{
+        compositor::{LocalOcclusion, in_holes},
+        crop_png_bytes,
+    },
 };
 use objc2::{
     class, msg_send,
@@ -20,10 +23,19 @@ use wry::{WebViewBuilderExtMacos, WebViewExtMacOS};
 pub(super) const SUPPORTED: bool = true;
 pub(super) const SUPPORTS_CUTOUTS: bool = true;
 
+/// Hit-test pass-through rule for one `PuppyOneWebContentClip` view.
+#[derive(Default)]
+struct HitRule {
+    /// Regions (`x, y, w, h` from top-left) that let pointer events pass
+    /// through to GPUI (union of visual cutouts and transparent resize sashes).
+    rects: Vec<[f32; 4]>,
+    /// Active drag-resize shield: pass every pointer event through to GPUI.
+    pass_all: bool,
+}
+
 thread_local! {
-    /// Where each clipping view lets the pointer through (`x, y, w, h` from
-    /// its top-left), by [`clip_key`].
-    static HOLES: RefCell<HashMap<usize, Vec<[f32; 4]>>> = RefCell::new(Default::default());
+    /// Where each clipping view lets the pointer through, by [`clip_key`].
+    static HIT_RULES: RefCell<HashMap<usize, HitRule>> = RefCell::new(Default::default());
     /// Live `NSWindow` pointer -> `(gpui window_key, active WebHost count)`.
     static NS_WINDOWS: RefCell<HashMap<usize, (u64, usize)>> = RefCell::new(Default::default());
     /// Process-lifetime local AppKit event monitor tracking pointer moves and
@@ -56,7 +68,7 @@ impl Drop for BackendHost {
         self.yield_focus_to_window();
         unregister_ns_window(self.ns_window.replace(0));
         if let Some(clip) = self.clip.borrow_mut().take() {
-            HOLES.with(|all| all.borrow_mut().remove(&clip_key(&clip)));
+            HIT_RULES.with(|all| all.borrow_mut().remove(&clip_key(&clip)));
             // SAFETY: a live NSView on the main thread.
             unsafe {
                 let _: () = msg_send![&*clip, removeFromSuperview];
@@ -222,9 +234,12 @@ impl BackendHost {
         let _ = self.view.set_visible(show);
     }
 
-    pub(super) fn apply_cutouts(&self, holes: &[[f32; 5]], size: (f32, f32)) -> bool {
-        self.mask(holes, size);
-        self.let_through(holes);
+    pub(super) fn apply_occlusion(&self, occlusion: &LocalOcclusion) -> bool {
+        // Only opaque floating overlays (`visual_holes`) cut a visual mask;
+        // transparent resize lanes and drag shields pass pointer events through
+        // via `hitTest:` without punching visual stripes into HTML content.
+        self.mask(&occlusion.visual_holes, occlusion.size);
+        self.let_through(&occlusion.passthrough_rects, occlusion.drag_shield);
         true
     }
 
@@ -309,17 +324,22 @@ impl BackendHost {
         }
     }
 
-    fn let_through(&self, holes: &[[f32; 5]]) {
+    fn let_through(&self, rects: &[[f32; 4]], pass_all: bool) {
         let Some(clip) = self.clip.borrow().as_ref().map(clip_key) else {
             return;
         };
-        let holes: Vec<[f32; 4]> = holes.iter().map(|&[x, y, w, h, _]| [x, y, w, h]).collect();
-        HOLES.with(|all| {
+        HIT_RULES.with(|all| {
             let mut all = all.borrow_mut();
-            if holes.is_empty() {
+            if rects.is_empty() && !pass_all {
                 all.remove(&clip);
             } else {
-                all.insert(clip, holes);
+                all.insert(
+                    clip,
+                    HitRule {
+                        rects: rects.to_vec(),
+                        pass_all,
+                    },
+                );
             }
         });
     }
@@ -548,8 +568,11 @@ pub(crate) fn clip_class() -> &'static AnyClass {
             let bounds: CgRect = msg_send![this, bounds];
             let (x, y) = (local.x as f32, (bounds.height - local.y) as f32);
             let key = std::ptr::from_ref(this) as usize;
-            let through =
-                HOLES.with(|all| all.borrow().get(&key).is_some_and(|h| in_holes(h, x, y)));
+            let through = HIT_RULES.with(|all| {
+                all.borrow()
+                    .get(&key)
+                    .is_some_and(|rule| rule.pass_all || in_holes(&rule.rects, x, y))
+            });
             if through {
                 return std::ptr::null_mut();
             }

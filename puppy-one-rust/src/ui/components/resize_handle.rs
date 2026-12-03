@@ -11,7 +11,10 @@
 //!
 //! The owner positions and sizes the lane (`Styled`) and runs the drag from
 //! [`on_drag_start`](ResizeHandle::on_drag_start).
-use crate::{theme, ui::appearance::ActiveAppearance};
+use crate::{
+    theme,
+    ui::{appearance::ActiveAppearance, native_surface},
+};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable, StyledExt as _};
 use std::rc::Rc;
@@ -178,7 +181,18 @@ impl RenderOnce for ResizeHandle {
         });
         self.base
             .group(group.clone())
-            .when(grabbable, |d| d.cursor(cursor))
+            .when(grabbable, |d| {
+                d.cursor(cursor)
+                    // Transparent hit lane must receive pointer events over
+                    // OS-native child WebViews without punching a visual hole
+                    // into page content or hiding WebView2 on Windows.
+                    .child(native_surface::pointer_passthrough(0.))
+            })
+            .when(self.resizing, |d| {
+                // Shield all native child WebViews across the window while
+                // dragging so fast pointer sweeps never stall or drop mouse-up.
+                d.child(native_surface::drag_shield())
+            })
             .when_some(self.on_drag_start.filter(|_| grabbable), |d, handler| {
                 d.on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     handler(event, window, cx)

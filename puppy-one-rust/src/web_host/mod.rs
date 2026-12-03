@@ -5,9 +5,17 @@
 //! crop/stitch utilities. All OS-specific WebView bindings live under
 //! [`backend`].
 mod backend;
+mod compositor;
+mod pointer_bridge;
 
 use crate::platform::webview::Content;
 use backend::NativeBackend;
+use compositor::LocalOcclusion;
+pub use pointer_bridge::{
+    NativePointerSignal, RevealZoneRegistration, register_reveal_zone,
+};
+#[allow(unused_imports)]
+pub(crate) use pointer_bridge::{notify_native_mouse_down, notify_native_pointer_move};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -17,15 +25,7 @@ use std::{
 /// Maximum live child WebViews kept resident per window (`VW-20`).
 pub const MAX_LIVE_WEBVIEWS_PER_WINDOW: usize = 6;
 
-/// Floating surfaces cut out of a view, in its own coordinates
-/// (`x, y, w, h, radius`), and the size they were cut from.
-#[derive(Default, PartialEq)]
-struct Cut {
-    holes: Vec<[f32; 5]>,
-    size: (f32, f32),
-}
-
-enum HostEngine {
+pub(in crate::web_host) enum HostEngine {
     Native(Box<NativeBackend>),
     #[cfg(any(test, feature = "test-support"))]
     Headless {
@@ -34,13 +34,14 @@ enum HostEngine {
 }
 
 /// Shared visibility state of one live engine (main thread only).
-struct HostState {
-    window: u64,
-    painted: Cell<bool>,
-    engine: HostEngine,
-    visible: Cell<bool>,
-    bounds: Cell<(f32, f32, f32, f32)>,
-    cutouts: RefCell<Cut>,
+pub(in crate::web_host) struct HostState {
+    pub(in crate::web_host) window: u64,
+    pub(in crate::web_host) painted: Cell<bool>,
+    pub(in crate::web_host) engine: HostEngine,
+    pub(in crate::web_host) visible: Cell<bool>,
+    pub(in crate::web_host) bounds: Cell<(f32, f32, f32, f32)>,
+    pub(in crate::web_host) occlusion: RefCell<LocalOcclusion>,
+    pub(in crate::web_host) occlusion_visible: Cell<bool>,
 }
 
 /// Per-frame LRU handle wrapping an evictable `HostState`.
@@ -83,7 +84,7 @@ impl HostSlot {
 }
 
 impl HostState {
-    fn showing(&self) -> (f32, f32, f32, f32) {
+    pub(in crate::web_host) fn showing(&self) -> (f32, f32, f32, f32) {
         let fallback = self.bounds.get();
         match &self.engine {
             HostEngine::Native(native) => native.showing_rect(fallback),
@@ -92,49 +93,30 @@ impl HostState {
         }
     }
 
-    /// Cuts `cutouts` (window coordinates) out of the view where they cross it.
-    /// Returns `false` if a cutout covers the whole view or the platform cannot
-    /// mask intersecting holes (causing the host to hide while covered).
-    fn cut(&self, cutouts: &[crate::ui::native_cover::Cutout]) -> bool {
-        let (x, y, w, h) = self.showing();
-        if cutouts.iter().any(|c| covers(c, (x, y, w, h))) {
+    /// Reconciles per-frame occlusion (visual holes, pointer-only passthrough
+    /// lanes, and drag shield) against this view's current rectangle.
+    ///
+    /// Returns `false` if a visual hole covers the entire view or the platform
+    /// cannot mask an intersecting visual hole (causing the host to hide while
+    /// obscured). Steady frames with identical local occlusion skip redundant
+    /// OS mask/hit-rule updates.
+    fn apply_frame_occlusion(&self, occlusion: &crate::ui::native_surface::FrameOcclusion) -> bool {
+        let rect = self.showing();
+        let Some(next) = compositor::resolve_local(occlusion, rect) else {
             return false;
-        }
-        let local: Vec<[f32; 5]> = cutouts
-            .iter()
-            .filter_map(|c| {
-                let cx = f32::from(c.bounds.origin.x).max(x);
-                let cy = f32::from(c.bounds.origin.y).max(y);
-                let right = f32::from(c.bounds.origin.x + c.bounds.size.width).min(x + w);
-                let bottom = f32::from(c.bounds.origin.y + c.bounds.size.height).min(y + h);
-                (right - cx >= 1. && bottom - cy >= 1.).then(|| {
-                    [
-                        f32::from(c.bounds.origin.x) - x,
-                        f32::from(c.bounds.origin.y) - y,
-                        f32::from(c.bounds.size.width),
-                        f32::from(c.bounds.size.height),
-                        c.radius,
-                    ]
-                })
-            })
-            .collect();
-        let mut applied = self.cutouts.borrow_mut();
-        if applied.holes == local && (local.is_empty() || applied.size == (w, h)) {
-            return match &self.engine {
-                HostEngine::Native(native) => native.apply_cutouts(&applied.holes, applied.size),
-                #[cfg(any(test, feature = "test-support"))]
-                HostEngine::Headless { .. } => local.is_empty(),
-            };
-        }
-        *applied = Cut {
-            holes: local,
-            size: (w, h),
         };
-        match &self.engine {
-            HostEngine::Native(native) => native.apply_cutouts(&applied.holes, applied.size),
-            #[cfg(any(test, feature = "test-support"))]
-            HostEngine::Headless { .. } => applied.holes.is_empty(),
+        let mut applied = self.occlusion.borrow_mut();
+        if *applied == next {
+            return self.occlusion_visible.get();
         }
+        *applied = next;
+        let show = match &self.engine {
+            HostEngine::Native(native) => native.apply_occlusion(&applied),
+            #[cfg(any(test, feature = "test-support"))]
+            HostEngine::Headless { .. } => applied.visual_holes.is_empty(),
+        };
+        self.occlusion_visible.set(show);
+        show
     }
 
     fn set_visible(&self, show: bool) {
@@ -148,162 +130,20 @@ impl HostState {
     }
 }
 
-/// Whether `cutout` lies over the whole of the window rectangle `(x, y, w, h)`.
-fn covers(cutout: &crate::ui::native_cover::Cutout, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
-    let b = cutout.bounds;
-    f32::from(b.origin.x) <= x + 0.5
-        && f32::from(b.origin.y) <= y + 0.5
-        && f32::from(b.origin.x + b.size.width) >= x + w - 0.5
-        && f32::from(b.origin.y + b.size.height) >= y + h - 0.5
-}
-
-/// Whether `(x, y)` (from the top-left) lies in one of `holes` (`x, y, w, h`).
-#[allow(dead_code)]
-pub(crate) fn in_holes(holes: &[[f32; 4]], x: f32, y: f32) -> bool {
-    holes
-        .iter()
-        .any(|&[hx, hy, hw, hh]| x >= hx && x < hx + hw && y >= hy && y < hy + hh)
-}
-
 thread_local! {
-    static HOSTS: RefCell<Vec<Weak<HostState>>> = const { RefCell::new(Vec::new()) };
+    pub(in crate::web_host) static HOSTS: RefCell<Vec<Weak<HostState>>> = const { RefCell::new(Vec::new()) };
     static SLOTS: RefCell<Vec<Weak<HostSlot>>> = const { RefCell::new(Vec::new()) };
     static USE_CLOCK: Cell<u64> = const { Cell::new(0) };
     static WINDOW_SEQ: RefCell<HashMap<u64, u64>> = RefCell::new(Default::default());
     static PAINTED_IN_SEQ: RefCell<HashSet<u64>> = RefCell::new(Default::default());
     static OVERLAY: RefCell<HashMap<u64, bool>> = RefCell::new(Default::default());
     static SCHEDULED: RefCell<HashSet<u64>> = RefCell::new(Default::default());
-    static REVEAL_ZONES: RefCell<Vec<Weak<RevealZoneState>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Signals delivered from an OS-native child WebView's window event monitor
-/// when pointer movement or clicks cannot reach GPUI's view underneath.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativePointerSignal {
-    /// Edge transition into (`true`) or out of (`false`) the pane's reveal zone.
-    RevealHot(bool),
-    /// A click landed on a live WebView surface outside any floating cutout.
-    WebClick,
-}
-
-struct RevealZoneState {
-    window: u64,
-    bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    ratio: f32,
-    last_hot: Cell<bool>,
-    tx: async_channel::Sender<NativePointerSignal>,
-}
-
-/// Guard keeping a pane's native pointer reveal zone registered until dropped.
-pub struct RevealZoneRegistration {
-    _state: Rc<RevealZoneState>,
 }
 
 /// Whether this platform's native WebView host supports rounded floating
 /// cutouts without hiding the entire embedded view.
 pub const fn supports_cutouts() -> bool {
     NativeBackend::supports_cutouts()
-}
-
-/// Registers a pane's top-fraction reveal zone for native WebView pointer
-/// tracking in `window`. Signals fire only on hot-state edge transitions or
-/// outside WebView clicks.
-pub fn register_reveal_zone(
-    window: &gpui::Window,
-    bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    ratio: f32,
-) -> (
-    RevealZoneRegistration,
-    async_channel::Receiver<NativePointerSignal>,
-) {
-    register_reveal_zone_for_key(window_key(window), bounds, ratio)
-}
-
-fn register_reveal_zone_for_key(
-    window: u64,
-    bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    ratio: f32,
-) -> (
-    RevealZoneRegistration,
-    async_channel::Receiver<NativePointerSignal>,
-) {
-    let (tx, rx) = async_channel::unbounded();
-    let state = Rc::new(RevealZoneState {
-        window,
-        bounds,
-        ratio,
-        last_hot: Cell::new(false),
-        tx,
-    });
-    REVEAL_ZONES.with(|zones| {
-        let mut list = zones.borrow_mut();
-        list.retain(|w| w.strong_count() > 0);
-        list.push(Rc::downgrade(&state));
-    });
-    (RevealZoneRegistration { _state: state }, rx)
-}
-
-/// Updates all reveal zones in `window` from a native pointer position in
-/// top-left logical window coordinates (`None` when outside the window).
-#[allow(dead_code)]
-pub(crate) fn notify_native_pointer_move(window: u64, position: Option<(f32, f32)>) {
-    let targets: Vec<Rc<RevealZoneState>> = REVEAL_ZONES.with(|zones| {
-        let mut list = zones.borrow_mut();
-        list.retain(|w| w.strong_count() > 0);
-        list.iter()
-            .filter_map(Weak::upgrade)
-            .filter(|z| z.window == window)
-            .collect()
-    });
-    for zone in targets {
-        let hot = position.is_some_and(|(x, y)| {
-            zone.bounds.get().is_some_and(|b| {
-                let p = gpui::point(gpui::px(x), gpui::px(y));
-                b.contains(&p) && y < f32::from(b.origin.y) + f32::from(b.size.height) * zone.ratio
-            })
-        });
-        if zone.last_hot.replace(hot) != hot {
-            let _ = zone.tx.try_send(NativePointerSignal::RevealHot(hot));
-        }
-    }
-}
-
-/// Notifies panes in `window` when a native mouse-down lands on a visible
-/// WebView outside any active floating cutout (so open pane menus dismiss).
-#[allow(dead_code)]
-pub(crate) fn notify_native_mouse_down(window: u64, pos: (f32, f32)) {
-    let hits_webview = HOSTS.with(|h| {
-        h.borrow().iter().filter_map(Weak::upgrade).any(|s| {
-            if s.window != window || !s.visible.get() {
-                return false;
-            }
-            let (rx, ry, rw, rh) = s.showing();
-            if pos.0 < rx || pos.0 >= rx + rw || pos.1 < ry || pos.1 >= ry + rh {
-                return false;
-            }
-            let lx = pos.0 - rx;
-            let ly = pos.1 - ry;
-            let holes = s.cutouts.borrow();
-            !holes
-                .holes
-                .iter()
-                .any(|&[hx, hy, hw, hh, _]| lx >= hx && lx < hx + hw && ly >= hy && ly < hy + hh)
-        })
-    });
-    if !hits_webview {
-        return;
-    }
-    let targets: Vec<Rc<RevealZoneState>> = REVEAL_ZONES.with(|zones| {
-        zones
-            .borrow()
-            .iter()
-            .filter_map(Weak::upgrade)
-            .filter(|z| z.window == window)
-            .collect()
-    });
-    for zone in targets {
-        let _ = zone.tx.try_send(NativePointerSignal::WebClick);
-    }
 }
 
 fn next_use_tick() -> u64 {
@@ -334,7 +174,7 @@ fn bump_window_seq(key: u64) {
     });
 }
 
-fn window_key(window: &gpui::Window) -> u64 {
+pub(in crate::web_host) fn window_key(window: &gpui::Window) -> u64 {
     window.window_handle().window_id().as_u64()
 }
 
@@ -440,7 +280,8 @@ impl WebHost {
             engine,
             visible: Cell::new(false),
             bounds: Cell::new((0., 0., 0., 0.)),
-            cutouts: RefCell::new(Cut::default()),
+            occlusion: RefCell::new(LocalOcclusion::default()),
+            occlusion_visible: Cell::new(true),
         });
         HOSTS.with(|h| h.borrow_mut().push(Rc::downgrade(&state)));
         let slot = Rc::new(HostSlot {
@@ -499,7 +340,8 @@ impl WebHost {
             engine,
             visible: Cell::new(false),
             bounds: Cell::new((0., 0., 0., 0.)),
-            cutouts: RefCell::new(Cut::default()),
+            occlusion: RefCell::new(LocalOcclusion::default()),
+            occlusion_visible: Cell::new(true),
         });
         HOSTS.with(|h| h.borrow_mut().push(Rc::downgrade(&state)));
         let slot = Rc::new(HostSlot {
@@ -598,7 +440,7 @@ impl WebHost {
         };
         let bounds_rect = to_rect(bounds);
         let visible_rect = to_rect(visible);
-        state.bounds.set(bounds_rect);
+        state.bounds.set(visible_rect);
         #[allow(irrefutable_let_patterns)]
         if let HostEngine::Native(native) = &state.engine {
             native.place_clipped(
@@ -711,7 +553,7 @@ pub fn frame_drawn(window: &mut gpui::Window) {
     }
     let first = SCHEDULED.with(|s| s.borrow_mut().insert(key));
     if first {
-        crate::ui::native_cover::take(key);
+        crate::ui::native_surface::take_frame(key);
         window.on_next_frame(move |_, _| {
             SCHEDULED.with(|s| s.borrow_mut().remove(&key));
             reconcile(key);
@@ -724,13 +566,14 @@ fn reconcile(key: u64) {
         p.borrow_mut().remove(&key);
     });
     let overlay = OVERLAY.with(|o| o.borrow().get(&key).copied().unwrap_or(false));
-    let cutouts = crate::ui::native_cover::take(key);
+    let occlusion = crate::ui::native_surface::take_frame(key);
     HOSTS.with(|h| {
         for state in h.borrow().iter().filter_map(Weak::upgrade) {
             if state.window != key {
                 continue;
             }
-            let show = state.painted.replace(false) && !overlay && state.cut(&cutouts);
+            let show =
+                state.painted.replace(false) && !overlay && state.apply_frame_occlusion(&occlusion);
             if state.visible.get() != show {
                 state.visible.set(show);
                 state.set_visible(show);
@@ -906,34 +749,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_shape_over_the_whole_view_covers_it() {
-        use crate::ui::native_cover::Cutout;
-        let shape = |x: f32, y: f32, w: f32, h: f32| Cutout {
-            bounds: gpui::Bounds::new(
-                gpui::point(gpui::px(x), gpui::px(y)),
-                gpui::size(gpui::px(w), gpui::px(h)),
-            ),
-            radius: 0.,
-        };
-        let view = (300., 40., 700., 760.);
-        assert!(covers(&shape(0., 0., 1280., 800.), view));
-        assert!(covers(&shape(300.2, 40., 699.9, 760.), view));
-        assert!(!covers(&shape(320., 60., 224., 300.), view));
-        assert!(!covers(&shape(0., 40., 1280., 700.), view));
-    }
-
-    #[test]
-    fn the_pointer_passes_through_only_the_holes() {
-        let holes = [[20., 10., 224., 300.], [400., 0., 40., 40.]];
-        assert!(in_holes(&holes, 20., 10.));
-        assert!(in_holes(&holes, 100., 200.));
-        assert!(in_holes(&holes, 439., 39.));
-        assert!(!in_holes(&holes, 244., 100.));
-        assert!(!in_holes(&holes, 100., 310.));
-        assert!(!in_holes(&[], 100., 100.));
-    }
-
-    #[test]
     fn webview2_and_wkwebview_origins_both_satisfy_protocol_and_ipc_checks() {
         use crate::platform::webview::{
             Ipc, is_entry_navigation_url, is_entry_url, is_protocol_url,
@@ -958,88 +773,5 @@ mod tests {
         assert!(ipc.accept("http://puppyone-preview.local/__entry__", "ok".into()));
         assert!(!ipc.accept("https://attacker.example/__entry__", "bad".into()));
         assert_eq!(rx.try_recv().ok().as_deref(), Some("ok"));
-    }
-
-    #[test]
-    fn reveal_zone_emits_only_edge_transitions_and_respects_window_exit() {
-        let key = 0xfeed_cafe_0001;
-        let bounds = Rc::new(Cell::new(Some(gpui::Bounds::new(
-            gpui::point(gpui::px(100.), gpui::px(40.)),
-            gpui::size(gpui::px(600.), gpui::px(600.)),
-        ))));
-        let (_reg, rx) = register_reveal_zone_for_key(key, bounds, 1. / 3.);
-
-        // Below the top third (y = 300 >= 40 + 200): stays cold, no signal.
-        notify_native_pointer_move(key, Some((250., 300.)));
-        assert!(rx.try_recv().is_err());
-
-        // Enter top third: emits RevealHot(true) once even across repeated moves.
-        notify_native_pointer_move(key, Some((250., 120.)));
-        assert_eq!(
-            rx.try_recv().ok(),
-            Some(NativePointerSignal::RevealHot(true))
-        );
-        notify_native_pointer_move(key, Some((320., 80.)));
-        assert!(rx.try_recv().is_err());
-
-        // Move below top third: emits RevealHot(false) once.
-        notify_native_pointer_move(key, Some((320., 260.)));
-        assert_eq!(
-            rx.try_recv().ok(),
-            Some(NativePointerSignal::RevealHot(false))
-        );
-        assert!(rx.try_recv().is_err());
-
-        // Re-enter then leave the window (`None`): clears hot cleanly.
-        notify_native_pointer_move(key, Some((200., 60.)));
-        assert_eq!(
-            rx.try_recv().ok(),
-            Some(NativePointerSignal::RevealHot(true))
-        );
-        notify_native_pointer_move(key, None);
-        assert_eq!(
-            rx.try_recv().ok(),
-            Some(NativePointerSignal::RevealHot(false))
-        );
-    }
-
-    #[test]
-    fn native_mouse_down_fires_web_click_only_outside_cutout_holes() {
-        let key = 0xfeed_cafe_0002;
-        let bounds = Rc::new(Cell::new(Some(gpui::Bounds::new(
-            gpui::point(gpui::px(0.), gpui::px(40.)),
-            gpui::size(gpui::px(800.), gpui::px(600.)),
-        ))));
-        let (_reg, rx) = register_reveal_zone_for_key(key, bounds, 1. / 3.);
-
-        let state = Rc::new(HostState {
-            window: key,
-            painted: Cell::new(true),
-            engine: HostEngine::Headless {
-                scripts: RefCell::new(Vec::new()),
-            },
-            visible: Cell::new(true),
-            bounds: Cell::new((0., 40., 800., 600.)),
-            cutouts: RefCell::new(Cut {
-                holes: vec![[383., 4., 34., 16., 8.]],
-                size: (800., 600.),
-            }),
-        });
-        HOSTS.with(|h| h.borrow_mut().push(Rc::downgrade(&state)));
-
-        // Inside the floating pill cutout (`x = 395, y = 48` -> local `395, 8`):
-        // must NOT broadcast WebClick so GPUI handles the click itself.
-        notify_native_mouse_down(key, (395., 48.));
-        assert!(rx.try_recv().is_err());
-
-        // Outside the cutout on the live WebView (`x = 200, y = 240`):
-        // broadcasts WebClick so open pane menus dismiss.
-        notify_native_mouse_down(key, (200., 240.));
-        assert_eq!(rx.try_recv().ok(), Some(NativePointerSignal::WebClick));
-
-        // Hidden WebView never emits WebClick.
-        state.visible.set(false);
-        notify_native_mouse_down(key, (200., 240.));
-        assert!(rx.try_recv().is_err());
     }
 }

@@ -109,12 +109,15 @@ pub(super) fn render_files_view(
     });
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
+        let visible = frame.panes.start.unwrap_or(plane);
         let column = sidebar::ExplorerColumn::new(handles.explorer.clone())
             .header(bar.map(|b| b.files_sidebar_bar(plane, cx)))
             .footer(handles.footer);
-        stack = stack.start(plane, column);
+        stack = stack.start(plane, visible, column);
     }
-    if !frame.home && frame.panes.end.is_some() {
+    if !frame.home
+        && let Some(visible) = frame.panes.end
+    {
         let end = chrome::seam::end_column(
             bar,
             handles.sidebar,
@@ -123,7 +126,7 @@ pub(super) fn render_files_view(
             window,
             cx,
         );
-        stack = stack.end(frame.layout.auxiliary, end);
+        stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
     let main = if screen_shown {
@@ -140,7 +143,7 @@ pub(super) fn render_files_view(
     let main = at(frame.layout.editor)
         .when(frame.home, |d| d.invisible())
         .child(main);
-    stack.main(main).into_any_element()
+    stack.main(frame.layout.editor, main).into_any_element()
 }
 
 /// Puppy Two's Agent-first outer shell (ADE View):
@@ -160,11 +163,14 @@ pub(super) fn render_agent_view(
     });
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
+        let visible = frame.panes.start.unwrap_or(plane);
         let column = AgentSidebarColumn::new(handles.agent_sidebar.clone())
             .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
-        stack = stack.start(plane, column);
+        stack = stack.start(plane, visible, column);
     }
-    if !frame.home && frame.panes.end.is_some() {
+    if !frame.home
+        && let Some(visible) = frame.panes.end
+    {
         let end = chrome::seam::end_column(
             bar,
             handles.sidebar,
@@ -173,7 +179,7 @@ pub(super) fn render_agent_view(
             window,
             cx,
         );
-        stack = stack.end(frame.layout.auxiliary, end);
+        stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let agent_bench = handles.agent_bench.clone();
     let bench_has_header = agent_bench.read(cx).has_top_header();
@@ -203,5 +209,8 @@ pub(super) fn render_agent_view(
     let main = at(frame.layout.editor)
         .when(frame.home, |d| d.invisible())
         .child(main);
-    (stack.main(main).into_any_element(), bench_has_header)
+    (
+        stack.main(frame.layout.editor, main).into_any_element(),
+        bench_has_header,
+    )
 }

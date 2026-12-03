@@ -1413,7 +1413,13 @@ impl Render for FileWindow {
                     .h(px(plane.h))
                     .child(self.sidebar.clone())
             }))
-            .child(self.file_document(area, cx))
+            .child(crate::ui::native_surface::viewport_clip(
+                Bounds::new(
+                    point(px(area.x), px(area.y)),
+                    gpui::size(px(area.w), px(area.h)),
+                ),
+                self.file_document(area, cx),
+            ))
             .child(
                 div()
                     .id("file-mode-header")

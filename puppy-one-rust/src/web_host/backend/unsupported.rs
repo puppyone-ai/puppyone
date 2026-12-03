@@ -1,5 +1,5 @@
 //! Fallback backend for platforms without an embedded WebView (Linux native-first).
-use crate::platform::webview::Content;
+use crate::{platform::webview::Content, web_host::compositor::LocalOcclusion};
 
 pub(super) const SUPPORTED: bool = false;
 pub(super) const SUPPORTS_CUTOUTS: bool = false;
@@ -28,8 +28,8 @@ impl BackendHost {
         fallback
     }
     pub(super) fn set_visible(&self, _show: bool) {}
-    pub(super) fn apply_cutouts(&self, holes: &[[f32; 5]], _size: (f32, f32)) -> bool {
-        holes.is_empty()
+    pub(super) fn apply_occlusion(&self, occlusion: &LocalOcclusion) -> bool {
+        occlusion.visual_holes.is_empty()
     }
     pub(super) fn yield_focus_to_window(&self) {}
     pub(super) fn reload(&self) {}

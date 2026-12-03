@@ -568,7 +568,12 @@ impl Render for WebFrame {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         if let Some(host) = &host {
-                            host.place(bounds);
+                            let content_clip = window.content_mask().bounds;
+                            let clip = match crate::ui::native_surface::current_clip() {
+                                Some(pane_clip) => content_clip.intersect(&pane_clip),
+                                None => content_clip,
+                            };
+                            host.place_clipped(bounds, clip, 0.);
                             crate::web_host::frame_drawn(window);
                         }
                     },

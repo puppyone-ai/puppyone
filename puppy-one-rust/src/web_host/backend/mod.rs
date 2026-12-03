@@ -16,6 +16,7 @@ pub(super) mod windows;
 #[cfg(all(target_os = "windows", feature = "dev-capture"))]
 mod windows_probe;
 
+use super::compositor::LocalOcclusion;
 use crate::platform::webview::Content;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::platform::webview::{
@@ -76,11 +77,12 @@ impl NativeBackend {
         self.0.set_visible(show);
     }
 
-    /// Applies floating-surface cutouts to the native view. Returns `false` if
-    /// the platform cannot mask holes and at least one hole intersects the view
-    /// (causing the host to hide while overlapped).
-    pub(super) fn apply_cutouts(&self, holes: &[[f32; 5]], size: (f32, f32)) -> bool {
-        self.0.apply_cutouts(holes, size)
+    /// Applies per-frame occlusion (visual holes, pointer-only passthrough
+    /// lanes, and active drag shield) to the native view. Returns `false` if
+    /// the platform cannot mask visual holes and at least one visual hole
+    /// intersects the view (causing the host to hide while obscured).
+    pub(super) fn apply_occlusion(&self, occlusion: &LocalOcclusion) -> bool {
+        self.0.apply_occlusion(occlusion)
     }
 
     pub(super) fn yield_focus_to_window(&self) {

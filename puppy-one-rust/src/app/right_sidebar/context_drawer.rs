@@ -455,9 +455,14 @@ impl ContextDrawer {
 
 impl Render for ContextDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reserve the 1px leading seam column owned by `right-sash-divider` so
+        // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
+        // never paint over the visible vertical divider on macOS or Windows.
+        let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
         if self.surface == Surface::HostTools {
             return v_flex()
                 .size_full()
+                .pl(seam_inset)
                 .bg(self.surface_bg(cx))
                 .child(self.context.host_tools.clone())
                 .into_any_element();
@@ -488,6 +493,7 @@ impl Render for ContextDrawer {
             .id("inspector-drawer")
             .debug_selector(|| "inspector-drawer".into())
             .size_full()
+            .pl(seam_inset)
             .bg(self.surface_bg(cx))
             .child(self.render_header(cx))
             .child(div().relative().flex_1().min_h_0().w_full().child(body))

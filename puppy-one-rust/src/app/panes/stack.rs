@@ -14,7 +14,7 @@ use super::{PaneFrames, PaneLayout, ResizeIntent, Side};
 use crate::{
     geometry::Rect,
     theme,
-    ui::{appearance::ActiveAppearance, components::ResizeHandle},
+    ui::{appearance::ActiveAppearance, components::ResizeHandle, native_surface},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::Disableable as _;
@@ -28,30 +28,40 @@ fn at(r: Rect) -> Div {
         .h(px(r.h))
 }
 
+fn bounds_of(r: Rect) -> Bounds<Pixels> {
+    Bounds::new(point(px(r.x), px(r.y)), size(px(r.w), px(r.h)))
+}
+
 /// The panes' planes under the editor (window coordinates).
+///
+/// Side panes keep their unclipped GPUI plane width during open/close motion
+/// so cached subtrees do not re-render every frame; each plane carries its
+/// visible frame rectangle as a [`native_surface::viewport_clip`] so embedded
+/// native WebViews (`WKWebView` / `WebView2`) clip cleanly to the visible pane
+/// without bleeding over neighboring panes.
 #[derive(IntoElement, Default)]
 pub(in crate::app) struct PaneStack {
-    start: Option<(Rect, AnyElement)>,
-    end: Option<(Rect, AnyElement)>,
-    main: Option<Div>,
+    start: Option<(Rect, Rect, AnyElement)>,
+    end: Option<(Rect, Rect, AnyElement)>,
+    main: Option<(Rect, Div)>,
 }
 impl PaneStack {
     pub fn new() -> Self {
         Self::default()
     }
-    /// The Explorer column's plane, while its frame shows.
-    pub fn start(mut self, plane: Rect, content: impl IntoElement) -> Self {
-        self.start = Some((plane, content.into_any_element()));
+    /// The Explorer column's plane and visible clip frame, while its frame shows.
+    pub fn start(mut self, plane: Rect, visible: Rect, content: impl IntoElement) -> Self {
+        self.start = Some((plane, visible, content.into_any_element()));
         self
     }
-    /// The right sidebar's plane, while its frame shows.
-    pub fn end(mut self, plane: Rect, content: impl IntoElement) -> Self {
-        self.end = Some((plane, content.into_any_element()));
+    /// The right sidebar's plane and visible clip frame, while its frame shows.
+    pub fn end(mut self, plane: Rect, visible: Rect, content: impl IntoElement) -> Self {
+        self.end = Some((plane, visible, content.into_any_element()));
         self
     }
     /// The editor between the frames' edges, over the planes.
-    pub fn main(mut self, editor: Div) -> Self {
-        self.main = Some(editor);
+    pub fn main(mut self, visible: Rect, editor: Div) -> Self {
+        self.main = Some((visible, editor));
         self
     }
 }
@@ -62,9 +72,15 @@ impl RenderOnce for PaneStack {
             .top_0()
             .left_0()
             .size_full()
-            .children(self.start.map(|(plane, content)| at(plane).child(content)))
-            .children(self.end.map(|(plane, content)| at(plane).child(content)))
-            .children(self.main.map(|main| main.occlude()))
+            .children(self.start.map(|(plane, visible, content)| {
+                native_surface::viewport_clip(bounds_of(visible), at(plane).child(content))
+            }))
+            .children(self.end.map(|(plane, visible, content)| {
+                native_surface::viewport_clip(bounds_of(visible), at(plane).child(content))
+            }))
+            .children(self.main.map(|(visible, main)| {
+                native_surface::viewport_clip(bounds_of(visible), main.occlude())
+            }))
     }
 }
 
@@ -102,32 +118,46 @@ pub(in crate::app) fn edges(
     // edge is a tab stop that resizes with the arrow keys and shows its
     // stroke.
     let sash = |side: Side| {
-        // The frames' edges, also mid-motion: the main pane follows them.
-        // The Explorer's hairline hugs the main pane like the right
-        // sidebar's does. In ADE View the right Context Drawer shares the
-        // editor canvas ground, so its border steps up to 1px while the
-        // shaded left Agent sidebar keeps its 0.5px hairline.
-        let (x, divider, divider_width, divider_color) = match side {
-            Side::Start => (
-                editor.x - 1.,
-                1. - theme::metric::SHELL_DIVIDER_WIDTH,
-                theme::metric::SHELL_DIVIDER_WIDTH,
-                t.sidebar_divider,
-            ),
-            Side::End => (
-                editor.right(),
-                0.,
-                if ade_view {
+        // Center the 8px resize hit lane straddling each pane seam (`±4px`) so
+        // at least half the lane always rests over pure GPUI chrome (even on
+        // Windows WebView2 where native cutouts are unavailable), while the
+        // other half passes through any overlapping native WebView on macOS
+        // via `ResizeHandle`'s `PointerPassthrough` without cutting a visual
+        // hole into page content.
+        //
+        // The hairline divider stays on its exact structural seam pixel:
+        // - `Side::Start`: last column of the left sidebar (`editor.x - 0.5`)
+        // - `Side::End`: first column of the right sidebar (`editor.right()`)
+        //   where `ContextDrawer` reserves a 1px divider inset so neither
+        //   WKWebView nor WebView2 ever paints over the divider line.
+        let half = theme::metric::PANE_SASH / 2.;
+        let (x, divider, stroke, divider_width, divider_color) = match side {
+            Side::Start => {
+                let left = (editor.x - half).max(rail);
+                let seam = editor.x - left;
+                (
+                    left,
+                    (seam - theme::metric::SHELL_DIVIDER_WIDTH).max(0.),
+                    (seam - 1.).max(0.),
+                    theme::metric::SHELL_DIVIDER_WIDTH,
+                    t.sidebar_divider,
+                )
+            }
+            Side::End => {
+                let left = (editor.right() - half).max(rail);
+                let seam = editor.right() - left;
+                let width = if ade_view {
                     theme::metric::PEER_DIVIDER_WIDTH
                 } else {
                     theme::metric::SHELL_DIVIDER_WIDTH
-                },
-                if ade_view {
+                };
+                let color = if ade_view {
                     t.divider
                 } else {
                     t.sidebar_divider
-                },
-            ),
+                };
+                (left, seam, seam, width, color)
+            }
         };
         let focus = state.focus(side).clone();
         let (on_drag, on_key) = (panes.downgrade(), panes.downgrade());
@@ -141,7 +171,7 @@ pub(in crate::app) fn edges(
             .divider_at(divider)
             .divider_width(divider_width)
             .divider_selector(divider_id)
-            .stroke_at(1.)
+            .stroke_at(stroke)
             .resizing(state.dragging() == Some(side))
             .focused(focus.is_focused(window))
             .focus_ring()
