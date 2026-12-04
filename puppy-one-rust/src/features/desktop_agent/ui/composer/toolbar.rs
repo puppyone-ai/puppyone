@@ -28,8 +28,9 @@ impl ComposerView {
         _a: &AgentTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let mut items: Vec<AnyElement> = Vec::new();
         if view.accepts_files {
-            return Some(
+            items.push(
                 IconButton::new(
                     "agent-panel-attach",
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
@@ -46,14 +47,24 @@ impl ComposerView {
         }
         if let Some(is_shared) = view.team_visibility {
             let weak = cx.weak_entity();
-            return Some(
+            items.push(
                 VisibilityToggle::new(is_shared, move |shared, _, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(ComposerEvent::SetShared(shared)));
                 })
                 .into_any_element(),
             );
         }
-        None
+        match items.len() {
+            0 => None,
+            1 => items.pop(),
+            _ => Some(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(items)
+                    .into_any_element(),
+            ),
+        }
     }
 
     /// Trailing send/stop action via the shared [`composer_primary_button`].

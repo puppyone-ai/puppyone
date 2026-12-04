@@ -20,6 +20,7 @@ pub mod reference_identity;
 pub mod reference_input;
 pub mod runtime_schema;
 pub mod schema;
+pub mod session_port;
 #[cfg(test)]
 mod tests;
 pub mod types;

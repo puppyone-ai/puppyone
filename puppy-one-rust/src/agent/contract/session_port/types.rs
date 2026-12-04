@@ -1,0 +1,498 @@
+//! Typed domain & wire DTOs for Channel 1 (`AgentSessionPort`).
+use super::capabilities::MachineCapabilities;
+use crate::agent::contract::dto::ActivityMedia;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Allowlisted image MIME types accepted across Local, Remote Host, and Cloud.
+pub const ALLOWED_IMAGE_MIMES: [&str; 4] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+];
+
+/// Visibility of a session on machines supporting team collaboration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionVisibility {
+    #[default]
+    Private,
+    Project,
+}
+
+impl SessionVisibility {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Project => "project",
+        }
+    }
+
+    pub fn from_wire(raw: Option<&str>) -> Self {
+        match raw {
+            Some("project") => Self::Project,
+            _ => Self::Private,
+        }
+    }
+}
+
+/// Summary row for session history lists across all three machines.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionSummary {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub visibility: SessionVisibility,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// Kind of inline attachment carried on a [`SubmitTurn`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    #[default]
+    Image,
+    File,
+}
+
+/// Inline base64 attachment carried in a multimodal turn submission.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InlineAttachment {
+    pub kind: AttachmentKind,
+    pub name: String,
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+impl InlineAttachment {
+    /// Estimates decoded byte length from base64 payload without allocating.
+    pub fn estimated_decoded_bytes(&self) -> u64 {
+        let len = self
+            .data_base64
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .count() as u64;
+        (len * 3) / 4
+    }
+
+    /// Validates an image attachment against allowlisted MIME types and byte cap.
+    pub fn validate_image(&self, max_bytes: u64) -> Result<(), SessionPortError> {
+        if self.kind != AttachmentKind::Image {
+            return Err(SessionPortError::invalid_input(
+                "Only image attachments are permitted here.",
+            ));
+        }
+        let mime = self.mime_type.trim().to_ascii_lowercase();
+        if !ALLOWED_IMAGE_MIMES.contains(&mime.as_str()) {
+            return Err(SessionPortError::invalid_input(format!(
+                "Unsupported image MIME type: {}",
+                self.mime_type
+            )));
+        }
+        let raw = self.data_base64.trim();
+        if raw.is_empty() {
+            return Err(SessionPortError::invalid_input(
+                "Image attachment payload is empty.",
+            ));
+        }
+        if self.estimated_decoded_bytes() > max_bytes {
+            return Err(SessionPortError::payload_too_large(format!(
+                "Image '{}' exceeds maximum byte budget of {} bytes.",
+                self.name, max_bytes
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// One typed part of a user's turn submission (`SubmitTurn`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InputPart {
+    Text {
+        text: String,
+    },
+    WorkspaceMention {
+        relative_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
+    },
+    Attachment(InlineAttachment),
+}
+
+/// Unified, idempotent user turn submission across Local, Remote Host, and Cloud.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubmitTurn {
+    /// Client-generated UUID ensuring retries never duplicate execution.
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<SessionVisibility>,
+    #[serde(default)]
+    pub parts: Vec<InputPart>,
+}
+
+impl SubmitTurn {
+    /// Joins text & mention parts into the canonical user prompt text.
+    pub fn prompt_text(&self) -> String {
+        let mut out = String::new();
+        for part in &self.parts {
+            match part {
+                InputPart::Text { text } => out.push_str(text),
+                InputPart::WorkspaceMention { relative_path, .. } => {
+                    if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                        out.push(' ');
+                    }
+                    out.push('@');
+                    out.push_str(relative_path);
+                }
+                InputPart::Attachment(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Returns all image attachments attached to this turn.
+    pub fn image_attachments(&self) -> Vec<&InlineAttachment> {
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                InputPart::Attachment(att) if att.kind == AttachmentKind::Image => Some(att),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Returns all workspace-relative mentions referenced by this turn.
+    pub fn workspace_mentions(&self) -> Vec<&str> {
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                InputPart::WorkspaceMention { relative_path, .. } => Some(relative_path.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Validates this submission against the target machine's advertised
+    /// [`MachineCapabilities`] before dispatching over Channel 1.
+    pub fn validate_for(&self, caps: &MachineCapabilities) -> Result<(), SessionPortError> {
+        if self.request_id.trim().is_empty() {
+            return Err(SessionPortError::invalid_input(
+                "SubmitTurn requires a non-empty request_id.",
+            ));
+        }
+        let mut image_count = 0usize;
+        let mut has_content = !self.prompt_text().trim().is_empty();
+        for part in &self.parts {
+            if let InputPart::Attachment(att) = part {
+                match att.kind {
+                    AttachmentKind::Image => {
+                        if !caps.attachments.images {
+                            return Err(SessionPortError::unsupported(
+                                "Target machine does not support image attachments.",
+                            ));
+                        }
+                        image_count += 1;
+                        if image_count > caps.attachments.max_images {
+                            return Err(SessionPortError::invalid_input(format!(
+                                "At most {} image attachments are allowed per turn.",
+                                caps.attachments.max_images
+                            )));
+                        }
+                        att.validate_image(caps.attachments.max_image_bytes)?;
+                        has_content = true;
+                    }
+                    AttachmentKind::File => {
+                        if !caps.attachments.files {
+                            return Err(SessionPortError::unsupported(
+                                "Target machine does not support raw file attachments; mention a workspace path instead.",
+                            ));
+                        }
+                        has_content = true;
+                    }
+                }
+            }
+        }
+        if !has_content {
+            return Err(SessionPortError::invalid_input(
+                "SubmitTurn requires prompt text or at least one attachment.",
+            ));
+        }
+        if self.visibility == Some(SessionVisibility::Project)
+            && !caps.collaboration.team_visibility
+        {
+            return Err(SessionPortError::unsupported(
+                "Target machine does not support project-shared session visibility.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Unified durable run lifecycle state across Local, Remote Host, and Cloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DurableRunState {
+    #[default]
+    Queued,
+    Running,
+    WaitingApproval,
+    Publishing,
+    Succeeded,
+    Stopped,
+    Failed,
+    Conflict,
+    OutcomeUnknown,
+}
+
+impl DurableRunState {
+    pub const fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Running | Self::WaitingApproval | Self::Publishing
+        )
+    }
+
+    pub const fn is_terminal(self) -> bool {
+        !self.is_active()
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingApproval => "waiting_approval",
+            Self::Publishing => "publishing",
+            Self::Succeeded => "succeeded",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+            Self::Conflict => "conflict",
+            Self::OutcomeUnknown => "outcome_unknown",
+        }
+    }
+
+    pub fn from_wire(raw: &str) -> Self {
+        match raw {
+            "queued" => Self::Queued,
+            "running" => Self::Running,
+            "waiting_approval" => Self::WaitingApproval,
+            "publishing" => Self::Publishing,
+            "succeeded" | "completed" => Self::Succeeded,
+            "stopped" | "cancelled" | "canceled" => Self::Stopped,
+            "conflict" => Self::Conflict,
+            "outcome_unknown" | "outcome-unknown" => Self::OutcomeUnknown,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// Unified tool execution record inside a [`DurableRun`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DurableToolCall {
+    pub call_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub input: Value,
+    /// `waiting | approved | rejected | executing | completed | failed`.
+    pub state: String,
+    #[serde(default)]
+    pub output_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<ActivityMedia>,
+    #[serde(default)]
+    pub is_error: bool,
+}
+
+/// Unified durable run snapshot returned by `get_runs`, `submit`, `receipt`,
+/// and `Reset` / `Terminal` events across all three machines.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DurableRun {
+    pub id: String,
+    pub session_id: String,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<InlineAttachment>,
+    pub state: DurableRunState,
+    pub sequence: u64,
+    #[serde(default)]
+    pub stop_requested: bool,
+    #[serde(default)]
+    pub assistant_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<DurableToolCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
+    #[serde(default)]
+    pub visibility: SessionVisibility,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// Incremental, cursor-ordered event payload emitted by a [`DurableRun`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunEventKind {
+    TextDelta {
+        delta: String,
+    },
+    ToolStarted {
+        tool: DurableToolCall,
+    },
+    ToolUpdated {
+        tool: DurableToolCall,
+    },
+    ToolCompleted {
+        tool: DurableToolCall,
+    },
+    StateChanged {
+        state: DurableRunState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_code: Option<String>,
+    },
+    /// Authoritative full snapshot replacing client state when a cursor fell behind.
+    Reset {
+        run: Box<DurableRun>,
+    },
+    /// Authoritative final snapshot when a run reaches a terminal state.
+    Terminal {
+        run: Box<DurableRun>,
+    },
+}
+
+/// One ordered Channel 1 stream event addressed by `(run_id, seq)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunEvent {
+    pub run_id: String,
+    pub seq: u64,
+    pub kind: RunEventKind,
+}
+
+/// Typed control actions directed at an active run or session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SessionControlAction {
+    Stop,
+    ResolveApproval {
+        call_id: String,
+        decision_id: String,
+        allow: bool,
+    },
+    Steer {
+        text: String,
+    },
+    AnswerQuestion {
+        request_id: String,
+        answer: String,
+    },
+    SetVisibility {
+        visibility: SessionVisibility,
+    },
+    Takeover,
+}
+
+/// Machine-readable error category returned by [`super::AgentSessionPort`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionPortErrorCode {
+    InvalidInput,
+    PayloadTooLarge,
+    Unauthorized,
+    PermissionDenied,
+    NotFound,
+    Conflict,
+    Unsupported,
+    Unavailable,
+    OutcomeUnknown,
+    Internal,
+}
+
+/// Typed error surface shared by Local, Remote Host, and Cloud Channel 1 adapters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPortError {
+    pub code: SessionPortErrorCode,
+    pub message: String,
+    pub retryable: bool,
+}
+
+impl SessionPortError {
+    pub fn new(code: SessionPortErrorCode, message: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retryable,
+        }
+    }
+
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::InvalidInput, message, false)
+    }
+
+    pub fn payload_too_large(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::PayloadTooLarge, message, false)
+    }
+
+    pub fn permission_denied(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::PermissionDenied, message, false)
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::NotFound, message, false)
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::Conflict, message, false)
+    }
+
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::Unsupported, message, false)
+    }
+
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::Unavailable, message, true)
+    }
+
+    pub fn outcome_unknown(message: impl Into<String>) -> Self {
+        Self::new(SessionPortErrorCode::OutcomeUnknown, message, true)
+    }
+}
+
+impl std::fmt::Display for SessionPortError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for SessionPortError {}

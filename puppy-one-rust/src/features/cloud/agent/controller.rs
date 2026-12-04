@@ -763,7 +763,11 @@ impl Core {
     fn busy(s: &CoreState) -> bool {
         s.submitting || s.loading || s.runs.last().is_some_and(Run::active)
     }
-    fn submit(self: &Arc<Self>, prompt: String) {
+    fn submit(
+        self: &Arc<Self>,
+        prompt: String,
+        attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+    ) {
         // A send while the tab is still loading waits for it (the composer
         // has already handed over its text).
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
@@ -772,11 +776,16 @@ impl Core {
                 break;
             }
         }
+        let effective_prompt = if prompt.trim().is_empty() && !attachments.is_empty() {
+            "Inspect the attached image(s).".to_owned()
+        } else {
+            prompt
+        };
         let (input, pending, revision) = {
             let mut s = self.state.lock().unwrap();
             s.sending = false;
             s.changed += 1;
-            if Self::busy(&s) || prompt.trim().is_empty() {
+            if Self::busy(&s) || (effective_prompt.trim().is_empty() && attachments.is_empty()) {
                 drop(s);
                 self.wake.notify();
                 return;
@@ -784,7 +793,7 @@ impl Core {
             // A lost receipt keeps its original body and UUID.
             let pending = s.saved.pending.clone();
             if let Some(p) = &pending
-                && p.prompt != prompt
+                && (p.prompt != effective_prompt || p.attachments != attachments)
             {
                 s.clear_error();
                 s.error = Some("Confirm the previous message before sending another.".into());
@@ -803,10 +812,11 @@ impl Core {
                 };
                 Submission {
                     request_id: uuid::Uuid::new_v4().to_string(),
-                    prompt: prompt.clone(),
+                    prompt: effective_prompt.clone(),
                     session_id: s.saved.session_id.clone(),
                     agent_id: s.saved.agent_id.clone(),
                     session_visibility,
+                    attachments: attachments.clone(),
                 }
             });
             s.saved.pending = Some(input.clone());
@@ -906,7 +916,7 @@ impl Core {
         };
         let Some((run_id, already_stopping)) = active_run else {
             if let Some(text) = prompt {
-                self.submit(text);
+                self.submit(text, Vec::new());
             }
             return;
         };
@@ -982,7 +992,7 @@ impl Core {
             }
         });
         if settled && self.alive() && self.revision() == revision {
-            self.submit(text);
+            self.submit(text, Vec::new());
         }
     }
     /// Changes a live session's visibility (`"project"` or `"private"`) on the
@@ -1712,10 +1722,20 @@ impl CloudAgentController {
 
     /// `submit(prompt)`.
     pub fn submit(&self, prompt: String) {
+        self.submit_with_attachments(prompt, Vec::new());
+    }
+
+    /// Submits `prompt` along with validated inline image attachments to the
+    /// Cloud Agent run endpoint.
+    pub fn submit_with_attachments(
+        &self,
+        prompt: String,
+        attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+    ) {
         // The view reads the state right after handing a prompt over: it
         // must already say so.
         self.core.patch(|s| s.sending = true);
-        self.spawn(move |core| core.submit(prompt));
+        self.spawn(move |core| core.submit(prompt, attachments));
     }
 
     pub fn stop(&self) {
@@ -1740,7 +1760,7 @@ impl CloudAgentController {
     pub fn retry(&self) {
         let pending = self.core.state.lock().unwrap().saved.pending.clone();
         match pending {
-            Some(pending) => self.submit(pending.prompt),
+            Some(pending) => self.submit_with_attachments(pending.prompt, pending.attachments),
             None => self.spawn(|core| core.load()),
         }
     }

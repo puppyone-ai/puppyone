@@ -11,6 +11,12 @@ use crate::agent::contract::dto::{
     Capabilities, DraftReference, EntryType, PromptMention, ReferenceKind, ReferenceStatus,
     RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness, SessionMetadata,
 };
+use crate::agent::contract::session_port::{
+    AttachmentKind, InlineAttachment, MachineCapabilities,
+};
+use crate::workspace::cloud::agent::CloudAttachment;
+use base64::Engine as _;
+use std::collections::HashMap;
 use crate::features::chat_session::{
     ChatSessionShell, DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
     TaskBarStatus, TaskOwner, TaskVisibility, reconnecting_notice,
@@ -269,6 +275,8 @@ pub struct CloudAgentConversation {
     last_presentation: Option<AgentChatTabPresentation>,
     draft_references: Vec<DraftReference>,
     draft_mentions: Vec<PromptMention>,
+    draft_images: HashMap<String, CloudAttachment>,
+    draft_previews: HashMap<String, String>,
     next_ref_id: u64,
     drop_notice: Option<SharedString>,
     typing_wake_task: Option<Task<()>>,
@@ -323,6 +331,8 @@ impl CloudAgentConversation {
             last_presentation: None,
             draft_references: Vec::new(),
             draft_mentions: Vec::new(),
+            draft_images: HashMap::new(),
+            draft_previews: HashMap::new(),
             next_ref_id: 1,
             drop_notice: None,
             typing_wake_task: None,
@@ -395,20 +405,33 @@ impl CloudAgentConversation {
     /// The hosted chat changed.
     fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat.snapshot().draft.is_empty() && !self.draft_mentions.is_empty() {
-            self.draft_references.clear();
+            self.draft_references.retain(|r| {
+                r.kind == ReferenceKind::StagedAttachment && self.draft_images.contains_key(&r.id)
+            });
             self.draft_mentions.clear();
         }
         let (snapshot, state, view) = self.read();
-        let mut composer = ComposerInput::of(&state, &view, |_| None);
+        let caps = MachineCapabilities::cloud_hosted();
+        let mut composer = ComposerInput::of(&state, &view, |id| self.draft_previews.get(id).cloned());
         let can_choose_visibility =
             snapshot.session_id.is_none() && snapshot.runs.is_empty() && !snapshot.submitting;
         let is_team_context =
             snapshot.team_machine || snapshot.is_shared() || snapshot.is_teammate_task();
         composer.team_visibility =
-            (can_choose_visibility && is_team_context).then(|| snapshot.is_shared());
-        composer.show_runtime_badge = true;
+            (can_choose_visibility && is_team_context && caps.collaboration.team_visibility)
+                .then(|| snapshot.is_shared());
+        composer.show_runtime_badge = !caps.supports_provider_picker();
+        composer.accepts_files = caps.attachments.images && !snapshot.is_teammate_task();
         composer.accepts_resource_drop = !snapshot.is_teammate_task();
-        composer.inline_only_references = true;
+        composer.inline_only_references = false;
+        if !self.draft_images.is_empty()
+            && !view.composer_disabled
+            && !view.running
+            && !view.read_only
+            && view.routing_ready
+        {
+            composer.submittable = true;
+        }
         self.composer
             .update(cx, |c, cx| c.set_input(composer, window, cx));
         let presentation = hosted_presentation(&snapshot, &self.chat.hub().history());
@@ -433,7 +456,8 @@ impl CloudAgentConversation {
         cx.notify();
     }
 
-    /// `handleSubmit`: the draft goes through the hosted admission.
+    /// `handleSubmit`: the draft (plus any staged multimodal image attachments)
+    /// goes through the hosted durable admission path.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .composer
@@ -442,17 +466,181 @@ impl CloudAgentConversation {
             return;
         }
         let (_, state, view) = self.read();
-        if !can_submit(&state, &view) || !view.routing_ready {
+        let has_images = !self.draft_images.is_empty();
+        let allowed = can_submit(&state, &view)
+            || (has_images && !view.composer_disabled && !view.running && !view.read_only);
+        if !allowed || !view.routing_ready {
             return;
         }
+        let attachments: Vec<CloudAttachment> = self
+            .draft_references
+            .iter()
+            .filter_map(|r| self.draft_images.get(&r.id).cloned())
+            .collect();
         self.drop_notice = None;
         self.typing_wake_task = None;
         if !self.chat.hub().has_workbench() {
             cx.emit(ConversationEvent::ComputeIntent { submit: true });
         }
         self.transcript.update(cx, |t, _| t.follow_latest());
-        self.chat.submit(state.draft.clone());
+        self.draft_references.clear();
+        self.draft_mentions.clear();
+        self.draft_images.clear();
+        self.draft_previews.clear();
+        self.chat
+            .submit_with_attachments(state.draft.clone(), attachments);
+        self.on_state_change(window, cx);
         cx.notify();
+    }
+
+    /// Stages one validated image into the Cloud draft's 40px visual shelf.
+    fn stage_image_bytes(
+        &mut self,
+        name: String,
+        mime_type: String,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let caps = MachineCapabilities::cloud_hosted();
+        if self.draft_images.len() >= caps.attachments.max_images {
+            return Err(format!(
+                "At most {} images can be attached per message.",
+                caps.attachments.max_images
+            ));
+        }
+        let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let inline = InlineAttachment {
+            kind: AttachmentKind::Image,
+            name: name.clone(),
+            mime_type: mime_type.clone(),
+            data_base64: data_base64.clone(),
+        };
+        inline
+            .validate_image(caps.attachments.max_image_bytes)
+            .map_err(|err| err.message)?;
+
+        let id = format!("cloud-img-{}", self.next_ref_id);
+        self.next_ref_id += 1;
+        let preview = format!("data:{mime_type};base64,{data_base64}");
+        self.draft_previews.insert(id.clone(), preview);
+        self.draft_images.insert(
+            id.clone(),
+            CloudAttachment {
+                kind: "image".into(),
+                name: name.clone(),
+                mime_type: mime_type.clone(),
+                data_base64,
+            },
+        );
+        self.draft_references.push(DraftReference {
+            id,
+            kind: ReferenceKind::StagedAttachment,
+            display_name: name,
+            mime: Some(mime_type),
+            size: Some(bytes.len() as f64),
+            status: ReferenceStatus::Ready,
+            ..Default::default()
+        });
+        Ok(())
+    }
+
+    fn stage_pasted_images(
+        &mut self,
+        pasted: &crate::ui::form_input::PastedFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (snapshot, _, view) = self.read();
+        if snapshot.is_teammate_task() || view.composer_disabled {
+            return;
+        }
+        let mut added = false;
+        let mut first_error: Option<String> = None;
+        for (idx, image) in pasted.images.iter().enumerate() {
+            let (ext, mime) = match image.format {
+                ImageFormat::Jpeg => ("jpg", "image/jpeg"),
+                ImageFormat::Gif => ("gif", "image/gif"),
+                ImageFormat::Webp => ("webp", "image/webp"),
+                _ => ("png", "image/png"),
+            };
+            let name = format!("pasted-image-{}.{ext}", self.next_ref_id + idx as u64);
+            match self.stage_image_bytes(name, mime.into(), &image.bytes) {
+                Ok(()) => added = true,
+                Err(err) => {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+        }
+        for path in &pasted.paths {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase());
+            let mime = match ext.as_deref() {
+                Some("png") => Some("image/png"),
+                Some("jpg" | "jpeg") => Some("image/jpeg"),
+                Some("gif") => Some("image/gif"),
+                Some("webp") => Some("image/webp"),
+                _ => None,
+            };
+            let Some(mime) = mime else {
+                if first_error.is_none() {
+                    first_error = Some(
+                        "Cloud Chat supports PNG, JPEG, GIF, and WebP images.".into(),
+                    );
+                }
+                continue;
+            };
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image")
+                .to_owned();
+            match self.stage_image_bytes(name, mime.into(), &bytes) {
+                Ok(()) => added = true,
+                Err(err) => {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+        }
+        self.drop_notice = first_error.map(SharedString::from);
+        if added {
+            self.on_state_change(window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (snapshot, _, view) = self.read();
+        if snapshot.is_teammate_task() || view.composer_disabled {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t("agent.reference.addFromComputer").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let pasted = crate::ui::form_input::PastedFiles {
+                images: Vec::new(),
+                paths,
+            };
+            let _ = this.update_in(cx, |s, window, cx| {
+                s.stage_pasted_images(&pasted, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// Workspace entries dragged from this Cloud Machine's file browser become
@@ -548,11 +736,24 @@ impl CloudAgentConversation {
                 if !removed.is_empty() {
                     self.draft_references
                         .retain(|reference| !removed.contains(&reference.id));
+                    for id in removed {
+                        self.draft_images.remove(id);
+                        self.draft_previews.remove(id);
+                    }
                 }
                 self.drop_notice = None;
                 self.chat.set_draft(text.clone());
                 self.schedule_typing_wake(text, window, cx);
             }
+            ComposerEvent::RemoveReference(id) => {
+                self.draft_references.retain(|r| r.id != *id);
+                self.draft_images.remove(id);
+                self.draft_previews.remove(id);
+                self.drop_notice = None;
+                self.on_state_change(window, cx);
+            }
+            ComposerEvent::Paste(pasted) => self.stage_pasted_images(pasted, window, cx),
+            ComposerEvent::PickFiles => self.pick_images(window, cx),
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.chat.stop(),
             ComposerEvent::SetShared(shared) => self.chat.set_shared(*shared),
@@ -1387,6 +1588,53 @@ mod tests {
             cx.debug_bounds("hosted-channel-team").is_some()
                 && cx.debug_bounds("hosted-channel-private").is_some(),
             "Empty Team Cloud draft renders VisibilityToggle inside composer toolbar"
+        );
+    }
+
+    #[gpui::test]
+    fn cloud_conversation_stages_pasted_png_images_and_enforces_limit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Arc::new(Waiting::default());
+        let hub = Hub::new_with_user(
+            Client::new(cloud, "project-img".into(), "wb-1".into()),
+            "puppyone-cloud://api/user-bob/project-img/root/".into(),
+            dir.path().to_path_buf(),
+            Some("user-bob".into()),
+            Box::new(|| {}),
+        );
+        let (wake, changes) = Wake::channel();
+        let chat =
+            CloudAgentController::new_with_shared(hub, "img-tab", None, false, wake).unwrap();
+        let (conversation, cx) = cx.add_window_view(|window, cx| {
+            CloudAgentConversation::new(chat, changes, window, cx)
+        });
+        cx.run_until_parked();
+
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0x10, 0x80, 0xF0, 0xFF]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode png");
+
+        // Paste 5 images -> first 4 stage cleanly, 5th surfaces limit notice.
+        let pasted = crate::ui::form_input::PastedFiles {
+            images: (0..5)
+                .map(|_| Image::from_bytes(ImageFormat::Png, png.clone()))
+                .collect(),
+            paths: Vec::new(),
+        };
+        conversation.update_in(cx, |s, window, cx| {
+            s.stage_pasted_images(&pasted, window, cx);
+            assert_eq!(s.draft_images.len(), 4);
+            assert_eq!(s.draft_previews.len(), 4);
+            assert!(s.drop_notice.is_some());
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("agent-attachment:pasted-image-1.png:ready")
+                .is_some(),
+            "staged Cloud image renders on shared 40px visual attachment shelf"
         );
     }
 }

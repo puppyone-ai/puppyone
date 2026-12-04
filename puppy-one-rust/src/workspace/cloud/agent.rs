@@ -186,6 +186,15 @@ impl Session {
         self.visibility.as_deref() == Some("project")
     }
 }
+/// Inline image attachment sent alongside a Cloud run submission (`POST /agents/runs`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudAttachment {
+    pub kind: String,
+    pub name: String,
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
 /// A durable submission: the request UUID and body are kept until the server
 /// confirms or definitely refuses them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,6 +207,8 @@ pub struct Submission {
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_visibility: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<CloudAttachment>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -965,6 +976,7 @@ mod tests {
             session_id: None,
             agent_id: None,
             session_visibility: None,
+            attachments: Vec::new(),
         };
         let (ok, transport) = client(run("project-a"));
         assert_eq!(ok.submit(&input).unwrap().id, "run-1");
@@ -974,6 +986,7 @@ mod tests {
         assert_eq!(body["project_id"], "project-a");
         assert_eq!(body["request_id"], "req-1");
         assert!(body.get("session_id").is_none());
+        assert!(body.get("attachments").is_none());
         let (other, _) = client(run("project-b"));
         assert!(other.submit(&input).is_err());
         assert!(other.snapshot("run-1").is_err());
@@ -1065,6 +1078,7 @@ mod tests {
             session_id: None,
             agent_id: None,
             session_visibility: None,
+            attachments: Vec::new(),
         };
         let submitted = client.submit(&input).unwrap();
         assert_eq!(submitted.workbench_id.as_deref(), Some("wb-2"));
@@ -1129,7 +1143,16 @@ mod tests {
             session_id: None,
             agent_id: None,
             session_visibility: None,
+            attachments: vec![CloudAttachment {
+                kind: "image".into(),
+                name: "diagram.png".into(),
+                mime_type: "image/png".into(),
+                data_base64: "iVBORw0KGgo=".into(),
+            }],
         };
+        let serialized = serde_json::to_value(&input).unwrap();
+        assert_eq!(serialized["attachments"][0]["mime_type"], "image/png");
+        assert_eq!(serialized["attachments"][0]["name"], "diagram.png");
         let mut woke_notified = 0usize;
         let submitted = client
             .submit_with_progress(&input, || woke_notified += 1)

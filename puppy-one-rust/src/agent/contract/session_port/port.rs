@@ -1,0 +1,323 @@
+//! The unified Channel 1 [`AgentSessionPort`] trait plus pure cursor-event
+//! application and `DurableRun -> AgentProjection` projection helpers.
+use super::capabilities::MachineCapabilities;
+use super::types::{
+    DurableRun, DurableRunState, DurableToolCall, RunEvent, RunEventKind, SessionControlAction,
+    SessionPortError, SessionSummary, SessionVisibility, SubmitTurn,
+};
+use crate::agent::contract::display_types::AgentDisplay;
+use crate::agent::contract::dto::AgentProjection;
+use serde_json::{Value, json};
+
+/// Unified Channel 1 session port implemented identically across:
+/// - **Local** (`This Computer` in-process adapter),
+/// - **Remote Host** (`Other Computer` / self-hosted VPS over `russh` `puppyone-agent-session`),
+/// - **Cloud** (PuppyOne Cloud over `HTTP/SSE`).
+pub trait AgentSessionPort: Send + Sync {
+    /// Advertises this machine's provider, attachment, and collaboration profile.
+    fn capabilities(&self) -> MachineCapabilities;
+
+    /// Lists recent sessions on this machine.
+    fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
+
+    /// Loads durable runs for `session_id` in chronological order.
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError>;
+
+    /// Submits a turn idempotently by `turn.request_id`.
+    fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError>;
+
+    /// Looks up a previously submitted turn by `request_id` for crash/disconnect recovery.
+    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError>;
+
+    /// Reads ordered events for `run_id` strictly after cursor `after_seq`.
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError>;
+
+    /// Applies a control action (`Stop`, `ResolveApproval`, `Steer`, etc.) to `run_id`.
+    fn control(
+        &self,
+        run_id: &str,
+        action: SessionControlAction,
+    ) -> Result<DurableRun, SessionPortError>;
+}
+
+/// Applies one cursor-ordered [`RunEvent`] onto a [`DurableRun`] snapshot.
+///
+/// Returns `true` when the run mutated and `false` for duplicate/stale events
+/// (`event.seq <= run.sequence` on incremental events). `Reset` and `Terminal`
+/// always reconcile authoritatively when `event.seq >= run.sequence`.
+pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
+    if event.run_id != run.id {
+        return false;
+    }
+    match &event.kind {
+        RunEventKind::Reset { run: snapshot } | RunEventKind::Terminal { run: snapshot } => {
+            if event.seq < run.sequence && !snapshot.state.is_terminal() {
+                return false;
+            }
+            *run = (**snapshot).clone();
+            if run.sequence < event.seq {
+                run.sequence = event.seq;
+            }
+            true
+        }
+        other => {
+            if event.seq <= run.sequence {
+                return false;
+            }
+            run.sequence = event.seq;
+            match other {
+                RunEventKind::TextDelta { delta } => {
+                    run.assistant_text.push_str(delta);
+                }
+                RunEventKind::ToolStarted { tool }
+                | RunEventKind::ToolUpdated { tool }
+                | RunEventKind::ToolCompleted { tool } => {
+                    upsert_tool(&mut run.tools, tool.clone());
+                }
+                RunEventKind::StateChanged { state, error_code } => {
+                    run.state = *state;
+                    if error_code.is_some() {
+                        run.error_code = error_code.clone();
+                    }
+                }
+                RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
+            }
+            true
+        }
+    }
+}
+
+fn upsert_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
+    if let Some(existing) = tools.iter_mut().find(|t| t.call_id == next.call_id) {
+        *existing = next;
+    } else {
+        tools.push(next);
+    }
+}
+
+fn terminal_state(state: DurableRunState) -> Option<&'static str> {
+    match state {
+        DurableRunState::Succeeded => Some("completed"),
+        DurableRunState::Stopped => Some("interrupted"),
+        DurableRunState::Failed | DurableRunState::Conflict => Some("failed"),
+        _ => None,
+    }
+}
+
+fn run_phase(run: Option<&DurableRun>) -> &'static str {
+    match run {
+        Some(run) if run.state == DurableRunState::WaitingApproval => "waiting",
+        Some(run) if run.state.is_active() => "running",
+        _ => "ready",
+    }
+}
+
+fn presentation_state(run: Option<&DurableRun>) -> &'static str {
+    let Some(run) = run else {
+        return "idle";
+    };
+    if run.state == DurableRunState::OutcomeUnknown {
+        return "outcome-unknown";
+    }
+    if run.state.is_active() {
+        return "running";
+    }
+    terminal_state(run.state).unwrap_or("idle")
+}
+
+fn tool_kind(tool: &DurableToolCall) -> &'static str {
+    match tool.name.as_str() {
+        "bash" => "command",
+        "write" | "edit" => "file-change",
+        _ => "tool",
+    }
+}
+
+fn map_tool_status(state: &str, is_error: bool) -> &'static str {
+    if is_error {
+        return "failed";
+    }
+    match state {
+        "waiting" | "approved" | "executing" | "running" => "running",
+        "rejected" => "cancelled",
+        "failed" | "error" => "failed",
+        _ => "completed",
+    }
+}
+
+/// Projects a slice of unified [`DurableRun`]s into the transcript-ready
+/// [`AgentProjection`] consumed by `TranscriptView` and `ChatSessionShell`.
+pub fn project_durable_runs(
+    runs: &[DurableRun],
+    current_user_id: Option<&str>,
+) -> AgentProjection {
+    let current = runs.last();
+    let active = current.is_some_and(|run| run.state.is_active());
+    let is_shared_session = runs.iter().any(|r| {
+        r.visibility == SessionVisibility::Project
+            || r.sender_id
+                .as_deref()
+                .is_some_and(|uid| current_user_id.is_some_and(|me| !me.is_empty() && uid != me))
+    });
+
+    let mut messages = Vec::new();
+    let mut activities = Vec::new();
+    let mut approvals = Vec::new();
+    let mut turns = Vec::new();
+
+    for (index, run) in runs.iter().enumerate() {
+        let base_seq = (index as u64 + 1) * 1_000;
+        let updated_seq = base_seq + run.sequence.max(1);
+        let mut part_ids = Vec::new();
+
+        // 1. User message.
+        let user_id = format!("{}:user", run.id);
+        let sender_is_self = run
+            .sender_id
+            .as_deref()
+            .zip(current_user_id)
+            .map(|(uid, me)| uid == me);
+        let mut user_msg = json!({
+            "id": user_id,
+            "turnId": run.id,
+            "itemId": null,
+            "role": "user",
+            "text": run.prompt,
+            "streaming": false,
+            "deliveryStatus": "delivered",
+            "sequence": base_seq,
+            "updatedSequence": base_seq,
+        });
+        if is_shared_session {
+            if let Some(uid) = run.sender_id.as_deref() {
+                user_msg["senderId"] = json!(uid);
+            }
+            if let Some(name) = run.sender_name.as_deref() {
+                user_msg["senderName"] = json!(name);
+            }
+            if let Some(is_self) = sender_is_self {
+                user_msg["senderIsSelf"] = json!(is_self);
+            }
+        }
+        part_ids.push(user_id);
+        messages.push(user_msg);
+
+        // 2. Tool activities (preserving inline `ActivityMedia`).
+        for (tool_index, tool) in run.tools.iter().enumerate() {
+            let at = base_seq + 10 + tool_index as u64;
+            let part_id = format!("{}:tool:{}", run.id, tool.call_id);
+            let mut detail = match &tool.input {
+                Value::Object(map) => map.clone(),
+                _ => serde_json::Map::new(),
+            };
+            detail.insert("toolName".into(), json!(tool.name));
+            detail.insert("callId".into(), json!(tool.call_id));
+            let mut act = json!({
+                "id": part_id,
+                "turnId": run.id,
+                "itemId": tool.call_id,
+                "kind": tool_kind(tool),
+                "label": tool.name,
+                "status": map_tool_status(&tool.state, tool.is_error),
+                "detail": Value::Object(detail),
+                "output": tool.output_text,
+                "sequence": at,
+                "updatedSequence": at,
+            });
+            if !tool.media.is_empty() {
+                act["media"] = serde_json::to_value(&tool.media).unwrap_or_default();
+            }
+            part_ids.push(part_id);
+            activities.push(act);
+
+            if Some(&run.id) == current.map(|c| &c.id) && run.state.is_active() && tool.state == "waiting" {
+                approvals.push(json!({
+                    "requestId": tool.call_id,
+                    "turnId": run.id,
+                    "itemId": tool.call_id,
+                    "kind": if tool.name == "bash" { "command" } else { "file-change" },
+                    "title": tool.name,
+                    "command": tool.input.get("command").and_then(Value::as_str),
+                    "cwd": null,
+                    "commandActions": [],
+                    "networkApprovalContext": null,
+                    "grantRoot": tool.input.get("path").and_then(Value::as_str),
+                    "policyChangeRequested": false,
+                    "reason": null,
+                    "availableDecisions": ["accept", "decline"],
+                    "sequence": at,
+                }));
+            }
+        }
+
+        // 3. Assistant reply.
+        if !run.assistant_text.is_empty() || run.state.is_active() {
+            let asst_id = format!("{}:assistant", run.id);
+            part_ids.push(asst_id.clone());
+            messages.push(json!({
+                "id": asst_id,
+                "turnId": run.id,
+                "itemId": null,
+                "role": "assistant",
+                "text": run.assistant_text,
+                "streaming": run.state.is_active(),
+                "terminalState": terminal_state(run.state),
+                "sequence": base_seq + 999,
+                "updatedSequence": updated_seq,
+            }));
+        }
+
+        let turn_status = if run.state == DurableRunState::OutcomeUnknown {
+            "outcome-unknown"
+        } else if run.state.is_active() {
+            "running"
+        } else {
+            terminal_state(run.state).unwrap_or("completed")
+        };
+        turns.push(json!({
+            "id": run.id,
+            "status": turn_status,
+            "startedAtSequence": base_seq,
+            "completedAtSequence": run.state.is_terminal().then_some(base_seq + 999),
+            "partIds": part_ids,
+        }));
+    }
+
+    let full = runs.len() == 100;
+    let value = json!({
+        "schemaVersion": 1,
+        "sessionState": if current.is_some() { "active" } else { "empty" },
+        "lastSequence": runs.iter().map(|run| run.sequence).sum::<u64>(),
+        "history": {
+            "coverage": if full { "partial" } else { "complete" },
+            "reason": if full { Value::from("read-limit") } else { Value::Null }
+        },
+        "displayWindow": { "truncated": full },
+        "missingRanges": [],
+        "messages": messages,
+        "activities": activities,
+        "approvals": approvals,
+        "questions": [],
+        "turns": turns,
+        "parts": [],
+        "rows": [],
+        "connectionStatus": null,
+        "runningTurnId": if active {
+            current.map(|run| Value::from(run.id.as_str())).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        },
+        "terminalState": current.and_then(|r| terminal_state(r.state)),
+        "usage": null,
+        "presentation": {
+            "phase": run_phase(current),
+            "terminalState": presentation_state(current),
+            "pendingPrompt": null,
+            "submitting": false,
+            "stopping": current.is_some_and(|run| run.stop_requested),
+        },
+    });
+    let display =
+        AgentDisplay::from_value(&value).expect("durable projection has every collection");
+    AgentProjection::project(&display, None).expect("durable projection reads as a display")
+}
