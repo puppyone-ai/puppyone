@@ -1,6 +1,7 @@
 //! Local Channel 1 adapter bridging [`super::agent_controller_state::AgentControllerState`]
 //! into the unified [`crate::agent::contract::session_port::AgentSessionPort`]
 //! contract and capability matrix.
+#![allow(dead_code)]
 use super::agent_controller_state::AgentControllerState;
 use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRun, DurableRunState, InlineAttachment, InputPart,

@@ -1,5 +1,6 @@
 //! Cloud Channel 1 adapter implementing the unified [`AgentSessionPort`]
 //! contract over [`crate::workspace::cloud::agent::Client`].
+#![allow(dead_code)]
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, RunEvent,
@@ -11,7 +12,6 @@ use crate::workspace::cloud::agent::{
     Client, CloudAttachment, Error as CloudError, Event as CloudEvent, Run as CloudRun,
     Session as CloudSession, Submission, Tool as CloudTool,
 };
-use serde_json::Value;
 
 /// Cloud implementation of Channel 1 (`AgentSessionPort`) backed by PuppyOne
 /// Cloud's durable HTTP/SSE Agent API.
@@ -333,7 +333,7 @@ mod tests {
     };
     use crate::cloud::auth::model::ApiRequest;
     use crate::workspace::cloud::agent::Transport;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
 
     struct FakeCloudTransport {

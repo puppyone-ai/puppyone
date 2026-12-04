@@ -500,7 +500,7 @@ impl AgentChatTabPanel {
             let root_path = std::path::PathBuf::from(&root);
             if self.media_source.is_none() || self.media_source_root.as_ref() != Some(&root_path) {
                 if self.media_source_root.is_some() || self.media_source.is_none() {
-                    self.media_source = crate::workspace::Workspace::open(&root_path)
+                    self.media_source = crate::workspace::Workspace::open_with(&root_path, false)
                         .ok()
                         .map(WorkspaceMediaSource::from_workspace);
                     self.media_source_root = Some(root_path.clone());

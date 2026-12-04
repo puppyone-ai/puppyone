@@ -74,6 +74,7 @@ impl WorkspaceMediaSource {
 
     /// Creates a media source from a custom off-thread byte loader (used by
     /// unit tests and synthetic adapters).
+    #[allow(dead_code)]
     pub fn from_loader(
         cache_key: impl Into<String>,
         loader: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
@@ -91,6 +92,7 @@ impl WorkspaceMediaSource {
 
     /// Synchronously fetches raw bytes via the underlying Channel 2 loader.
     /// Call ONLY from a background executor thread or unit test.
+    #[allow(dead_code)]
     pub(crate) fn load_bytes(&self, rel_path: &str) -> Option<Vec<u8>> {
         (self.loader)(rel_path)
     }
@@ -245,6 +247,7 @@ pub(crate) fn is_renderable_image_ext(ext: &str) -> bool {
 /// Decodes raw image bytes into a GPUI [`ImageSource`], handling both raster
 /// formats (`png`, `jpeg`, `gif`, `webp`, `bmp`, `ico`, `tiff`) and vector SVG
 /// (rasterized at 2x scale via `platform::svg`).
+#[allow(dead_code)]
 pub fn decode_image_bytes(hint: &str, bytes: &[u8]) -> Option<ImageSource> {
     decode_cached_image(hint, bytes).map(|img| img.to_image_source())
 }
