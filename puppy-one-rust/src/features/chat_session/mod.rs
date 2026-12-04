@@ -6,10 +6,16 @@
 //!
 //! Layout tokens live here so Local, Cloud, and Launcher cannot drift apart.
 mod composer;
+mod controller;
+mod conversation;
+mod item;
+mod presentation;
 mod readonly_dock;
 mod shell;
 mod status_card;
 mod task_bar;
+#[cfg(test)]
+mod tests;
 
 /// Shared max column width for every chat surface (transcript, composer, docks,
 /// status cards, task bar, and the L1 New Thread launcher stage).
@@ -32,6 +38,12 @@ pub const DOCK_BOTTOM_PADDING: f32 = 20.;
 pub use composer::{
     PrimaryActionState, VisibilityToggle, composer_primary_button, composer_runtime_badge,
 };
+#[allow(unused_imports)]
+pub use controller::{UnifiedSessionController, UnifiedSessionState};
+#[allow(unused_imports)]
+pub use conversation::{UnifiedChatConversation, UnifiedChatEvent};
+#[allow(unused_imports)]
+pub use item::UnifiedChatItem;
 pub use readonly_dock::ReadOnlyTaskDock;
 pub use shell::ChatSessionShell;
 pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};

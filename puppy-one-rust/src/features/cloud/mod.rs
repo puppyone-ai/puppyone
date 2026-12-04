@@ -21,7 +21,8 @@ mod workspace_presence;
 
 #[cfg(test)]
 pub use agent::{CloudAgentController, CloudAgentConversation, LABEL as HOSTED_AGENT_LABEL};
-pub use agent::{CloudAgentItem, HostedChats, Hub, hosted_installation};
+#[allow(unused_imports)]
+pub use agent::{CloudAgentItem, CloudAgentSessionPort, HostedChats, Hub, hosted_installation};
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
     settle as settle_billing,

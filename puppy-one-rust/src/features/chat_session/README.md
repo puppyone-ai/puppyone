@@ -101,13 +101,18 @@ src/
 │       ├── geometry.rs / boundary.rs       ← Selection hit-test & offscreen copy boundaries
 │
 └── features/
-    ├── chat_session/                       ← Layer 2: PURE PRESENTATION SHELL & COMPOSER PRIMITIVES
+    ├── chat_session/                       ← Layer 2: UNIFIED SESSION CONTROLLER, CONVERSATION & SHELL
     │   ├── README.md                       ← This contract
-    │   ├── mod.rs                          ← Layout metrics (680px column, 24px gutter, 20px dock)
+    │   ├── mod.rs                          ← Layout metrics (680px column, 24px gutter, 20px dock) + public facade
+    │   ├── controller.rs                   ← UnifiedSessionController over Arc<dyn AgentSessionPort> (Channel 1)
+    │   ├── conversation.rs                 ← UnifiedChatConversation: capability-driven GPUI view + Channel 2 media
+    │   ├── presentation.rs                 ← Pure capability -> view-model / TaskBar / tab presentation mapping
+    │   ├── item.rs                         ← UnifiedChatItem implementing AgentBenchItem for any machine port
     │   ├── shell.rs                        ← ChatSessionShell: ONLY chat page layout container
     │   ├── status_card.rs                  ← StatusCard + DiagnosticsDrawer + reconnecting_notice
     │   ├── task_bar.rs                     ← TaskBar: started team-task status / owner / visibility bar
     │   ├── readonly_dock.rs                ← ReadOnlyTaskDock: teammate read-only footer
+    │   ├── tests.rs                        ← 3-Machine Parity Test Suite (Local + Remote russh + Cloud)
     │   └── composer/
     │       ├── mod.rs                      ← Shared primary Send/Stop button + fixed-runtime badge
     │       └── visibility_toggle.rs        ← Shared "Team visible | Only me" segmented toggle

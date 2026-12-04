@@ -169,6 +169,16 @@ impl Cloud for Fake {
 }
 
 pub fn fake(root: std::path::PathBuf) -> Arc<Fake> {
+    fake_with_agent_executor(
+        root,
+        Arc::new(super::agent_session::DefaultHostAgentExecutor),
+    )
+}
+
+pub fn fake_with_agent_executor(
+    root: std::path::PathBuf,
+    executor: Arc<dyn super::agent_session::HostAgentExecutor>,
+) -> Arc<Fake> {
     let (ca, host_key) = (new_key(), new_key());
     let mut host = HostSsh::new(
         Arc::new(HostIdentity {
@@ -183,9 +193,9 @@ pub fn fake(root: std::path::PathBuf) -> Arc<Fake> {
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));
-    host.agent_sessions = Some(Arc::new(
-        super::agent_session::HostAgentSessionService::with_default_executor(),
-    ));
+    host.agent_sessions = Some(Arc::new(super::agent_session::HostAgentSessionService::new(
+        executor,
+    )));
     Arc::new(Fake {
         host,
         ca,
