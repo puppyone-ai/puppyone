@@ -12,14 +12,19 @@
 //!   code duplication.
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
+mod reflow;
 mod state;
 mod views;
 
-use self::state::{BrowserNav, DirectoryCache, SearchCache};
+use self::{
+    reflow::GridReflow,
+    state::{BrowserNav, DirectoryCache, SearchCache},
+};
 use crate::{
     app::{
         explorer::{Explorer, ExplorerSession},
         fill,
+        panes::PaneLayout,
         sessions::Sessions,
     },
     features::{
@@ -36,9 +41,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use std::{
-    cell::Cell,
     path::{Path, PathBuf},
-    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -69,16 +72,17 @@ pub(super) struct FilesBrowser {
     explorer: Entity<Explorer>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
+    panes: Entity<PaneLayout>,
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
     hosted_project: Option<String>,
-    pane_width: Rc<Cell<f32>>,
     dir_cache: DirectoryCache,
     search_cache: SearchCache,
     grid_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
     search_scroll: UniformListScrollHandle,
+    grid_reflow: GridReflow,
     crumbs_menu_open: bool,
     search_open: bool,
     search_input: Option<Entity<TextInput>>,
@@ -101,6 +105,7 @@ impl FilesBrowser {
     pub fn new(
         explorer: Entity<Explorer>,
         preferences: Entity<PreferencesStore>,
+        panes: Entity<PaneLayout>,
         cx: &mut Context<Self>,
     ) -> Self {
         let session = explorer.read(cx).session().clone();
@@ -137,16 +142,17 @@ impl FilesBrowser {
             explorer,
             session,
             preferences,
+            panes,
             sessions: None,
             cloud_catalog: None,
             nav,
             hosted_project: None,
-            pane_width: Rc::new(Cell::new(560.)),
             dir_cache: DirectoryCache::default(),
             search_cache: SearchCache::default(),
             grid_scroll: UniformListScrollHandle::new(),
             list_scroll: UniformListScrollHandle::new(),
             search_scroll: UniformListScrollHandle::new(),
+            grid_reflow: GridReflow::default(),
             crumbs_menu_open: false,
             search_open: false,
             search_input: None,
@@ -308,6 +314,14 @@ impl FilesBrowser {
         self.pending_open = None;
         self.hovered_tile = None;
         self.tile_motions.clear();
+        self.grid_reflow.reset();
+    }
+
+    /// Exact logical width of the FilesBrowser content pane on this frame,
+    /// derived directly from `PaneLayout` (zero 1-frame layout lag during drags).
+    pub(super) fn current_grid_width(&self, cx: &App) -> f32 {
+        (self.panes.read(cx).right_content_width() - crate::theme::metric::PEER_DIVIDER_WIDTH)
+            .max(0.)
     }
 
     pub(super) fn on_tile_hover(
@@ -452,16 +466,15 @@ impl FilesBrowser {
 
 impl Render for FilesBrowser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if cx.reduce_motion() {
+        let now = Instant::now();
+        let reduce_motion = cx.reduce_motion();
+        if reduce_motion {
             if !self.tile_motions.is_empty() {
                 self.tile_motions.clear();
             }
         } else {
-            let now = Instant::now();
             self.tile_motions.prune(now);
-            if self.tile_motions.is_animating(now) {
-                window.request_animation_frame();
-            }
+            self.grid_reflow.prune(now);
         }
         #[cfg(test)]
         {
@@ -486,10 +499,13 @@ impl Render for FilesBrowser {
         };
 
         let body: AnyElement = if let Some((_, err)) = switching_error {
+            self.grid_reflow.reset();
             self.render_switching_error(err, cx)
         } else if switching_target.is_some() {
+            self.grid_reflow.reset();
             self.render_switching_skeleton(view_mode, cx)
         } else if active_search {
+            self.grid_reflow.reset();
             {
                 let session = self.session.read(cx);
                 self.search_cache
@@ -501,6 +517,7 @@ impl Render for FilesBrowser {
                 self.render_search_results(cx)
             }
         } else if tree_mode {
+            self.grid_reflow.reset();
             div()
                 .id("ade-files-tree")
                 .debug_selector(|| "ade-files-tree".into())
@@ -513,17 +530,26 @@ impl Render for FilesBrowser {
                 self.dir_cache.sync(session.tree(), &self.nav.current);
             }
             if !self.dir_cache.loaded {
+                self.grid_reflow.reset();
                 let error = self.dir_cache.error.clone();
                 self.render_state_body(error.is_none(), error, false, cx)
             } else if self.dir_cache.entries.is_empty() {
+                self.grid_reflow.reset();
                 let error = self.dir_cache.error.clone();
                 self.render_state_body(false, error, false, cx)
             } else if view_mode == AdeFilesView::Grid {
-                self.render_grid(cx)
+                self.render_grid(now, reduce_motion, cx)
             } else {
+                self.grid_reflow.reset();
                 self.render_list(cx)
             }
         };
+
+        if !reduce_motion
+            && (self.tile_motions.is_animating(now) || self.grid_reflow.is_animating(now))
+        {
+            window.request_animation_frame();
+        }
 
         v_flex()
             .id("ade-files-browser")

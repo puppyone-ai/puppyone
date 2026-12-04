@@ -144,6 +144,7 @@ impl RightSidebar {
             ContextDrawer::new(
                 context.clone(),
                 preferences.clone(),
+                panes.clone(),
                 if is_agent { initial_surface } else { Surface::Files },
                 cx,
             )

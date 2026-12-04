@@ -382,15 +382,16 @@ pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<Sear
     hits
 }
 
-/// Responsive `repeat(auto-fill, minmax(82px, 1fr))` column count matching
-/// `v3.1.html`'s tighter `.g2` grid (`10px` horizontal padding each side, `4px`
-/// column gap) so icons stay compact and single-line labels fit cleanly.
+/// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
+/// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
+/// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
 pub(super) fn grid_columns(pane_width: f32) -> usize {
+    use super::reflow::{GRID_CELL_STEP, GRID_COL_GAP, GRID_PAD_X, GRID_TILE_WIDTH};
     if !pane_width.is_finite() || pane_width <= 0. {
         return 4;
     }
-    let inner = (pane_width - 20.).max(82.);
-    ((inner + 4.) / 86.).floor().max(1.) as usize
+    let inner = (pane_width - 2. * GRID_PAD_X).max(GRID_TILE_WIDTH);
+    ((inner + GRID_COL_GAP) / GRID_CELL_STEP).floor().max(1.) as usize
 }
 
 /// Compact Finder file size (`42 KB`, `1.4 MB`, `880 B`).

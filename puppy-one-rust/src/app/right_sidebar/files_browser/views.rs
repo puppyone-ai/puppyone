@@ -4,14 +4,19 @@
 //! - Row 2 (38px nav bar): `<` Back / `>` Forward, interactive folder path
 //!   breadcrumbs (collapsing deep trails into a clickable `…` ancestor menu),
 //!   and inline Search (`🔍` expands the search pill right in Row 2 with `Esc`).
-//! - `Icons` (Grid) view using canonical `48×48` v1.2.1 tactile skeuomorphic
-//!   [`FileTileIcon`] tiles with single-line truncated filenames (`minmax(82px, 1fr)`).
+//! - `Icons` (Grid) view using canonical `48×48` v1.2.3 tactile skeuomorphic
+//!   [`FileTileIcon`] tiles with fixed `82px` width + `4px` gap and smooth
+//!   `240ms` Plan A FLIP column-reflow glide.
 //! - Clean headerless `List` view (`Name` | `Date` | `Size`) using `18×18`
-//!   v1.2.1 [`FileTileIcon`] icons on pure canvas ground with hover tint.
+//!   v1.2.3 [`FileTileIcon`] icons on pure canvas ground with hover tint.
 //! - Recursive search result list showing each match's parent folder path on
 //!   the right.
 use super::{
     FilesBrowser,
+    reflow::{
+        GRID_COL_GAP, GRID_PAD_BOTTOM, GRID_PAD_TOP, GRID_PAD_X, GRID_ROW_HEIGHT, GRID_TILE_WIDTH,
+        anchored_scroll_top,
+    },
     state::{collapse_breadcrumbs, format_modified_date, grid_columns},
 };
 use crate::{
@@ -35,10 +40,6 @@ use gpui_kit::{
     component::Sizable as _,
 };
 use std::{path::PathBuf, time::Instant};
-
-/// Uniform row height for virtualized Grid rows (`8px` top + `48px` v1.2.1 icon
-/// box + `5px` gap + `16px` single-line label + `6px` bottom + `2px` inter-row gap).
-const GRID_ROW_HEIGHT: f32 = 85.;
 
 /// Uniform row height for virtualized List and Search result rows.
 const LIST_ROW_HEIGHT: f32 = 30.;
@@ -406,19 +407,60 @@ impl FilesBrowser {
         bar.into_any_element()
     }
 
-    /// View 1 (`Icons` / Grid, `v1.2.3.html` right-sidebar drawer): virtualized
-    /// responsive `minmax(82px, 1fr)` icon grid using canonical `48×48` v1.2.3
-    /// tactile skeuomorphic [`FileTileIcon`]s (with empty/populated folders and
-    /// hover/press/open crack motion without a hover background plate) and single-line truncated
-    /// filenames. Renders only the rows intersecting the viewport via
-    /// [`uniform_list`] so multi-thousand-entry local folders scroll at constant
-    /// O(viewport) frame cost.
-    pub(super) fn render_grid(&self, cx: &mut Context<Self>) -> AnyElement {
-        let cols = grid_columns(self.pane_width.get());
-        let row_count = self.dir_cache.entries.len().div_ceil(cols);
+    /// View 1 (`Icons` / Grid, `v1.2.3.html` + `ade-files-resize/v1.html` Plan A):
+    /// virtualized fixed-pitch (`82px` tile + `4px` gap) icon grid using canonical
+    /// `48×48` v1.2.3 tactile skeuomorphic [`FileTileIcon`]s.
+    ///
+    /// - Column count is computed synchronously on this frame from `PaneLayout`
+    ///   (zero 1-frame resize lag).
+    /// - Extra width below the next column breakpoint stays cleanly on the right
+    ///   so icons and horizontal spacing never stretch during drags.
+    /// - Crossing a column breakpoint glides visible tiles linearly from their
+    ///   previous visual slot to their new slot over `240ms` (`cubic-bezier(0.2,
+    ///   0.8, 0.2, 1.0)`), with scroll anchoring and an [`ExitingTilesDecoration`]
+    ///   so viewport edges never pop. Reduce Motion snaps immediately.
+    pub(super) fn render_grid(
+        &mut self,
+        now: Instant,
+        reduce_motion: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let item_count = self.dir_cache.entries.len();
+        let cols = grid_columns(self.current_grid_width(cx));
+
+        if let Some(prev_cols) = self.grid_reflow.last_cols()
+            && prev_cols != cols
+        {
+            let (old_scroll_top, viewport_h) = {
+                let state = self.grid_scroll.0.borrow();
+                let offset_y = f32::from(state.base_handle.offset().y);
+                let bounds_h = f32::from(state.base_handle.bounds().size.height);
+                ((-offset_y).max(0.0), bounds_h.max(0.0))
+            };
+            let new_scroll_top =
+                anchored_scroll_top(old_scroll_top, prev_cols, cols, item_count, viewport_h);
+            if (new_scroll_top - old_scroll_top).abs() > 0.25 {
+                self.grid_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .set_offset(point(px(0.), px(-new_scroll_top)));
+            }
+            self.grid_reflow.sync_columns(
+                cols,
+                old_scroll_top,
+                new_scroll_top,
+                reduce_motion,
+                now,
+            );
+        } else {
+            self.grid_reflow
+                .sync_columns(cols, 0.0, 0.0, reduce_motion, now);
+        }
+
+        let row_count = item_count.div_ceil(cols);
         let scroll = self.grid_scroll.clone();
-        let width_writer = self.pane_width.clone();
-        let host = cx.weak_entity();
+        let reflowing = !reduce_motion && self.grid_reflow.is_animating(now);
 
         let list = uniform_list(
             "ade-files-grid-scroll",
@@ -429,8 +471,6 @@ impl FilesBrowser {
                     s.painted_grid_rows += range.len();
                 }
                 let t = cx.palette();
-                let reduce_motion = cx.reduce_motion();
-                let now = Instant::now();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let entries = &s.dir_cache.entries;
                 let mut rows = Vec::with_capacity(range.len());
@@ -445,7 +485,7 @@ impl FilesBrowser {
                         .w_full()
                         .h(px(GRID_ROW_HEIGHT))
                         .pb(px(2.))
-                        .gap(px(4.))
+                        .gap(px(GRID_COL_GAP))
                         .items_start();
 
                     for (offset, entry) in entries[start..end].iter().enumerate() {
@@ -474,18 +514,20 @@ impl FilesBrowser {
                         } else {
                             pose.label_opacity()
                         };
-                        let art = if folder {
-                            FileTileIcon::folder(icon_theme.clone())
-                                .folder_empty(folder_empty)
-                                .size_px(48.)
-                                .pose(pose)
-                                .into_any_element()
+                        let (dx, dy) = if reduce_motion {
+                            (0.0, 0.0)
                         } else {
-                            FileTileIcon::file(name.clone(), icon_theme.clone())
-                                .size_px(48.)
-                                .pose(pose)
-                                .into_any_element()
+                            s.grid_reflow.tile_offset(idx, now)
                         };
+                        let (icon_box, label) = grid_tile_visuals(
+                            name.clone(),
+                            folder,
+                            folder_empty,
+                            icon_theme.clone(),
+                            pose,
+                            label_opacity,
+                            t.text,
+                        );
                         let drag = s.resource_drag(path.clone(), &name, folder, cx);
                         let hover_path = path.clone();
                         let down_path = path.clone();
@@ -494,8 +536,11 @@ impl FilesBrowser {
                             v_flex()
                                 .id(("ade-files-tile", idx))
                                 .debug_selector(move || path_selector.clone())
-                                .flex_1()
-                                .min_w_0()
+                                .w(px(GRID_TILE_WIDTH))
+                                .flex_shrink_0()
+                                .when(dx.abs() > 0.05 || dy.abs() > 0.05, |d| {
+                                    d.relative().left(px(dx)).top(px(dy))
+                                })
                                 .items_center()
                                 .gap(px(5.))
                                 .pt(px(8.))
@@ -503,7 +548,7 @@ impl FilesBrowser {
                                 .px(px(2.))
                                 .rounded(px(8.))
                                 .cursor(theme::clickable_cursor())
-                                .tooltip(tooltip(name.clone()))
+                                .tooltip(tooltip(name))
                                 .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
                                     s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
                                 }))
@@ -523,31 +568,9 @@ impl FilesBrowser {
                                     s.trigger_tile_open(path.clone(), folder, spin_period, cx);
                                 }))
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                                .child(
-                                    div()
-                                        .h(px(48.))
-                                        .w_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(art),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px(px(2.))
-                                        .truncate()
-                                        .text_center()
-                                        .text_size(px(12.))
-                                        .line_height(px(16.))
-                                        .text_color(t.text)
-                                        .opacity(label_opacity)
-                                        .child(name),
-                                ),
+                                .child(icon_box)
+                                .child(label),
                         );
-                    }
-                    for _ in (end - start)..cols {
-                        row = row.child(div().flex_1().min_w_0());
                     }
                     rows.push(row.into_any_element());
                 }
@@ -555,36 +578,23 @@ impl FilesBrowser {
             }),
         )
         .size_full()
-        .px(px(10.))
-        .pt(px(6.))
-        .pb(px(12.))
-        .track_scroll(&scroll);
+        .px(px(GRID_PAD_X))
+        .pt(px(GRID_PAD_TOP))
+        .pb(px(GRID_PAD_BOTTOM))
+        .track_scroll(&scroll)
+        .when(reflowing, |list| {
+            list.with_decoration(ExitingTilesDecoration {
+                browser: cx.entity(),
+                cols,
+                now,
+            })
+        });
 
         div()
             .id("ade-files-grid")
             .debug_selector(|| "ade-files-grid".into())
             .relative()
             .size_full()
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let width = f32::from(bounds.size.width);
-                        if width > 0. {
-                            let prev_cols = grid_columns(width_writer.get());
-                            width_writer.set(width);
-                            if grid_columns(width) != prev_cols {
-                                let host = host.clone();
-                                window.defer(cx, move |_, cx| {
-                                    let _ = host.update(cx, |_, cx| cx.notify());
-                                });
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
             .child(list)
             .child(crate::ui::scrollbar::vertical(
                 "ade-files-grid-scrollbar",
@@ -976,5 +986,126 @@ impl FilesBrowser {
                     .child(message),
             )
             .into_any_element()
+    }
+}
+
+fn grid_tile_visuals(
+    name: String,
+    folder: bool,
+    folder_empty: bool,
+    icon_theme: String,
+    pose: TilePose,
+    label_opacity: f32,
+    text_color: Rgba,
+) -> (AnyElement, AnyElement) {
+    let art = if folder {
+        FileTileIcon::folder(icon_theme)
+            .folder_empty(folder_empty)
+            .size_px(48.)
+            .pose(pose)
+            .into_any_element()
+    } else {
+        FileTileIcon::file(name.clone(), icon_theme)
+            .size_px(48.)
+            .pose(pose)
+            .into_any_element()
+    };
+    let icon_box = div()
+        .h(px(48.))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(art)
+        .into_any_element();
+    let label = div()
+        .w_full()
+        .px(px(2.))
+        .truncate()
+        .text_center()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(text_color)
+        .opacity(label_opacity)
+        .child(name)
+        .into_any_element();
+    (icon_box, label)
+}
+
+/// Paints tiles whose destination row was pushed just past `uniform_list`'s
+/// `visible_range` during a `240ms` narrowing reflow (e.g. `5 -> 4` cols) while
+/// they are still visually gliding out of the clipped viewport.
+struct ExitingTilesDecoration {
+    browser: Entity<FilesBrowser>,
+    cols: usize,
+    now: Instant,
+}
+
+impl UniformListDecoration for ExitingTilesDecoration {
+    fn compute(
+        &self,
+        visible_range: std::ops::Range<usize>,
+        bounds: Bounds<Pixels>,
+        scroll_offset: Point<Pixels>,
+        _item_height: Pixels,
+        _item_count: usize,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let s = self.browser.read(cx);
+        let entries = &s.dir_cache.entries;
+        let item_count = entries.len();
+        let rendered_start = visible_range.start.saturating_mul(self.cols).min(item_count);
+        let rendered_end = visible_range.end.saturating_mul(self.cols).min(item_count);
+        let scroll_top = (-f32::from(scroll_offset.y)).max(0.0);
+        let viewport_h = f32::from(bounds.size.height) + GRID_PAD_TOP + GRID_PAD_BOTTOM;
+
+        let exiting = s.grid_reflow.exiting_tiles(
+            rendered_start..rendered_end,
+            item_count,
+            viewport_h,
+            scroll_top,
+            self.now,
+        );
+        if exiting.is_empty() {
+            return div().into_any_element();
+        }
+
+        let t = cx.palette();
+        let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
+        let mut layer = div().relative().size_full();
+
+        for (idx, cur_x, cur_y) in exiting {
+            let Some(entry) = entries.get(idx) else {
+                continue;
+            };
+            let pose = s.tile_motions.pose(&entry.path, self.now);
+            let (icon_box, label) = grid_tile_visuals(
+                entry.name.clone(),
+                entry.folder,
+                entry.folder_empty,
+                icon_theme.clone(),
+                pose,
+                pose.label_opacity(),
+                t.text,
+            );
+            layer = layer.child(
+                v_flex()
+                    .absolute()
+                    .left(px(cur_x))
+                    .top(px(cur_y))
+                    .w(px(GRID_TILE_WIDTH))
+                    .items_center()
+                    .gap(px(5.))
+                    .pt(px(8.))
+                    .pb(px(6.))
+                    .px(px(2.))
+                    .rounded(px(8.))
+                    .child(icon_box)
+                    .child(label),
+            );
+        }
+
+        layer.into_any_element()
     }
 }

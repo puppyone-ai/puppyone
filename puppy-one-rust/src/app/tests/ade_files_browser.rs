@@ -465,3 +465,164 @@ fn ade_files_browser_grid_motion_and_empty_folder_distinction(cx: &mut TestAppCo
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+#[gpui::test]
+fn ade_files_browser_grid_plan_a_fixed_pitch_and_reflow_glide(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..12 {
+        std::fs::write(dir.path().join(format!("file-{i:02}.md")), "# note
+").unwrap();
+    }
+
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| s.explorer.session.read(cx).tree().roots.len() == 12) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "local folder failed to list"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Open right sidebar on Files (Grid mode) at 365px -> grid width = 364px -> 4 columns.
+    command(&view, cx, Command::ToggleFiles);
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            let mut stored = p.stored();
+            stored.right_width = 365.;
+            p.restore(stored, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    let b0 = cx.debug_bounds("ade-files-item:file-00.md").unwrap();
+    let b1 = cx.debug_bounds("ade-files-item:file-01.md").unwrap();
+    let b4 = cx.debug_bounds("ade-files-item:file-04.md").unwrap();
+    assert!(
+        (f32::from(b0.size.width) - 82.).abs() < 0.5,
+        "Plan A tile width must be fixed 82px, got {:?}",
+        b0.size.width
+    );
+    assert!(
+        (f32::from(b1.origin.x - b0.origin.x) - 86.).abs() < 0.5,
+        "Plan A horizontal pitch must be fixed 86px (82+4), got {:?}",
+        b1.origin.x - b0.origin.x
+    );
+    assert!(
+        (f32::from(b4.origin.x - b0.origin.x)).abs() < 0.5
+            && (f32::from(b4.origin.y - b0.origin.y) - 85.).abs() < 0.5,
+        "file-04 must start at row 1 col 0 in a 4-col grid"
+    );
+
+    // Drag right sidebar wider to 430px (still below the 5-col breakpoint of 446px):
+    // extra width stays on the right; tile width and horizontal spacing must NOT stretch.
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.begin_drag(crate::app::panes::Side::End, gpui::point(px(915.), px(200.)), cx);
+            p.move_drag(gpui::point(px(850.), px(200.)), cx);
+        });
+    });
+    draw(cx);
+
+    let b0_wide = cx.debug_bounds("ade-files-item:file-00.md").unwrap();
+    let b1_wide = cx.debug_bounds("ade-files-item:file-01.md").unwrap();
+    let b4_wide = cx.debug_bounds("ade-files-item:file-04.md").unwrap();
+    assert!(
+        (f32::from(b0_wide.size.width) - 82.).abs() < 0.5,
+        "widening within 4-col range must keep tile width fixed at 82px, got {:?}",
+        b0_wide.size.width
+    );
+    assert!(
+        (f32::from(b1_wide.origin.x - b0_wide.origin.x) - 86.).abs() < 0.5,
+        "widening within 4-col range must keep horizontal pitch fixed at 86px, got {:?}",
+        b1_wide.origin.x - b0_wide.origin.x
+    );
+    assert!(
+        (f32::from(b4_wide.origin.y - b0_wide.origin.y) - 85.).abs() < 0.5,
+        "file-04 must still be on row 1 at 430px"
+    );
+
+    // Enable motion and drag across the 5-column breakpoint (+100px -> 465px) in ONE frame:
+    // file-04 moves into row 0 col 4 and starts gliding from its old slot (0, 85) with zero 1-frame lag.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.move_drag(gpui::point(px(815.), px(200.)), cx);
+        });
+    });
+    draw(cx);
+
+    let b0_glide = cx.debug_bounds("ade-files-item:file-00.md").unwrap();
+    let b4_glide = cx.debug_bounds("ade-files-item:file-04.md").unwrap();
+    assert!(
+        f32::from(b4_glide.origin.y - b0_glide.origin.y) > 40.
+            && f32::from(b4_glide.origin.x - b0_glide.origin.x) < 200.,
+        "on frame 0 of 4 -> 5 reflow, file-04 should start gliding near its old (0, 85) slot, got dx={:?} dy={:?}",
+        b4_glide.origin.x - b0_glide.origin.x,
+        b4_glide.origin.y - b0_glide.origin.y
+    );
+
+    // After the 240ms glide completes, file-04 settles cleanly at row 0 col 4 (344, 0).
+    std::thread::sleep(std::time::Duration::from_millis(260));
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.end_drag(true, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    let b0_done = cx.debug_bounds("ade-files-item:file-00.md").unwrap();
+    let b4_done = cx.debug_bounds("ade-files-item:file-04.md").unwrap();
+    assert!(
+        (f32::from(b4_done.origin.x - b0_done.origin.x) - 4. * 86.).abs() < 0.5
+            && (f32::from(b4_done.origin.y - b0_done.origin.y)).abs() < 0.5,
+        "after 240ms glide, file-04 must settle at row 0 col 4 (344, 0), got dx={:?} dy={:?}",
+        b4_done.origin.x - b0_done.origin.x,
+        b4_done.origin.y - b0_done.origin.y
+    );
+
+    // Under Reduce Motion, narrowing 5 -> 4 snaps directly on the same frame with zero glide.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            let mut stored = p.stored();
+            stored.right_width = 365.;
+            p.restore(stored, cx);
+        });
+    });
+    draw(cx);
+
+    let b0_rm = cx.debug_bounds("ade-files-item:file-00.md").unwrap();
+    let b4_rm = cx.debug_bounds("ade-files-item:file-04.md").unwrap();
+    assert!(
+        (f32::from(b4_rm.origin.x - b0_rm.origin.x)).abs() < 0.5
+            && (f32::from(b4_rm.origin.y - b0_rm.origin.y) - 85.).abs() < 0.5,
+        "under Reduce Motion, narrowing 5 -> 4 must snap immediately to (0, 85), got dx={:?} dy={:?}",
+        b4_rm.origin.x - b0_rm.origin.x,
+        b4_rm.origin.y - b0_rm.origin.y
+    );
+}

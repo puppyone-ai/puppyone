@@ -24,6 +24,7 @@ use crate::{
         context::ContextHandles,
         fill,
         header::GitTitlebarStatus,
+        panes::PaneLayout,
         sessions::{Machine, Sessions},
     },
     features::{
@@ -94,12 +95,13 @@ impl ContextDrawer {
     pub fn new(
         context: ContextHandles,
         preferences: Entity<PreferencesStore>,
+        panes: Entity<PaneLayout>,
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
         let explorer = context.explorer.clone();
         let prefs = preferences.clone();
-        let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, cx));
+        let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, panes, cx));
         cx.subscribe(&files_browser, |_, _, event: &FilesBrowserEvent, cx| {
             let FilesBrowserEvent::OpenFile(path) = event;
             cx.emit(ContextDrawerEvent::OpenFile(path.clone()));

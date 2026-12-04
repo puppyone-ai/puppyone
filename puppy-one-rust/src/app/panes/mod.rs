@@ -110,6 +110,9 @@ pub(super) struct PaneLayout {
     available: std::cell::Cell<f32>,
     /// The widths the open panes resolved to at the last frame.
     resolved: std::cell::Cell<motion::Widths>,
+    /// The exact width at which the right sidebar content is laid out on the
+    /// current frame (updated by [`Self::frames_with_header`] before children render).
+    right_content_width: std::cell::Cell<f32>,
     /// The native window minimum last handed out.
     window_minimum: f32,
     /// Each open edge is a tab stop that resizes with the arrow keys.
@@ -161,6 +164,7 @@ impl PaneLayout {
             motion: Default::default(),
             available: Default::default(),
             resolved: Default::default(),
+            right_content_width: Default::default(),
             window_minimum: 0.,
             start_focus: cx.focus_handle().tab_stop(true),
             end_focus: cx.focus_handle().tab_stop(true),
@@ -171,6 +175,12 @@ impl PaneLayout {
     }
     pub fn right(&self) -> SidePane {
         self.right
+    }
+    /// The exact width at which the right sidebar content is laid out on this
+    /// frame (falls back to the stored open width before the first frame).
+    pub fn right_content_width(&self) -> f32 {
+        let w = self.right_content_width.get();
+        if w > 0. { w } else { self.right.width }
     }
     pub fn pane(&self, side: Side) -> SidePane {
         match side {
@@ -488,6 +498,7 @@ impl PaneLayout {
         if self.dragging() == Some(Side::Start) && explorer.open && self.explorer.open {
             content.0 = content.0.max(self.explorer.width);
         }
+        self.right_content_width.set(content.1);
         let (start, end) = motion.shown;
         // The right edge of the panes' room: past the window when every
         // minimum cannot fit (full screen).
