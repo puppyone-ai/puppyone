@@ -17,7 +17,7 @@ use crate::agent::contract::dto::SessionMetadata;
 use crate::features::cloud::{HostedChats, Hub};
 use crate::features::desktop_agent::HistoryBrowser;
 use crate::wake::Wake;
-use crate::workspace::cloud::agent::{AgentTarget, Session};
+use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
 use gpui::{App, Entity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -261,6 +261,34 @@ impl MachinePool {
             key,
             session,
             initial_prompt,
+            shared,
+            window,
+            cx,
+        )
+    }
+
+    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
+    /// forwarding optional initial prompt text and multimodal image attachments.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn chat_for_project_with_attachments(
+        &self,
+        project_id: &str,
+        tab_root: &Path,
+        key: &str,
+        session: Option<Session>,
+        initial_prompt: Option<String>,
+        initial_attachments: Vec<CloudAttachment>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<crate::features::cloud::CloudAgentItem, String> {
+        self.hosted.chat_for_project_with_attachments(
+            project_id,
+            tab_root,
+            key,
+            session,
+            initial_prompt,
+            initial_attachments,
             shared,
             window,
             cx,

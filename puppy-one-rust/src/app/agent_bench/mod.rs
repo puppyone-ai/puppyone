@@ -87,6 +87,15 @@ pub(crate) enum LauncherEvent {
 }
 impl EventEmitter<LauncherEvent> for AgentBenchLauncher {}
 
+struct PendingCloudPrompt {
+    slot: LauncherSlot,
+    tab: Option<Id>,
+    project_id: String,
+    prompt: String,
+    attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+    shared: bool,
+}
+
 pub(crate) struct AgentBenchLauncher {
     workbench: WeakEntity<AgentBench>,
     /// The Agent chat contribution: this window's Agent bridge and the
@@ -98,9 +107,9 @@ pub(crate) struct AgentBenchLauncher {
     /// Cloud Machine `project_id` currently targeted by the active tab/composer
     /// (whether still connecting silently or already live in `pool`).
     active_cloud_target: Option<String>,
-    /// Prompt submitted by the user in ADE's blank chat composer while its
-    /// target Cloud Machine was still connecting (`(slot, tab, project_id, prompt, shared)`).
-    pending_cloud_prompt: Option<(LauncherSlot, Option<Id>, String, String, bool)>,
+    /// Prompt + staged images submitted in ADE's blank chat composer while its
+    /// target Cloud Machine was still connecting.
+    pending_cloud_prompt: Option<PendingCloudPrompt>,
     /// Whether the next new task on a shared Team Cloud Computer starts locked
     /// (`visibility = "private"` / "Only me") instead of the default team-visible
     /// (`visibility = "project"`). Ignored on Personal Cloud Computers, which
@@ -551,7 +560,7 @@ impl AgentBenchLauncher {
         if self
             .pending_cloud_prompt
             .as_ref()
-            .is_some_and(|(_, _, pid, _, _)| pid == project_id)
+            .is_some_and(|pending| pending.project_id == project_id)
         {
             self.pending_cloud_prompt = None;
         }
@@ -621,24 +630,33 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((slot, tab, pending_project, prompt, shared)) = self.pending_cloud_prompt.take()
-        else {
+        let Some(pending) = self.pending_cloud_prompt.take() else {
             return;
         };
-        if pending_project != project_id || !self.pool.is_live(project_id) {
+        if pending.project_id != project_id || !self.pool.is_live(project_id) {
             return;
         }
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let target_slot = tab
+        let target_slot = pending
+            .tab
             .and_then(|t| workbench.read(cx).group_of(t).map(|g| (g, Some(t))))
             .or_else(|| workbench.update(cx, |w, cx| w.prepare_launch_slot(cx)));
         let Some((group, tab)) = target_slot else {
             return;
         };
-        self.clear_notice(slot);
-        self.launch_hosted_with_prompt(project_id, group, tab, prompt, shared, window, cx);
+        self.clear_notice(pending.slot);
+        self.launch_hosted_with_prompt(
+            project_id,
+            group,
+            tab,
+            pending.prompt,
+            pending.attachments,
+            pending.shared,
+            window,
+            cx,
+        );
     }
 
     /// Registers a connected Cloud Machine in `MachinePool` for ADE View without
@@ -1690,22 +1708,32 @@ impl AgentBenchLauncher {
             .or_else(|| self.shown.root.clone());
         let target_cloud = self.slot_cloud_project(slot, tab_root.as_deref());
         let prompt = input.read(cx).current_text(cx);
-        let has_attachments = target_cloud.is_none() && self.has_attachments(slot);
+        let has_attachments = if target_cloud.is_some() {
+            self.has_cloud_attachments(slot)
+        } else {
+            self.has_attachments(slot)
+        };
         if prompt.trim().is_empty() && !has_attachments {
             return;
         }
+        let cloud_attachments = if target_cloud.is_some() {
+            self.build_cloud_attachments(slot)
+        } else {
+            Vec::new()
+        };
         if let Some(cloud_project) = target_cloud.as_deref() {
             let chat_plane_ready = self.ensure_cloud_chat_plane(cloud_project, cx);
             if !chat_plane_ready {
                 let shared = self.effective_hosted_shared(cloud_project, cx);
                 self.set_picker_open(slot, false, cx);
-                self.pending_cloud_prompt = Some((
+                self.pending_cloud_prompt = Some(PendingCloudPrompt {
                     slot,
                     tab,
-                    cloud_project.to_owned(),
+                    project_id: cloud_project.to_owned(),
                     prompt,
+                    attachments: cloud_attachments,
                     shared,
-                ));
+                });
                 self.set_notice(
                     slot,
                     crate::localization::t("cloud.loading.startingWorkspace"),
@@ -1734,7 +1762,16 @@ impl AgentBenchLauncher {
         if let Some(cloud_project) = target_cloud {
             let shared = self.effective_hosted_shared(&cloud_project, cx);
             let needs_compute_wake = !self.pool.is_live(&cloud_project);
-            self.launch_hosted_with_prompt(&cloud_project, group, tab, prompt, shared, window, cx);
+            self.launch_hosted_with_prompt(
+                &cloud_project,
+                group,
+                tab,
+                prompt,
+                cloud_attachments,
+                shared,
+                window,
+                cx,
+            );
             if needs_compute_wake {
                 cx.emit(LauncherEvent::WakeCloudCompute {
                     project_id: cloud_project,
@@ -1762,7 +1799,7 @@ impl AgentBenchLauncher {
     }
 
     /// Creates a hosted Cloud Agent chat tab on `project_id` with an initial
-    /// prompt already submitted.
+    /// prompt and/or multimodal image attachments already submitted.
     #[allow(clippy::too_many_arguments)]
     fn launch_hosted_with_prompt(
         &mut self,
@@ -1770,6 +1807,7 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         prompt: String,
+        attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
         shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1814,12 +1852,13 @@ impl AgentBenchLauncher {
                 w.set_tab_root(id, tab_root.clone(), cx);
             });
         }
-        match self.pool.chat_for_project(
+        match self.pool.chat_for_project_with_attachments(
             project_id,
             &tab_root,
             &format!("tab:{id}"),
             None,
             Some(prompt),
+            attachments,
             shared,
             window,
             cx,

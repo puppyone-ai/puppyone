@@ -2249,3 +2249,299 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
         assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(home.as_path()));
     });
 }
+
+#[gpui::test]
+fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwards_to_cloud_run(
+    cx: &mut TestAppContext,
+) {
+    use crate::ui::form_input::PastedFiles;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    use base64::Engine as _;
+    use gpui::{Image, ImageFormat};
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingCloudTransport {
+        submitted_bodies: Arc<Mutex<Vec<serde_json::Value>>>,
+    }
+    impl Transport for RecordingCloudTransport {
+        fn request(
+            &self,
+            req: crate::cloud::auth::model::ApiRequest,
+        ) -> Result<serde_json::Value, Error> {
+            if req.path.ends_with("/agents/runs") && req.method == "POST" {
+                let body = req.body.clone().unwrap_or_else(|| serde_json::json!({}));
+                self.submitted_bodies.lock().unwrap().push(body.clone());
+                let prompt = body
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                return Ok(serde_json::json!({
+                    "data": {
+                        "id": "run-cloud-img-1",
+                        "project_id": "project-a",
+                        "session_id": "sess-cloud-img-1",
+                        "status": "completed",
+                        "prompt": prompt,
+                        "output": "Analyzed image"
+                    }
+                }));
+            }
+            if req.path.contains("/agents/sessions") {
+                return Ok(serde_json::json!({ "data": [] }));
+            }
+            Ok(serde_json::json!({ "data": {} }))
+        }
+        fn events(
+            &self,
+            _: &str,
+            _: u64,
+            _: &crate::cloud::auth::Cancellation,
+        ) -> Result<Vec<Event>, Error> {
+            Ok(Vec::new())
+        }
+    }
+
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+
+    let submitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let receipts = tempfile::tempdir().unwrap();
+    let hub = crate::features::cloud::Hub::new(
+        Client::new(
+            Arc::new(RecordingCloudTransport {
+                submitted_bodies: submitted.clone(),
+            }),
+            "project-a".into(),
+            "workbench-a".into(),
+        ),
+        "cloud-launcher-multimodal".into(),
+        receipts.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+
+    let cloud_root = MachineId::cloud_tab_root("project-a");
+    workbench.update(cx, |w, _| w.set_global_tabs(true));
+    launcher.update(cx, |l, cx| {
+        l.show_local(crate::platform::paths::home_dir(), cx);
+        l.open_hub_for_test(hub);
+        l.discovery_override = true;
+        l.scanning = false;
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    workbench.update(cx, |w, cx| {
+        w.set_tab_root(tab, cloud_root.clone(), cx);
+    });
+    let slot = LauncherSlot::Tab(tab);
+
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // Cloud L1 launcher exposes the `+` attach trigger.
+    assert!(
+        cx.debug_bounds("launcher-attach-trigger").is_some(),
+        "Cloud L1 launcher should expose the attach trigger for images"
+    );
+
+    // 1. Paste a valid PNG image into the Cloud launcher composer.
+    let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    let pasted = PastedFiles {
+        images: vec![Image::from_bytes(ImageFormat::Png, png_bytes.clone())],
+        paths: vec![],
+    };
+    launcher.update_in(cx, |l, w, cx| {
+        l.paste_files(slot, 0, Some(tab), &pasted, w, cx);
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("launcher-attachment:pasted-image-1.png")
+            .is_some(),
+        "pasted PNG should render on the Cloud launcher visual shelf"
+    );
+
+    // 2. External drop of 1 valid JPEG + 1 unsupported .txt stages only the JPEG and sets notice.
+    let ext = tempfile::tempdir().unwrap();
+    let ext_jpg = ext.path().join("photo.jpg");
+    let ext_txt = ext.path().join("notes.txt");
+    std::fs::write(&ext_jpg, b"\xff\xd8\xff\xe0jpgdata").unwrap();
+    std::fs::write(&ext_txt, "not an image").unwrap();
+    launcher.update_in(cx, |l, w, cx| {
+        l.add_external_paths(
+            slot,
+            0,
+            Some(tab),
+            vec![ext_jpg.clone(), ext_txt.clone()],
+            w,
+            cx,
+        );
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("launcher-attachment:photo.jpg").is_some(),
+        "dropped JPEG should stage on Cloud launcher"
+    );
+    let staged_after_drop = launcher.read_with(cx, |l, _| l.build_cloud_attachments(slot));
+    assert_eq!(staged_after_drop.len(), 2);
+
+    // 3. Enforces max_images (4) per turn.
+    let extra = PastedFiles {
+        images: vec![
+            Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]),
+            Image::from_bytes(ImageFormat::Png, vec![4, 5, 6]),
+            Image::from_bytes(ImageFormat::Png, vec![7, 8, 9]),
+        ],
+        paths: vec![],
+    };
+    launcher.update_in(cx, |l, w, cx| {
+        l.paste_files(slot, 0, Some(tab), &extra, w, cx);
+    });
+    let capped = launcher.read_with(cx, |l, _| l.build_cloud_attachments(slot));
+    assert_eq!(capped.len(), 4, "Cloud launcher must cap at 4 images");
+
+    // 4. Keep only the first pasted PNG, enter a prompt, and submit to Cloud.
+    let extra_ids: Vec<String> = launcher.read_with(cx, |l, _| {
+        l.pages
+            .get(&slot)
+            .unwrap()
+            .attachments
+            .iter()
+            .skip(1)
+            .map(|a| a.id.clone())
+            .collect()
+    });
+    launcher.update_in(cx, |l, w, cx| {
+        for id in extra_ids {
+            l.remove_attachment(slot, &id, w, cx);
+        }
+        let input = l.ensure_page_input(slot, 0, Some(tab), w, cx);
+        input.update(cx, |i, cx| i.insert_text("Explain this chart", w, cx));
+        l.submit_hero(slot, 0, Some(tab), w, cx);
+    });
+
+    // Wait for background Cloud submit thread to hit our RecordingCloudTransport.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while submitted.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let bodies = submitted.lock().unwrap();
+    assert_eq!(bodies.len(), 1, "expected 1 POST /agents/runs submission");
+    assert_eq!(bodies[0]["prompt"], "Explain this chart");
+    let attachments = bodies[0]["attachments"]
+        .as_array()
+        .expect("attachments array sent to Cloud");
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0]["kind"], "image");
+    assert_eq!(attachments[0]["mime_type"], "image/png");
+    assert_eq!(
+        attachments[0]["data_base64"],
+        base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+    );
+}
+
+#[gpui::test]
+fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppContext) {
+    use crate::ui::form_input::PastedFiles;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    use gpui::{Image, ImageFormat};
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingCloudTransport {
+        submitted_bodies: Arc<Mutex<Vec<serde_json::Value>>>,
+    }
+    impl Transport for RecordingCloudTransport {
+        fn request(
+            &self,
+            req: crate::cloud::auth::model::ApiRequest,
+        ) -> Result<serde_json::Value, Error> {
+            if req.path.ends_with("/agents/runs") && req.method == "POST" {
+                let body = req.body.clone().unwrap_or_else(|| serde_json::json!({}));
+                self.submitted_bodies.lock().unwrap().push(body);
+                return Ok(serde_json::json!({
+                    "data": {
+                        "id": "run-cloud-img-only",
+                        "project_id": "project-b",
+                        "session_id": "sess-cloud-img-only",
+                        "status": "completed",
+                        "prompt": "",
+                        "output": "Got image"
+                    }
+                }));
+            }
+            if req.path.contains("/agents/sessions") {
+                return Ok(serde_json::json!({ "data": [] }));
+            }
+            Ok(serde_json::json!({ "data": {} }))
+        }
+        fn events(
+            &self,
+            _: &str,
+            _: u64,
+            _: &crate::cloud::auth::Cancellation,
+        ) -> Result<Vec<Event>, Error> {
+            Ok(Vec::new())
+        }
+    }
+
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+
+    let submitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let receipts = tempfile::tempdir().unwrap();
+    let hub = crate::features::cloud::Hub::new(
+        Client::new(
+            Arc::new(RecordingCloudTransport {
+                submitted_bodies: submitted.clone(),
+            }),
+            "project-b".into(),
+            "workbench-b".into(),
+        ),
+        "cloud-launcher-image-only".into(),
+        receipts.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+
+    let cloud_root = MachineId::cloud_tab_root("project-b");
+    workbench.update(cx, |w, _| w.set_global_tabs(true));
+    launcher.update(cx, |l, cx| {
+        l.show_local(crate::platform::paths::home_dir(), cx);
+        l.open_hub_for_test(hub);
+        l.discovery_override = true;
+        l.scanning = false;
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    workbench.update(cx, |w, cx| {
+        w.set_tab_root(tab, cloud_root, cx);
+    });
+    let slot = LauncherSlot::Tab(tab);
+
+    let pasted = PastedFiles {
+        images: vec![Image::from_bytes(ImageFormat::Png, vec![9, 8, 7, 6])],
+        paths: vec![],
+    };
+    launcher.update_in(cx, |l, w, cx| {
+        let _ = l.ensure_page_input(slot, 0, Some(tab), w, cx);
+        l.paste_files(slot, 0, Some(tab), &pasted, w, cx);
+        assert!(l.has_cloud_attachments(slot));
+        l.submit_hero(slot, 0, Some(tab), w, cx);
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while submitted.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let bodies = submitted.lock().unwrap();
+    assert_eq!(
+        bodies.len(),
+        1,
+        "image-only Cloud launcher submit must dispatch POST /agents/runs"
+    );
+    assert_eq!(bodies[0]["attachments"].as_array().unwrap().len(), 1);
+}

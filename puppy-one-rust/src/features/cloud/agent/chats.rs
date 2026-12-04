@@ -9,7 +9,9 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::desktop_agent::{HistoryBrowser, WorkspaceMediaSource};
 use crate::wake::Wake;
 use crate::workspace::Workspace;
-use crate::workspace::cloud::agent::{AgentTarget, BrokerTransport, Client, Session};
+use crate::workspace::cloud::agent::{
+    AgentTarget, BrokerTransport, Client, CloudAttachment, Session,
+};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -228,10 +230,48 @@ impl HostedChats {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<CloudAgentItem, String> {
+        self.chat_for_project_with_attachments(
+            project_id,
+            tab_root,
+            key,
+            session,
+            initial_prompt,
+            Vec::new(),
+            shared,
+            window,
+            cx,
+        )
+    }
+
+    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
+    /// with optional initial prompt text and/or multimodal image attachments.
+    #[allow(clippy::too_many_arguments)]
+    pub fn chat_for_project_with_attachments(
+        &self,
+        project_id: &str,
+        tab_root: &Path,
+        key: &str,
+        session: Option<Session>,
+        initial_prompt: Option<String>,
+        initial_attachments: Vec<CloudAttachment>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<CloudAgentItem, String> {
         let hub = self
             .hub_for(project_id)
             .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
-        self.chat_with_hub(hub, tab_root, key, session, initial_prompt, shared, window, cx)
+        self.chat_with_hub(
+            hub,
+            tab_root,
+            key,
+            session,
+            initial_prompt,
+            initial_attachments,
+            shared,
+            window,
+            cx,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -242,6 +282,7 @@ impl HostedChats {
         key: &str,
         session: Option<Session>,
         initial_prompt: Option<String>,
+        initial_attachments: Vec<CloudAttachment>,
         shared: bool,
         window: &mut Window,
         cx: &mut App,
@@ -250,7 +291,10 @@ impl HostedChats {
         let media_source = self.media_sources.get(&project_id).cloned();
         let (wake, changes) = Wake::channel();
         let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
-        if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+        let prompt = initial_prompt.unwrap_or_default();
+        if !initial_attachments.is_empty() {
+            chat.submit_with_attachments(prompt, initial_attachments);
+        } else if !prompt.trim().is_empty() {
             chat.submit(prompt);
         }
         let conversation = cx.new(|cx| {
@@ -314,7 +358,17 @@ impl HostedChats {
             .hosted
             .clone()
             .ok_or_else(|| String::from("The hosted Agent is not open."))?;
-        self.chat_with_hub(hub, root, key, session, initial_prompt, shared, window, cx)
+        self.chat_with_hub(
+            hub,
+            root,
+            key,
+            session,
+            initial_prompt,
+            Vec::new(),
+            shared,
+            window,
+            cx,
+        )
     }
 
     /// The hosted History's conversation `id` on the focused isolated Hub.

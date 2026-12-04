@@ -4,6 +4,9 @@
 use super::state::{StagedAttachment, StagedAttachmentKind, same_root, workspace_relative_path};
 use super::*;
 use crate::agent::contract::reference_input::classify_agent_attachment;
+use crate::agent::contract::session_port::{
+    AttachmentKind, InlineAttachment, MachineCapabilities,
+};
 use crate::features::desktop_agent::{
     AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, mention_chip, mime_for,
 };
@@ -13,6 +16,8 @@ use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, tooltip};
 use crate::ui::form_input::{PastedFiles, TokenRenderer};
 use crate::ui::resource_drag::ResourceDrag;
+use crate::workspace::cloud::agent::CloudAttachment;
+use base64::Engine as _;
 use gpui_kit::base::h_flex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -292,9 +297,130 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
+    fn cloud_image_count(&self, slot: LauncherSlot) -> usize {
+        self.pages
+            .get(&slot)
+            .map(|p| p.attachments.iter().filter(|a| a.is_image).count())
+            .unwrap_or(0)
+    }
+
+    /// Validates and stages a single image payload for a Cloud launcher target
+    /// using `MachineCapabilities::cloud_hosted()` limits.
+    fn stage_cloud_image_bytes(
+        &mut self,
+        slot: LauncherSlot,
+        display_name: String,
+        mime: &'static str,
+        format: ImageFormat,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let caps = MachineCapabilities::cloud_hosted();
+        if self.cloud_image_count(slot) >= caps.attachments.max_images {
+            return Err(format!(
+                "At most {} images can be attached per message.",
+                caps.attachments.max_images
+            ));
+        }
+        let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let inline = InlineAttachment {
+            kind: AttachmentKind::Image,
+            name: display_name.clone(),
+            mime_type: mime.to_owned(),
+            data_base64,
+        };
+        inline
+            .validate_image(caps.attachments.max_image_bytes)
+            .map_err(|err| err.message)?;
+        let id = self.page_mut(slot, cx).alloc_attachment_id();
+        self.page_mut(slot, cx).attachments.push(StagedAttachment {
+            id,
+            display_name,
+            is_image: true,
+            kind: StagedAttachmentKind::PastedImage {
+                mime: mime.to_owned(),
+                format,
+                bytes: Arc::new(bytes),
+            },
+        });
+        Ok(())
+    }
+
+    fn cloud_image_format_and_mime(path: &std::path::Path) -> Option<(ImageFormat, &'static str)> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        match ext.as_deref() {
+            Some("png") => Some((ImageFormat::Png, "image/png")),
+            Some("jpg" | "jpeg") => Some((ImageFormat::Jpeg, "image/jpeg")),
+            Some("gif") => Some((ImageFormat::Gif, "image/gif")),
+            Some("webp") => Some((ImageFormat::Webp, "image/webp")),
+            _ => None,
+        }
+    }
+
+    /// Whether `slot` has any valid staged image attachments ready to send to Cloud.
+    pub(super) fn has_cloud_attachments(&self, slot: LauncherSlot) -> bool {
+        self.cloud_image_count(slot) > 0
+    }
+
+    /// Converts staged image attachments on `slot` into [`CloudAttachment`]s
+    /// validated against [`MachineCapabilities::cloud_hosted()`].
+    pub(super) fn build_cloud_attachments(&self, slot: LauncherSlot) -> Vec<CloudAttachment> {
+        let Some(page) = self.pages.get(&slot) else {
+            return Vec::new();
+        };
+        let caps = MachineCapabilities::cloud_hosted();
+        let mut out = Vec::new();
+        for att in &page.attachments {
+            if !att.is_image || out.len() >= caps.attachments.max_images {
+                continue;
+            }
+            let (mime_type, bytes) = match &att.kind {
+                StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
+                    (mime.clone(), (**bytes).clone())
+                }
+                StagedAttachmentKind::ExternalFile { path, mime } => {
+                    let Ok(bytes) = std::fs::read(path) else {
+                        continue;
+                    };
+                    (mime.clone(), bytes)
+                }
+                StagedAttachmentKind::WorkspacePath { path, .. } => {
+                    let Ok(bytes) = std::fs::read(path) else {
+                        continue;
+                    };
+                    (mime_for(&att.display_name).to_owned(), bytes)
+                }
+            };
+            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let inline = InlineAttachment {
+                kind: AttachmentKind::Image,
+                name: att.display_name.clone(),
+                mime_type: mime_type.clone(),
+                data_base64: data_base64.clone(),
+            };
+            if inline
+                .validate_image(caps.attachments.max_image_bytes)
+                .is_err()
+            {
+                continue;
+            }
+            out.push(CloudAttachment {
+                kind: "image".into(),
+                name: att.display_name.clone(),
+                mime_type,
+                data_base64,
+            });
+        }
+        out
+    }
+
     /// Handles external files/folders dropped from OS Finder, pasted from the
     /// clipboard, or chosen via "Add from computer". Paths inside the active
     /// workspace root are automatically normalized as workspace references.
+    /// On Cloud targets, accepts PNG/JPEG/GIF/WebP images within Cloud limits.
     pub(super) fn add_external_paths(
         &mut self,
         slot: LauncherSlot,
@@ -306,6 +432,44 @@ impl AgentBenchLauncher {
     ) {
         let root = self.slot_tab_root(tab, cx);
         if self.is_slot_cloud(slot, root.as_deref()) {
+            let input = self.ensure_page_input(slot, group, tab, window, cx);
+            self.clear_notice(slot);
+            let mut notice: Option<String> = None;
+            for path in paths {
+                if path.is_dir() {
+                    if notice.is_none() {
+                        notice =
+                            Some("Cloud Chat supports PNG, JPEG, GIF, and WebP images.".into());
+                    }
+                    continue;
+                }
+                let Some((format, mime)) = Self::cloud_image_format_and_mime(&path) else {
+                    if notice.is_none() {
+                        notice =
+                            Some("Cloud Chat supports PNG, JPEG, GIF, and WebP images.".into());
+                    }
+                    continue;
+                };
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                let display_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| "image".into());
+                if let Err(err) =
+                    self.stage_cloud_image_bytes(slot, display_name, mime, format, bytes, cx)
+                    && notice.is_none()
+                {
+                    notice = Some(err);
+                }
+            }
+            if let Some(msg) = notice {
+                self.set_notice(slot, msg, cx);
+            }
+            input.focus_handle(cx).focus(window, cx);
+            cx.notify();
             return;
         }
         let input = self.ensure_page_input(slot, group, tab, window, cx);
@@ -385,9 +549,8 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_slot_cloud(slot, None) {
-            return;
-        }
+        let tab_root = self.slot_tab_root(tab, cx);
+        let is_cloud = self.is_slot_cloud(slot, tab_root.as_deref());
         self.clear_notice(slot);
         let existing_pasted = self
             .pages
@@ -400,7 +563,37 @@ impl AgentBenchLauncher {
             })
             .unwrap_or(0);
 
+        let mut cloud_notice: Option<String> = None;
         for (index, image) in pasted.images.iter().enumerate() {
+            if is_cloud {
+                let Some((extension, mime, format)) = (match image.format {
+                    ImageFormat::Png => Some(("png", "image/png", ImageFormat::Png)),
+                    ImageFormat::Jpeg => Some(("jpg", "image/jpeg", ImageFormat::Jpeg)),
+                    ImageFormat::Gif => Some(("gif", "image/gif", ImageFormat::Gif)),
+                    ImageFormat::Webp => Some(("webp", "image/webp", ImageFormat::Webp)),
+                    _ => None,
+                }) else {
+                    if cloud_notice.is_none() {
+                        cloud_notice =
+                            Some("Cloud Chat supports PNG, JPEG, GIF, and WebP images.".into());
+                    }
+                    continue;
+                };
+                let display_name =
+                    format!("pasted-image-{}.{extension}", existing_pasted + index + 1);
+                if let Err(err) = self.stage_cloud_image_bytes(
+                    slot,
+                    display_name,
+                    mime,
+                    format,
+                    image.bytes.clone(),
+                    cx,
+                ) && cloud_notice.is_none()
+                {
+                    cloud_notice = Some(err);
+                }
+                continue;
+            }
             let (extension, mime) = match image.format {
                 ImageFormat::Jpeg => ("jpg", "image/jpeg"),
                 ImageFormat::Gif => ("gif", "image/gif"),
@@ -424,6 +617,9 @@ impl AgentBenchLauncher {
             });
         }
 
+        if let Some(msg) = cloud_notice {
+            self.set_notice(slot, msg, cx);
+        }
         if !pasted.paths.is_empty() {
             self.add_external_paths(slot, group, tab, pasted.paths.clone(), window, cx);
         } else if !pasted.images.is_empty() {
@@ -440,9 +636,6 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_slot_cloud(slot, None) {
-            return;
-        }
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
