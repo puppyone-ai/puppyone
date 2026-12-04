@@ -15,5 +15,5 @@ pub use client::{RemoteAgentSessionClient, RemoteAgentSessionPort};
 pub use protocol::AGENT_SESSION_SUBSYSTEM;
 pub use server::{
     DefaultHostAgentExecutor, HostAgentExecutor, HostAgentSessionService, HostExecutionContext,
-    HostExecutionOutput,
+    HostExecutionMode, HostExecutionOutput, HostRunSink,
 };

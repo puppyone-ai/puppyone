@@ -279,3 +279,180 @@ fn session_port_types_roundtrip_json_cleanly() {
     let decoded: SubmitTurn = serde_json::from_str(&wire).expect("deserialize");
     assert_eq!(decoded, turn);
 }
+
+#[test]
+fn incremental_projector_emits_token_deltas_tools_media_approvals_and_terminal_from_display_patches()
+{
+    use crate::agent::contract::display_state::{
+        create_agent_display_patch, create_empty_agent_display,
+    };
+    use crate::agent::contract::display_types::AgentDisplay;
+    use crate::agent::contract::dto::{AgentProjection, DisplayPatch};
+
+    let build_display = |running_turn: Option<&str>,
+                         term: &str,
+                         text: &str,
+                         tool_status: Option<&str>,
+                         has_media: bool,
+                         has_approval: bool| {
+        let mut activities = Vec::new();
+        if let Some(status) = tool_status {
+            let mut act = json!({
+                "id": "act-1",
+                "turnId": "t-1",
+                "itemId": "call-1",
+                "kind": "tool",
+                "label": "browser_screenshot",
+                "status": status,
+                "detail": { "path": "shot.png" },
+                "output": if status == "completed" { "Saved shot.png" } else { "" },
+                "sequence": 2,
+                "updatedSequence": 2,
+            });
+            if has_media {
+                act["media"] = json!([{
+                    "mimeType": "image/png",
+                    "dataBase64": "iVBORw0KGgo=",
+                    "alt": "Shot"
+                }]);
+            }
+            activities.push(act);
+        }
+        let approvals = if has_approval {
+            vec![json!({
+                "requestId": "call-approve-1",
+                "turnId": "t-1",
+                "itemId": "call-approve-1",
+                "kind": "command",
+                "title": "bash",
+                "command": "cargo test",
+                "cwd": null,
+                "commandActions": [],
+                "networkApprovalContext": null,
+                "grantRoot": null,
+                "policyChangeRequested": false,
+                "reason": null,
+                "availableDecisions": ["accept", "decline"],
+                "sequence": 3,
+            })]
+        } else {
+            Vec::new()
+        };
+        let messages = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({
+                "id": "m-asst-1",
+                "turnId": "t-1",
+                "itemId": null,
+                "role": "assistant",
+                "text": text,
+                "streaming": running_turn.is_some(),
+                "terminalState": if running_turn.is_none() { Some(term) } else { None },
+                "sequence": 4,
+                "updatedSequence": 4,
+            })]
+        };
+        AgentDisplay::from_value(&json!({
+            "schemaVersion": 1,
+            "sessionState": "active",
+            "lastSequence": 4,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false },
+            "missingRanges": [],
+            "messages": messages,
+            "activities": activities,
+            "approvals": approvals,
+            "questions": [],
+            "turns": [{
+                "id": "t-1",
+                "status": if running_turn.is_some() { "running" } else { term },
+                "startedAtSequence": 1,
+                "completedAtSequence": if running_turn.is_none() { Some(4) } else { None },
+                "partIds": [],
+            }],
+            "parts": [],
+            "rows": [],
+            "connectionStatus": null,
+            "runningTurnId": running_turn,
+            "terminalState": if running_turn.is_none() { Some(term) } else { None },
+            "usage": null,
+            "presentation": {
+                "phase": if has_approval { "waiting" } else if running_turn.is_some() { "running" } else { "ready" },
+                "terminalState": if running_turn.is_some() { "running" } else { term },
+                "pendingPrompt": null,
+                "submitting": false,
+                "stopping": false,
+            }
+        }))
+        .unwrap()
+    };
+
+    let d0 = create_empty_agent_display();
+    let mut proj = AgentProjection::project(&d0, None).unwrap();
+    let mut projector = IncrementalRunProjector::new(Some("t-1".into()));
+
+    // Frame 1: first token chunk + running tool started.
+    let d1 = build_display(Some("t-1"), "running", "Hello", Some("running"), false, false);
+    let patch1 = DisplayPatch(create_agent_display_patch(&d0, &d1));
+    proj = proj.apply(&patch1).expect("apply patch 1");
+    let s1 = projector.observe(&proj);
+    assert!(s1.terminal.is_none());
+    assert!(!s1.waiting_approval);
+    assert!(matches!(s1.events[0], RunEventKind::ToolStarted { .. }));
+    assert_eq!(
+        s1.events[1],
+        RunEventKind::TextDelta {
+            delta: "Hello".into()
+        }
+    );
+
+    // Frame 2: second token chunk + tool completed with ActivityMedia + approval requested.
+    let d2 = build_display(
+        Some("t-1"),
+        "running",
+        "Hello, world",
+        Some("completed"),
+        true,
+        true,
+    );
+    let patch2 = DisplayPatch(create_agent_display_patch(&d1, &d2));
+    proj = proj.apply(&patch2).expect("apply patch 2");
+    let s2 = projector.observe(&proj);
+    assert!(s2.waiting_approval);
+    assert!(s2.terminal.is_none());
+    assert!(s2.events.iter().any(|e| matches!(
+        e,
+        RunEventKind::ToolCompleted { tool } if tool.call_id == "call-1" && tool.media.len() == 1
+    )));
+    assert!(s2.events.iter().any(|e| matches!(
+        e,
+        RunEventKind::TextDelta { delta } if delta == ", world"
+    )));
+    assert!(s2.events.iter().any(|e| matches!(
+        e,
+        RunEventKind::StateChanged {
+            state: DurableRunState::WaitingApproval,
+            ..
+        }
+    )));
+
+    // Frame 3: approval resolved, final token chunk arrives, turn finishes.
+    let d3 = build_display(
+        None,
+        "completed",
+        "Hello, world!",
+        Some("completed"),
+        true,
+        false,
+    );
+    let patch3 = DisplayPatch(create_agent_display_patch(&d2, &d3));
+    proj = proj.apply(&patch3).expect("apply patch 3");
+    let s3 = projector.observe(&proj);
+    assert!(!s3.waiting_approval);
+    assert_eq!(s3.terminal, Some(DurableRunState::Succeeded));
+    assert!(s3.events.iter().any(|e| matches!(
+        e,
+        RunEventKind::TextDelta { delta } if delta == "!"
+    )));
+}

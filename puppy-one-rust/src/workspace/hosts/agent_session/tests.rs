@@ -17,6 +17,7 @@ use russh::keys::{
     ssh_key::{self, certificate::CertType},
 };
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex,
@@ -422,4 +423,335 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     assert!(caps.attachments.images);
     assert!(caps.supports_durable_cursor);
     assert!(port.list_sessions(10).expect("empty session list").is_empty());
+}
+
+struct StreamingHostExecutor {
+    stop_signals: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    gate: Arc<std::sync::Condvar>,
+    gate_lock: Arc<Mutex<usize>>,
+}
+
+impl StreamingHostExecutor {
+    fn new() -> Self {
+        Self {
+            stop_signals: Mutex::default(),
+            gate: Arc::new(std::sync::Condvar::new()),
+            gate_lock: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    fn advance_stage(&self, stage: usize) {
+        let mut g = self.gate_lock.lock().unwrap();
+        *g = stage;
+        self.gate.notify_all();
+    }
+}
+
+impl HostAgentExecutor for StreamingHostExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability {
+            id: "pi".into(),
+            display_name: "Pi".into(),
+            icon_key: Some("puppyone-agent".into()),
+            models: vec!["claude-sonnet-4".into()],
+            modes: vec!["agent".into()],
+        }]
+    }
+
+    fn execute(&self, _ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        unreachable!("streaming executor uses start_turn")
+    }
+
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.stop_signals
+            .lock()
+            .unwrap()
+            .insert(ctx.run_id.clone(), stopped.clone());
+
+        let prompt = ctx.turn.prompt_text();
+        let gate = self.gate.clone();
+        let gate_lock = self.gate_lock.clone();
+
+        std::thread::spawn(move || {
+            let wait_stage = |target: usize| {
+                let mut g = gate_lock.lock().unwrap();
+                while *g < target {
+                    g = gate.wait(g).unwrap();
+                }
+            };
+            if prompt.contains("interrupt-me") {
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "Working...".into(),
+                });
+                // Stay running until stopped (or test releases stage 99).
+                let mut g = gate_lock.lock().unwrap();
+                while *g < 99 && !stopped.load(Ordering::SeqCst) {
+                    let (next, _) = gate
+                        .wait_timeout(g, std::time::Duration::from_millis(20))
+                        .unwrap();
+                    g = next;
+                }
+                // Late stale write after Stop MUST be ignored by HostRunSink.
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "STALE_AFTER_STOP".into(),
+                });
+                sink.finish(DurableRunState::Succeeded, None);
+                return;
+            }
+            if prompt.contains("revoke-me") {
+                // Keep active until capability is revoked mid-long-poll.
+                wait_stage(200);
+                sink.finish(DurableRunState::Succeeded, None);
+                return;
+            }
+
+            wait_stage(1);
+            sink.emit(RunEventKind::TextDelta {
+                delta: "Hello ".into(),
+            });
+            wait_stage(2);
+            sink.emit(RunEventKind::ToolStarted {
+                tool: DurableToolCall {
+                    call_id: "tool-stream-1".into(),
+                    name: "browser_screenshot".into(),
+                    input: json!({ "path": "shot.png" }),
+                    state: "executing".into(),
+                    output_text: String::new(),
+                    media: Vec::new(),
+                    is_error: false,
+                },
+            });
+            wait_stage(3);
+            sink.emit(RunEventKind::ToolCompleted {
+                tool: DurableToolCall {
+                    call_id: "tool-stream-1".into(),
+                    name: "browser_screenshot".into(),
+                    input: json!({ "path": "shot.png" }),
+                    state: "completed".into(),
+                    output_text: "Captured".into(),
+                    media: vec![ActivityMedia {
+                        mime_type: "image/png".into(),
+                        data_base64: "iVBORw0KGgo=".into(),
+                        alt: Some("Streamed preview".into()),
+                    }],
+                    is_error: false,
+                },
+            });
+            sink.emit(RunEventKind::TextDelta {
+                delta: "world!".into(),
+            });
+            sink.finish(DurableRunState::Succeeded, None);
+        });
+
+        Ok(HostExecutionMode::Streaming)
+    }
+
+    fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
+        if let Some(flag) = self.stop_signals.lock().unwrap().get(run_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_supports_mid_stream_stop()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let folders = Arc::new(TestFolders {
+        root: temp.path().canonicalize().unwrap(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let executor = Arc::new(StreamingHostExecutor::new());
+    let service = Arc::new(HostAgentSessionService::new(executor.clone()));
+    let (_host, access) = connect_pair(folders.clone(), Some(service)).await;
+
+    let client = access.agent_session().await.expect("open Channel 1");
+    let port: Arc<dyn AgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
+
+    // 1. Submit MUST return immediately while run is still Running (sequence == 0).
+    let port_submit = port.clone();
+    let submitted = tokio::task::spawn_blocking(move || {
+        port_submit.submit(SubmitTurn {
+            request_id: "req-stream-1".into(),
+            provider_id: Some("pi".into()),
+            parts: vec![InputPart::Text {
+                text: "Stream me tokens".into(),
+            }],
+            ..Default::default()
+        })
+    })
+    .await
+    .unwrap()
+    .expect("non-blocking submit");
+    assert_eq!(submitted.state, DurableRunState::Running);
+    assert_eq!(submitted.sequence, 0);
+    assert!(submitted.assistant_text.is_empty());
+
+    // 2. Start long-poll BEFORE stage 1 emits; releasing stage 1 MUST wake it incrementally!
+    let mut replica = submitted.clone();
+    let run_id = submitted.id.clone();
+
+    let port_p1 = port.clone();
+    let rid1 = run_id.clone();
+    let poll1 = tokio::task::spawn_blocking(move || port_p1.poll_events(&rid1, 0));
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    executor.advance_stage(1);
+    let batch1 = poll1.await.unwrap().expect("batch 1");
+    assert_eq!(batch1.len(), 1);
+    assert!(matches!(
+        &batch1[0].kind,
+        RunEventKind::TextDelta { delta } if delta == "Hello "
+    ));
+    for ev in &batch1 {
+        apply_run_event(&mut replica, ev);
+    }
+    assert_eq!(replica.assistant_text, "Hello ");
+    assert_eq!(replica.state, DurableRunState::Running);
+
+    // Stage 2: ToolStarted arrives incrementally before completion.
+    let port_p2 = port.clone();
+    let rid2 = run_id.clone();
+    let cursor1 = replica.sequence;
+    let poll2 = tokio::task::spawn_blocking(move || port_p2.poll_events(&rid2, cursor1));
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    executor.advance_stage(2);
+    let batch2 = poll2.await.unwrap().expect("batch 2");
+    assert_eq!(batch2.len(), 1);
+    assert!(matches!(&batch2[0].kind, RunEventKind::ToolStarted { .. }));
+    for ev in &batch2 {
+        apply_run_event(&mut replica, ev);
+    }
+    assert_eq!(replica.tools.len(), 1);
+    assert_eq!(replica.tools[0].state, "executing");
+
+    // Stage 3: ToolCompleted (with ActivityMedia) + TextDelta("world!") + Terminal(Succeeded).
+    let port_p3 = port.clone();
+    let rid3 = run_id.clone();
+    let cursor2 = replica.sequence;
+    let poll3 = tokio::task::spawn_blocking(move || {
+        let mut collected = Vec::new();
+        let mut cursor = cursor2;
+        loop {
+            let chunk = port_p3.poll_events(&rid3, cursor)?;
+            for ev in chunk {
+                cursor = cursor.max(ev.seq);
+                let is_term = matches!(ev.kind, RunEventKind::Terminal { .. });
+                collected.push(ev);
+                if is_term {
+                    return Ok::<_, SessionPortError>(collected);
+                }
+            }
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    executor.advance_stage(3);
+    let batch3 = poll3.await.unwrap().expect("batch 3");
+    for ev in &batch3 {
+        apply_run_event(&mut replica, ev);
+    }
+    assert_eq!(replica.state, DurableRunState::Succeeded);
+    assert_eq!(replica.assistant_text, "Hello world!");
+    assert_eq!(replica.tools.len(), 1);
+    assert_eq!(replica.tools[0].media.len(), 1);
+    assert_eq!(replica.tools[0].media[0].mime_type, "image/png");
+
+    // 3. Mid-stream Stop MUST immediately wake a blocked long-poll and ignore stale late deltas!
+    let port_s2 = port.clone();
+    let run2 = tokio::task::spawn_blocking(move || {
+        port_s2.submit(SubmitTurn {
+            request_id: "req-stream-stop".into(),
+            provider_id: Some("pi".into()),
+            parts: vec![InputPart::Text {
+                text: "interrupt-me".into(),
+            }],
+            ..Default::default()
+        })
+    })
+    .await
+    .unwrap()
+    .expect("submit interruptible run");
+    assert_eq!(run2.state, DurableRunState::Running);
+
+    // Wait for initial "Working..." delta first.
+    let port_r2_init = port.clone();
+    let r2_id = run2.id.clone();
+    let first_r2 = tokio::task::spawn_blocking(move || port_r2_init.poll_events(&r2_id, 0))
+        .await
+        .unwrap()
+        .expect("initial working delta");
+    let r2_cursor = first_r2.last().unwrap().seq;
+
+    // Now block a long-poll at `r2_cursor` and concurrently issue `Stop`!
+    let port_wait_stop = port.clone();
+    let r2_id_wait = run2.id.clone();
+    let wait_stop =
+        tokio::task::spawn_blocking(move || port_wait_stop.poll_events(&r2_id_wait, r2_cursor));
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    let port_ctrl = port.clone();
+    let r2_id_ctrl = run2.id.clone();
+    let stopped_run =
+        tokio::task::spawn_blocking(move || port_ctrl.control(&r2_id_ctrl, SessionControlAction::Stop))
+            .await
+            .unwrap()
+            .expect("stop run");
+    assert_eq!(stopped_run.state, DurableRunState::Stopped);
+
+    let stop_events = wait_stop.await.unwrap().expect("stop wakes long-poll");
+    assert!(matches!(
+        stop_events.last().map(|e| &e.kind),
+        Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Stopped
+    ));
+    // Give background worker time to attempt its stale write; verify it was ignored.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let port_check = port.clone();
+    let sid2 = run2.session_id.clone();
+    let fetched = tokio::task::spawn_blocking(move || port_check.get_runs(&sid2))
+        .await
+        .unwrap()
+        .expect("get_runs after stop");
+    assert_eq!(fetched[0].state, DurableRunState::Stopped);
+    assert!(!fetched[0].assistant_text.contains("STALE_AFTER_STOP"));
+
+    // 4. Mid-long-poll consent revocation MUST reject promptly with PermissionDenied!
+    let port_s3 = port.clone();
+    let run3 = tokio::task::spawn_blocking(move || {
+        port_s3.submit(SubmitTurn {
+            request_id: "req-stream-revoke".into(),
+            provider_id: Some("pi".into()),
+            parts: vec![InputPart::Text {
+                text: "revoke-me".into(),
+            }],
+            ..Default::default()
+        })
+    })
+    .await
+    .unwrap()
+    .expect("submit revocable run");
+
+    let port_wait_revoke = port.clone();
+    let r3_id = run3.id.clone();
+    let started = std::time::Instant::now();
+    let wait_revoke = tokio::task::spawn_blocking(move || port_wait_revoke.poll_events(&r3_id, 0));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    folders
+        .caps
+        .lock()
+        .unwrap()
+        .retain(|cap| *cap != Capability::Agent);
+    let err = wait_revoke.await.unwrap().unwrap_err();
+    assert_eq!(err.code, SessionPortErrorCode::PermissionDenied);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "revocation must interrupt long-poll promptly, took {:?}",
+        started.elapsed()
+    );
+    executor.advance_stage(200);
 }

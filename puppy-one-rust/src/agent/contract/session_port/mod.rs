@@ -8,6 +8,7 @@
 //! typed vocabulary with zero reverse dependencies.
 mod capabilities;
 mod port;
+mod stream;
 mod types;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ pub use capabilities::{
     DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind, ProviderCapability,
 };
 pub use port::{AgentSessionPort, apply_run_event, project_durable_runs};
+pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
     AttachmentKind, DurableRun, DurableRunState, DurableToolCall, InlineAttachment, InputPart,
     RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionPortErrorCode,

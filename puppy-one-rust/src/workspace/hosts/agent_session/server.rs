@@ -17,15 +17,25 @@ use crate::workspace::hosts::protocol::{Capability, LAUNCHERS};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    Arc, Condvar, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 /// Maximum retained incremental events per run before falling back to a `Reset`
 /// snapshot for severely lagging cursors.
 const MAX_RETAINED_EVENTS_PER_RUN: usize = 512;
+
+/// Maximum duration a `PollEvents` RPC blocks waiting for live streaming deltas
+/// before returning an empty heartbeat batch. Strictly shorter than
+/// `RemoteAgentSessionClient::REQUEST_TIMEOUT` (60s).
+const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Wake interval inside long-poll wait so mid-stream consent revocation or SSH
+/// disconnect cancels promptly even while no agent deltas arrive.
+const LONG_POLL_SLICE: Duration = Duration::from_millis(150);
 
 /// Authoritative host-side resolver mapping a granted `folder_id` to its local
 /// canonical root path (never supplied by the remote peer).
@@ -52,10 +62,163 @@ pub struct HostExecutionOutput {
     pub error_code: Option<String>,
 }
 
+/// Execution mode reported by [`HostAgentExecutor::start_turn`] and
+/// [`HostAgentExecutor::start_resolve_approval`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostExecutionMode {
+    /// The executor already delivered its complete turn output synchronously
+    /// into the [`HostRunSink`] before returning.
+    Completed,
+    /// The executor accepted the turn and is streaming live deltas
+    /// asynchronously into the [`HostRunSink`].
+    Streaming,
+}
+
+/// Thread-safe event sink owned by [`HostAgentSessionService`] and handed to
+/// streaming [`HostAgentExecutor`] implementations.
+///
+/// Every incremental delta emitted here updates the host's authoritative
+/// [`DurableRun`], appends a strictly sequenced [`RunEvent`], and immediately
+/// wakes any long-polling `PollEvents` clients via the service's [`Condvar`].
+#[derive(Clone)]
+pub struct HostRunSink {
+    folders: Arc<Mutex<HashMap<String, FolderStore>>>,
+    signal: Arc<(Mutex<u64>, Condvar)>,
+    folder_id: String,
+    run_id: String,
+}
+
+impl HostRunSink {
+    /// Emits one incremental Channel 1 event (`TextDelta`, `Tool*`, `StateChanged`)
+    /// onto the run and wakes waiting long-pollers. Returns `false` if the run
+    /// does not exist or is already terminal.
+    pub fn emit(&self, kind: RunEventKind) -> bool {
+        match kind {
+            RunEventKind::Terminal { run } => {
+                return self.finish(run.state, run.error_code);
+            }
+            RunEventKind::StateChanged { state, error_code } if state.is_terminal() => {
+                return self.finish(state, error_code);
+            }
+            RunEventKind::Reset { .. } => return false,
+            _ => {}
+        }
+
+        let now = now_rfc3339();
+        let emitted = {
+            let mut folders = self.folders.lock().unwrap();
+            let Some(store) = folders.get_mut(&self.folder_id) else {
+                return false;
+            };
+            let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+                return false;
+            };
+            if run.state.is_terminal() {
+                return false;
+            }
+            match &kind {
+                RunEventKind::TextDelta { delta } => {
+                    if delta.is_empty() {
+                        return false;
+                    }
+                    run.assistant_text.push_str(delta);
+                }
+                RunEventKind::ToolStarted { tool }
+                | RunEventKind::ToolUpdated { tool }
+                | RunEventKind::ToolCompleted { tool } => {
+                    upsert_durable_tool(&mut run.tools, tool.clone());
+                }
+                RunEventKind::StateChanged { state, error_code } => {
+                    run.state = *state;
+                    if error_code.is_some() {
+                        run.error_code = error_code.clone();
+                    }
+                }
+                RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
+            }
+            run.updated_at = now;
+            store.append_event(&self.run_id, kind);
+            true
+        };
+        if emitted {
+            notify_signal(&self.signal);
+        }
+        emitted
+    }
+
+    /// Transitions the run to a terminal state, appends a `Terminal` event,
+    /// and wakes waiting long-pollers. Returns `false` if already terminal.
+    pub fn finish(&self, state: DurableRunState, error_code: Option<String>) -> bool {
+        if !state.is_terminal() {
+            return self.emit(RunEventKind::StateChanged { state, error_code });
+        }
+        let now = now_rfc3339();
+        let finished = {
+            let mut folders = self.folders.lock().unwrap();
+            let Some(store) = folders.get_mut(&self.folder_id) else {
+                return false;
+            };
+            let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+                return false;
+            };
+            if run.state.is_terminal() {
+                return false;
+            }
+            run.state = state;
+            if error_code.is_some() {
+                run.error_code = error_code;
+            }
+            run.updated_at = now;
+            let mut snapshot = run.clone();
+            snapshot.sequence += 1;
+            store.append_event(
+                &self.run_id,
+                RunEventKind::Terminal {
+                    run: Box::new(snapshot),
+                },
+            );
+            true
+        };
+        if finished {
+            notify_signal(&self.signal);
+        }
+        finished
+    }
+
+    /// Marks the run as `Failed` with the structured error code and wakes waiters.
+    pub fn fail(&self, err: SessionPortError) -> bool {
+        self.finish(DurableRunState::Failed, Some(format!("{:?}", err.code)))
+    }
+
+    /// Applies a complete synchronous [`HostExecutionOutput`] (or error) atomically
+    /// and wakes waiters.
+    pub fn complete_with_output(&self, outcome: Result<HostExecutionOutput, SessionPortError>) {
+        let updated = {
+            let mut folders = self.folders.lock().unwrap();
+            let store = folders.entry(self.folder_id.clone()).or_default();
+            apply_outcome_to_store(store, &self.run_id, outcome)
+        };
+        if updated {
+            notify_signal(&self.signal);
+        }
+    }
+
+    /// Returns `true` once the run has reached a terminal state (e.g. `Stopped`).
+    pub fn is_terminal(&self) -> bool {
+        let folders = self.folders.lock().unwrap();
+        folders
+            .get(&self.folder_id)
+            .and_then(|s| s.runs_by_id.get(&self.run_id))
+            .is_none_or(|run| run.state.is_terminal())
+    }
+}
+
 /// Pluggable host-side runtime executor driven by [`HostAgentSessionService`].
 ///
-/// Production uses [`DefaultHostAgentExecutor`] to inspect installed host CLI
-/// launchers; tests inject deterministic in-memory executors.
+/// Production uses [`DefaultHostAgentExecutor`] (or `RuntimeHostAgentExecutor`
+/// injected by the desktop composition root) for non-blocking streaming;
+/// synchronous unit tests can implement [`Self::execute`] and rely on the
+/// default [`Self::start_turn`] bridge.
 pub trait HostAgentExecutor: Send + Sync {
     fn providers(&self) -> Vec<ProviderCapability>;
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError>;
@@ -68,6 +231,36 @@ pub trait HostAgentExecutor: Send + Sync {
     ) -> Result<Option<HostExecutionOutput>, SessionPortError> {
         Ok(None)
     }
+
+    /// Starts a turn, optionally returning [`HostExecutionMode::Streaming`]
+    /// immediately while pushing incremental deltas into `sink`.
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let outcome = self.execute(ctx);
+        sink.complete_with_output(outcome);
+        Ok(HostExecutionMode::Completed)
+    }
+
+    /// Resolves a pending approval, optionally returning
+    /// [`HostExecutionMode::Streaming`] immediately while pushing post-approval
+    /// deltas into `sink`.
+    fn start_resolve_approval(
+        &self,
+        folder_id: &str,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        if let Some(out) = self.resolve_approval(folder_id, run_id, call_id, allow)? {
+            sink.complete_with_output(Ok(out));
+        }
+        Ok(HostExecutionMode::Completed)
+    }
+
     fn stop(&self, _folder_id: &str, _run_id: &str) -> Result<(), SessionPortError> {
         Ok(())
     }
@@ -172,17 +365,130 @@ impl FolderStore {
     }
 }
 
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn notify_signal(signal: &(Mutex<u64>, Condvar)) {
+    let (lock, cvar) = signal;
+    let mut epoch = lock.lock().unwrap();
+    *epoch = epoch.wrapping_add(1);
+    cvar.notify_all();
+}
+
+fn upsert_durable_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
+    if let Some(existing) = tools.iter_mut().find(|t| t.call_id == next.call_id) {
+        *existing = next;
+    } else {
+        tools.push(next);
+    }
+}
+
+fn apply_outcome_to_store(
+    store: &mut FolderStore,
+    run_id: &str,
+    outcome: Result<HostExecutionOutput, SessionPortError>,
+) -> bool {
+    let Some(existing) = store.runs_by_id.get(run_id) else {
+        return false;
+    };
+    if existing.state.is_terminal() {
+        return false;
+    }
+    let now = now_rfc3339();
+    match outcome {
+        Ok(out) => {
+            for tool in &out.tools {
+                if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                    upsert_durable_tool(&mut run.tools, tool.clone());
+                }
+                let kind = if tool.state == "waiting" || tool.state == "executing" {
+                    RunEventKind::ToolStarted { tool: tool.clone() }
+                } else {
+                    RunEventKind::ToolCompleted { tool: tool.clone() }
+                };
+                store.append_event(run_id, kind);
+            }
+            if !out.assistant_text.is_empty() {
+                if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                    run.assistant_text.push_str(&out.assistant_text);
+                }
+                store.append_event(
+                    run_id,
+                    RunEventKind::TextDelta {
+                        delta: out.assistant_text,
+                    },
+                );
+            }
+            if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                run.state = out.state;
+                run.error_code = out.error_code.clone();
+                run.updated_at = now;
+            }
+            if out.state.is_terminal() {
+                let mut final_snapshot = store
+                    .runs_by_id
+                    .get(run_id)
+                    .cloned()
+                    .expect("run present for terminal event");
+                final_snapshot.sequence += 1;
+                store.append_event(
+                    run_id,
+                    RunEventKind::Terminal {
+                        run: Box::new(final_snapshot),
+                    },
+                );
+            } else {
+                store.append_event(
+                    run_id,
+                    RunEventKind::StateChanged {
+                        state: out.state,
+                        error_code: out.error_code,
+                    },
+                );
+            }
+        }
+        Err(err) => {
+            if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                run.state = DurableRunState::Failed;
+                run.error_code = Some(format!("{:?}", err.code));
+                run.updated_at = now;
+            }
+            let mut snapshot = store
+                .runs_by_id
+                .get(run_id)
+                .cloned()
+                .expect("run present for failed terminal event");
+            snapshot.sequence += 1;
+            store.append_event(
+                run_id,
+                RunEventKind::Terminal {
+                    run: Box::new(snapshot),
+                },
+            );
+        }
+    }
+    true
+}
+
+enum PollSnapshot {
+    Ready(Vec<RunEvent>),
+    Wait,
+}
+
 /// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::HostSsh`].
 pub struct HostAgentSessionService {
     executor: Arc<dyn HostAgentExecutor>,
-    folders: Mutex<HashMap<String, FolderStore>>,
+    folders: Arc<Mutex<HashMap<String, FolderStore>>>,
+    signal: Arc<(Mutex<u64>, Condvar)>,
 }
 
 impl HostAgentSessionService {
     pub fn new(executor: Arc<dyn HostAgentExecutor>) -> Self {
         Self {
             executor,
-            folders: Mutex::default(),
+            folders: Arc::new(Mutex::default()),
+            signal: Arc::new((Mutex::new(0), Condvar::new())),
         }
     }
 
@@ -192,6 +498,106 @@ impl HostAgentSessionService {
 
     pub fn capabilities(&self) -> MachineCapabilities {
         MachineCapabilities::remote_host(self.executor.providers())
+    }
+
+    /// Wakes all in-flight `PollEvents` long-pollers (e.g. when an SSH stream closes).
+    pub fn wake_waiters(&self) {
+        notify_signal(&self.signal);
+    }
+
+    fn sink_for(&self, folder_id: &str, run_id: &str) -> HostRunSink {
+        HostRunSink {
+            folders: self.folders.clone(),
+            signal: self.signal.clone(),
+            folder_id: folder_id.to_owned(),
+            run_id: run_id.to_owned(),
+        }
+    }
+
+    fn poll_events_snapshot(
+        &self,
+        folder_id: &str,
+        run_id: &str,
+        after_seq: u64,
+    ) -> Result<PollSnapshot, SessionPortError> {
+        let folders = self.folders.lock().unwrap();
+        let Some(store) = folders.get(folder_id) else {
+            return Err(SessionPortError::not_found("Run not found."));
+        };
+        let Some(run) = store.runs_by_id.get(run_id) else {
+            return Err(SessionPortError::not_found("Run not found."));
+        };
+        let retained = store.events_by_run.get(run_id);
+        let earliest_seq = retained
+            .and_then(|list| list.first())
+            .map(|e| e.seq)
+            .unwrap_or(1);
+        if after_seq > run.sequence || (after_seq > 0 && after_seq + 1 < earliest_seq) {
+            return Ok(PollSnapshot::Ready(vec![RunEvent {
+                run_id: run_id.to_owned(),
+                seq: run.sequence,
+                kind: RunEventKind::Reset {
+                    run: Box::new(run.clone()),
+                },
+            }]));
+        }
+        let events: Vec<RunEvent> = retained
+            .map(|list| {
+                list.iter()
+                    .filter(|event| event.seq > after_seq)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !events.is_empty()
+            || run.state.is_terminal()
+            || run.state == DurableRunState::WaitingApproval
+        {
+            Ok(PollSnapshot::Ready(events))
+        } else {
+            Ok(PollSnapshot::Wait)
+        }
+    }
+
+    /// Event-driven long-poll for `PollEvents`: returns immediately when new
+    /// events `> after_seq` exist (or the run is terminal / waiting approval),
+    /// otherwise blocks on the service [`Condvar`] until a live delta arrives,
+    /// capability is revoked, the connection closes, or `timeout` elapses.
+    pub fn poll_events_wait(
+        &self,
+        folder_id: &str,
+        run_id: &str,
+        after_seq: u64,
+        allow: &Allow,
+        cancelled: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Vec<RunEvent>, SessionPortError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let observed_epoch = *self.signal.0.lock().unwrap();
+            match self.poll_events_snapshot(folder_id, run_id, after_seq)? {
+                PollSnapshot::Ready(events) => return Ok(events),
+                PollSnapshot::Wait => {}
+            }
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(Vec::new());
+            }
+            if !allow(Capability::Agent) {
+                return Err(SessionPortError::permission_denied(
+                    "folder.agent capability is revoked or unavailable.",
+                ));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(Vec::new());
+            }
+            let (lock, cvar) = &*self.signal;
+            let guard = lock.lock().unwrap();
+            if *guard == observed_epoch {
+                let wait_for = remaining.min(LONG_POLL_SLICE);
+                let _ = cvar.wait_timeout(guard, wait_for).unwrap();
+            }
+        }
     }
 
     /// Handles one typed [`AgentSessionRequest`] scoped strictly to `folder_id`.
@@ -253,37 +659,10 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Receipt { run })
             }
             AgentSessionRequest::PollEvents { run_id, after_seq } => {
-                let folders = self.folders.lock().unwrap();
-                let Some(store) = folders.get(folder_id) else {
-                    return Err(SessionPortError::not_found("Run not found."));
+                let events = match self.poll_events_snapshot(folder_id, &run_id, after_seq)? {
+                    PollSnapshot::Ready(events) => events,
+                    PollSnapshot::Wait => Vec::new(),
                 };
-                let Some(run) = store.runs_by_id.get(&run_id) else {
-                    return Err(SessionPortError::not_found("Run not found."));
-                };
-                let retained = store.events_by_run.get(&run_id);
-                let earliest_seq = retained
-                    .and_then(|list| list.first())
-                    .map(|e| e.seq)
-                    .unwrap_or(1);
-                if after_seq > run.sequence || (after_seq > 0 && after_seq + 1 < earliest_seq) {
-                    return Ok(AgentSessionResponse::Events {
-                        events: vec![RunEvent {
-                            run_id: run_id.clone(),
-                            seq: run.sequence,
-                            kind: RunEventKind::Reset {
-                                run: Box::new(run.clone()),
-                            },
-                        }],
-                    });
-                }
-                let events = retained
-                    .map(|list| {
-                        list.iter()
-                            .filter(|event| event.seq > after_seq)
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
                 Ok(AgentSessionResponse::Events { events })
             }
             AgentSessionRequest::Submit { turn } => {
@@ -312,7 +691,7 @@ impl HostAgentSessionService {
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let now = now_rfc3339();
 
         let (run_id, session_id) = {
             let mut folders = self.folders.lock().unwrap();
@@ -370,110 +749,24 @@ impl HostAgentSessionService {
             (run_id, session_id)
         };
 
-        let outcome = self.executor.execute(HostExecutionContext {
+        let sink = self.sink_for(folder_id, &run_id);
+        let ctx = HostExecutionContext {
             folder_id: folder_id.to_owned(),
             folder_root,
             run_id: run_id.clone(),
             session_id,
             turn,
-        });
-
-        let mut folders = self.folders.lock().unwrap();
-        let store = folders.entry(folder_id.to_owned()).or_default();
-        self.apply_outcome(store, &run_id, outcome);
-        Ok(store
-            .runs_by_id
-            .get(&run_id)
-            .cloned()
-            .expect("run present after outcome"))
-    }
-
-    fn apply_outcome(
-        &self,
-        store: &mut FolderStore,
-        run_id: &str,
-        outcome: Result<HostExecutionOutput, SessionPortError>,
-    ) {
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        match outcome {
-            Ok(out) => {
-                for tool in &out.tools {
-                    if let Some(run) = store.runs_by_id.get_mut(run_id) {
-                        if let Some(existing) =
-                            run.tools.iter_mut().find(|t| t.call_id == tool.call_id)
-                        {
-                            *existing = tool.clone();
-                        } else {
-                            run.tools.push(tool.clone());
-                        }
-                    }
-                    let kind = if tool.state == "waiting" || tool.state == "executing" {
-                        RunEventKind::ToolStarted { tool: tool.clone() }
-                    } else {
-                        RunEventKind::ToolCompleted { tool: tool.clone() }
-                    };
-                    store.append_event(run_id, kind);
-                }
-                if !out.assistant_text.is_empty() {
-                    if let Some(run) = store.runs_by_id.get_mut(run_id) {
-                        run.assistant_text.push_str(&out.assistant_text);
-                    }
-                    store.append_event(
-                        run_id,
-                        RunEventKind::TextDelta {
-                            delta: out.assistant_text,
-                        },
-                    );
-                }
-                if let Some(run) = store.runs_by_id.get_mut(run_id) {
-                    run.state = out.state;
-                    run.error_code = out.error_code.clone();
-                    run.updated_at = now;
-                }
-                if out.state.is_terminal() {
-                    let snapshot = store
-                        .runs_by_id
-                        .get(run_id)
-                        .cloned()
-                        .expect("run present for terminal event");
-                    let mut final_snapshot = snapshot;
-                    final_snapshot.sequence += 1;
-                    store.append_event(
-                        run_id,
-                        RunEventKind::Terminal {
-                            run: Box::new(final_snapshot),
-                        },
-                    );
-                } else {
-                    store.append_event(
-                        run_id,
-                        RunEventKind::StateChanged {
-                            state: out.state,
-                            error_code: out.error_code,
-                        },
-                    );
-                }
-            }
-            Err(err) => {
-                if let Some(run) = store.runs_by_id.get_mut(run_id) {
-                    run.state = DurableRunState::Failed;
-                    run.error_code = Some(format!("{:?}", err.code));
-                    run.updated_at = now;
-                }
-                let mut snapshot = store
-                    .runs_by_id
-                    .get(run_id)
-                    .cloned()
-                    .expect("run present for failed terminal event");
-                snapshot.sequence += 1;
-                store.append_event(
-                    run_id,
-                    RunEventKind::Terminal {
-                        run: Box::new(snapshot),
-                    },
-                );
-            }
+        };
+        if let Err(err) = self.executor.start_turn(ctx, sink.clone()) {
+            sink.fail(err);
         }
+
+        let folders = self.folders.lock().unwrap();
+        Ok(folders
+            .get(folder_id)
+            .and_then(|store| store.runs_by_id.get(&run_id))
+            .cloned()
+            .expect("run present after start_turn"))
     }
 
     fn control_run(
@@ -485,57 +778,80 @@ impl HostAgentSessionService {
         match action {
             SessionControlAction::Stop => {
                 self.executor.stop(folder_id, run_id)?;
-                let mut folders = self.folders.lock().unwrap();
-                let store = folders
-                    .get_mut(folder_id)
-                    .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                let run = store
-                    .runs_by_id
-                    .get_mut(run_id)
-                    .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                run.stop_requested = true;
-                if run.state.is_active() {
-                    run.state = DurableRunState::Stopped;
-                    let mut snap = run.clone();
-                    snap.sequence += 1;
-                    store.append_event(
-                        run_id,
-                        RunEventKind::Terminal {
-                            run: Box::new(snap),
-                        },
-                    );
-                }
-                Ok(store.runs_by_id.get(run_id).cloned().unwrap())
+                let run = {
+                    let mut folders = self.folders.lock().unwrap();
+                    let store = folders
+                        .get_mut(folder_id)
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    let run = store
+                        .runs_by_id
+                        .get_mut(run_id)
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    run.stop_requested = true;
+                    if run.state.is_active() {
+                        run.state = DurableRunState::Stopped;
+                        run.updated_at = now_rfc3339();
+                        let mut snap = run.clone();
+                        snap.sequence += 1;
+                        store.append_event(
+                            run_id,
+                            RunEventKind::Terminal {
+                                run: Box::new(snap),
+                            },
+                        );
+                    }
+                    store.runs_by_id.get(run_id).cloned().unwrap()
+                };
+                notify_signal(&self.signal);
+                Ok(run)
             }
             SessionControlAction::ResolveApproval {
                 call_id, allow, ..
             } => {
                 {
-                    let folders = self.folders.lock().unwrap();
-                    let exists = folders
-                        .get(folder_id)
-                        .and_then(|s| s.runs_by_id.get(run_id))
-                        .is_some();
-                    if !exists {
-                        return Err(SessionPortError::not_found("Run not found."));
+                    let mut folders = self.folders.lock().unwrap();
+                    let store = folders
+                        .get_mut(folder_id)
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    let run = store
+                        .runs_by_id
+                        .get_mut(run_id)
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    if let Some(tool) = run.tools.iter_mut().find(|t| t.call_id == call_id) {
+                        tool.state = if allow { "approved" } else { "rejected" }.into();
                     }
                 }
-                let resumed = self
-                    .executor
-                    .resolve_approval(folder_id, run_id, &call_id, allow)?;
-                let mut folders = self.folders.lock().unwrap();
-                let store = folders
-                    .get_mut(folder_id)
-                    .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                if let Some(run) = store.runs_by_id.get_mut(run_id)
-                    && let Some(tool) = run.tools.iter_mut().find(|t| t.call_id == call_id)
-                {
-                    tool.state = if allow { "approved" } else { "rejected" }.into();
-                }
-                if let Some(out) = resumed {
-                    self.apply_outcome(store, run_id, Ok(out));
-                }
-                Ok(store.runs_by_id.get(run_id).cloned().unwrap())
+                let sink = self.sink_for(folder_id, run_id);
+                let mode =
+                    self.executor
+                        .start_resolve_approval(folder_id, run_id, &call_id, allow, sink)?;
+                let run = {
+                    let mut folders = self.folders.lock().unwrap();
+                    let store = folders
+                        .get_mut(folder_id)
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    if mode == HostExecutionMode::Streaming
+                        && let Some(run) = store.runs_by_id.get_mut(run_id)
+                        && run.state == DurableRunState::WaitingApproval
+                    {
+                        run.state = DurableRunState::Running;
+                        run.updated_at = now_rfc3339();
+                        store.append_event(
+                            run_id,
+                            RunEventKind::StateChanged {
+                                state: DurableRunState::Running,
+                                error_code: None,
+                            },
+                        );
+                    }
+                    store
+                        .runs_by_id
+                        .get(run_id)
+                        .cloned()
+                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?
+                };
+                notify_signal(&self.signal);
+                Ok(run)
             }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
                 Err(SessionPortError::unsupported(
@@ -597,7 +913,8 @@ fn spawn_writer<W: AsyncWrite + Unpin + Send + 'static>(
 
 /// Serves the `puppyone-agent-session` Channel 1 protocol over an SSH
 /// subsystem stream until closed. Re-checks `allow(Capability::Agent)` on every
-/// request so revoking consent takes immediate effect.
+/// request and during `PollEvents` long-polls so revoking consent takes
+/// immediate effect.
 pub async fn serve<S>(
     stream: S,
     service: Arc<HostAgentSessionService>,
@@ -610,6 +927,7 @@ pub async fn serve<S>(
     let (read, write) = tokio::io::split(stream);
     let send = spawn_writer(write);
     let inflight = Arc::new(AtomicUsize::new(0));
+    let cancelled = Arc::new(AtomicBool::new(false));
     let mut reader = BufReader::new(read);
 
     while let Some(raw) = next_line(&mut reader).await {
@@ -649,6 +967,7 @@ pub async fn serve<S>(
         let folder = folder.clone();
         let resolve_root = resolve_root.clone();
         let allow = allow.clone();
+        let cancelled = cancelled.clone();
         let send = send.clone();
         let inflight = inflight.clone();
         tokio::spawn(async move {
@@ -658,8 +977,22 @@ pub async fn serve<S>(
                         "folder.agent capability is revoked or unavailable.",
                     ));
                 }
-                let folder_root = resolve_root(&folder);
-                service.handle_with_root(&folder, folder_root, frame.request)
+                match frame.request {
+                    AgentSessionRequest::PollEvents { run_id, after_seq } => service
+                        .poll_events_wait(
+                            &folder,
+                            &run_id,
+                            after_seq,
+                            &allow,
+                            &cancelled,
+                            LONG_POLL_TIMEOUT,
+                        )
+                        .map(|events| AgentSessionResponse::Events { events }),
+                    other => {
+                        let folder_root = resolve_root(&folder);
+                        service.handle_with_root(&folder, folder_root, other)
+                    }
+                }
             })
             .await
             .unwrap_or_else(|_| Err(SessionPortError::unavailable("Host session worker panicked.")));
@@ -682,4 +1015,7 @@ pub async fn serve<S>(
             inflight.fetch_sub(1, Ordering::SeqCst);
         });
     }
+
+    cancelled.store(true, Ordering::SeqCst);
+    service.wake_waiters();
 }
