@@ -9,12 +9,15 @@ mod chips;
 mod code;
 pub(crate) mod highlight;
 mod inline;
+pub(crate) mod media;
 mod mermaid;
 mod parse;
 pub(crate) mod reference;
 mod table;
 #[cfg(test)]
 mod tests;
+
+pub use media::WorkspaceMediaSource;
 
 use crate::ui::components::Icon;
 use crate::ui::rich_text::{DocumentSelection, RichText};
@@ -30,11 +33,13 @@ use cache::cached_parse;
 pub type OpenFileCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type OpenUrlCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// Interactive navigation handlers and workspace root passed into Markdown
-/// rendering so file/web chips and inline images open directly in Right Sidebar.
+/// Interactive navigation handlers and workspace media source passed into
+/// Markdown rendering so file/web chips and inline images open directly in
+/// Right Sidebar and load across Channel 2 (Local, Remote Host, or Cloud).
 #[derive(Clone, Default)]
 pub struct RenderActions {
     pub workspace_root: Option<PathBuf>,
+    pub media_source: Option<WorkspaceMediaSource>,
     pub on_open_file: Option<OpenFileCallback>,
     pub on_open_url: Option<OpenUrlCallback>,
 }
@@ -58,6 +63,8 @@ pub struct Context<'a> {
     pub ink_override: Option<Rgba>,
     /// Workspace root for resolving relative inline image previews.
     pub workspace_root: Option<PathBuf>,
+    /// Abstract Channel 2 workspace media loader (`Workspace::markdown_asset_bytes`).
+    pub media_source: Option<WorkspaceMediaSource>,
     /// Opens a mentioned file in Right Sidebar `Surface::Preview` (or editor).
     pub on_open_file: Option<OpenFileCallback>,
     /// Opens a mentioned web URL in Right Sidebar `Surface::Browser`.
@@ -201,6 +208,7 @@ fn render_impl(
         align: None,
         ink_override: None,
         workspace_root: actions.workspace_root,
+        media_source: actions.media_source,
         on_open_file: actions.on_open_file,
         on_open_url: actions.on_open_url,
     };

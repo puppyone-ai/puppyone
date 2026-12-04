@@ -63,6 +63,7 @@ pub struct TranscriptInput {
     pub working: bool,
     pub startup_loading: bool,
     pub workspace_root: Option<std::path::PathBuf>,
+    pub media_source: Option<super::super::agent_markdown::WorkspaceMediaSource>,
 }
 
 impl TranscriptInput {
@@ -90,6 +91,7 @@ impl TranscriptInput {
             working: view.working,
             startup_loading: view.startup_loading,
             workspace_root: None,
+            media_source: None,
         }
     }
 }

@@ -21,6 +21,7 @@ mod view_model;
 use super::agent_chat_view_model::{
     AgentChatRuntime, AgentChatViewModel, derive_agent_chat_runtime,
 };
+use super::agent_markdown::WorkspaceMediaSource;
 use super::composer::{ComposerEvent, ComposerInput, ComposerView, can_submit};
 use super::docks::{DockEvent, DocksInput, DocksView};
 use super::empty_state::EmptyStateView;
@@ -137,6 +138,10 @@ pub struct AgentChatTabPanel {
     /// The pixel lab's UI state, until its conversation shows.
     #[cfg(feature = "dev-capture")]
     lab: Option<fixture::LabState>,
+    /// Channel 2 media source for rendering workspace images inside Markdown
+    /// answers and tool-viewed image strips.
+    media_source: Option<WorkspaceMediaSource>,
+    media_source_root: Option<std::path::PathBuf>,
     _store: Box<dyn FnOnce()>,
 }
 
@@ -248,8 +253,28 @@ impl AgentChatTabPanel {
             staging_seeded_submission: false,
             #[cfg(feature = "dev-capture")]
             lab: None,
+            media_source: None,
+            media_source_root: None,
             _store: store,
         }
+    }
+
+    /// Attaches an explicit Channel 2 [`WorkspaceMediaSource`] (e.g. for a
+    /// Remote Host `DeviceFolder` or already-opened local `Workspace`).
+    #[allow(dead_code)]
+    pub fn set_media_source(
+        &mut self,
+        source: Option<WorkspaceMediaSource>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.media_source == source {
+            return;
+        }
+        self.media_source = source;
+        self.media_source_root = None;
+        let state = self.state();
+        let view = self.view_model(&state);
+        self.sync_views(&state, &view, cx);
     }
 
     /// Arms a one-shot launcher handoff (text + optional staged attachments)
@@ -472,8 +497,18 @@ impl AgentChatTabPanel {
         let mut transcript = TranscriptInput::of(state, view);
         let root = self.controller.workspace_root();
         if !root.is_empty() {
-            transcript.workspace_root = Some(std::path::PathBuf::from(root));
+            let root_path = std::path::PathBuf::from(&root);
+            if self.media_source.is_none() || self.media_source_root.as_ref() != Some(&root_path) {
+                if self.media_source_root.is_some() || self.media_source.is_none() {
+                    self.media_source = crate::workspace::Workspace::open(&root_path)
+                        .ok()
+                        .map(WorkspaceMediaSource::from_workspace);
+                    self.media_source_root = Some(root_path.clone());
+                }
+            }
+            transcript.workspace_root = Some(root_path);
         }
+        transcript.media_source = self.media_source.clone();
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));
         let docks = DocksInput::of(state, view);

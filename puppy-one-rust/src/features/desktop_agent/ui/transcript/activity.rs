@@ -7,6 +7,7 @@ use super::super::activity::agent_activity_views::{
 };
 use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
 use super::super::activity::folding_policy::StepGroupKind;
+use super::super::activity::viewed_images::render_viewed_images_strip;
 use super::super::agent_markdown;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::{
@@ -155,6 +156,18 @@ impl TranscriptModel {
         let open_file: OpenFile = Rc::new(move |path, _, cx| {
             let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
         });
+        let viewed_strip = (!nested).then(|| {
+            let single = [Arc::new(part.clone())];
+            render_viewed_images_strip(
+                &key,
+                &single,
+                self.input.workspace_root.as_deref(),
+                self.input.media_source.as_ref(),
+                Some(open_file.clone()),
+                &a,
+                cx,
+            )
+        }).flatten();
         let detail = (has_detail && disclosure.visible(expanded)).then(|| match &shell.detail {
             ShellDetail::Command(cmd) => {
                 let show_all = self.expanded_detail_outputs.contains(&key);
@@ -264,6 +277,7 @@ impl TranscriptModel {
             .min_w_0()
             .when(!in_group, |d| d.mx(px(STEP_OUTER_MARGIN)).mb(px(2.)))
             .child(line)
+            .children(viewed_strip)
             .children(detail)
             .into_any_element()
     }
@@ -369,7 +383,21 @@ impl TranscriptModel {
                         s.splice_row(&splice, cx);
                         cx.notify();
                     }));
-                    let mut fold = v_flex().min_w_0().child(line);
+                    let weak_fold_open = weak.clone();
+                    let fold_open_file: OpenFile = Rc::new(move |path, _, cx| {
+                        let _ = weak_fold_open
+                            .update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
+                    });
+                    let fold_viewed_strip = render_viewed_images_strip(
+                        &key,
+                        &folded,
+                        self.input.workspace_root.as_deref(),
+                        self.input.media_source.as_ref(),
+                        Some(fold_open_file),
+                        &a,
+                        cx,
+                    );
+                    let mut fold = v_flex().min_w_0().child(line).children(fold_viewed_strip);
                     if disclosure.visible(open) {
                         let mut body = v_flex()
                             .min_w_0()

@@ -15,7 +15,7 @@ use crate::features::{
 };
 use crate::workspace::Workspace;
 use gpui::*;
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 /// Window-owned first-class Agent core.
 pub(in crate::app) struct AgentCore {
@@ -88,7 +88,7 @@ impl AgentCore {
     pub fn apply_workspace_view(
         &self,
         is_agent: bool,
-        workspace: Option<&Workspace>,
+        workspace: Option<&Arc<Workspace>>,
         cx: &mut App,
     ) {
         self.bench.update(cx, |b, _| b.set_global_tabs(is_agent));
@@ -100,10 +100,14 @@ impl AgentCore {
             self.launcher
                 .update(cx, |l, cx| l.ensure_local_root(local_root, cx));
             self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
-            if let Some(target) = workspace.and_then(|ws| ws.agent_target()) {
+            if let Some(ws) = workspace
+                && let Some(target) = ws.agent_target()
+            {
                 let project_id = target.project.clone();
+                let ws_arc = ws.clone();
                 self.launcher.update(cx, |l, cx| {
                     l.register_cloud_machine(target, cx);
+                    l.attach_cloud_workspace(&project_id, ws_arc, cx);
                     l.begin_cloud_switch(project_id, cx);
                 });
             }
@@ -112,7 +116,12 @@ impl AgentCore {
                 let root = root.to_owned();
                 self.launcher.update(cx, |l, cx| l.show_local(root, cx));
             } else if let Some(target) = ws.agent_target() {
-                self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+                let project_id = target.project.clone();
+                let ws_arc = ws.clone();
+                self.launcher.update(cx, |l, cx| {
+                    l.show_hosted(target, cx);
+                    l.attach_cloud_workspace(&project_id, ws_arc, cx);
+                });
             }
         }
         self.bench.update(cx, |_, cx| cx.notify());
@@ -122,15 +131,19 @@ impl AgentCore {
     /// In ADE View (`is_agent == true`), registers Cloud Machines into
     /// `MachinePool` and authorizes local roots without tearing down or
     /// switching away from active multi-machine tabs.
-    pub fn enter_workspace(&self, workspace: &Workspace, is_agent: bool, cx: &mut App) {
+    pub fn enter_workspace(&self, workspace: &Arc<Workspace>, is_agent: bool, cx: &mut App) {
         if is_agent {
             if let Some(root) = workspace.local_root() {
                 let root = root.to_owned();
                 self.launcher
                     .update(cx, |l, cx| l.ensure_local_root(root, cx));
             } else if let Some(target) = workspace.agent_target() {
-                self.launcher
-                    .update(cx, |l, cx| l.register_cloud_machine(target, cx));
+                let project_id = target.project.clone();
+                let ws_arc = workspace.clone();
+                self.launcher.update(cx, |l, cx| {
+                    l.register_cloud_machine(target, cx);
+                    l.attach_cloud_workspace(&project_id, ws_arc, cx);
+                });
             }
             return;
         }
@@ -138,7 +151,12 @@ impl AgentCore {
             let root = root.to_owned();
             self.launcher.update(cx, |l, cx| l.show_local(root, cx));
         } else if let Some(target) = workspace.agent_target() {
-            self.launcher.update(cx, |l, cx| l.show_hosted(target, cx));
+            let project_id = target.project.clone();
+            let ws_arc = workspace.clone();
+            self.launcher.update(cx, |l, cx| {
+                l.show_hosted(target, cx);
+                l.attach_cloud_workspace(&project_id, ws_arc, cx);
+            });
         }
     }
 

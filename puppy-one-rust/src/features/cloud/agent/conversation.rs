@@ -19,8 +19,8 @@ use crate::features::desktop_agent::{
     AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
     AgentTheme, ButtonTone, ComposerEvent, ComposerInput, ComposerView, DockEvent, DocksInput,
     DocksView, EmptyStateView, ProviderNoticesView, ReplicaStatus, SessionPickers, SubmitPrompt,
-    TranscriptEvent, TranscriptInput, TranscriptView, agent_button, can_submit,
-    default_chat_view_model,
+    TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, agent_button,
+    can_submit, default_chat_view_model,
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
@@ -273,6 +273,7 @@ pub struct CloudAgentConversation {
     drop_notice: Option<SharedString>,
     typing_wake_task: Option<Task<()>>,
     typing_wake_emitted: bool,
+    media_source: Option<WorkspaceMediaSource>,
 }
 
 impl CloudAgentConversation {
@@ -326,9 +327,30 @@ impl CloudAgentConversation {
             drop_notice: None,
             typing_wake_task: None,
             typing_wake_emitted: false,
+            media_source: None,
         };
         conversation.on_state_change(window, cx);
         conversation
+    }
+
+    /// Attaches a Channel 2 [`WorkspaceMediaSource`] (backed by Cloud
+    /// `Workspace::markdown_asset_bytes`) so Markdown images and tool-viewed
+    /// image strips render natively inside Cloud Chat.
+    pub fn set_media_source(
+        &mut self,
+        source: Option<WorkspaceMediaSource>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.media_source == source {
+            return;
+        }
+        self.media_source = source;
+        let (_, state, view) = self.read();
+        let mut transcript = TranscriptInput::of(&state, &view);
+        transcript.media_source = self.media_source.clone();
+        self.transcript
+            .update(cx, |t, cx| t.set_input(transcript, cx));
+        cx.notify();
     }
 
     /// The hosted chat.
@@ -394,7 +416,8 @@ impl CloudAgentConversation {
             self.last_presentation = Some(presentation);
             cx.emit(ConversationEvent::Presentation);
         }
-        let transcript = TranscriptInput::of(&state, &view);
+        let mut transcript = TranscriptInput::of(&state, &view);
+        transcript.media_source = self.media_source.clone();
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));
         let docks = DocksInput::of(&state, &view);

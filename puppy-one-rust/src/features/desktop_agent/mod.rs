@@ -13,7 +13,7 @@ mod workbench;
 
 pub use application::ui_runtime::UiRuntime;
 pub use domain::agent_workspace_path::resolve_agent_workspace_provider_path;
-pub use ui::agent_markdown::reference::strip_file_line_anchor;
+pub use ui::agent_markdown::{WorkspaceMediaSource, reference::strip_file_line_anchor};
 
 pub use domain::agent_chat_history_target::{
     AuxiliaryWorkbenchHistoryTarget as HistoryTarget, create_agent_chat_history_target,

@@ -1,12 +1,85 @@
-# Window Dual-Core, Dual-Plane Cloud & Multi-Machine Context Architecture (`src/app/`)
+# Window Dual-Core, Two-Channel Three-Machine & Dual-Plane Cloud Architecture (`src/app/`)
 
 `Shell` (`src/app/mod.rs`) is the lean composition root of a PuppyOne window. Both
 perspectives — **IDE View** (`WorkspaceView::Files`) and **ADE View**
-(`WorkspaceView::Agent`) — run over the exact same **symmetric Dual-Core
-runtime** (`AgentCore` ↔ `ContextCore`), the same **Atomic Multi-Machine
-Navigation Contract**, and the **Dual-Plane Cloud Architecture** (Control Plane
-vs. Compute/Sandbox Plane). IDE View is simply a Files-first single-machine
-projection over the same pools and invariants.
+(`WorkspaceView::Agent`) — run over the exact same **Two-Channel × Three-Machine
+System Topology**, the **symmetric Dual-Core runtime** (`AgentCore` ↔ `ContextCore`),
+the **Atomic Multi-Machine Navigation Contract**, and the **Dual-Plane Cloud
+Architecture** (Control Plane vs. Compute/Sandbox Plane). IDE View is simply a
+Files-first single-machine projection over the same pools and invariants.
+
+---
+
+## 0. Two-Channel × Three-Machine System Topology (Best-Practice Contract)
+
+Every machine PuppyOne connects to — **This Mac (`MachineId::Local`)**,
+**Other Computers / Self-Hosted VPS (`MachineId::Remote`)**, and **Qubits Cloud
+Machines (`MachineId::Cloud`)** — is peer-equivalent to the UI. The client talks
+to every machine exclusively across **two parallel logical channels**
+(*One Logical Protocol, Multiple Transports*):
+
+```text
+                     +----------------------------------------------+
+                     |      PuppyOne Desktop Client (Rust GPUI)     |
+                     |  Left Sidebar  |  Unified Chat  |  Right Files|
+                     |  (Zero machine branching; reads Capabilities)|
+                     +----------+------------------------+----------+
+                                |                        |
+          +---------------------v-------+      +---------v---------------------+
+          | Channel 1: AgentSessionPort |      | Channel 2: Workspace / Media  |
+          | (po-contracts::agent::      |      | (po-workspace::ports::        |
+          |  contract::session_port)    |      |  DataPort + ResourcePort)     |
+          | · Durable Run + after_seq   |      | · list / read / write / watch |
+          | · SubmitTurn (Text/Mention/ |      | · markdown_asset_bytes (img)  |
+          |   Attachment) + ImageBlock  |      | · attachment staging + Git    |
+          | · MachineCapabilities       |      |                               |
+          +------+--------+--------+----+      +----+--------+--------+--------+
+                 |        |        |                |        |        |
+        [In-Process]  [russh]  [HTTPS+SSE]     [LocalFS]  [russh]  [Cloud API]
+                 |        |        |                |        |        |
+                 v        |        | +--------------+        |        |
+     +-------------------+ |       | | +-------------------+ |        | +--------------------------+
+     | Machine A: Local  |<--------+ | | Machine B: Remote |<---------+ | Machine C: Cloud Machine |
+     | (This Mac / PC)   | |       | | | (Other PC / VPS)  | |        | | (Hosted Sandbox)         |
+     +-------------------+ |       | | +-------------------+ |        | +--------------------------+
+     | In-process Control| |       | | | Single-binary Rust| |        | | Outside Sandbox: FastAPI |
+     | Plane (0 network) | |       | | | Host Daemon       | |        | | Control Plane + DB +     |
+     +-------------------+ |       | | | (workspace/hosts) | |        | | Managed AI Inference     |
+     | Machine Providers:| |       | | +-------------------+ |        | +--------------------------+
+     | · Built-in (Rust) | |       | | | Machine Providers:| |        | | Inside Sandbox (offline, |
+     | · Claude / Codex  | |       | | | · Built-in (Rust) | |        | | zero API keys):          |
+     | · Cursor / ACP    | |       | | | · Claude / Codex  | |        | | · cloud-pi (text+image)  |
+     +-------------------+ |       | | | · Cursor / ACP    | |        | |   (policy-scoped single  |
+                           +-------+ | +-------------------+ |        | |    provider via Caps)    |
+                                     +-----------------------+        | +--------------------------+
+```
+
+### Architectural Invariants Across Both Channels
+1. **One Logical Protocol, Multiple Transports**:
+   - **Channel 1 (`po-contracts::agent::contract::session_port`)** combines the
+     **Durable Run + `request_id` idempotency + `after_seq` cursor streaming**
+     skeleton (survives reconnects, tab closes, and device switches) with rich
+     **multimodal `InputPart` payloads** (`Text`, `WorkspaceMention`,
+     `Attachment`), **structured tool-output `MediaBlock` images**, and explicit
+     **`MachineCapabilities`**.
+   - Local execution runs over an **in-process transport** (zero localhost HTTP
+     overhead), remote hosts multiplex over the existing encrypted **`russh`
+     channel** (`puppyone-agent-session` subsystem in `src/workspace/hosts/`),
+     and Cloud Machines run over **HTTPS + cursor SSE**.
+2. **Channel 2 (`Workspace` / `ResourcePort`) Owns All File & Media Reads**:
+   - Neither `TranscriptView` nor `agent_markdown` may bypass `Workspace` with
+     direct `std::fs` / `Path::is_file()` checks when a `Workspace` is attached.
+   - Inline Markdown images (`![alt](path)`), folded tool-group `ViewedImages`
+     strips, and preview downloads all resolve through
+     `Workspace::markdown_asset_bytes` (LocalFS, `DeviceFolder` over `russh`, or
+     Cloud File API) with bounded LRU caching.
+3. **Capabilities Over Branching**:
+   - Vendor licensing constraints (e.g., Cloud sandboxes hosting only PuppyOne's
+     own `cloud-pi` while personal machines also expose Claude/Codex/Cursor/ACP)
+     are expressed strictly as `MachineCapabilities` data — never as separate
+     chat UI implementations.
+
+### Crate & Directory Layering (Compiler-Enforced Downward Dependencies)
 
 ```text
 Layer 4: Outer Perspectives & Views (stateless projections — never mutate in render)
@@ -16,18 +89,22 @@ Layer 3: Window Orchestration, Atomic Navigation & Intent Wake Router
          Shell + ActiveContext (generation-fenced) + Sessions + IntentWakeRouter
          + command/{route,events,pump}.rs
 ─────────────────────────────────────────────────────────────────────────────────────
-Layer 2: Symmetric Dual Cores × Dual Cloud Planes (zero teardown on switch)
-         ├── AgentCore (Chat Control Plane — 0ms instant, zero sandbox wake)
-         │     AgentBench + MachinePool::ControlPlane (Hubs + SSE/history watchers)
+Layer 2: Symmetric Dual Cores × Unified Channels (zero teardown on switch)
+         ├── AgentCore (Channel 1 — AgentSessionPort)
+         │     AgentBench + MachinePool::ControlPlane + Unified Session Adapters
+         │     (desktop_agent/application, cloud/agent, hosts/agent_session)
          │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
-         └── ContextCore (Compute / Sandbox Plane — intent-woken, single-flight)
+         └── ContextCore (Channel 2 — Workspace / ResourcePort)
                Documents + MachinePool::ComputeState + WorkspacePool (LRU Arc<Workspace>)
                + ExplorerSession (retained SWR trees) + EditorArea + ContextTools
 ─────────────────────────────────────────────────────────────────────────────────────
 Layer 1: Foundation Crates & Ports (compiler-enforced downward dependencies)
-         po-contracts ← po-platform ← po-workspace (cloud::storage_identity,
-         AgentTarget { workbench: Option<String> }, single-flight ensure_workbench)
-         ← po-agent; po-ui; po-file-bench
+         po-contracts (agent::contract::{session_port, dto}, workspace::contracts)
+           ← po-platform
+           ← po-workspace (local, cloud, hosts::{protocol, agent_session, device}, ports)
+           ← po-agent (domain, application, runtimes, protocols)
+           ← po-ui & po-file-bench
+           ← po-app (features::{chat_session, desktop_agent, cloud, agent_bench}, app)
 ```
 
 ---

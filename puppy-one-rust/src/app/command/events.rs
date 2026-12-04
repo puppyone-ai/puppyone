@@ -124,7 +124,7 @@ impl Shell {
         self.editor
             .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         self.agent
-            .apply_workspace_view(is_agent, workspace.as_deref(), cx);
+            .apply_workspace_view(is_agent, workspace.as_ref(), cx);
         if !is_agent
             && let Some(root) = workspace.as_deref().and_then(|ws| ws.local_root())
         {

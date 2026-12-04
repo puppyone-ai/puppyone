@@ -1,8 +1,17 @@
 # `features/chat_session` — Single Source of Truth for Chat Session UI
 
 Every chat conversation surface in PuppyOne (**Local Agent** via `features/desktop_agent`,
-**Cloud Agent** via `features/cloud/agent`, and the **New Chat Launcher** in
-`app/agent_bench`) renders through this shared presentation layer.
+**Remote Host Agent** via `workspace/hosts::agent_session`, **Cloud Agent** via
+`features/cloud/agent`, and the **New Chat Launcher** in `app/agent_bench`)
+renders through this shared presentation layer and speaks two uniform contracts:
+- **Channel 1 (`crate::agent::contract::session_port::AgentSessionPort`)**:
+  Durable Runs, idempotent `request_id` submission with multimodal `InputPart`s
+  (`Text`, `WorkspaceMention`, `Attachment`), cursor-resumable `RunEvent`s
+  (`after_seq`), and `MachineCapabilities`.
+- **Channel 2 (`crate::workspace::Workspace::markdown_asset_bytes`)**:
+  Machine-neutral media loading for inline Markdown images (`![alt](path)`),
+  folded tool-group `ViewedImages` strips, and tool-output `MediaBlock` images —
+  identical across LocalFS, Remote `russh` (`DeviceFolder`), and Cloud API.
 
 ---
 

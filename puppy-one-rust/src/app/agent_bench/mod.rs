@@ -794,6 +794,17 @@ impl AgentBenchLauncher {
         self.show_with_mode(root, false, cx);
     }
 
+    /// Attaches a live Cloud [`crate::workspace::Workspace`] handle to
+    /// `MachinePool` so Channel 2 inline/viewed images work in Cloud chats.
+    pub fn attach_cloud_workspace(
+        &mut self,
+        project_id: &str,
+        workspace: Arc<crate::workspace::Workspace>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pool.attach_workspace(project_id, workspace, cx);
+    }
+
     /// The hosted Project's Agent (`useCloudAgentWorkspace`).
     ///
     /// - In ADE View (`global_tabs == true`): registers the Hub into `MachinePool`

@@ -57,6 +57,20 @@ pub struct TranscriptMessage {
     pub created_at_ms: Option<f64>,
 }
 
+/// Inline image or media block returned directly by a tool call
+/// (e.g., screenshot, browser capture, or MCP image content block).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActivityMedia {
+    #[serde(deserialize_with = "super::lenient::text")]
+    pub mime_type: String,
+    /// Standard base64-encoded bytes (without `data:` URI prefix).
+    #[serde(deserialize_with = "super::lenient::text")]
+    pub data_base64: String,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub alt: Option<String>,
+}
+
 /// `AgentActivity`: a tool call, command, file change, plan, reasoning,
 /// warning, error, notification or system note.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -83,6 +97,9 @@ pub struct Activity {
     pub detail: Record,
     #[serde(deserialize_with = "super::lenient::text")]
     pub output: String,
+    /// Structured media blocks returned directly by the tool (e.g. screenshots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<ActivityMedia>,
     #[serde(deserialize_with = "super::lenient::integer")]
     pub sequence: i64,
     #[serde(default, deserialize_with = "super::lenient::optional_integer")]
@@ -321,6 +338,8 @@ pub struct Part {
     pub detail: Record,
     #[serde(deserialize_with = "super::lenient::text")]
     pub output: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<ActivityMedia>,
     // usage
     pub usage: Option<Record>,
     // permission / question
@@ -348,6 +367,7 @@ impl Part {
             label_code: activity.label_code.clone(),
             detail: activity.detail.clone(),
             output: activity.output.clone(),
+            media: activity.media.clone(),
             ..Self::default()
         }
     }

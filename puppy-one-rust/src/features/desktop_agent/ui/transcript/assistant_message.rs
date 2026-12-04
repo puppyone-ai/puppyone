@@ -62,6 +62,7 @@ impl TranscriptModel {
         let weak_url = weak.clone();
         let actions = agent_markdown::RenderActions {
             workspace_root: self.input.workspace_root.clone(),
+            media_source: self.input.media_source.clone(),
             on_open_file: Some(Rc::new(move |path, _, cx| {
                 let _ = weak_file.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
             })),

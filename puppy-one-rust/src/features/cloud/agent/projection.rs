@@ -64,6 +64,53 @@ fn tool_output(tool: &Tool) -> String {
     text
 }
 
+/// Extracts inline image media blocks returned by a Cloud tool call
+/// (`{ type: "image", mimeType | mime_type, data }`) so desktop clients can
+/// render tool screenshots without dropping binary content.
+fn tool_media(tool: &Tool) -> Vec<Value> {
+    tool.result
+        .iter()
+        .flat_map(|result| result.content.iter())
+        .filter(|part| part["type"].as_str() == Some("image"))
+        .filter_map(|part| {
+            let raw_data = part["data"]
+                .as_str()
+                .or_else(|| part["dataBase64"].as_str())
+                .or_else(|| part["data_base64"].as_str())?
+                .trim();
+            if raw_data.is_empty() {
+                return None;
+            }
+            let (inferred_mime, data_base64) = if let Some(rest) = raw_data.strip_prefix("data:")
+                && let Some((header, body)) = rest.split_once(";base64,")
+            {
+                (Some(header), body.trim())
+            } else {
+                (None, raw_data)
+            };
+            let mime_type = part["mimeType"]
+                .as_str()
+                .or_else(|| part["mime_type"].as_str())
+                .or(inferred_mime)
+                .unwrap_or("image/png")
+                .trim();
+            if !mime_type.to_ascii_lowercase().starts_with("image/") || data_base64.is_empty() {
+                return None;
+            }
+            let alt = part["alt"]
+                .as_str()
+                .or_else(|| part["name"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            Some(json!({
+                "mimeType": mime_type,
+                "dataBase64": data_base64,
+                "alt": alt,
+            }))
+        })
+        .collect()
+}
+
 /// `toolStatus(tool)`.
 fn tool_status(tool: &Tool) -> &'static str {
     match tool.state.as_str() {
@@ -183,11 +230,12 @@ pub fn project_cloud_agent_runs_with_context(
             };
             detail["tool"] = Value::from(tool.name.as_str());
             let at = sequence + 2 + tool_index as u64;
+            let media = tool_media(tool);
             activities.push(json!({
                 "turnId": run.id, "itemId": null, "updatedSequence": updated,
                 "id": format!("{}:{}", run.id, tool.call_id), "kind": tool_kind(tool),
                 "label": tool.name, "status": tool_status(tool), "detail": detail,
-                "output": tool_output(tool), "sequence": at,
+                "output": tool_output(tool), "media": media, "sequence": at,
             }));
             if Some(&run.id) == current.map(|c| &c.id) && run.active() && tool.state == "waiting" {
                 approvals.push(json!({
@@ -338,5 +386,46 @@ mod tests {
         assert_eq!(private_proj.messages[0].sender_name, None);
         assert_eq!(private_proj.messages[0].sender_is_self, None);
         assert_eq!(private_proj.messages[0].handoff_by, None);
+    }
+
+    #[test]
+    fn tool_output_image_blocks_are_preserved_on_projected_activities() {
+        let run: Run = serde_json::from_value(json!({
+            "id": "run-img", "project_id": "p", "agent_id": "a", "session_id": "s", "request_id": "r",
+            "prompt": "Capture screenshot", "state": "succeeded", "sequence": 3, "stop_requested": false,
+            "snapshot": {"text": "Done"}, "publication": null,
+            "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T00:00:02Z",
+            "tools": [
+                {
+                    "call_id": "shot-1",
+                    "name": "screenshot",
+                    "input": {"path": "docs/preview.png"},
+                    "state": "completed",
+                    "result": {
+                        "content": [
+                            {"type": "text", "text": "Captured 1280x720"},
+                            {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=", "alt": "Preview"},
+                            {"type": "image", "data": "data:image/jpeg;base64,/9j/4AAQ"}
+                        ]
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+
+        let projection = project_cloud_agent_runs(&[run]);
+        assert_eq!(projection.activities.len(), 1);
+        let activity = &projection.activities[0];
+        assert_eq!(activity.output, "Captured 1280x720");
+        assert_eq!(activity.media.len(), 2);
+        assert_eq!(activity.media[0].mime_type, "image/png");
+        assert_eq!(activity.media[0].data_base64, "iVBORw0KGgo=");
+        assert_eq!(activity.media[0].alt.as_deref(), Some("Preview"));
+        assert_eq!(activity.media[1].mime_type, "image/jpeg");
+        assert_eq!(activity.media[1].data_base64, "/9j/4AAQ");
+
+        let part = crate::agent::contract::dto::Part::of_activity(activity);
+        assert_eq!(part.media.len(), 2);
+        assert_eq!(part.media[0].mime_type, "image/png");
     }
 }

@@ -487,6 +487,7 @@ fn codex_chip_row_and_local_inline_image_route_clicks_to_sidebar(cx: &mut gpui::
     let urls_sink = opened_urls.clone();
     let actions = RenderActions {
         workspace_root: Some(dir.path().to_path_buf()),
+        media_source: None,
         on_open_file: Some(Rc::new(move |path, _, _| {
             files_sink.borrow_mut().push(path);
         })),
@@ -573,4 +574,51 @@ fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
         copied.contains("已修复 table.rs:230，普通代码 AgentTheme 保持不变，打开 本地预览 查看。"),
         "unexpected copied text: {copied}"
     );
+}
+
+#[gpui::test]
+fn inline_image_loads_through_channel2_media_source_without_local_disk(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::WorkspaceMediaSource;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([0x22, 0x66, 0xCC, 0xFF]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode png");
+
+    let source = WorkspaceMediaSource::from_loader("test-cloud:kpi", move |rel| {
+        (rel == "charts/kpi.png").then(|| png.clone())
+    });
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_cb = opened.clone();
+    let actions = RenderActions {
+        workspace_root: None,
+        media_source: Some(source),
+        on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
+        on_open_url: None,
+    };
+
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {
+        markdown: "![KPI Chart](/workspace/repo/charts/kpi.png)".into(),
+        actions,
+    });
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    // First draw schedules off-thread Channel 2 load; background executor resolves it.
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    let bounds = cx
+        .debug_bounds("agent-markdown-image:KPI Chart")
+        .expect("Channel 2 workspace image rendered after async load");
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    assert_eq!(*opened.borrow(), vec!["charts/kpi.png".to_owned()]);
 }

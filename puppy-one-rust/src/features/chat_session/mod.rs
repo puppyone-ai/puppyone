@@ -5,11 +5,11 @@
 //! New Chat Launcher (`app/agent_bench`).
 //!
 //! Layout tokens live here so Local, Cloud, and Launcher cannot drift apart.
-pub mod composer;
-pub mod readonly_dock;
-pub mod shell;
-pub mod status_card;
-pub mod task_bar;
+mod composer;
+mod readonly_dock;
+mod shell;
+mod status_card;
+mod task_bar;
 
 /// Shared max column width for every chat surface (transcript, composer, docks,
 /// status cards, task bar, and the L1 New Thread launcher stage).

@@ -6,10 +6,12 @@ use super::item::CloudAgentItem;
 use super::{CloudAgentController, HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::features::desktop_agent::HistoryBrowser;
+use crate::features::desktop_agent::{HistoryBrowser, WorkspaceMediaSource};
 use crate::wake::Wake;
+use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{AgentTarget, BrokerTransport, Client, Session};
-use gpui::{App, AppContext as _, Entity, Window};
+use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -42,6 +44,11 @@ pub struct HostedChats {
     hubs: HashMap<String, Arc<Hub>>,
     /// Latest live `(Hub, isolated_root)` indexed by Cloud Machine `project_id`.
     by_project: HashMap<String, (Arc<Hub>, PathBuf)>,
+    /// Channel 2 media sources per Cloud Machine `project_id`.
+    media_sources: HashMap<String, WorkspaceMediaSource>,
+    /// Live Cloud conversations indexed by `project_id` so newly attached
+    /// Cloud Workspaces immediately unlock inline/viewed images.
+    conversations: RefCell<HashMap<String, Vec<WeakEntity<CloudAgentConversation>>>>,
 }
 
 impl HostedChats {
@@ -151,12 +158,37 @@ impl HostedChats {
         ids
     }
 
+    /// Attaches a live Cloud [`Workspace`] handle as Channel 2 media authority
+    /// for `project_id` and updates any already-open conversations on that machine.
+    pub fn attach_workspace(&mut self, project_id: &str, workspace: Arc<Workspace>, cx: &mut App) {
+        let source = WorkspaceMediaSource::from_workspace(workspace);
+        self.media_sources
+            .insert(project_id.to_owned(), source.clone());
+        let mut live: Vec<Entity<CloudAgentConversation>> = Vec::new();
+        if let Some(entries) = self.conversations.borrow_mut().get_mut(project_id) {
+            entries.retain(|weak| {
+                if let Some(entity) = weak.upgrade() {
+                    live.push(entity);
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        for conv in live {
+            let source = source.clone();
+            conv.update(cx, |c, cx| c.set_media_source(Some(source), cx));
+        }
+    }
+
     /// Drops every warm Hub in this window (used when Cloud authority is revoked
     /// or the signed-in account changes).
     pub fn clear_all(&mut self) {
         self.hosted = None;
         self.by_project.clear();
         self.hubs.clear();
+        self.media_sources.clear();
+        self.conversations.borrow_mut().clear();
         super::transcript_cache::clear_memory();
     }
 
@@ -199,11 +231,12 @@ impl HostedChats {
         let hub = self
             .hub_for(project_id)
             .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
-        Self::chat_with_hub(hub, tab_root, key, session, initial_prompt, shared, window, cx)
+        self.chat_with_hub(hub, tab_root, key, session, initial_prompt, shared, window, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn chat_with_hub(
+        &self,
         hub: Arc<Hub>,
         root: &Path,
         key: &str,
@@ -213,12 +246,26 @@ impl HostedChats {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<CloudAgentItem, String> {
+        let project_id = hub.project().to_owned();
+        let media_source = self.media_sources.get(&project_id).cloned();
         let (wake, changes) = Wake::channel();
         let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
         if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
             chat.submit(prompt);
         }
-        let conversation = cx.new(|cx| CloudAgentConversation::new(chat, changes, window, cx));
+        let conversation = cx.new(|cx| {
+            let mut conv = CloudAgentConversation::new(chat, changes, window, cx);
+            if let Some(source) = media_source {
+                conv.set_media_source(Some(source), cx);
+            }
+            conv
+        });
+        {
+            let mut map = self.conversations.borrow_mut();
+            let list = map.entry(project_id).or_default();
+            list.retain(|weak| weak.upgrade().is_some());
+            list.push(conversation.downgrade());
+        }
         Ok(CloudAgentItem::new(conversation, root.to_path_buf()))
     }
 
@@ -267,7 +314,7 @@ impl HostedChats {
             .hosted
             .clone()
             .ok_or_else(|| String::from("The hosted Agent is not open."))?;
-        Self::chat_with_hub(hub, root, key, session, initial_prompt, shared, window, cx)
+        self.chat_with_hub(hub, root, key, session, initial_prompt, shared, window, cx)
     }
 
     /// The hosted History's conversation `id` on the focused isolated Hub.

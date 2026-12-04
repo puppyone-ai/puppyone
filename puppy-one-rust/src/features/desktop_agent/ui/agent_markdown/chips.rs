@@ -1,6 +1,7 @@
 //! Codex-style interactive reference chips (`[🖼️ 完整 SVG] · [🖼️ 透明 PNG]`)
 //! and rounded local inline image preview cards inside Agent Markdown answers.
 use super::ast::{Inline, plain};
+use super::media::{MediaLoadState, get_workspace_image, normalize_workspace_media_path};
 use super::reference::{
     ReferenceChip, Target, classify_inline_code_path, classify_link, resolve_local_image,
 };
@@ -121,62 +122,121 @@ pub(super) fn try_render_chip_row(
     Some(row.into_any_element())
 }
 
-/// When a paragraph is a standalone local image (`![alt](/path/to/img.svg|png)`),
-/// renders a clean rounded image card inside the answer; clicking opens the
-/// full-size image in Right Sidebar `Surface::Preview`.
+/// When a paragraph is a standalone workspace image (`![alt](assets/img.png)` or
+/// `![alt](/workspace/repo/img.svg)`), renders a clean rounded image card
+/// loaded through Channel 2 (`WorkspaceMediaSource`) across Local, Remote Host,
+/// and Cloud workspaces; falls back to local disk resolution when no abstract
+/// media source was injected. Clicking opens the full-size image in Right
+/// Sidebar `Surface::Preview`.
 pub(super) fn try_render_inline_image(
     inlines: &[Inline],
     cx: &mut Context<'_>,
     path: &str,
 ) -> Option<AnyElement> {
     let (src, alt) = extract_standalone_image(inlines)?;
-    let abs_path = resolve_local_image(&src, cx.workspace_root.as_deref())?;
-    let source = load_cached_image(&abs_path, cx, path)?;
     let t = cx.t;
     let a = super::super::agent_theme::AgentTheme::new(&t);
+    let max_w = cx.width.clamp(120., 460.);
+
+    // Prefer unified Channel 2 (`WorkspaceMediaSource`) whenever available so
+    // Local, Remote Host (`russh`), and Cloud render identically off-thread.
+    if let Some(media_source) = cx.media_source.as_ref()
+        && let Some(rel_path) =
+            normalize_workspace_media_path(&src, cx.workspace_root.as_deref())
+    {
+        match get_workspace_image(media_source, &rel_path, cx.app) {
+            MediaLoadState::Pending => {
+                let id = SharedString::from(format!("{}:{path}:image-pending", cx.key));
+                return Some(
+                    div()
+                        .id(id)
+                        .debug_selector(|| "agent-markdown-image-pending".into())
+                        .w(px(160.))
+                        .h(px(96.))
+                        .rounded(px(10.))
+                        .bg(a.code_surface)
+                        .into_any_element(),
+                );
+            }
+            MediaLoadState::Ready(source) => {
+                return Some(render_inline_image_card(
+                    source,
+                    rel_path,
+                    alt,
+                    max_w,
+                    &a,
+                    cx,
+                    path,
+                ));
+            }
+            MediaLoadState::Missing => {
+                // Fall through to absolute local fallback if applicable.
+            }
+        }
+    }
+
+    let abs_path = resolve_local_image(&src, cx.workspace_root.as_deref())?;
+    let source = load_cached_image(&abs_path, cx, path)?;
     let display_path = abs_path.to_string_lossy().into_owned();
+    Some(render_inline_image_card(
+        source,
+        display_path,
+        alt,
+        max_w,
+        &a,
+        cx,
+        path,
+    ))
+}
+
+fn render_inline_image_card(
+    source: ImageSource,
+    display_path: String,
+    alt: String,
+    max_w: f32,
+    a: &super::super::agent_theme::AgentTheme,
+    cx: &Context<'_>,
+    path: &str,
+) -> AnyElement {
     let click_path = display_path.clone();
     let open_file = cx.on_open_file.clone();
     let id = SharedString::from(format!("{}:{path}:image", cx.key));
     let selector = format!(
         "agent-markdown-image:{}",
         if alt.is_empty() {
-            abs_path
-                .file_name()
-                .and_then(|n| n.to_str())
+            display_path
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
                 .unwrap_or("image")
                 .to_owned()
         } else {
             alt
         }
     );
-    let max_w = cx.width.clamp(120., 460.);
-
     let tip = format_chip_tooltip(&display_path, false);
-    Some(
-        div()
-            .id(id)
-            .debug_selector(move || selector)
-            .max_w(px(max_w))
-            .rounded(px(10.))
-            .overflow_hidden()
-            .bg(a.code_surface)
-            .cursor(CursorStyle::PointingHand)
-            .hover(|s| s.opacity(0.92))
-            .tooltip(tooltip(tip))
-            .on_click(move |_, window, app| {
-                if let Some(open) = &open_file {
-                    open(click_path.clone(), window, app);
-                }
-            })
-            .child(
-                img(source)
-                    .max_w_full()
-                    .max_h(px(300.))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
-    )
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .max_w(px(max_w))
+        .rounded(px(10.))
+        .overflow_hidden()
+        .bg(a.code_surface)
+        .cursor(CursorStyle::PointingHand)
+        .hover(|s| s.opacity(0.92))
+        .tooltip(tooltip(tip))
+        .on_click(move |_, window, app| {
+            if let Some(open) = &open_file {
+                open(click_path.clone(), window, app);
+            }
+        })
+        .child(
+            img(source)
+                .max_w_full()
+                .max_h(px(300.))
+                .object_fit(ObjectFit::Contain),
+        )
+        .into_any_element()
 }
 
 pub(super) fn dispatch_target(

@@ -222,6 +222,17 @@ impl MachinePool {
         self.hosted.project()
     }
 
+    /// Attaches a live Cloud [`crate::workspace::Workspace`] handle so open and
+    /// future conversations on `project_id` load images via Channel 2.
+    pub(crate) fn attach_workspace(
+        &mut self,
+        project_id: &str,
+        workspace: Arc<crate::workspace::Workspace>,
+        cx: &mut App,
+    ) {
+        self.hosted.attach_workspace(project_id, workspace, cx);
+    }
+
     /// Drops every warm Hub and watcher (used on sign-out / account change).
     pub(crate) fn clear_all(&mut self) {
         for (_, watch) in self.watches.drain() {
