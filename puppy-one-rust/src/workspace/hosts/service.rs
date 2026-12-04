@@ -356,6 +356,9 @@ impl HostService {
             .sandbox
             .clone()
             .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
+        ssh.agent_sessions = Some(Arc::new(
+            super::agent_session::HostAgentSessionService::with_default_executor(),
+        ));
         *services.ssh.lock().unwrap() = Some(ssh.clone());
         services.connector.connect(owner, ssh);
     }

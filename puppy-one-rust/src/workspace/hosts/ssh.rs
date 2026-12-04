@@ -16,9 +16,10 @@
 //! Cloud issued for it, and only the host key the Cloud registered for the
 //! device — never trust on first use.
 use super::{
+    agent_session::{HostAgentSessionService, RemoteAgentSessionClient},
     files::{FileService, Folders},
     lines::{self, FilesClient, HostError},
-    protocol::{AGENT_COMMAND, Capability, FILES_SUBSYSTEM},
+    protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, Capability, FILES_SUBSYSTEM},
 };
 use russh::{
     Channel, ChannelId,
@@ -118,6 +119,8 @@ pub struct HostSsh {
     pub execution: Option<Arc<dyn super::exec::Execution>>,
     /// The folders' Git, where this computer can run it.
     pub git: Option<Arc<super::git::GitService>>,
+    /// Channel 1 structured Agent session daemon (`puppyone-agent-session`).
+    pub agent_sessions: Option<Arc<HostAgentSessionService>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
     /// Terminals and Agents other computers run here now (`running`).
     running: Arc<Mutex<HashMap<u64, Running>>>,
@@ -149,6 +152,7 @@ impl HostSsh {
             folders,
             execution,
             git: None,
+            agent_sessions: None,
             connections: Arc::default(),
             running: Arc::default(),
             next: Arc::default(),
@@ -385,6 +389,30 @@ impl server::Handler for Connection {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if name == AGENT_SESSION_SUBSYSTEM {
+            if !self.allows(Capability::Agent) {
+                return session.channel_failure(id);
+            }
+            let Some(service) = self.host.agent_sessions.clone() else {
+                return session.channel_failure(id);
+            };
+            let Some(channel) = self.channels.remove(&id) else {
+                return session.channel_failure(id);
+            };
+            session.channel_success(id)?;
+            let (host, folder) = (self.host.clone(), self.folder.clone());
+            let allow: lines::Allow = {
+                let (host, folder) = (host.clone(), folder.clone());
+                Arc::new(move |capability| host.allows(&folder, Some(capability)))
+            };
+            tokio::spawn(super::agent_session::server::serve(
+                channel.into_stream(),
+                service,
+                folder,
+                allow,
+            ));
+            return Ok(());
+        }
         if name != FILES_SUBSYSTEM || !self.allows(Capability::Read) {
             return session.channel_failure(id);
         }
@@ -536,6 +564,7 @@ impl russh::client::Handler for Verifier {
 pub struct Access {
     handle: russh::client::Handle<Verifier>,
     files: tokio::sync::Mutex<Option<FilesClient>>,
+    agent_session: tokio::sync::Mutex<Option<RemoteAgentSessionClient>>,
 }
 impl Access {
     /// Logs in to `folder` over `stream` with `key` and the certificate the
@@ -577,6 +606,7 @@ impl Access {
         Ok(Self {
             handle,
             files: tokio::sync::Mutex::new(None),
+            agent_session: tokio::sync::Mutex::new(None),
         })
     }
     pub fn is_closed(&self) -> bool {
@@ -602,6 +632,29 @@ impl Access {
             .map_err(|_| HostError::new("folder_unavailable"))?;
         let client = FilesClient::new(channel.into_stream());
         *files = Some(client.clone());
+        Ok(client)
+    }
+    /// The folder's Channel 1 structured Agent session subsystem, opened once
+    /// and reused while open over this same SSH connection.
+    pub async fn agent_session(&self) -> Result<RemoteAgentSessionClient, HostError> {
+        let mut slot = self.agent_session.lock().await;
+        if let Some(open) = slot.as_ref().filter(|c| c.is_open()) {
+            return Ok(open.clone());
+        }
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|_| HostError::new("network_unavailable"))?;
+        channel
+            .request_subsystem(true, AGENT_SESSION_SUBSYSTEM)
+            .await
+            .map_err(|_| HostError::new("folder_unavailable"))?;
+        confirmed(&mut channel)
+            .await
+            .map_err(|_| HostError::new("folder_unavailable"))?;
+        let client = RemoteAgentSessionClient::new(channel.into_stream());
+        *slot = Some(client.clone());
         Ok(client)
     }
     /// A terminal (`launcher` "shell") or an Agent, with a pty.

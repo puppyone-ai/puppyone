@@ -22,6 +22,8 @@ pub const CLIENT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 pub const CLIENT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 /// `transport.ssh.user` is the folder id; the files subsystem's name.
 pub const FILES_SUBSYSTEM: &str = "puppyone-files";
+/// Channel 1 structured Agent session subsystem multiplexed over the same SSH connection.
+pub const AGENT_SESSION_SUBSYSTEM: &str = "puppyone-agent-session";
 /// Agents run as `puppyone-agent <launcher>`.
 pub const AGENT_COMMAND: &str = "puppyone-agent";
 pub const LAUNCHERS: [&str; 7] = [

@@ -10,6 +10,7 @@ pub const AVAILABLE: bool = false;
 
 #[cfg(test)]
 pub(crate) mod acceptance;
+pub mod agent_session;
 pub mod connector;
 pub mod control;
 pub mod device;

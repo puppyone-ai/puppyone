@@ -1,6 +1,7 @@
 //! The hosted Agent (`features/cloud/agent`): its controller and Hub, the
 //! projection of its runs, its History, and its conversation, which
 //! composes the Agent window's shared chat views.
+mod attachments;
 mod chats;
 mod controller;
 mod conversation;

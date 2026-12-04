@@ -11,11 +11,8 @@ use crate::agent::contract::dto::{
     Capabilities, DraftReference, EntryType, PromptMention, ReferenceKind, ReferenceStatus,
     RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness, SessionMetadata,
 };
-use crate::agent::contract::session_port::{
-    AttachmentKind, InlineAttachment, MachineCapabilities,
-};
+use crate::agent::contract::session_port::MachineCapabilities;
 use crate::workspace::cloud::agent::CloudAttachment;
-use base64::Engine as _;
 use std::collections::HashMap;
 use crate::features::chat_session::{
     ChatSessionShell, DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
@@ -493,56 +490,6 @@ impl CloudAgentConversation {
         cx.notify();
     }
 
-    /// Stages one validated image into the Cloud draft's 40px visual shelf.
-    fn stage_image_bytes(
-        &mut self,
-        name: String,
-        mime_type: String,
-        bytes: &[u8],
-    ) -> Result<(), String> {
-        let caps = MachineCapabilities::cloud_hosted();
-        if self.draft_images.len() >= caps.attachments.max_images {
-            return Err(format!(
-                "At most {} images can be attached per message.",
-                caps.attachments.max_images
-            ));
-        }
-        let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let inline = InlineAttachment {
-            kind: AttachmentKind::Image,
-            name: name.clone(),
-            mime_type: mime_type.clone(),
-            data_base64: data_base64.clone(),
-        };
-        inline
-            .validate_image(caps.attachments.max_image_bytes)
-            .map_err(|err| err.message)?;
-
-        let id = format!("cloud-img-{}", self.next_ref_id);
-        self.next_ref_id += 1;
-        let preview = format!("data:{mime_type};base64,{data_base64}");
-        self.draft_previews.insert(id.clone(), preview);
-        self.draft_images.insert(
-            id.clone(),
-            CloudAttachment {
-                kind: "image".into(),
-                name: name.clone(),
-                mime_type: mime_type.clone(),
-                data_base64,
-            },
-        );
-        self.draft_references.push(DraftReference {
-            id,
-            kind: ReferenceKind::StagedAttachment,
-            display_name: name,
-            mime: Some(mime_type),
-            size: Some(bytes.len() as f64),
-            status: ReferenceStatus::Ready,
-            ..Default::default()
-        });
-        Ok(())
-    }
-
     fn stage_pasted_images(
         &mut self,
         pasted: &crate::ui::form_input::PastedFiles,
@@ -553,64 +500,15 @@ impl CloudAgentConversation {
         if snapshot.is_teammate_task() || view.composer_disabled {
             return;
         }
-        let mut added = false;
-        let mut first_error: Option<String> = None;
-        for (idx, image) in pasted.images.iter().enumerate() {
-            let (ext, mime) = match image.format {
-                ImageFormat::Jpeg => ("jpg", "image/jpeg"),
-                ImageFormat::Gif => ("gif", "image/gif"),
-                ImageFormat::Webp => ("webp", "image/webp"),
-                _ => ("png", "image/png"),
-            };
-            let name = format!("pasted-image-{}.{ext}", self.next_ref_id + idx as u64);
-            match self.stage_image_bytes(name, mime.into(), &image.bytes) {
-                Ok(()) => added = true,
-                Err(err) => {
-                    if first_error.is_none() {
-                        first_error = Some(err);
-                    }
-                }
-            }
-        }
-        for path in &pasted.paths {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase());
-            let mime = match ext.as_deref() {
-                Some("png") => Some("image/png"),
-                Some("jpg" | "jpeg") => Some("image/jpeg"),
-                Some("gif") => Some("image/gif"),
-                Some("webp") => Some("image/webp"),
-                _ => None,
-            };
-            let Some(mime) = mime else {
-                if first_error.is_none() {
-                    first_error = Some(
-                        "Cloud Chat supports PNG, JPEG, GIF, and WebP images.".into(),
-                    );
-                }
-                continue;
-            };
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image")
-                .to_owned();
-            match self.stage_image_bytes(name, mime.into(), &bytes) {
-                Ok(()) => added = true,
-                Err(err) => {
-                    if first_error.is_none() {
-                        first_error = Some(err);
-                    }
-                }
-            }
-        }
-        self.drop_notice = first_error.map(SharedString::from);
-        if added {
+        let outcome = super::attachments::stage_pasted_files(
+            pasted,
+            &mut self.next_ref_id,
+            &mut self.draft_references,
+            &mut self.draft_images,
+            &mut self.draft_previews,
+        );
+        self.drop_notice = outcome.notice.map(SharedString::from);
+        if outcome.added {
             self.on_state_change(window, cx);
         } else {
             cx.notify();

@@ -183,6 +183,9 @@ pub fn fake(root: std::path::PathBuf) -> Arc<Fake> {
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));
+    host.agent_sessions = Some(Arc::new(
+        super::agent_session::HostAgentSessionService::with_default_executor(),
+    ));
     Arc::new(Fake {
         host,
         ca,
