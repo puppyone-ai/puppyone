@@ -287,6 +287,7 @@ embedded! {
     "library/file-tiles" / "excel.svg",
     "library/file-tiles" / "file.svg",
     "library/file-tiles" / "folder.svg",
+    "library/file-tiles" / "folder-empty.svg",
     "library/file-tiles" / "html.svg",
     "library/file-tiles" / "image.svg",
     "library/file-tiles" / "json.svg",
@@ -309,7 +310,7 @@ impl AssetSource for Assets {
         if path.starts_with("file-icons/") {
             return Ok(crate::file_kind::glyph_svg(path).map(Cow::Owned));
         }
-        if path.starts_with("file-tiles/") {
+        if path.starts_with("file-tiles/") || path.starts_with("file-tiles-body/") {
             return Ok(crate::ui::components::file_tile_svg(path).map(Cow::Owned));
         }
         if let Some(svg) = stroke_variant(path) {

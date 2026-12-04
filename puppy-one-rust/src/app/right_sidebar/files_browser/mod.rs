@@ -29,6 +29,7 @@ use crate::{
     localization::t as tr,
     ui::{
         appearance::ActiveAppearance as _,
+        components::TileMotionMap,
         form_input::{InputEvent, TextInput},
     },
 };
@@ -38,6 +39,7 @@ use std::{
     cell::Cell,
     path::{Path, PathBuf},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// Preference slice rendered by [`FilesBrowser`]: writes to unrelated
@@ -82,6 +84,9 @@ pub(super) struct FilesBrowser {
     search_input: Option<Entity<TextInput>>,
     search_query: String,
     _search_sub: Option<Subscription>,
+    tile_motions: TileMotionMap,
+    hovered_tile: Option<PathBuf>,
+    pending_open: Option<(PathBuf, Task<()>)>,
     #[cfg(test)]
     pub(super) painted_grid_rows: usize,
     #[cfg(test)]
@@ -108,6 +113,7 @@ impl FilesBrowser {
                 s.search_open = false;
                 s.search_query.clear();
                 s.search_cache.clear();
+                s.clear_tile_interactions();
                 s.reset_folder_scroll();
             }
             cx.notify();
@@ -146,6 +152,9 @@ impl FilesBrowser {
             search_input: None,
             search_query: String::new(),
             _search_sub: None,
+            tile_motions: TileMotionMap::default(),
+            hovered_tile: None,
+            pending_open: None,
             #[cfg(test)]
             painted_grid_rows: 0,
             #[cfg(test)]
@@ -223,6 +232,7 @@ impl FilesBrowser {
         if mode == AdeFilesView::Tree {
             self.crumbs_menu_open = false;
         }
+        self.clear_tile_interactions();
         self.preferences.update(cx, |store, cx| {
             store.change(|p| p.ade_files_view = mode, cx);
         });
@@ -283,6 +293,7 @@ impl FilesBrowser {
         self.search_open = false;
         self.search_query.clear();
         self.search_cache.clear();
+        self.clear_tile_interactions();
         self.reset_folder_scroll();
         if let Some(input) = &self.search_input {
             input.update(cx, |i, cx| i.clear(cx));
@@ -290,6 +301,72 @@ impl FilesBrowser {
         self.session.update(cx, |s, cx| {
             s.ensure_loaded(&path, cx);
         });
+        cx.notify();
+    }
+
+    fn clear_tile_interactions(&mut self) {
+        self.pending_open = None;
+        self.hovered_tile = None;
+        self.tile_motions.clear();
+    }
+
+    pub(super) fn on_tile_hover(
+        &mut self,
+        path: &Path,
+        hovered: bool,
+        spin_period: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        if hovered {
+            self.hovered_tile = Some(path.to_path_buf());
+        } else if self.hovered_tile.as_deref() == Some(path) {
+            self.hovered_tile = None;
+        }
+        if !cx.reduce_motion() {
+            self.tile_motions
+                .set_hover(path, hovered, spin_period, Instant::now());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_tile_press(&mut self, path: &Path, pressed: bool, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        self.tile_motions.set_press(path, pressed, Instant::now());
+        cx.notify();
+    }
+
+    pub(super) fn trigger_tile_open(
+        &mut self,
+        path: PathBuf,
+        folder: bool,
+        spin_period: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.reduce_motion() || self.pending_open.as_ref().is_some_and(|(p, _)| p == &path) {
+            self.clear_tile_interactions();
+            self.activate_entry(path, folder, cx);
+            return;
+        }
+        self.tile_motions
+            .trigger_open(&path, spin_period, Instant::now());
+        let target_path = path.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.pending_open
+                    .as_ref()
+                    .is_some_and(|(p, _)| p == &target_path)
+                {
+                    s.clear_tile_interactions();
+                    s.activate_entry(target_path, folder, cx);
+                }
+            });
+        });
+        self.pending_open = Some((path, task));
         cx.notify();
     }
 
@@ -374,7 +451,18 @@ impl FilesBrowser {
 }
 
 impl Render for FilesBrowser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if cx.reduce_motion() {
+            if !self.tile_motions.is_empty() {
+                self.tile_motions.clear();
+            }
+        } else {
+            let now = Instant::now();
+            self.tile_motions.prune(now);
+            if self.tile_motions.is_animating(now) {
+                window.request_animation_frame();
+            }
+        }
         #[cfg(test)]
         {
             self.painted_grid_rows = 0;

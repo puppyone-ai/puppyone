@@ -162,6 +162,7 @@ impl DataPort for LocalProvider {
                     folder: n.folder,
                     size: n.size,
                     modified_ms: n.modified_ms,
+                    empty: n.empty,
                 })
             })
             .collect()

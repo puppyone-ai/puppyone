@@ -262,6 +262,9 @@ pub struct Entry {
     pub size: Option<u64>,
     /// Last modification timestamp in Unix epoch milliseconds, if provided.
     pub modified_ms: Option<i64>,
+    /// Whether a directory entry is known to be empty (`None` for files or
+    /// providers that do not report emptiness at listing time).
+    pub empty: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {

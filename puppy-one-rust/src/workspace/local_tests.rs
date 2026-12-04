@@ -1362,3 +1362,24 @@ fn gb18030_round_trip_fidelity_guard_and_local_version_helpers() {
         );
     }
 }
+
+
+#[test]
+fn list_reports_empty_and_populated_folder_occupancy_ignoring_os_junk() {
+    let temp = tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("truly_empty")).unwrap();
+    std::fs::create_dir(temp.path().join("ds_store_only")).unwrap();
+    std::fs::write(temp.path().join("ds_store_only/.DS_Store"), b"junk").unwrap();
+    std::fs::create_dir(temp.path().join("populated")).unwrap();
+    std::fs::write(temp.path().join("populated/readme.md"), "# hi\n").unwrap();
+    std::fs::write(temp.path().join("top.txt"), "hello").unwrap();
+
+    let ws = local::Workspace::open_with(temp.path(), false).unwrap();
+    let entries = ws.list(Path::new("")).unwrap();
+    let by_name = |name: &str| entries.iter().find(|e| e.name == name).unwrap();
+
+    assert_eq!(by_name("truly_empty").empty, Some(true));
+    assert_eq!(by_name("ds_store_only").empty, Some(true));
+    assert_eq!(by_name("populated").empty, Some(false));
+    assert_eq!(by_name("top.txt").empty, None);
+}

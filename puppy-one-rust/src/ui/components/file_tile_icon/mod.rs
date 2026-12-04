@@ -1,28 +1,37 @@
 //! Tactile skeuomorphic file & folder icon component (`FileTileIcon`), powered
-//! by PuppyOne's v1.2.1 "Objects on the Desk" 23-kind vector asset library
+//! by PuppyOne's v1.2.3 "Objects on the Desk" 24-kind vector asset library
 //! (`assets/library/file-tiles/*.svg`).
 //!
 //! Architecture:
 //! - Classification is owned exclusively by [`po_contracts::formats::semantic_kind`]
 //!   (via [`crate::file_kind::resolve`]); zero extension switches live here.
-//! - Every semantic kind renders from its canonical `48×48` multi-color vector
-//!   SVG in `assets/library/file-tiles/<kind>.svg`, rasterized at exact physical
-//!   HiDPI resolution via GPUI's `img()` texture cache.
-//! - Scales cleanly from `48×48` (ADE Icons Grid view) down to `16–18px`
-//!   (ADE List / Search view) in both Light and Dark mode.
+//! - Folders split into populated (`folder`: peeking white paper strip) and
+//!   empty (`folder-empty`: clean interior, no paper).
+//! - At `16–18px` (ADE List / Search view) or when Reduce Motion is active,
+//!   each kind renders from its canonical composite `48×48` SVG rasterized at
+//!   exact HiDPI resolution via GPUI's `img()` cache.
+//! - At `48×48` in interactive mode (ADE Icons Grid view), each kind renders
+//!   via [`paint::render_layered_tile`] with independent GPU-animated shadow,
+//!   body, and moving crack layers (folder flap & papers, 15-paper corner curl,
+//!   hinged archive lid, lifting database cap, straightening photo/slide,
+//!   spinning audio/video reels, head-tilting app puppy).
+mod motion;
+mod paint;
 mod spec;
 
+pub use motion::{TileMotionMap, TilePose};
+pub use spec::spin_period_secs;
 pub(crate) use spec::file_tile_svg;
 
 use super::{FolderIcon, FolderStyle, FolderTone};
 use crate::ui::appearance::ActiveAppearance as _;
 use gpui::{prelude::*, *};
-use spec::tile_asset_path;
+use spec::{canonical_kind, tile_asset_path};
 
 /// Canonical optical size matching `assets/library/file-tiles/*.svg` (`48×48`).
 pub const FILE_TILE_BASE_SIZE: f32 = 48.;
 
-/// Retained for backwards-compatible public API; v1.2.1 tactile icons convey
+/// Retained for backwards-compatible public API; v1.2.3 tactile icons convey
 /// file identity directly through real-world content rather than text pills.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TileBadgeStyle {
@@ -41,7 +50,9 @@ pub struct FileTileIcon {
     icon_theme: SharedString,
     folder_style: FolderStyle,
     folder_tone: FolderTone,
+    folder_empty: bool,
     size_px: f32,
+    pose: Option<TilePose>,
 }
 
 impl FileTileIcon {
@@ -51,6 +62,10 @@ impl FileTileIcon {
 
     pub fn folder(icon_theme: impl Into<SharedString>) -> Self {
         Self::for_node("folder", Some("folder".into()), None, icon_theme)
+    }
+
+    pub fn empty_folder(icon_theme: impl Into<SharedString>) -> Self {
+        Self::folder(icon_theme).folder_empty(true)
     }
 
     pub fn for_node(
@@ -66,7 +81,9 @@ impl FileTileIcon {
             icon_theme: icon_theme.into(),
             folder_style: FolderStyle::Skeuomorphic,
             folder_tone: FolderTone::Blue,
+            folder_empty: false,
             size_px: FILE_TILE_BASE_SIZE,
+            pose: None,
         }
     }
 
@@ -80,7 +97,21 @@ impl FileTileIcon {
         self
     }
 
+    /// Renders a folder without the peeking paper strip when `empty` is `true`
+    /// (`v1.2.3` `folder0`). Ignored for non-folder items.
+    pub fn folder_empty(mut self, empty: bool) -> Self {
+        self.folder_empty = empty;
+        self
+    }
+
     pub fn badge_style(self, _style: TileBadgeStyle) -> Self {
+        self
+    }
+
+    /// Enables the layered GPU-animated renderer with the given live [`TilePose`]
+    /// (hover lift, crack opening, press, open, or media spin).
+    pub fn pose(mut self, pose: TilePose) -> Self {
+        self.pose = Some(pose);
         self
     }
 
@@ -94,7 +125,7 @@ impl FileTileIcon {
         self
     }
 
-    /// Uniformly scales relative to the canonical `48×48` v1.2.1 tile size.
+    /// Uniformly scales relative to the canonical `48×48` v1.2.3 tile size.
     pub fn scale(mut self, scale: f32) -> Self {
         let s = if scale.is_finite() {
             scale.clamp(0.25, 3.0)
@@ -105,7 +136,7 @@ impl FileTileIcon {
         self
     }
 
-    pub(crate) fn resource(&self, scale_factor: f32, dark: bool) -> Resource {
+    pub(crate) fn resolved_asset_kind(&self) -> &'static str {
         let resolved = crate::file_kind::resolve(
             &self.icon_theme,
             crate::file_kind::RenderContext {
@@ -115,33 +146,41 @@ impl FileTileIcon {
                 size: self.size_px,
             },
         );
+        canonical_kind(&resolved.kind, self.folder_empty)
+    }
+
+    pub(crate) fn resource(&self, scale_factor: f32, dark: bool) -> Resource {
+        let kind = self.resolved_asset_kind();
         let physical = (self.size_px * scale_factor).ceil().clamp(1., 4096.) as u32;
-        Resource::Embedded(SharedString::from(tile_asset_path(
-            &resolved.kind,
-            dark,
-            physical,
-        )))
+        Resource::Embedded(SharedString::from(tile_asset_path(kind, dark, physical)))
     }
 }
 
 impl RenderOnce for FileTileIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let resolved = crate::file_kind::resolve(
-            &self.icon_theme,
-            crate::file_kind::RenderContext {
-                name: &self.name,
-                node_type: self.node_type.as_deref(),
-                mime: self.mime.as_deref(),
-                size: self.size_px,
-            },
-        );
-        if resolved.kind == "folder" && self.folder_style == FolderStyle::Outline {
+        let kind = self.resolved_asset_kind();
+        if (kind == "folder" || kind == spec::EMPTY_FOLDER_KIND)
+            && self.folder_style == FolderStyle::Outline
+        {
             return FolderIcon::outline(self.folder_tone, self.icon_theme)
                 .size_px(self.size_px)
                 .into_any_element();
         }
-        let dark = cx.palette().dark;
-        let resource = self.resource(window.scale_factor(), dark);
+        let palette = cx.palette();
+        if let Some(pose) = self.pose
+            && self.size_px > 24.0
+            && !cx.reduce_motion()
+        {
+            return paint::render_layered_tile(
+                kind,
+                self.size_px,
+                palette.dark,
+                palette.canvas.into(),
+                pose,
+                window,
+            );
+        }
+        let resource = self.resource(window.scale_factor(), palette.dark);
         img(ImageSource::Resource(resource))
             .size(px(self.size_px))
             .object_fit(ObjectFit::Contain)
@@ -157,32 +196,34 @@ mod tests {
 
     #[test]
     fn tile_icon_resources_resolve_dark_light_retina_and_every_file_family() {
-        for (name, node_type, expected_kind) in [
-            ("Archived", Some("folder"), "folder"),
-            ("notes.md", None, "markdown"),
-            ("codex-note.txt", None, "text"),
-            ("contract.rtf", None, "document"),
-            ("proposal.docx", None, "word"),
-            ("Q4.pdf", None, "pdf"),
-            ("budget.xlsx", None, "excel"),
-            ("metrics.csv", None, "spreadsheet"),
-            ("deck.pptx", None, "presentation"),
-            ("index.html", None, "html"),
-            ("main.rs", None, "code"),
-            ("config.json", None, "json"),
-            ("logo.png", None, "image"),
-            ("memo.mp3", None, "audio"),
-            ("demo.mp4", None, "video"),
-            ("backup.zip", None, "archive"),
-            ("events.duckdb", None, "database"),
-            ("system.contextmap", None, "context-map"),
-            ("release.puppyflow", None, "workflow"),
-            ("sketch.excalidraw", None, "whiteboard"),
-            ("tracker.puppyoneapp", None, "app"),
-            ("libcore.dylib", None, "binary"),
-            ("unknown.weirdext", None, "file"),
+        for (name, node_type, folder_empty, expected_kind) in [
+            ("Archived", Some("folder"), false, "folder"),
+            ("New Folder", Some("folder"), true, "folder-empty"),
+            ("notes.md", None, false, "markdown"),
+            ("codex-note.txt", None, false, "text"),
+            ("contract.rtf", None, false, "document"),
+            ("proposal.docx", None, false, "word"),
+            ("Q4.pdf", None, false, "pdf"),
+            ("budget.xlsx", None, false, "excel"),
+            ("metrics.csv", None, false, "spreadsheet"),
+            ("deck.pptx", None, false, "presentation"),
+            ("index.html", None, false, "html"),
+            ("main.rs", None, false, "code"),
+            ("config.json", None, false, "json"),
+            ("logo.png", None, false, "image"),
+            ("memo.mp3", None, false, "audio"),
+            ("demo.mp4", None, false, "video"),
+            ("backup.zip", None, false, "archive"),
+            ("events.duckdb", None, false, "database"),
+            ("system.contextmap", None, false, "context-map"),
+            ("release.puppyflow", None, false, "workflow"),
+            ("sketch.excalidraw", None, false, "whiteboard"),
+            ("tracker.puppyoneapp", None, false, "app"),
+            ("libcore.dylib", None, false, "binary"),
+            ("unknown.weirdext", None, false, "file"),
         ] {
-            let icon = FileTileIcon::for_node(name, node_type.map(Into::into), None, "default");
+            let icon = FileTileIcon::for_node(name, node_type.map(Into::into), None, "default")
+                .folder_empty(folder_empty);
             let Resource::Embedded(dark_key) = icon.resource(2.0, true) else {
                 panic!("expected embedded resource");
             };

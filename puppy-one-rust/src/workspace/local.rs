@@ -161,6 +161,26 @@ pub struct WriteOutcome {
     pub updated: bool,
 }
 
+/// Peeks into one subdirectory to report whether it is empty, skipping
+/// ambient OS metadata files (`.DS_Store`, `Thumbs.db`) that Explorer hides.
+/// Returns `None` if the directory cannot be opened.
+fn dir_is_empty(parent: &Dir, name: &std::ffi::OsStr) -> Option<bool> {
+    let sub = parent.open_dir(name).ok()?;
+    let mut entries = sub.entries().ok()?;
+    while let Some(entry) = entries.next() {
+        let Ok(entry) = entry else {
+            return Some(false);
+        };
+        let child_name = entry.file_name();
+        let lossy = child_name.to_string_lossy();
+        if matches!(lossy.as_ref(), ".DS_Store" | "Thumbs.db") {
+            continue;
+        }
+        return Some(false);
+    }
+    Some(true)
+}
+
 fn io(error: std::io::Error) -> Error {
     use std::io::ErrorKind as Io;
     let kind = match error.kind() {
@@ -515,12 +535,15 @@ impl Workspace {
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64);
+            let file_name = entry.file_name();
+            let empty = ty.is_dir().then(|| dir_is_empty(&dir, &file_name)).flatten();
             nodes.push(Node {
-                name: entry.file_name().to_string_lossy().into_owned(),
+                name: file_name.to_string_lossy().into_owned(),
                 folder: ty.is_dir(),
-                path: relative.join(entry.file_name()),
+                path: relative.join(file_name),
                 size,
                 modified_ms,
+                empty,
                 ..Default::default()
             });
         }

@@ -187,6 +187,7 @@ pub(super) fn entries(value: serde_json::Value, parent: &RelativePath) -> Result
                 folder,
                 size: (!folder).then_some(row.size),
                 modified_ms: parse_modified_ms(row.mtime_ms, row.modified_at.as_deref()),
+                empty: None,
             })
         })
         .collect()

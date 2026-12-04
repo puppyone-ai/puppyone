@@ -64,6 +64,7 @@ impl DataPort for Listings {
                     folder,
                     size: None,
                     modified_ms: None,
+                    empty: None,
                 })
             })
             .collect()

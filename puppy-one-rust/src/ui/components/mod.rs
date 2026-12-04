@@ -38,7 +38,7 @@ pub use checkbox::{native_checkbox, tinted_checkbox};
 pub use computer_mark::{COMPUTER_COLORS, ComputerIdentity, ComputerMark, ComputerShape};
 pub use dialog::Dialog;
 pub(crate) use file_tile_icon::file_tile_svg;
-pub use file_tile_icon::{FileTileIcon, TileBadgeStyle};
+pub use file_tile_icon::{FileTileIcon, TileBadgeStyle, TileMotionMap, TilePose, spin_period_secs};
 pub use folder_icon::{
     FOLDER_HOME_GRID_SIZE, FOLDER_HOME_LIST_SIZE, FOLDER_MINI_SIZE, FOLDER_TILE_SIZE,
     FOLDER_TINY_SIZE, FolderIcon, FolderStyle, FolderTone,

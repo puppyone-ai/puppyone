@@ -201,6 +201,8 @@ pub(super) struct BrowserEntry {
     /// Preformatted debug selector (`ade-files-item:<path>`).
     pub selector: String,
     pub folder: bool,
+    /// True when `folder` is known to contain zero visible entries (`v1.2.3`).
+    pub folder_empty: bool,
     /// Preformatted human file size (`"42 KB"`), empty for folders.
     pub size_text: String,
     pub modified_ms: Option<i64>,
@@ -256,6 +258,7 @@ impl DirectoryCache {
                         name: node.name.clone(),
                         selector,
                         folder: node.folder,
+                        folder_empty: tree.folder_empty(node),
                         size_text,
                         modified_ms: node.modified_ms,
                     });
@@ -278,6 +281,8 @@ pub(super) struct SearchHit {
     /// Preformatted debug selector (`ade-files-search-hit:<path>`).
     pub selector: String,
     pub folder: bool,
+    /// True when `folder` is known to contain zero visible entries (`v1.2.3`).
+    pub folder_empty: bool,
     /// Quiet parent folder location shown on the right (last 2 segments joined
     /// with ` › `, e.g. `app › agent_sidebar` or `puppyone-qubits`).
     pub location: String,
@@ -362,6 +367,7 @@ pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<Sear
                     name: node.name.clone(),
                     selector,
                     folder: node.folder,
+                    folder_empty: tree.folder_empty(node),
                     location: location.clone(),
                 });
             }
@@ -700,5 +706,71 @@ mod tests {
             format_modified_date(last_year, now, "Today", "Yesterday"),
             "2025-08-19"
         );
+    }
+
+    #[test]
+    fn folder_empty_reflects_unloaded_hint_and_loaded_children_transitions() {
+        let mut tree = Tree::new();
+        tree.roots = vec![
+            Node {
+                name: "empty-unloaded".into(),
+                folder: true,
+                loaded: false,
+                empty: Some(true),
+                path: PathBuf::from("empty-unloaded"),
+                ..Default::default()
+            },
+            Node {
+                name: "full-unloaded".into(),
+                folder: true,
+                loaded: false,
+                empty: Some(false),
+                path: PathBuf::from("full-unloaded"),
+                ..Default::default()
+            },
+            Node {
+                name: "empty-loaded".into(),
+                folder: true,
+                loaded: true,
+                path: PathBuf::from("empty-loaded"),
+                ..Default::default()
+            },
+            Node {
+                name: "full-loaded".into(),
+                folder: true,
+                loaded: true,
+                path: PathBuf::from("full-loaded"),
+                children: vec![Node {
+                    name: "a.md".into(),
+                    folder: false,
+                    path: PathBuf::from("full-loaded/a.md"),
+                    size: Some(4),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ];
+        tree.rebuild();
+
+        let mut dir_cache = DirectoryCache::default();
+        dir_cache.sync(&tree, Path::new(""));
+        let is_empty = |cache: &DirectoryCache, name: &str| {
+            cache
+                .entries
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap()
+                .folder_empty
+        };
+        assert!(is_empty(&dir_cache, "empty-unloaded"));
+        assert!(!is_empty(&dir_cache, "full-unloaded"));
+        assert!(is_empty(&dir_cache, "empty-loaded"));
+        assert!(!is_empty(&dir_cache, "full-loaded"));
+
+        // Loaded children become empty -> folder_empty flips to true on next sync.
+        tree.roots[3].children.clear();
+        tree.rebuild();
+        dir_cache.sync(&tree, Path::new(""));
+        assert!(is_empty(&dir_cache, "full-loaded"));
     }
 }

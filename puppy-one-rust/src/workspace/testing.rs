@@ -77,6 +77,7 @@ impl DataPort for Memory {
             folder: false,
             size: None,
             modified_ms: None,
+            empty: None,
         }])
     }
 }

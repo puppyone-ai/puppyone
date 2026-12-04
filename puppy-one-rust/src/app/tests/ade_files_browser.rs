@@ -377,3 +377,91 @@ fn ade_files_browser_virtualizes_large_local_folders_and_reuses_directory_cache(
     draw(cx);
     assert!(cx.debug_bounds("ade-files-item:file-0399.md").is_some());
 }
+
+
+#[gpui::test]
+fn ade_files_browser_grid_motion_and_empty_folder_distinction(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    // Settle the drawer slide cleanly first, then enable motion before testing Grid tiles.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("empty-box")).unwrap();
+    std::fs::create_dir(dir.path().join("full-box")).unwrap();
+    std::fs::write(dir.path().join("full-box/notes.md"), "# notes\n").unwrap();
+    std::fs::write(dir.path().join("track.mp3"), b"id3").unwrap();
+
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| s.explorer.session.read(cx).tree().roots.len() == 3) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "local folder failed to list"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Verify Tree distinguishes empty vs populated folders from LocalWorkspace::list.
+    view.read_with(cx, |s, cx| {
+        let tree = s.explorer.session.read(cx).tree();
+        let empty = tree.roots.iter().find(|n| n.name == "empty-box").unwrap();
+        let full = tree.roots.iter().find(|n| n.name == "full-box").unwrap();
+        assert!(tree.folder_empty(empty), "empty-box should be marked empty");
+        assert!(!tree.folder_empty(full), "full-box should be marked populated");
+    });
+
+    // Open right sidebar on Files (Grid mode), then enable motion for layered 48px tiles.
+    command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.run_until_parked();
+    draw(cx);
+
+    let full_tile = cx.debug_bounds("ade-files-item:full-box").unwrap().center();
+    let audio_tile = cx.debug_bounds("ade-files-item:track.mp3").unwrap().center();
+
+    // Hover over audio tile -> renders spinning cassette without panicking.
+    cx.simulate_mouse_move(audio_tile, None, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    // Click full-box -> plays the 150ms open-crack animation then navigates inside.
+    cx.simulate_mouse_move(full_tile, None, Modifiers::none());
+    cx.simulate_click(full_tile, Modifiers::none());
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    let nav_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("ade-files-item:full-box/notes.md").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < nav_deadline,
+            "Grid open-crack click did not navigate into full-box"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

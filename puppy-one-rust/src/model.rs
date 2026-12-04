@@ -35,6 +35,9 @@ pub struct Node {
     /// Last failed child read (`tree-folder-error`); cleared by a successful load.
     #[serde(skip)]
     pub error: Option<String>,
+    /// Whether an unloaded folder is known to be empty (`None` when unknown).
+    #[serde(skip)]
+    pub empty: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -362,6 +365,21 @@ impl Tree {
     }
     /// Visibility-filtered, Finder-sorted (folders first, case-insensitive name)
     /// immediate children of `path` (`""` for root or any loaded folder).
+    /// Returns `true` when `node` is a folder known to have zero visible
+    /// children. Unloaded folders with unknown occupancy (`empty == None`)
+    /// default to `false` (populated) so remote folders never falsely look empty.
+    pub fn folder_empty(&self, node: &Node) -> bool {
+        if !node.folder {
+            return false;
+        }
+        if node.loaded {
+            self.visible_children(&node.path)
+                .is_some_and(|children| children.is_empty())
+        } else {
+            node.empty == Some(true)
+        }
+    }
+
     pub fn visible_children(&self, path: &Path) -> Option<Vec<&Node>> {
         let children = self.loaded_children(path)?;
         let patterns = self.visibility.normalized_patterns();
@@ -460,6 +478,7 @@ impl Tree {
                         || o.folder != n.folder
                         || o.size != n.size
                         || o.modified_ms != n.modified_ms
+                        || o.empty != n.empty
                 });
             let mut old: HashMap<(PathBuf, bool), Node> = old
                 .into_iter()

@@ -438,6 +438,7 @@ impl Workspace {
                     folder: row.folder,
                     size: row.size,
                     modified_ms: row.modified_ms,
+                    empty: row.empty,
                     ..Default::default()
                 })
             })

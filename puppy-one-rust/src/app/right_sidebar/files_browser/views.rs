@@ -21,7 +21,8 @@ use crate::{
     ui::{
         appearance::ActiveAppearance as _,
         components::{
-            ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, tooltip,
+            ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, TilePose,
+            spin_period_secs, tooltip,
         },
         loading::{LoaderSize, LoadingMark, Tone},
         resource_drag::ResourceDrag,
@@ -33,7 +34,7 @@ use gpui_kit::{
     base::{h_flex, v_flex},
     component::Sizable as _,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
 /// Uniform row height for virtualized Grid rows (`8px` top + `48px` v1.2.1 icon
 /// box + `5px` gap + `16px` single-line label + `6px` bottom + `2px` inter-row gap).
@@ -405,9 +406,10 @@ impl FilesBrowser {
         bar.into_any_element()
     }
 
-    /// View 1 (`Icons` / Grid, `v1.2.1.html` right-sidebar drawer): virtualized
-    /// responsive `minmax(82px, 1fr)` icon grid using canonical `48×48` v1.2.1
-    /// tactile skeuomorphic [`FileTileIcon`]s and clean single-line truncated
+    /// View 1 (`Icons` / Grid, `v1.2.3.html` right-sidebar drawer): virtualized
+    /// responsive `minmax(82px, 1fr)` icon grid using canonical `48×48` v1.2.3
+    /// tactile skeuomorphic [`FileTileIcon`]s (with empty/populated folders and
+    /// hover/press/open crack motion without a hover background plate) and single-line truncated
     /// filenames. Renders only the rows intersecting the viewport via
     /// [`uniform_list`] so multi-thousand-entry local folders scroll at constant
     /// O(viewport) frame cost.
@@ -427,6 +429,8 @@ impl FilesBrowser {
                     s.painted_grid_rows += range.len();
                 }
                 let t = cx.palette();
+                let reduce_motion = cx.reduce_motion();
+                let now = Instant::now();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let entries = &s.dir_cache.entries;
                 let mut rows = Vec::with_capacity(range.len());
@@ -450,16 +454,42 @@ impl FilesBrowser {
                         let path_selector = entry.selector.clone();
                         let name = entry.name.clone();
                         let folder = entry.folder;
+                        let folder_empty = entry.folder_empty;
+                        let spin_period = if folder {
+                            None
+                        } else {
+                            spin_period_secs(&po_contracts::formats::semantic_kind(&name, None, None))
+                        };
+                        let pose = if reduce_motion {
+                            TilePose::REST
+                        } else {
+                            s.tile_motions.pose(&path, now)
+                        };
+                        let label_opacity = if reduce_motion {
+                            if s.hovered_tile.as_ref() == Some(&path) {
+                                1.0
+                            } else {
+                                0.78
+                            }
+                        } else {
+                            pose.label_opacity()
+                        };
                         let art = if folder {
                             FileTileIcon::folder(icon_theme.clone())
+                                .folder_empty(folder_empty)
                                 .size_px(48.)
+                                .pose(pose)
                                 .into_any_element()
                         } else {
                             FileTileIcon::file(name.clone(), icon_theme.clone())
                                 .size_px(48.)
+                                .pose(pose)
                                 .into_any_element()
                         };
                         let drag = s.resource_drag(path.clone(), &name, folder, cx);
+                        let hover_path = path.clone();
+                        let down_path = path.clone();
+                        let up_path = path.clone();
                         row = row.child(
                             v_flex()
                                 .id(("ade-files-tile", idx))
@@ -473,10 +503,24 @@ impl FilesBrowser {
                                 .px(px(2.))
                                 .rounded(px(8.))
                                 .cursor(theme::clickable_cursor())
-                                .hover(move |s| s.bg(t.hover))
                                 .tooltip(tooltip(name.clone()))
+                                .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                                    s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |s, _, _, cx| {
+                                        s.on_tile_press(&down_path, true, cx);
+                                    }),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(move |s, _, _, cx| {
+                                        s.on_tile_press(&up_path, false, cx);
+                                    }),
+                                )
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.activate_entry(path.clone(), folder, cx);
+                                    s.trigger_tile_open(path.clone(), folder, spin_period, cx);
                                 }))
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                                 .child(
@@ -497,6 +541,7 @@ impl FilesBrowser {
                                         .text_size(px(12.))
                                         .line_height(px(16.))
                                         .text_color(t.text)
+                                        .opacity(label_opacity)
                                         .child(name),
                                 ),
                         );
@@ -579,6 +624,7 @@ impl FilesBrowser {
                     let path_selector = entry.selector.clone();
                     let name = entry.name.clone();
                     let folder = entry.folder;
+                    let folder_empty = entry.folder_empty;
                     let date_text = if folder {
                         String::new()
                     } else {
@@ -622,6 +668,7 @@ impl FilesBrowser {
                                             .text_color(t.muted)
                                             .child(if folder {
                                                 FileTileIcon::folder(icon_theme.clone())
+                                                    .folder_empty(folder_empty)
                                                     .size_px(18.)
                                                     .into_any_element()
                                             } else {
@@ -711,6 +758,7 @@ impl FilesBrowser {
                     let path_selector = hit.selector.clone();
                     let name = hit.name.clone();
                     let folder = hit.folder;
+                    let folder_empty = hit.folder_empty;
                     let location = hit.location.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
                     rows.push(
@@ -746,6 +794,7 @@ impl FilesBrowser {
                                             .text_color(t.muted)
                                             .child(if folder {
                                                 FileTileIcon::folder(icon_theme.clone())
+                                                    .folder_empty(folder_empty)
                                                     .size_px(18.)
                                                     .into_any_element()
                                             } else {

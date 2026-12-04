@@ -354,6 +354,7 @@ impl DataPort for DeviceFolder {
                     folder,
                     size: (!folder).then_some(entry.size),
                     modified_ms,
+                    empty: None,
                 })
             })
             .collect()

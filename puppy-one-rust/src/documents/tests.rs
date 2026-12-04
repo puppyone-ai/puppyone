@@ -1315,6 +1315,7 @@ impl workspace::ports::DataPort for HostedFake {
                     folder: false,
                     size: None,
                     modified_ms: None,
+                    empty: None,
                 });
             } else if prefix.is_empty()
                 && let Some(first) = rel_path.components().next()
@@ -1327,6 +1328,7 @@ impl workspace::ports::DataPort for HostedFake {
                         folder: true,
                         size: None,
                         modified_ms: None,
+                        empty: None,
                     });
                 }
             }

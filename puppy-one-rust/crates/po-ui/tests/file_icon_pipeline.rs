@@ -46,3 +46,45 @@ fn every_semantic_icon_decodes_and_rasterizes_at_row_and_preview_sizes() {
         }
     }
 }
+
+/// Exercise `resvg` decoding & rasterization on every v1.2.3 static composite
+/// (`file-tiles/*`) and shadow-less body layer (`file-tiles-body/*`) across all
+/// 24 kinds (including `folder-empty`), light/dark modes, and 18px/48px sizes.
+#[test]
+fn every_v1_2_3_file_tile_static_and_body_svg_rasterizes_cleanly() {
+    let assets = Arc::new(po_ui::assets::Assets);
+    let renderer = SvgRenderer::new(assets.clone());
+    let mut kinds: Vec<&str> = formats::SEMANTIC_KINDS.to_vec();
+    kinds.push("folder-empty");
+    assert_eq!(kinds.len(), 24);
+
+    for kind in kinds {
+        for mode in ["light", "dark"] {
+            for physical in [36u32, 96u32] {
+                for prefix in ["file-tiles", "file-tiles-body"] {
+                    let path = format!("{prefix}/{kind}/{mode}/{physical}");
+                    let bytes = assets
+                        .load(&path)
+                        .unwrap()
+                        .unwrap_or_else(|| panic!("missing `{path}`"));
+                    let parsed = renderer
+                        .parse_svg(&bytes)
+                        .unwrap_or_else(|e| panic!("`{path}` failed to parse: {e}"));
+                    let expected = size(physical.into(), physical.into());
+                    let image = renderer
+                        .render_parsed(&parsed, SvgSize::ExactSize(expected))
+                        .unwrap_or_else(|e| panic!("`{path}` failed to rasterize: {e}"));
+                    assert_eq!(image.size(0), expected);
+                    assert!(
+                        image
+                            .as_bytes(0)
+                            .unwrap()
+                            .chunks_exact(4)
+                            .any(|p| p[3] != 0),
+                        "`{path}` rasterized completely transparent"
+                    );
+                }
+            }
+        }
+    }
+}
