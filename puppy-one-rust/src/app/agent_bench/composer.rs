@@ -1,17 +1,20 @@
 //! L1 hero prompt composer card and its session trigger. The menu the
 //! trigger opens is the shared session menu ([`super::provider_popover`]).
 use super::*;
+use crate::features::chat_session::{
+    PrimaryActionState, VisibilityToggle, composer_primary_button,
+};
 use crate::features::desktop_agent::AgentTheme;
 use crate::features::desktop_agent::session_menu::{
-    COMPOSER_ACTION, composer_action_well, composer_frame, composer_prompt, composer_toolbar,
-    loading_session_trigger, session_trigger,
+    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, loading_session_trigger,
+    session_trigger,
 };
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu, tooltip};
+use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu};
 use crate::ui::resource_drag::ResourceDrag;
-use gpui_kit::base::{Disableable as _, h_flex};
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
 
 impl AgentBenchLauncher {
@@ -26,10 +29,12 @@ impl AgentBenchLauncher {
         visible: &[Installation],
         chats: bool,
         terminals: bool,
-        cloud: bool,
+        cloud_project: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let cloud = cloud_project.is_some();
+        let is_team_cloud = cloud_project.is_some_and(|pid| self.is_team_cloud_project(pid, cx));
         let t = cx.palette();
         let a = AgentTheme::new(&t);
         let key_id = slot.element_key();
@@ -45,10 +50,12 @@ impl AgentBenchLauncher {
             .flatten();
         let has_visual = visual.is_some();
 
-        // Leading `+` (local mode only): files from this computer, through
-        // the system file picker. In Cloud mode, offer a compact toggle to
-        // start either a Private thread or a project-shared Team Channel.
-        let hosted_shared = self.hosted_shared;
+        // Leading control in the composer toolbar:
+        // - Local (`This Mac`): `+` to attach files from this computer.
+        // - Team Cloud Computer: compact segmented toggle (`团队可见 | 只有我`),
+        //   defaulting to team-visible (`!self.hosted_locked`).
+        // - Personal Cloud Computer: nothing (tasks are always private, no lock).
+        let hosted_locked = self.hosted_locked;
         let attach = if !cloud {
             Some(
                 div()
@@ -62,7 +69,7 @@ impl AgentBenchLauncher {
                         .with_size(px(COMPOSER_ACTION))
                         .size(px(COMPOSER_ACTION))
                         .rounded(px(metric::CONTROL_RADIUS))
-                        .color(a.text_subtle)
+                        .color(t.muted)
                         .disabled(!chats)
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.pick_external_files(slot, group, tab, w, cx);
@@ -70,52 +77,22 @@ impl AgentBenchLauncher {
                     )
                     .into_any_element(),
             )
-        } else {
-            let fg = if hosted_shared { a.text } else { a.text_muted };
-            let bg = if hosted_shared {
-                a.user_message_surface
-            } else {
-                theme::fade(t.hover, 0.)
-            };
-            let icon = if hosted_shared {
-                "users"
-            } else {
-                "lock-keyhole"
-            };
-            let label = tr(if hosted_shared {
-                "cloud.agent.channel.team"
-            } else {
-                "cloud.agent.channel.private"
-            });
+        } else if is_team_cloud {
+            let weak = cx.weak_entity();
             Some(
-                h_flex()
-                    .id(("launcher-cloud-team-toggle", key_id))
-                    .debug_selector(|| "launcher-cloud-team-toggle".into())
-                    .h(px(COMPOSER_ACTION))
-                    .px(px(8.))
-                    .gap(px(5.))
-                    .items_center()
-                    .rounded(px(metric::CONTROL_RADIUS))
-                    .bg(bg)
-                    .border_1()
-                    .border_color(if hosted_shared {
-                        a.border_subtle
-                    } else {
-                        theme::fade(a.border_subtle, 0.)
-                    })
-                    .text_size(px(theme::ty().left.meta))
-                    .text_color(fg)
-                    .when(hosted_shared, |d| d.font_weight(FontWeight::MEDIUM))
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(a.user_message_surface).text_color(a.text))
-                    .tooltip(tooltip(tr("cloud.agent.channel.teamHint")))
-                    .child(Icon::new(icon).with_size(px(13.)).color(fg))
-                    .child(label)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.set_hosted_shared(!hosted_shared, cx);
-                    }))
-                    .into_any_element(),
+                VisibilityToggle::new(!hosted_locked, move |shared, _, cx| {
+                    let _ = weak.update(cx, |s, cx| s.set_hosted_locked(!shared, cx));
+                })
+                .id_salt(key_id)
+                .selectors(
+                    "launcher-cloud-team-toggle",
+                    "launcher-cloud-team-visible",
+                    "launcher-cloud-only-me",
+                )
+                .into_any_element(),
             )
+        } else {
+            None
         };
 
         // `[mark] Model  Effort ⌄`, or `[spinner] Loading models… ⌄` while
@@ -184,41 +161,26 @@ impl AgentBenchLauncher {
                     .child(menu)
             });
 
-        // Send: the same square well as every other composer control.
-        let (send_bg, send_fg) = if can_send {
-            (a.text, a.canvas)
-        } else {
-            (a.action_disabled_surface, a.action_disabled_text)
+        // Send: shared square action button (`chat_session::composer_primary_button`).
+        let send_state = PrimaryActionState {
+            label: tr("agent.composer.send").to_owned(),
+            running: false,
+            stopping: false,
+            submitting: false,
+            submittable: can_send,
         };
-        let send_button = gpui_kit::base::Button::new(("launcher-send", key_id))
-            .debug_selector(|| "launcher-send".into())
-            .accessibility_label(tr("agent.composer.send"))
-            .disabled(!can_send)
-            .flex_none()
-            .size(px(COMPOSER_ACTION))
-            .child(
-                composer_action_well(send_bg).child(
-                    Icon::new("arrow-up")
-                        .with_size(px(14.))
-                        .stroke(2.)
-                        .color(send_fg),
-                ),
-            )
-            .when(can_send, |b| {
-                b.cursor(theme::clickable_cursor())
-                    .hover(|s| s.opacity(0.86))
-            })
-            .tooltip(tooltip(tr("agent.composer.send")))
-            .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
+        let send_button =
+            composer_primary_button(("launcher-send", key_id), "launcher-send", &send_state, &a)
+                .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
 
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         composer_frame(&a, focused)
+            .drag_over::<ResourceDrag>(move |s, _, _, _| {
+                s.border_color(drop_border).bg(drop_surface)
+            })
             .when(!cloud, |card| {
-                card.drag_over::<ResourceDrag>(move |s, _, _, _| {
-                    s.border_color(drop_border).bg(drop_surface)
-                })
-                .drag_over::<ExternalPaths>(move |s, _, _, _| {
+                card.drag_over::<ExternalPaths>(move |s, _, _, _| {
                     s.border_color(drop_border).bg(drop_surface)
                 })
             })

@@ -411,7 +411,9 @@ impl WebFrame {
 
     #[cfg(test)]
     pub fn entry_html(&self) -> Option<&str> {
-        let Entry::Html(html) = &self.content.as_ref()?.entry;
+        let Entry::Html(html) = &self.content.as_ref()?.entry else {
+            return None;
+        };
         Some(html.as_str())
     }
 

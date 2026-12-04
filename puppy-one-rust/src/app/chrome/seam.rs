@@ -8,11 +8,11 @@
 //!   - Main pane (`files_main_pane` / `files_main_bar`): floating transparent bar over the
 //!     document with scroll-edge scrim, view switcher, project actions, and trailing captions.
 //! - **Agent outer shell (`WorkspaceView::Agent`)**:
-//!   - Agent sidebar column (`agent_sidebar_bar`): leading traffic-light drag inset,
-//!     compact view switcher, and New thread (`+`) button.
+//!   - Agent sidebar column (`agent_sidebar_bar`): leading traffic-light drag inset
+//!     and pure window drag strip (no buttons).
 //!   - Main canvas (`agent_main_pane` / `agent_main_leading` / `agent_main_trailing`):
 //!     Row-1 pane bar owned by `Workbench` (or `agent_main_bar` for CloudScreen / fallback)
-//!     with top-right `panel-right` toggle aligned flush with the Inspector Drawer header.
+//!     with top-right Computer toggle aligned flush with the Inspector Drawer header.
 use super::{
     WindowChrome,
     window_frame::{app_menu, title_bar, window_controls},
@@ -236,19 +236,14 @@ impl WindowChrome {
     // -------------------------------------------------------- Agent outer shell
 
     /// Agent-shell left sidebar's top 40px bar without a Header: traffic-light
-    /// drag clearance, drag strip, and New thread (`+`) button.
-    pub(in crate::app) fn agent_sidebar_bar(&self, width: f32, rail: f32, cx: &App) -> AnyElement {
-        let t = cx.palette();
+    /// drag clearance and pure drag strip (no buttons, no bottom divider).
+    pub(in crate::app) fn agent_sidebar_bar(&self, width: f32, rail: f32, _cx: &App) -> AnyElement {
         h_flex()
             .h(px(theme::HEADER))
             .w(px(width))
             .flex_shrink_0()
             .overflow_hidden()
             .items_center()
-            .pr(px(metric::TITLEBAR_CONTENT_END))
-            .gap(px(2.))
-            .border_b_1()
-            .border_color(t.sidebar_divider)
             .child(
                 title_bar::drag_area("header-drag-sidebar-leading")
                     .w(px(title_bar::leading_inset(rail)))
@@ -259,7 +254,6 @@ impl WindowChrome {
                     .flex_1()
                     .min_w_0(),
             )
-            .child(self.new_thread_button())
             .into_any_element()
     }
 
@@ -287,19 +281,29 @@ impl WindowChrome {
             .into_any_element()
     }
 
-    /// Agent-shell trailing controls placed at the end of Row 1 when the right
-    /// Inspector Drawer is closed: the `panel-right` expand button and optional
-    /// client-rendered window caption controls.
+    /// Agent-shell trailing controls placed at the end of Row 1 in the main
+    /// chat column (both while the right Computer Drawer is closed and while it
+    /// is open): the quiet `panel-right` drawer toggle and optional
+    /// client-rendered window caption controls when this column reaches the
+    /// window's right edge (`captions == true`).
     pub(in crate::app) fn agent_main_trailing(
         &self,
+        captions: bool,
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let trailing_controls = window_controls::render(window, cx);
-        let has_trailing_controls = trailing_controls.is_some();
-        let members = (!self.session.opening)
-            .then(|| self.owners.cloud.read(cx).members_control(cx))
+        let trailing_controls = captions
+            .then(|| window_controls::render(window, cx))
             .flatten();
+        let has_trailing_controls = trailing_controls.is_some();
+        let right_open = !captions;
+        let pad_right = if has_trailing_controls {
+            metric::TITLEBAR_CAPTION_ACTIONS_GAP
+        } else if right_open {
+            8.
+        } else {
+            metric::TITLEBAR_CONTENT_END
+        };
         Some(
             h_flex()
                 .h_full()
@@ -310,13 +314,8 @@ impl WindowChrome {
                         .h_full()
                         .items_center()
                         .gap(px(6.))
-                        .pr(px(if has_trailing_controls {
-                            metric::TITLEBAR_CAPTION_ACTIONS_GAP
-                        } else {
-                            metric::TITLEBAR_CONTENT_END
-                        }))
-                        .children(members)
-                        .child(self.toggle_right_sidebar_button(false)),
+                        .pr(px(pad_right))
+                        .child(self.toggle_right_sidebar_button(right_open, cx)),
                 )
                 .children(trailing_controls)
                 .into_any_element(),
@@ -337,9 +336,14 @@ impl WindowChrome {
             .then(|| window_controls::render(window, cx))
             .flatten();
         let has_trailing_controls = trailing_controls.is_some();
-        let members = (captions && !self.session.opening)
-            .then(|| self.owners.cloud.read(cx).members_control(cx))
-            .flatten();
+        let right_open = !captions;
+        let pad_right = if has_trailing_controls {
+            metric::TITLEBAR_CAPTION_ACTIONS_GAP
+        } else if right_open {
+            8.
+        } else {
+            metric::TITLEBAR_CONTENT_END
+        };
         let livery_strip = self.titlebar_livery(cx).map(|livery| {
             div()
                 .debug_selector(|| "header-livery-strip".into())
@@ -368,13 +372,8 @@ impl WindowChrome {
                     .h_full()
                     .items_center()
                     .gap(px(6.))
-                    .pr(px(if has_trailing_controls {
-                        metric::TITLEBAR_CAPTION_ACTIONS_GAP
-                    } else {
-                        metric::TITLEBAR_CONTENT_END
-                    }))
-                    .children(members)
-                    .when(captions, |d| d.child(self.toggle_right_sidebar_button(false))),
+                    .pr(px(pad_right))
+                    .child(self.toggle_right_sidebar_button(right_open, cx)),
             )
             .children(trailing_controls)
             .into_any_element()

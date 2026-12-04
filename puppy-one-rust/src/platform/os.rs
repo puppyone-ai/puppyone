@@ -99,6 +99,32 @@ pub const fn current() -> (Os, Arch) {
     (Os::current(), Arch::current())
 }
 
+/// Hardware model identifier when available (e.g. `"macbookpro18,1"` on macOS),
+/// normalized to lowercase. Cached after the first probe.
+pub fn hardware_model() -> Option<String> {
+    static MODEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(output) = std::process::Command::new("sysctl")
+                    .args(["-n", "hw.model"])
+                    .output()
+                    && output.status.success()
+                {
+                    let model = String::from_utf8_lossy(&output.stdout)
+                        .trim()
+                        .to_ascii_lowercase();
+                    if !model.is_empty() {
+                        return Some(model);
+                    }
+                }
+            }
+            None
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

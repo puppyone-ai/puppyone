@@ -138,6 +138,8 @@ const SAFE_DETAIL_KEYS: &[&str] = &[
     "duration",
     "durationMs",
     "elapsedMs",
+    "startedAtMs",
+    "completedAtMs",
     "diff",
     "patch",
     "outputPaths",

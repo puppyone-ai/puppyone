@@ -98,20 +98,28 @@ impl AgentChatTabPanel {
         .detach();
     }
 
-    /// Workspace entries dropped on the chat: only this chat's workspace
-    /// grants its paths; an entry of another is refused and said so.
-    pub(super) fn drop_resources(&mut self, drag: &ResourceDrag, cx: &mut Context<Self>) {
+    /// Workspace entries dropped on the chat: only paths inside this chat's
+    /// workspace root are admitted; an entry from another workspace is refused
+    /// with a status notice. Returns `true` when accepted so the caller can
+    /// focus the composer immediately.
+    pub(super) fn drop_resources(&mut self, drag: &ResourceDrag, cx: &mut Context<Self>) -> bool {
         let Some(root) = drag.workspace.as_ref().and_then(|w| w.local_root()) else {
             self.announce(t("agent.reference.resourceUnavailable"), cx);
-            return;
+            return false;
         };
-        if !same_root(root, std::path::Path::new(self.controller.workspace_root())) {
+        let Some(paths) = drag.local_paths().filter(|paths| !paths.is_empty()) else {
+            self.announce(t("agent.reference.resourceUnavailable"), cx);
+            return false;
+        };
+        let ws_root = std::path::Path::new(self.controller.workspace_root());
+        let admitted = same_root(root, ws_root)
+            || paths.iter().all(|path| path_inside_root(ws_root, path));
+        if !admitted {
             self.announce(t("agent.reference.workspaceMismatch"), cx);
-            return;
+            return false;
         }
-        if let Some(paths) = drag.local_paths() {
-            self.add_workspace_paths(paths, cx);
-        }
+        self.add_workspace_paths(paths, cx);
+        true
     }
 
     fn announce(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -536,4 +544,16 @@ fn same_root(a: &std::path::Path, b: &std::path::Path) -> bool {
             .ok()
             .zip(b.canonicalize().ok())
             .is_some_and(|(a, b)| a == b)
+}
+
+/// Whether `path` lies inside `root` (supporting symlinks and ADE View chats
+/// rooted at `~` receiving drops from a subfolder workspace or vice versa).
+fn path_inside_root(root: &std::path::Path, path: &std::path::Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    root.canonicalize()
+        .ok()
+        .zip(path.canonicalize().ok())
+        .is_some_and(|(root, path)| path.starts_with(root))
 }

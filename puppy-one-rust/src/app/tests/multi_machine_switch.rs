@@ -154,24 +154,49 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
     cx.run_until_parked();
     draw(cx);
 
-    // === FRAME-0 ATOMIC INVARIANTS (while Cloud Machine is still Connecting) ===
+    // === FRAME-0 DUAL-PLANE INVARIANTS (while Cloud Compute is still held/waking) ===
+    // Chat Control Plane mounts the real conversation at 0ms with ZERO full-screen
+    // `ade-pending-card` blocker, fetching `/runs` even while `/workbench` is blocked!
+    settle_cloud(
+        &view,
+        cx,
+        "Control Plane fetched runs while sandbox workbench is still held",
+        &|s, cx| {
+            s.agent.launcher.read(cx).has_cloud_chat_plane("project-a")
+                && s.agent.sessions.read(cx).is_open_for_test(&cloud_card_id)
+                && runs_fetched.load(Ordering::SeqCst) >= 1
+        },
+    );
+    draw(cx);
+
     view.read_with(cx, |s, cx| {
         // 1. Left sidebar selection is IMMEDIATELY locked on the clicked Cloud Card.
         assert_eq!(
             s.agent.sessions.read(cx).shown(),
             Some(cloud_card_id.as_str()),
-            "left sidebar must stay locked on clicked Cloud Card while connecting"
+            "left sidebar must stay locked on clicked Cloud Card while compute wakes"
         );
-        assert!(s.agent.sessions.read(cx).has_pending_card());
+        assert!(
+            !s.agent.sessions.read(cx).has_pending_card(),
+            "signed-in Cloud Card opens over Control Plane at 0ms with no full-screen PendingCard blocker"
+        );
+        assert!(
+            !s.agent.launcher.read(cx).is_cloud_live("project-a"),
+            "Compute Plane is still waking while workbench handshake is held"
+        );
         assert_eq!(s.session.active_context.hosted_project(), Some("project-a"));
         assert_eq!(
             s.session.active_context.intent(),
             &ContextIntent::ShowCard(cloud_card_id.clone())
         );
-        // 2. ZERO ghost blank conversation spawned on the main canvas!
+        // 2. ZERO ghost blank conversation spawned on the main canvas.
         assert!(
             s.agent.bench.read(cx).active_blank_launcher().is_none(),
             "must NOT spawn a blank new-chat composer while opening a cold Cloud Card"
+        );
+        assert!(
+            s.agent.bench.read(cx).has_top_header(),
+            "AgentBench owns the single Row-1 top bar"
         );
         // 3. Right drawer IMMEDIATELY exits stale local Preview -> Files for Cloud.
         assert!(
@@ -180,27 +205,31 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
         );
     });
     assert!(
-        cx.debug_bounds("ade-pending-card").is_some(),
-        "main canvas renders dedicated pending-card view with conversation identity"
+        cx.debug_bounds("ade-pending-card").is_none(),
+        "Dual-Plane Chat must NEVER be blocked behind a full-screen pending loading card"
     );
-    assert!(cx.debug_bounds("ade-pending-card-title").is_some());
     assert!(
         cx.debug_bounds("ade-files-switching").is_some(),
-        "right drawer immediately displays target-machine skeleton on frame 0"
+        "ONLY the compute-dependent right drawer shows centered loading while sandbox wakes"
     );
     assert!(
         cx.debug_bounds("ade-files-item:local.md").is_none(),
         "stale local files must not linger in the right drawer"
     );
 
-    // === RELEASE CLOUD HANDSHAKE -> DETERMINISTIC REOPEN & FILES HYDRATION ===
+    // === RELEASE CLOUD HANDSHAKE -> COMPUTE ATTACHES IN-PLACE & FILES HYDRATE ===
     hold_workbench.store(false, Ordering::SeqCst);
     settle_cloud(
         &view,
         cx,
-        "cold Cloud card finished connecting and reopened deterministically",
+        "Compute Plane reached Live, attached workbench_id in-place, and hydrated Files",
         &|s, cx| {
             s.agent.launcher.read(cx).is_cloud_live("project-a")
+                && s.agent
+                    .launcher
+                    .read(cx)
+                    .hub_for_cloud("project-a")
+                    .is_some_and(|h| h.has_workbench())
                 && !s.agent.sessions.read(cx).has_pending_card()
                 && s.agent.sessions.read(cx).is_open_for_test(&cloud_card_id)
                 && s.hosted_project(cx).as_deref() == Some("project-a")
@@ -387,4 +416,228 @@ fn speculative_prewarm_warms_cloud_machine_silently_without_disrupting_active_co
         1,
         "promoting a pre-warmed Cloud Machine must reuse the pre-warmed Workspace without a second handshake"
     );
+}
+
+#[gpui::test]
+fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_intent(
+    cx: &mut TestAppContext,
+) {
+    let workbench_calls = Arc::new(AtomicUsize::new(0));
+    let runs_fetched = Arc::new(AtomicUsize::new(0));
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new({
+        let workbench_calls = workbench_calls.clone();
+        let runs_fetched = runs_fetched.clone();
+        move |request| {
+            if request.path.ends_with("/workbench") {
+                workbench_calls.fetch_add(1, Ordering::SeqCst);
+            }
+            if request.path.ends_with("/access/surfaces") {
+                return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
+            }
+            if request.path.ends_with("/agents/sessions") {
+                return Ok(serde_json::json!({"data": []}));
+            }
+            if request.path.ends_with("/agents/sessions/cloud-ro-1/runs") {
+                runs_fetched.fetch_add(1, Ordering::SeqCst);
+                return Ok(serde_json::json!([
+                    {
+                        "id": "run-ro-1",
+                        "project_id": "project-a",
+                        "workbench_id": "workspace-a",
+                        "agent_id": "agent-a",
+                        "session_id": "cloud-ro-1",
+                        "request_id": "req-ro-1",
+                        "prompt": "Read-only historical question",
+                        "state": "completed",
+                        "sequence": 1,
+                        "snapshot": {"text": "Instant Control-Plane answer."},
+                        "created_at": "2026-12-03T01:00:00Z",
+                        "updated_at": "2026-12-03T01:00:05Z"
+                    }
+                ]));
+            }
+            base(request)
+        }
+    });
+
+    let (view, cx, _dir, _root, _live) = setup_ade_with_local_and_cloud(cx, responder);
+    // Ensure right drawer is CLOSED (read-only Chat browse).
+    view.read_with(cx, |s, cx| {
+        assert!(!s.sidebar.read(cx).open(cx), "right drawer starts closed");
+    });
+
+    // 1. Expanding a folded Cloud Computer syncs sessions via Control Plane with 0 sandbox wakes.
+    view.update(cx, |s, cx| s.sync_cloud_sessions("project-a".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        workbench_calls.load(Ordering::SeqCst),
+        0,
+        "syncing sidebar Cloud sessions must NEVER wake the sandbox"
+    );
+
+    // 2. Clicking a sleeping Cloud Card opens the conversation immediately over Control Plane
+    //    with ZERO `/workbench` calls!
+    let cloud_card_id = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sess, _| {
+            sess.insert_saved_cloud_for_test("project-a", "cloud-ro-1", "Historical Thread")
+        })
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.agent.sessions.update(cx, |sess, cx| {
+            sess.show_for_test(&cloud_card_id, w, cx);
+        });
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "read-only Cloud chat fetched transcript over Control Plane",
+        &|s, cx| {
+            s.agent.sessions.read(cx).is_open_for_test(&cloud_card_id)
+                && runs_fetched.load(Ordering::SeqCst) >= 1
+        },
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("ade-pending-card").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.launcher.read(cx).has_cloud_chat_plane("project-a"));
+        assert!(
+            !s.agent.launcher.read(cx).is_cloud_live("project-a"),
+            "Compute Plane stays Sleeping during read-only chat browse"
+        );
+        assert!(
+            !s.agent
+                .launcher
+                .read(cx)
+                .hub_for_cloud("project-a")
+                .unwrap()
+                .has_workbench()
+        );
+    });
+    assert_eq!(
+        workbench_calls.load(Ordering::SeqCst),
+        0,
+        "read-only browsing a sleeping Cloud Chat must issue ZERO /workbench calls"
+    );
+
+    // 3. Opening the right drawer (`Command::ToggleFiles`) IS an explicit compute intent:
+    //    wakes sandbox on demand, attaches `workbench_id` in-place, and loads `cloud.md`!
+    command(&view, cx, Command::ToggleFiles);
+    settle_cloud(
+        &view,
+        cx,
+        "opening Files drawer woke Compute Plane on demand",
+        &|s, cx| {
+            s.agent.launcher.read(cx).is_cloud_live("project-a")
+                && s.hosted_project(cx).as_deref() == Some("project-a")
+                && !s.explorer.session.read(cx).tree().roots.is_empty()
+        },
+    );
+    draw(cx);
+    assert!(workbench_calls.load(Ordering::SeqCst) >= 1);
+    assert!(
+        cx.debug_bounds("ade-files-item:cloud.md").is_some(),
+        "Files drawer hydrates Cloud files once ComputeSurfaceVisible wakes compute"
+    );
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.agent
+                .launcher
+                .read(cx)
+                .hub_for_cloud("project-a")
+                .unwrap()
+                .has_workbench(),
+            "existing Control-Plane Hub receives workbench_id in-place once compute wakes"
+        );
+    });
+}
+
+#[gpui::test]
+fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut TestAppContext) {
+    let workbench_calls = Arc::new(AtomicUsize::new(0));
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new({
+        let workbench_calls = workbench_calls.clone();
+        move |request| {
+            if request.path.ends_with("/workbench") {
+                workbench_calls.fetch_add(1, Ordering::SeqCst);
+            }
+            if request.path.ends_with("/access/surfaces") {
+                return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
+            }
+            if request.path.ends_with("/agents/sessions") {
+                return Ok(serde_json::json!({"data": []}));
+            }
+            if request.path.ends_with("/agents/sessions/cloud-type-1/runs") {
+                return Ok(serde_json::json!([]));
+            }
+            base(request)
+        }
+    });
+
+    let (view, cx, _dir, _root, _live) = setup_ade_with_local_and_cloud(cx, responder);
+    let cloud_card_id = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sess, _| {
+            sess.insert_saved_cloud_for_test("project-a", "cloud-type-1", "Typing Wake Thread")
+        })
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.agent.sessions.update(cx, |sess, cx| {
+            sess.show_for_test(&cloud_card_id, w, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    let hub_before = view.read_with(cx, |s, cx| {
+        s.agent
+            .launcher
+            .read(cx)
+            .hub_for_cloud("project-a")
+            .expect("Control-Plane Hub mounted at 0ms")
+    });
+    assert!(!hub_before.has_workbench());
+    assert_eq!(workbench_calls.load(Ordering::SeqCst), 0);
+
+    // Simulate debounced TypingIntent emitted by CloudAgentConversation.
+    let cloud_root = crate::workspace::machine::MachineId::cloud_tab_root("project-a");
+    view.update_in(cx, |s, w, cx| {
+        s.agent_bench_event(
+            &crate::features::agent_bench::AgentBenchEvent::CloudComputeIntent {
+                root: cloud_root,
+                submit: false,
+            },
+            w,
+            cx,
+        );
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "TypingIntent silently pre-warmed Compute Plane and attached workbench_id in-place",
+        &|s, cx| {
+            s.agent.launcher.read(cx).is_cloud_live("project-a")
+                && s.agent
+                    .launcher
+                    .read(cx)
+                    .hub_for_cloud("project-a")
+                    .is_some_and(|h| h.has_workbench())
+        },
+    );
+    let hub_after = view.read_with(cx, |s, cx| {
+        s.agent.launcher.read(cx).hub_for_cloud("project-a").unwrap()
+    });
+    assert!(
+        Arc::ptr_eq(&hub_before, &hub_after),
+        "silent background wake must upgrade the exact same Hub in-place"
+    );
+    assert!(workbench_calls.load(Ordering::SeqCst) >= 1);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.sidebar.read(cx).open(cx), "right drawer stays untouched");
+        assert_eq!(
+            s.agent.sessions.read(cx).shown(),
+            Some(cloud_card_id.as_str()),
+            "active Chat selection never flickers during background wake"
+        );
+    });
 }

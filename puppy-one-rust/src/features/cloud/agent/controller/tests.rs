@@ -969,3 +969,207 @@ fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
         vec![("user".into(), "hello".into()), ("assistant".into(), "reply 2".into())]
     );
 }
+
+#[test]
+fn update_visibility_and_takeover_task_update_owner_visibility_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let vis_state = Arc::new(Mutex::new("project".to_owned()));
+    let owner_state = Arc::new(Mutex::new(("user-alice".to_owned(), "Alice".to_owned())));
+    let fake = Fake::new({
+        let vis_state = vis_state.clone();
+        let owner_state = owner_state.clone();
+        move |req| {
+            if req.method == "PATCH" && req.path == "/agents/sessions/session-team/visibility" {
+                let next = req
+                    .body
+                    .as_ref()
+                    .and_then(|b| b["visibility"].as_str())
+                    .unwrap_or("private")
+                    .to_owned();
+                *vis_state.lock().unwrap() = next.clone();
+                let (oid, oname) = owner_state.lock().unwrap().clone();
+                return Ok(json!({
+                    "id": "session-team",
+                    "agent_id": "agent-1",
+                    "title": "Team Q2",
+                    "mode": "cloud_pi",
+                    "visibility": next,
+                    "owner_user_id": oid,
+                    "owner_name": oname,
+                    "updated_at": "2026-12-04T02:00:00Z"
+                }));
+            }
+            if req.method == "POST" && req.path == "/agents/sessions/session-team/takeover" {
+                *owner_state.lock().unwrap() = ("user-bob".to_owned(), "Bob".to_owned());
+                let vis = vis_state.lock().unwrap().clone();
+                return Ok(json!({
+                    "id": "session-team",
+                    "agent_id": "agent-1",
+                    "title": "Team Q2",
+                    "mode": "cloud_pi",
+                    "visibility": vis,
+                    "owner_user_id": "user-bob",
+                    "owner_name": "Bob",
+                    "updated_at": "2026-12-04T02:05:00Z"
+                }));
+            }
+            if req.path == "/agents/sessions/session-team/runs" {
+                let vis = vis_state.lock().unwrap().clone();
+                let (oid, oname) = owner_state.lock().unwrap().clone();
+                return Ok(json!({"data": [{
+                    "id": "run-1",
+                    "project_id": "project-team",
+                    "workbench_id": "wb-1",
+                    "agent_id": "agent-1",
+                    "session_id": "session-team",
+                    "request_id": "req-1",
+                    "user_id": "user-alice",
+                    "sender_name": "Alice",
+                    "session_visibility": vis,
+                    "session_owner_user_id": oid,
+                    "session_owner_name": oname,
+                    "prompt": "Prepare Q2 report",
+                    "state": "succeeded",
+                    "sequence": 2,
+                    "snapshot": {"text": "Draft ready."},
+                    "created_at": "2026-12-04T01:00:00Z",
+                    "updated_at": "2026-12-04T01:01:00Z"
+                }]}));
+            }
+            Ok(json!({}))
+        }
+    });
+    let hub = Hub::new_with_user(
+        Client::new(fake.clone(), "project-team".into(), "wb-1".into()),
+        "puppyone-cloud://api/user-bob/project-team/root/".into(),
+        dir.path().to_path_buf(),
+        Some("user-bob".into()),
+        Box::new(|| {}),
+    );
+    hub.set_team_machine(true);
+    let session = Session {
+        id: "session-team".into(),
+        agent_id: "agent-1".into(),
+        title: Some("Team Q2".into()),
+        mode: "cloud_pi".into(),
+        visibility: Some("project".into()),
+        owner_user_id: Some("user-alice".into()),
+        owner_name: Some("Alice".into()),
+        updated_at: "2026-12-04T01:01:00Z".into(),
+    };
+    let (wake, _rx) = Wake::channel();
+    let ctrl =
+        CloudAgentController::new_with_shared(hub.clone(), "tab-team", Some(session), true, wake)
+            .unwrap();
+    settle(&ctrl, "teammate task loaded", |st| !st.loading && st.runs.len() == 1);
+    let snap = ctrl.snapshot();
+    assert!(snap.is_teammate_task());
+    assert!(snap.is_shared());
+    assert_eq!(snap.owner_display_name().as_deref(), Some("Alice"));
+    assert_eq!(snap.task_status(), CloudTaskStatus::Done);
+
+    // Bob takes over Alice's task.
+    ctrl.takeover_task();
+    settle(&ctrl, "takeover settled", |st| {
+        st.is_owner() && st.resolving.is_none()
+    });
+    let taken = ctrl.snapshot();
+    assert!(!taken.is_teammate_task());
+    assert_eq!(taken.owner_display_name().as_deref(), Some("Bob"));
+    assert_eq!(taken.taken_over_notice.as_deref(), Some("Bob"));
+    assert_eq!(
+        fake.count("POST", "/agents/sessions/session-team/takeover"),
+        1
+    );
+
+    // Now as owner, Bob locks the task -> private, then unlocks -> project.
+    ctrl.update_visibility(false);
+    settle(&ctrl, "visibility locked", |st| {
+        !st.visibility_updating && !st.is_shared()
+    });
+    assert_eq!(
+        fake.bodies("/agents/sessions/session-team/visibility"),
+        vec![json!({"visibility": "private"})]
+    );
+
+    ctrl.update_visibility(true);
+    settle(&ctrl, "visibility unlocked", |st| {
+        !st.visibility_updating && st.is_shared()
+    });
+    assert_eq!(
+        fake.bodies("/agents/sessions/session-team/visibility"),
+        vec![
+            json!({"visibility": "private"}),
+            json!({"visibility": "project"}),
+        ]
+    );
+}
+
+#[test]
+fn cold_load_commits_runs_and_latest_tools_atomically_without_intermediate_jump() {
+    let (runs_seen_tx, runs_seen_rx) = std::sync::mpsc::channel();
+    let (release_snap_tx, release_snap_rx) = std::sync::mpsc::channel();
+    let release_snap_rx = Arc::new(Mutex::new(release_snap_rx));
+    let fake = Fake::new(move |req| {
+        if req.path == "/agents/sessions/session-tools/runs" {
+            let mut r = run("run-tools", "req-1", "succeeded", 2);
+            r["session_id"] = json!("session-tools");
+            r["snapshot"] = json!({"text": "Done checking files."});
+            // Match production `/sessions/{id}/runs`: omits `tools`.
+            return Ok(json!({"data": [r]}));
+        }
+        if req.path == "/agents/runs/run-tools" {
+            let _ = runs_seen_tx.send(());
+            let _ = release_snap_rx.lock().unwrap().recv();
+            let mut r = run("run-tools", "req-1", "succeeded", 2);
+            r["session_id"] = json!("session-tools");
+            r["snapshot"] = json!({"text": "Done checking files."});
+            r["tools"] = json!([{
+                "call_id": "call-1",
+                "name": "bash",
+                "input": {"command": "ls -la"},
+                "state": "completed",
+                "result": {"isError": false, "content": [{"type": "text", "text": "README.md"}]}
+            }]);
+            return Ok(r);
+        }
+        Ok(json!({}))
+    });
+    let s = setup(fake);
+    let session = Session {
+        id: "session-tools".into(),
+        agent_id: "agent".into(),
+        title: Some("Check files".into()),
+        mode: "cloud_pi".into(),
+        visibility: None,
+        owner_user_id: None,
+        owner_name: None,
+        updated_at: "2026-12-04T08:00:00Z".into(),
+    };
+    let (wake, _rx) = Wake::channel();
+    let ctrl = CloudAgentController::new(s.hub.clone(), "tab-atomic", Some(session), wake).unwrap();
+    runs_seen_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("runs fetched and snapshot requested");
+    // Before snapshot returns with tools, the tab must stay in loading instead
+    // of painting a tool-less page that will jump once tools arrive.
+    let mid = ctrl.snapshot();
+    assert!(mid.loading, "still loading until tools snapshot arrives");
+    assert!(
+        mid.runs.is_empty(),
+        "must not paint tool-less runs before snapshot completes: {:?}",
+        mid.runs
+    );
+
+    release_snap_tx.send(()).unwrap();
+    settle(&ctrl, "atomic load completed with tools", |st| {
+        !st.loading && st.runs.len() == 1
+    });
+    let done = ctrl.snapshot();
+    assert_eq!(done.runs.len(), 1);
+    assert_eq!(
+        done.runs[0].tools.as_ref().map(Vec::len),
+        Some(1),
+        "tools land in the same single commit as the runs"
+    );
+}

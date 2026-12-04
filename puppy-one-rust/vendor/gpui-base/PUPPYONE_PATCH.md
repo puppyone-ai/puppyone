@@ -594,3 +594,14 @@ registers them, as the Agent transcript registers its whole viewport.
 Verified by `a_drag_from_outside_the_text_selects_nothing` in
 `src/features/desktop_agent/ui/transcript/tests/selection.rs` (it fails on
 the unpatched crate).
+
+## The patch: `TextSelectionRun::with_visual_offset` for `gpui-fast` scroll layers
+
+When a `gpui-fast` virtual list composites held rows (`Decision::Composite` +
+`Mode::Extend`), those rows are translated on the GPU without re-running
+`prepaint`, so each retained `TextLayout` still stores the window origin from
+the frame it was painted. `TextSelectionRun::with_visual_offset(Point<Pixels>)`
+records the accumulated window-space translation (defaulting to `(0, 0)`) so
+`points_for_multi_click` and `select_all_anchor_cursor` map pointer positions
+into the layout's painted coordinates and translate the resulting selection
+endpoints back into current window coordinates.

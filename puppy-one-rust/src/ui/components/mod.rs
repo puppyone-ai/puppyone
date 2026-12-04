@@ -9,7 +9,10 @@
 mod agent_presence;
 mod button;
 mod checkbox;
+mod computer_mark;
 mod dialog;
+mod file_tile_icon;
+mod folder_icon;
 mod hint;
 mod icon;
 mod layer;
@@ -23,6 +26,7 @@ mod segmented;
 mod select;
 mod settings;
 mod sidebar;
+mod sidebar_status;
 mod spinner;
 mod stepper;
 mod surface;
@@ -31,7 +35,14 @@ mod switch;
 pub use agent_presence::{FilePresence, PresenceVariant};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use checkbox::{native_checkbox, tinted_checkbox};
+pub use computer_mark::{COMPUTER_COLORS, ComputerIdentity, ComputerMark, ComputerShape};
 pub use dialog::Dialog;
+pub(crate) use file_tile_icon::file_tile_svg;
+pub use file_tile_icon::{FileTileIcon, TileBadgeStyle};
+pub use folder_icon::{
+    FOLDER_HOME_GRID_SIZE, FOLDER_HOME_LIST_SIZE, FOLDER_MINI_SIZE, FOLDER_TILE_SIZE,
+    FOLDER_TINY_SIZE, FolderIcon, FolderStyle, FolderTone,
+};
 pub use hint::bind as bind_hints;
 pub use icon::{FileIcon, Icon, ProductIcon};
 pub use layer::{cover, covering};
@@ -49,6 +60,7 @@ pub use settings::{
 pub use sidebar::{
     RowActionButton, RowVariant, SectionHeader, SidebarGroup, SidebarRow, selected_gradient,
 };
+pub use sidebar_status::{SidebarStatusKind, SidebarStatusMark};
 pub use machine_mark::{MachineMark, MachineMarkSize, MachinePlanBadge, PersonMark};
 pub use spinner::Spinner;
 pub use stepper::Stepper;

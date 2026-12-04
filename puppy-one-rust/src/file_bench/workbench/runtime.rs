@@ -453,6 +453,21 @@ impl Runtime {
         wake.notify();
     }
 
+    /// Whether `project` already has a live, authorized `Arc<Workspace>` in
+    /// the warm `WorkspacePool` (zero-latency hit without waking compute).
+    pub fn has_warm_cloud(
+        &self,
+        binding: &crate::cloud::auth::model::Binding,
+        project: &str,
+    ) -> bool {
+        let authority = crate::documents::AuthorityKey::from_binding(binding);
+        self.cloud_pool
+            .peek(&authority, project)
+            .and_then(|host_key| self.hosts.get(host_key))
+            .and_then(|h| h.empty.workspace.as_deref())
+            .is_some_and(|ws| !ws.lost())
+    }
+
     /// Speculatively warms a Cloud Machine workspace on the low-priority
     /// background lane without disturbing the active workspace or `preparing`.
     pub fn prewarm_cloud(

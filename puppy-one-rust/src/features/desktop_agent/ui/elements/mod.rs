@@ -13,23 +13,36 @@ use gpui_kit::component::Sizable as _;
 /// Opens a workspace path from a transcript row.
 pub type OpenFile = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// `--agent-evidence-*` geometry: `INSET` (6) + group `mx` (4) + `ROW_PADDING`
-/// (6) places every tool glyph flush on the sidebar's 16pt left edge.
-pub const EVIDENCE_ROW: f32 = 26.;
-pub const TOOL_ICON: f32 = 14.5;
+/// Unified geometry & typography for every tool step and detail (`v1` Option A,
+/// borderless): strictly two sizes across Tools — 13px for step rows, 12px for
+/// all expanded details, diffs, search results, prose, and metadata.
+pub const TOOL_ICON: f32 = 14.;
 pub const ROW_PADDING: f32 = 6.;
-/// `--agent-evidence-rail-inline`: row padding + half the icon.
-pub const EVIDENCE_RAIL_INLINE: f32 = ROW_PADDING + TOOL_ICON / 2.;
+pub const STEP_OUTER_MARGIN: f32 = 4.;
+pub const GROUP_NEST_INDENT: f32 = 22.;
+/// Unified card radius shared by timeline cards, tool detail cards, and code blocks.
+pub const CARD_RADIUS: f32 = 8.;
+/// Unified interactive row / chip / control radius across the transcript.
+pub const ROW_RADIUS: f32 = 6.;
+pub const TOOL_STEP_FONT_SIZE: f32 = 13.;
+pub const TOOL_STEP_LINE_HEIGHT: f32 = 18.;
+pub const TOOL_DETAIL_FONT_SIZE: f32 = 12.;
+pub const TOOL_DETAIL_LINE_HEIGHT: f32 = 18.5;
 
+mod command_card;
+mod detail_surface;
 mod evidence;
 mod tool;
+mod turn_timeline;
 
+pub use crate::ui::disclosure::{
+    DisclosureFrame, DisclosureTracker, MeasuredHeight, disclosure_reveal,
+};
+pub use command_card::*;
+pub use detail_surface::*;
 pub use evidence::*;
 pub use tool::*;
-
-pub fn mono_size() -> f32 {
-    theme::ty().right.code
-}
+pub use turn_timeline::*;
 
 /// `.desktop-agent-context-divider`: a rule on both sides of a small label.
 pub fn context_divider(label: SharedString, a: &AgentTheme) -> AnyElement {

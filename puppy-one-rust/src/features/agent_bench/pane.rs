@@ -11,7 +11,7 @@
 use super::header::window_drag_area;
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
+use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
@@ -56,13 +56,12 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
         .px(px(9.))
         .py(px(5.))
         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
-        .bg(t.sidebar)
-        .border_1()
-        .border_color(theme::alpha(t.border, 0.8))
-        .opacity(0.94)
+        .bg(t.panel_raised)
+        .shadow(vec![theme::elevation_low(&t)])
+        .opacity(0.95)
         .text_size(px(theme::ty().left.content))
         .text_color(t.text)
-        .child(agent_mark(icon, &t))
+        .child(agent_mark(icon, t.text, &t))
         .child(div().min_w_0().truncate().child(title))
 }
 
@@ -81,19 +80,23 @@ pub(super) fn pane_hover(group: Id) -> SharedString {
     format!("workbench-pane-{group}").into()
 }
 
-/// An Agent's product mark, the shell's (`LauncherIdentity::brand` reads
-/// any other key as the shell), or a chat bubble for none: the compact mark,
-/// the size the composer's model button shows, so a pane's name bar and
-/// its composer name the Agent alike.
-pub fn agent_mark(icon_key: Option<&str>, t: &Theme) -> AnyElement {
-    match icon_key {
-        Some(key) => {
-            launcher_icon(LauncherIdentity::brand(key), true, t.dark, t.muted).into_any_element()
+/// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
+/// reads any other key as the shell), or a chat bubble for none: tinted to the
+/// exact `color` of the chat header title so logo and title share one quiet tone.
+pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement {
+    match icon_key.map(LauncherIdentity::brand) {
+        Some(LauncherIdentity::Brand(runtime)) => {
+            monochrome_mark(runtime, t.dark, 14., color, t.agent()).into_any_element()
         }
+        Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
+            .with_size(px(14.))
+            .stroke(1.6)
+            .color(color)
+            .into_any_element(),
         None => Icon::new("message-square")
             .small()
             .stroke(1.7)
-            .color(t.muted)
+            .color(color)
             .into_any_element(),
     }
 }
@@ -235,12 +238,20 @@ impl AgentBench {
             );
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
+                // Match left-sidebar card ink (`t.sidebar_text`) for both the
+                // chat title and its monochrome Agent logo so the pane header
+                // feels calm and unified with the sidebar.
+                let header_color = if active || panes <= 1 {
+                    t.sidebar_text
+                } else {
+                    t.muted
+                };
                 // Only the grip moves the pane, as in a terminal's pane title:
                 // with the pointer on the bar the Agent's mark turns into a
                 // grip to drag. The rest of the bar is the window's title bar
                 // (dragged, it moves the window; double-clicked, it zooms it),
                 // so a press there never picks the pane up.
-                let mark = agent_mark(icon.as_deref(), &t);
+                let mark = agent_mark(icon.as_deref(), header_color, &t);
                 let drag = PaneDrag {
                     tab,
                     title: title.clone(),
@@ -280,7 +291,7 @@ impl AgentBench {
                                 Icon::new("grip-vertical")
                                     .with_size(px(14.))
                                     .stroke(1.8)
-                                    .color(t.muted),
+                                    .color(header_color),
                             ),
                     )
                     .on_drag(drag, |drag, grab, _, cx| {
@@ -294,7 +305,7 @@ impl AgentBench {
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().left.content))
-                    .text_color(if active || panes <= 1 { t.text } else { t.muted })
+                    .text_color(header_color)
                     .child(title);
                 bar = bar.child(div().pl(px(3.)).child(handle)).child(
                     title_bar
@@ -406,13 +417,15 @@ impl AgentBench {
 
     /// Where a pane or a card dragged over pane `group` would land: the
     /// edge nearest the pointer, the half it would take, and whether both
-    /// halves keep their minimum size there (`source` is the newcomer's).
+    /// halves keep their minimum size there (`source` is the newcomer's, and
+    /// `adding_pane` is true when the dragged item is not already in this card).
     fn pane_target(
         &mut self,
         group: Id,
         bounds: Bounds<Pixels>,
         at: Point<Pixels>,
         source: (f32, f32),
+        adding_pane: bool,
         cx: &mut Context<Self>,
     ) {
         let here = self.pane_drop.is_some_and(|(g, ..)| g == group);
@@ -423,11 +436,14 @@ impl AgentBench {
             }
             return;
         }
+        let panes = self.project().map_or(0, |p| p.layout.groups.len());
         let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let edge = drag::closest_edge(left, top, width, height, f32::from(at.x), f32::from(at.y));
         let (axis, _) = edge.split();
-        let allowed = Layout::fits(axis, (width, height), source, self.group_minimum(group));
+        let room = !adding_pane || panes < MAX_PANES;
+        let allowed =
+            room && Layout::fits(axis, (width, height), source, self.group_minimum(group));
         if self.pane_drop != Some((group, edge, allowed)) {
             self.pane_drop = Some((group, edge, allowed));
             cx.notify();
@@ -457,15 +473,26 @@ impl AgentBench {
     ) -> Stateful<Div> {
         element
             .on_drag_move::<PaneDrag>(cx.listener(move |s, e: &DragMoveEvent<PaneDrag>, _, cx| {
-                let source = s
-                    .project()
-                    .and_then(|p| p.content.get(&e.drag(cx).tab))
-                    .map_or(ItemKind::Chat.minimum_size(), Content::minimum_size);
-                s.pane_target(group, e.bounds, e.event.position, source, cx);
+                let dragged_tab = e.drag(cx).tab;
+                let (source, adding_pane) =
+                    s.project()
+                        .map_or((ItemKind::Chat.minimum_size(), true), |p| {
+                            let min = p
+                                .content
+                                .get(&dragged_tab)
+                                .map_or(ItemKind::Chat.minimum_size(), Content::minimum_size);
+                            let already_shown = p
+                                .layout
+                                .groups
+                                .values()
+                                .any(|g| g.active == Some(dragged_tab));
+                            (min, !already_shown)
+                        });
+                s.pane_target(group, e.bounds, e.event.position, source, adding_pane, cx);
             }))
             .on_drag_move::<CardDrag>(cx.listener(move |s, e: &DragMoveEvent<CardDrag>, _, cx| {
                 let source = ItemKind::Chat.minimum_size();
-                s.pane_target(group, e.bounds, e.event.position, source, cx);
+                s.pane_target(group, e.bounds, e.event.position, source, true, cx);
             }))
             .on_drop(cx.listener(move |s, drag: &PaneDrag, _, cx| {
                 if let Some((target, edge)) = s.take_pane_drop(group)

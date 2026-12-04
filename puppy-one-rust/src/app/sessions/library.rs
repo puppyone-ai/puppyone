@@ -1,18 +1,22 @@
 //! How the user arranged their sessions, as the session store saves it:
-//! each machine's Spaces and loose cards, in the order the user left them,
-//! and what was archived. A card is a workspace: the sessions (Agent
+//! each machine's Spaces and loose cards, in the order the user left them.
+//! A card is a workspace: the sessions (Agent
 //! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
 //! facts; it never decides where the session sits.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
+use crate::ui::components::{ComputerIdentity, ComputerShape};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 /// The saved state's key in the UI state store.
 pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 3;
-/// Archived entries kept; the oldest leave first.
-const ARCHIVE_LIMIT: usize = 200;
+/// Removed cloud session identifiers remembered so server polling never resurrects them.
+const DISMISSED_CLOUD_LIMIT: usize = 500;
 /// Sessions one card shows side by side: as many as its panes.
 pub const CARD_SESSIONS: usize = MAX_PANES;
 
@@ -43,9 +47,15 @@ pub struct Session {
     /// The Cloud project ID it works in when hosted on a Cloud Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project: Option<String>,
-    /// Whether this hosted Cloud session is a project-shared Team Channel.
+    /// Whether this hosted Cloud task is visible to the team (`visibility == "project"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
+    /// Cloud user id that currently owns this hosted task (`None` for local/legacy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
+    /// Display name of the current hosted task owner, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
     /// What it reopens as, once it has run. A new conversation has none and is
@@ -60,6 +70,8 @@ impl Session {
             folder,
             cloud_project: None,
             shared: false,
+            owner_user_id: None,
+            owner_name: None,
             title: String::new(),
             saved: None,
         }
@@ -70,6 +82,8 @@ impl Session {
             folder: None,
             cloud_project: Some(project_id.into()),
             shared: false,
+            owner_user_id: None,
+            owner_name: None,
             title: String::new(),
             saved: None,
         }
@@ -89,13 +103,9 @@ impl Session {
     pub fn is_draft(&self) -> bool {
         self.saved.is_none()
     }
-    /// A terminal: a process, closed rather than archived.
+    /// A terminal: a process, closed with its tab.
     pub fn is_terminal(&self) -> bool {
         matches!(self.saved, Some(RetainedItem::Terminal { .. }))
-    }
-    /// What an archive keeps of a session: a conversation that ran.
-    fn archivable(&self) -> bool {
-        matches!(self.saved, Some(RetainedItem::Chat { .. }))
     }
 }
 
@@ -236,19 +246,28 @@ impl Card {
     }
 }
 
-/// What was archived, to bring back from the Archived list.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Archived {
-    Card {
-        card: Card,
-    },
-    Space {
-        space: Space,
-        cards: Vec<Card>,
-        /// Its position among the machine's Spaces.
-        index: usize,
-    },
+/// A server-side Cloud session removed from the sidebar, remembered silently so
+/// subsequent server polls do not zombie-reinsert it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DismissedCloudSession {
+    pub project_id: String,
+    pub thread_id: String,
+}
+
+/// Where an extracted or repositioned card lands inside a sidebar [`Place`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardPlacement {
+    /// First card in `place`.
+    First,
+    /// Last card in `place`.
+    Last,
+    /// Immediately after the card the session left when staying in the same
+    /// place, otherwise first in `place`.
+    AfterSource,
+    /// Immediately before card `id` in `place`.
+    Before(String),
+    /// Immediately after card `id` in `place`.
+    After(String),
 }
 
 /// Where a card sits: a machine's loose cards, or one of its Spaces.
@@ -275,11 +294,60 @@ pub struct Library {
     /// Every place's cards, each place in its own order.
     #[serde(default)]
     pub cards: Vec<Card>,
-    /// Newest first.
+    /// Removed cloud conversations suppressed from future server reconciliation.
     #[serde(default)]
-    pub archived: Vec<Archived>,
+    pub dismissed_cloud: Vec<DismissedCloudSession>,
+    /// Custom computer names, shapes, and colors keyed by `"local"` or Cloud project id.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub computer_identities: HashMap<String, ComputerIdentity>,
 }
 impl Library {
+    pub fn set_computer_identity(&mut self, key: String, mut identity: ComputerIdentity) {
+        identity.name = identity
+            .name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty());
+        self.computer_identities.insert(key, identity);
+    }
+
+    /// Resolves the identity for `"local"` and every visible Cloud Computer id
+    /// in order, assigning distinct unused `(shape, color)` pairs to computers
+    /// the user has not customized yet.
+    pub fn resolve_computer_identities(
+        &self,
+        cloud_ids: &[&str],
+    ) -> HashMap<String, ComputerIdentity> {
+        let local = self
+            .computer_identities
+            .get("local")
+            .cloned()
+            .unwrap_or_else(ComputerIdentity::local_default);
+        let mut used_shapes: HashSet<ComputerShape> = HashSet::new();
+        let mut used_colors: HashSet<u32> = HashSet::new();
+        used_shapes.insert(local.shape);
+        used_colors.insert(local.color);
+        for id in cloud_ids {
+            if let Some(custom) = self.computer_identities.get(*id) {
+                used_shapes.insert(custom.shape);
+                used_colors.insert(custom.color);
+            }
+        }
+        let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
+        resolved.insert("local".to_owned(), local);
+        for (idx, id) in cloud_ids.iter().enumerate() {
+            let identity = if let Some(custom) = self.computer_identities.get(*id) {
+                custom.clone()
+            } else {
+                let assigned = ComputerIdentity::cloud_default(idx, &used_shapes, &used_colors);
+                used_shapes.insert(assigned.shape);
+                used_colors.insert(assigned.color);
+                assigned
+            };
+            resolved.insert((*id).to_owned(), identity);
+        }
+        resolved
+    }
+
     /// Cards whose Space is gone fall back to their machine's loose cards.
     pub(super) fn normalized(mut self) -> Self {
         let spaces: Vec<String> = self.spaces.iter().map(|s| s.id.clone()).collect();
@@ -339,6 +407,47 @@ impl Library {
             .unwrap_or(self.cards.len());
         self.cards.insert(at, card);
     }
+    /// `card` becomes the last of its place.
+    pub fn insert_last(&mut self, card: Card) {
+        let place = card.place();
+        let at = self
+            .cards
+            .iter()
+            .rposition(|c| c.place() == place)
+            .map_or(self.cards.len(), |i| i + 1);
+        self.cards.insert(at, card);
+    }
+    fn insert_at_placement(
+        &mut self,
+        card: Card,
+        placement: &CardPlacement,
+        source_id: Option<&str>,
+        same_place_as_source: bool,
+    ) {
+        let place = card.place();
+        match placement {
+            CardPlacement::First => self.insert_first(card),
+            CardPlacement::Last => self.insert_last(card),
+            CardPlacement::AfterSource => {
+                match source_id.and_then(|sid| self.cards.iter().position(|c| c.id == sid)) {
+                    Some(at) if same_place_as_source => self.cards.insert(at + 1, card),
+                    _ => self.insert_first(card),
+                }
+            }
+            CardPlacement::Before(anchor) => {
+                match self.cards.iter().position(|c| c.id == *anchor) {
+                    Some(at) if self.cards[at].place() == place => self.cards.insert(at, card),
+                    _ => self.insert_first(card),
+                }
+            }
+            CardPlacement::After(anchor) => {
+                match self.cards.iter().position(|c| c.id == *anchor) {
+                    Some(at) if self.cards[at].place() == place => self.cards.insert(at + 1, card),
+                    _ => self.insert_last(card),
+                }
+            }
+        }
+    }
     pub fn remove(&mut self, id: &str) -> Option<Card> {
         let at = self.cards.iter().position(|c| c.id == id)?;
         Some(self.cards.remove(at))
@@ -346,12 +455,33 @@ impl Library {
     /// Moves card `id` into `place` (on its own machine), before the card
     /// `before`, or first when `before` is `None`.
     pub fn move_to(&mut self, id: &str, place: Place, before: Option<&str>) -> bool {
-        if before == Some(id) {
+        let placement = match before {
+            Some(b) => CardPlacement::Before(b.to_owned()),
+            None => CardPlacement::First,
+        };
+        self.move_to_placement(id, place, placement)
+    }
+
+    /// Moves card `id` into `place` (on its own machine) at `placement`
+    /// (`First`, `Last`, `Before(anchor)`, or `After(anchor)`). Returns `false`
+    /// when rejected (cross-machine / invalid Space) or when order and place
+    /// did not change.
+    pub fn move_to_placement(
+        &mut self,
+        id: &str,
+        place: Place,
+        placement: CardPlacement,
+    ) -> bool {
+        if matches!(
+            &placement,
+            CardPlacement::Before(anchor) | CardPlacement::After(anchor) if anchor == id
+        ) {
             return false;
         }
         let Some(card) = self.card(id) else {
             return false;
         };
+        let home = card.place();
         if card.machine != place.machine
             || place.space.as_ref().is_some_and(|s| {
                 self.space(s)
@@ -360,15 +490,14 @@ impl Library {
         {
             return false;
         }
+        let before_order: Vec<String> = self.rows(&place).map(|c| c.id.clone()).collect();
         let Some(mut card) = self.remove(id) else {
             return false;
         };
         card.space = place.space.clone();
-        match before.and_then(|b| self.cards.iter().position(|c| c.id == b)) {
-            Some(at) if self.cards[at].place() == place => self.cards.insert(at, card),
-            _ => self.insert_first(card),
-        }
-        true
+        self.insert_at_placement(card, &placement, None, false);
+        let after_order: Vec<String> = self.rows(&place).map(|c| c.id.clone()).collect();
+        !(place == home && before_order == after_order)
     }
     /// Moves a draft or newly started card onto `machine` (and optional `space`
     /// belonging to `machine`), placing it first there. Used when a blank chat
@@ -392,7 +521,7 @@ impl Library {
     /// - Sessions already tracked in any active Card (loose, inside a Space, or
     ///   inside a multi-pane split Card) keep their user-chosen position and
     ///   only refresh their `shared` flag and title.
-    /// - Sessions the user archived stay archived.
+    /// - Sessions the user removed stay dismissed.
     /// - New server sessions join as sleeping loose Cards under that Cloud Machine.
     pub fn reconcile_cloud_sessions(
         &mut self,
@@ -424,6 +553,15 @@ impl Library {
                     existing.shared = is_shared;
                     changed = true;
                 }
+                if remote.owner_user_id.is_some() && existing.owner_user_id != remote.owner_user_id
+                {
+                    existing.owner_user_id = remote.owner_user_id.clone();
+                    changed = true;
+                }
+                if remote.owner_name.is_some() && existing.owner_name != remote.owner_name {
+                    existing.owner_name = remote.owner_name.clone();
+                    changed = true;
+                }
                 if let Some(title) = remote_title
                     && existing.title != title
                 {
@@ -437,24 +575,19 @@ impl Library {
                 }
                 continue;
             }
-            // 2. Respect user archive decisions (do not zombie-reinsert).
-            let archived = self.archived.iter().any(|entry| match entry {
-                Archived::Card { card } => card.sessions.iter().any(|s| {
-                    s.cloud_project.as_deref() == Some(project_id)
-                        && s.thread_id() == Some(remote.id.as_str())
-                }),
-                Archived::Space { cards, .. } => cards.iter().flat_map(|c| &c.sessions).any(|s| {
-                    s.cloud_project.as_deref() == Some(project_id)
-                        && s.thread_id() == Some(remote.id.as_str())
-                }),
+            // 2. Respect user deletion decisions (do not zombie-reinsert).
+            let dismissed = self.dismissed_cloud.iter().any(|entry| {
+                entry.project_id == project_id && entry.thread_id == remote.id
             });
-            if archived {
+            if dismissed {
                 continue;
             }
             // 3. Insert newly discovered server session as a sleeping Card.
             let title = remote_title.unwrap_or_default();
             let mut session = Session::cloud_draft(project_id);
             session.shared = is_shared;
+            session.owner_user_id = remote.owner_user_id.clone();
+            session.owner_name = remote.owner_name.clone();
             session.title = title.clone();
             session.saved = Some(RetainedItem::Chat {
                 runtime: Runtime::PuppyOne,
@@ -467,6 +600,59 @@ impl Library {
             changed = true;
         }
         changed
+    }
+
+    /// Updates the `shared` visibility flag for a tracked Cloud task in place.
+    pub fn set_cloud_session_shared(
+        &mut self,
+        project_id: &str,
+        thread_id: &str,
+        shared: bool,
+    ) -> bool {
+        let mut changed = false;
+        for session in self.cards.iter_mut().flat_map(|c| &mut c.sessions) {
+            if session.cloud_project.as_deref() == Some(project_id)
+                && session.thread_id() == Some(thread_id)
+                && session.shared != shared
+            {
+                session.shared = shared;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Removes teammate-owned Cloud tasks on `project_id` that disappeared from
+    /// the server's loaded session list (for example, because their owner
+    /// locked them to "Only me"). Returns the removed session ids so any open
+    /// tabs can be closed cleanly.
+    pub fn prune_absent_teammate_cloud_sessions(
+        &mut self,
+        project_id: &str,
+        current_user: &str,
+        present_threads: &HashSet<&str>,
+    ) -> Vec<String> {
+        if current_user.is_empty() {
+            return Vec::new();
+        }
+        let vanished: Vec<String> = self
+            .cards
+            .iter()
+            .flat_map(|c| &c.sessions)
+            .filter(|s| {
+                s.cloud_project.as_deref() == Some(project_id)
+                    && s.owner_user_id
+                        .as_deref()
+                        .is_some_and(|uid| !uid.is_empty() && uid != current_user)
+                    && s.thread_id()
+                        .is_some_and(|tid| !present_threads.contains(tid))
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &vanished {
+            self.remove_session(id);
+        }
+        vanished
     }
     pub fn rename_card(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
@@ -482,19 +668,23 @@ impl Library {
     }
 
     /// Session `session` joins card `card` on `at`'s edge of one of its sessions
-    /// (a last column when `None`); a card it leaves empty goes. A full
-    /// card takes nothing from another.
+    /// (a last column when `None`); a card it leaves empty goes. A full card or
+    /// one on another machine takes nothing from another.
     pub fn move_session(&mut self, session: &str, card: &str, at: Option<(&str, Edge)>) -> bool {
         if at.is_some_and(|(target, _)| target == session) {
             return false;
         }
-        let Some(source) = self.card_of(session).map(|c| c.id.clone()) else {
+        let Some(source_card) = self.card_of(session) else {
             return false;
         };
+        let source = source_card.id.clone();
+        let source_machine = source_card.machine.clone();
         let Some(target) = self.card(card) else {
             return false;
         };
-        if source != card && target.sessions.len() >= CARD_SESSIONS {
+        if source != card
+            && (source_machine != target.machine || target.sessions.len() >= CARD_SESSIONS)
+        {
             return false;
         }
         let Some(moved) = self.take_session(session, source != card) else {
@@ -536,26 +726,67 @@ impl Library {
     /// (right after the card it left when that is in `place`, else first).
     /// Returns the new card.
     pub fn take_out(&mut self, id: &str, place: Option<Place>) -> Option<String> {
+        self.take_out_at(id, place, CardPlacement::AfterSource)
+    }
+
+    /// Session `id` becomes a standalone card in `place` at `placement`:
+    /// - When `id` shares a multi-pane card (`sessions.len() >= 2`), extracts
+    ///   `id` into a brand-new standalone card inserted at `placement` (which
+    ///   may anchor before/after the card it just left).
+    /// - When `id` is already alone in its card, repositions that existing card
+    ///   to `(place, placement)` without minting a new card ID (returning `None`
+    ///   if the position and place are unchanged).
+    ///
+    /// Rejects cross-machine moves and unknown/foreign Spaces.
+    pub fn take_out_at(
+        &mut self,
+        id: &str,
+        place: Option<Place>,
+        placement: CardPlacement,
+    ) -> Option<String> {
         let source = self.card_of(id)?;
-        let (source_id, home) = (source.id.clone(), source.place());
-        if source.sessions.len() < 2 && place.as_ref().is_none_or(|p| *p == home) {
+        let (source_id, home, source_len) = (
+            source.id.clone(),
+            source.place(),
+            source.sessions.len(),
+        );
+        let place = place.unwrap_or_else(|| home.clone());
+        if place.machine != home.machine {
             return None;
         }
-        let place = place.unwrap_or(home.clone());
-        if place
-            .space
-            .as_ref()
-            .is_some_and(|s| self.space(s).is_none())
-        {
+        if place.space.as_ref().is_some_and(|s| {
+            self.space(s)
+                .is_none_or(|space| space.machine != place.machine)
+        }) {
             return None;
+        }
+        if source_len < 2 {
+            // Standalone card dragged to a slot in the sidebar: reposition in
+            // place (no-op when anchored to itself or `AfterSource` in same place).
+            let self_anchor = matches!(
+                &placement,
+                CardPlacement::Before(anchor) | CardPlacement::After(anchor)
+                    if anchor == &source_id
+            );
+            if self_anchor
+                || (matches!(placement, CardPlacement::AfterSource) && place == home)
+            {
+                return None;
+            }
+            let before_order: Vec<String> = self.rows(&place).map(|c| c.id.clone()).collect();
+            let mut card = self.remove(&source_id)?;
+            card.space = place.space.clone();
+            self.insert_at_placement(card, &placement, None, false);
+            let after_order: Vec<String> = self.rows(&place).map(|c| c.id.clone()).collect();
+            if place == home && before_order == after_order {
+                return None;
+            }
+            return Some(source_id);
         }
         let session = self.remove_session(id)?;
         let card = Card::of(place.machine.clone(), place.space.clone(), session);
         let new = card.id.clone();
-        match self.cards.iter().position(|c| c.id == source_id) {
-            Some(at) if place == home => self.cards.insert(at + 1, card),
-            _ => self.insert_first(card),
-        }
+        self.insert_at_placement(card, &placement, Some(&source_id), place == home);
         Some(new)
     }
     /// Card `source`'s sessions join card `target`, split as they were, on
@@ -621,91 +852,48 @@ impl Library {
         }
     }
 
-    /// Card `id` leaves its place for the Archived list with its
-    /// conversations; new conversations and terminals are not kept (a card of those
-    /// only is just dropped).
-    pub fn archive_card(&mut self, id: &str) -> bool {
-        let Some(mut card) = self.remove(id) else {
+    /// Removes card `id` from the sidebar; cloud conversations remember their
+    /// thread id silently so server polling does not re-insert them.
+    pub fn remove_card(&mut self, id: &str) -> bool {
+        let Some(card) = self.remove(id) else {
             return false;
         };
-        card.retain(Session::archivable);
-        if !card.sessions.is_empty() {
-            self.push_archived(Archived::Card { card });
-        }
+        self.dismiss_cloud_sessions(&card);
         true
     }
-    /// The Space and its cards leave together.
-    pub fn archive_space(&mut self, id: &str) -> bool {
+    /// Removes a Space and all of its cards from the sidebar.
+    pub fn remove_space(&mut self, id: &str) -> bool {
         let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
             return false;
         };
-        let space = self.spaces.remove(at);
-        let index = self.spaces[..at]
-            .iter()
-            .filter(|s| s.machine == space.machine)
-            .count();
-        let (cards, kept): (Vec<Card>, Vec<Card>) = std::mem::take(&mut self.cards)
+        self.spaces.remove(at);
+        let (removed, kept): (Vec<Card>, Vec<Card>) = std::mem::take(&mut self.cards)
             .into_iter()
             .partition(|c| c.space.as_deref() == Some(id));
         self.cards = kept;
-        let cards = cards
-            .into_iter()
-            .filter_map(|mut c| {
-                c.retain(Session::archivable);
-                (!c.sessions.is_empty()).then_some(c)
-            })
-            .collect();
-        self.push_archived(Archived::Space {
-            space,
-            cards,
-            index,
-        });
+        for card in &removed {
+            self.dismiss_cloud_sessions(card);
+        }
         true
     }
-    fn push_archived(&mut self, archived: Archived) {
-        self.archived.insert(0, archived);
-        self.archived.truncate(ARCHIVE_LIMIT);
-    }
-    /// Brings back Archived entry `index`; returns the cards that came
-    /// back. A card whose Space is gone comes back loose.
-    pub fn restore(&mut self, index: usize) -> Vec<String> {
-        if index >= self.archived.len() {
-            return Vec::new();
-        }
-        match self.archived.remove(index) {
-            Archived::Card { mut card } => {
-                if card.space.as_ref().is_some_and(|s| self.space(s).is_none()) {
-                    card.space = None;
-                }
-                let id = card.id.clone();
-                self.insert_first(card);
-                vec![id]
-            }
-            Archived::Space {
-                space,
-                cards,
-                index,
-            } => {
-                let machine = space.machine.clone();
-                let at = self
-                    .spaces
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| s.machine == machine)
-                    .nth(index)
-                    .map(|(at, _)| at)
-                    .unwrap_or_else(|| {
-                        self.spaces
-                            .iter()
-                            .rposition(|s| s.machine == machine)
-                            .map_or(self.spaces.len(), |last| last + 1)
-                    });
-                self.spaces.insert(at, space);
-                let ids = cards.iter().map(|c| c.id.clone()).collect();
-                self.cards.extend(cards);
-                ids
+    fn dismiss_cloud_sessions(&mut self, card: &Card) {
+        for session in &card.sessions {
+            if let (Some(project_id), Some(thread_id)) =
+                (session.cloud_project.as_deref(), session.thread_id())
+                && !self.dismissed_cloud.iter().any(|entry| {
+                    entry.project_id == project_id && entry.thread_id == thread_id
+                })
+            {
+                self.dismissed_cloud.insert(
+                    0,
+                    DismissedCloudSession {
+                        project_id: project_id.to_owned(),
+                        thread_id: thread_id.to_owned(),
+                    },
+                );
             }
         }
+        self.dismissed_cloud.truncate(DISMISSED_CLOUD_LIMIT);
     }
 }
 
@@ -736,6 +924,8 @@ pub(super) mod legacy {
                     folder: self.folder,
                     cloud_project: None,
                     shared: false,
+                    owner_user_id: None,
+                    owner_name: None,
                     title: self.title,
                     saved: self.chat,
                 },
@@ -745,25 +935,11 @@ pub(super) mod legacy {
         }
     }
     #[derive(Deserialize)]
-    #[serde(tag = "kind", rename_all = "kebab-case")]
-    enum Archived {
-        Element {
-            element: Element,
-        },
-        Space {
-            space: super::Space,
-            elements: Vec<Element>,
-            index: usize,
-        },
-    }
-    #[derive(Deserialize)]
     pub(in crate::app::sessions) struct Library {
         #[serde(default)]
         spaces: Vec<super::Space>,
         #[serde(default)]
         elements: Vec<Element>,
-        #[serde(default)]
-        archived: Vec<Archived>,
     }
     impl Library {
         pub(in crate::app::sessions) fn into_cards(self) -> super::Library {
@@ -771,24 +947,8 @@ pub(super) mod legacy {
                 version: VERSION,
                 spaces: self.spaces,
                 cards: self.elements.into_iter().map(Element::into_card).collect(),
-                archived: self
-                    .archived
-                    .into_iter()
-                    .map(|a| match a {
-                        Archived::Element { element } => super::Archived::Card {
-                            card: element.into_card(),
-                        },
-                        Archived::Space {
-                            space,
-                            elements,
-                            index,
-                        } => super::Archived::Space {
-                            space,
-                            cards: elements.into_iter().map(Element::into_card).collect(),
-                            index,
-                        },
-                    })
-                    .collect(),
+                dismissed_cloud: Vec::new(),
+                computer_identities: HashMap::new(),
             }
         }
     }
@@ -926,37 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_archives_its_conversations_not_its_terminals() {
-        let mut l = Library::default();
-        let a = card("a");
-        let ia = a.id.clone();
-        l.insert_first(a);
-        let mut shell = Session::draft(None);
-        shell.saved = Some(RetainedItem::Terminal {
-            title: "zsh".into(),
-            runtime: None,
-        });
-        assert!(shell.is_terminal());
-        assert!(l.add_session(&ia, shell, None));
-        assert!(l.archive_card(&ia));
-        let Archived::Card { card } = &l.archived[0] else {
-            panic!("the card is archived");
-        };
-        assert_eq!(card.sessions.len(), 1, "the terminal is closed, not kept");
-        let mut lone = Session::draft(None);
-        lone.saved = Some(RetainedItem::Terminal {
-            title: "zsh".into(),
-            runtime: None,
-        });
-        let lone = Card::of(Machine::Local, None, lone);
-        let il = lone.id.clone();
-        l.insert_first(lone);
-        assert!(l.archive_card(&il));
-        assert_eq!(l.archived.len(), 1, "a card of a terminal only is dropped");
-    }
-
-    #[test]
-    fn archiving_and_restoring_keeps_places() {
+    fn removing_card_and_space_drops_them_directly() {
         let mut l = Library::default();
         let space = l.add_space(Machine::Local, "work".into());
         let other = l.add_space(Machine::Local, "home".into());
@@ -973,25 +1103,13 @@ mod tests {
             Session::draft(None),
         ));
 
-        assert!(l.archive_card(&ia));
+        assert!(l.remove_card(&ia));
         assert!(l.card(&ia).is_none());
-        assert!(l.archive_space(&other));
+        assert!(!l.remove_card(&ia));
+        assert!(l.remove_space(&other));
         assert_eq!(l.spaces.len(), 1);
         assert!(l.cards.is_empty(), "the Space's cards leave with it");
-        let Archived::Space { cards, .. } = &l.archived[0] else {
-            panic!("the Space is the newest archived entry");
-        };
-        assert_eq!(cards.len(), 1, "a card of new chats is not archived");
-
-        assert_eq!(l.restore(0).len(), 1);
-        let names: Vec<&str> = l.spaces.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["home", "work"]);
-        assert_eq!(l.restore(0), vec![ia.clone()]);
-        assert_eq!(l.card(&ia).unwrap().space.as_deref(), Some(space.as_str()));
-        assert!(l.archive_card(&ia));
-        assert!(l.archive_space(&space));
-        assert_eq!(l.restore(1), vec![ia.clone()]);
-        assert_eq!(l.card(&ia).unwrap().space, None);
+        assert!(l.dismissed_cloud.is_empty());
     }
 
     #[test]
@@ -1049,10 +1167,87 @@ mod tests {
         assert!(l.move_to(&cloud_id, Place::loose(personal.clone()), None));
         assert_eq!(l.card(&cloud_id).unwrap().space, None);
         assert_eq!(l.card(&cloud_id).unwrap().machine, personal);
+
+        // `move_session` and `take_out_at` also enforce the same-machine invariant.
+        let local_session_id = l.card(&local_id).unwrap().sessions[0].id.clone();
+        let cloud_session_id = l.card(&cloud_id).unwrap().sessions[0].id.clone();
+        assert!(!l.move_session(&local_session_id, &cloud_id, None));
+        assert!(!l.move_session(&cloud_session_id, &local_id, None));
+        assert!(
+            l.take_out_at(
+                &cloud_session_id,
+                Some(Place::loose(Machine::Local)),
+                CardPlacement::Last,
+            )
+            .is_none()
+        );
     }
 
     #[test]
-    fn reconcile_cloud_sessions_preserves_spaces_splits_and_archives() {
+    fn take_out_at_inserts_between_cards_and_repositions_standalone_cards() {
+        let mut l = Library::default();
+        let loose = Place::loose(Machine::Local);
+        let (a, b, c, d) = (card("a"), card("b"), card("c"), card("d"));
+        let (ia, ib, ic, id) = (a.id.clone(), b.id.clone(), c.id.clone(), d.id.clone());
+        let session_b = b.sessions[0].id.clone();
+        l.insert_first(d);
+        l.insert_first(c);
+        l.insert_first(b);
+        l.insert_first(a);
+        // Combine `b` into `a` -> `[a+b, c, d]`.
+        assert!(l.merge(&ib, &ia, None));
+        assert_eq!(titles(&l, &loose), ["a", "c", "d"]);
+
+        // Extract `b` BEFORE `d` (between `c` and `d`) -> `[a, c, b, d]`.
+        let new_b = l
+            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(id.clone()))
+            .unwrap();
+        assert_ne!(new_b, ia);
+        assert_eq!(titles(&l, &loose), ["a", "c", "b", "d"]);
+        assert_eq!(sessions(&l, &ia), ["a"]);
+        assert_eq!(sessions(&l, &new_b), ["b"]);
+
+        // Re-combine `b` back into `a`, then extract `b` right BEFORE its own
+        // multi-pane card `a` -> `[b, a, c, d]`.
+        assert!(l.move_session(&session_b, &ia, None));
+        assert_eq!(titles(&l, &loose), ["a", "c", "d"]);
+        let new_b2 = l
+            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(ia.clone()))
+            .unwrap();
+        assert_eq!(titles(&l, &loose), ["b", "a", "c", "d"]);
+
+        // Dragging already-standalone `b` AFTER `c` repositions it in place
+        // (preserving its card id) -> `[a, c, b, d]`.
+        let moved = l
+            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::After(ic.clone()))
+            .unwrap();
+        assert_eq!(moved, new_b2);
+        assert_eq!(titles(&l, &loose), ["a", "c", "b", "d"]);
+
+        // Dropping already-standalone `b` at the exact gap it already occupies is a no-op.
+        assert!(
+            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(id.clone()))
+                .is_none()
+        );
+        assert!(
+            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::After(ic.clone()))
+                .is_none()
+        );
+        assert!(
+            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(new_b2.clone()))
+                .is_none()
+        );
+
+        // Moving standalone `b` to `Last` puts it at the end -> `[a, c, d, b]`.
+        let moved_last = l
+            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::Last)
+            .unwrap();
+        assert_eq!(moved_last, new_b2);
+        assert_eq!(titles(&l, &loose), ["a", "c", "d", "b"]);
+    }
+
+    #[test]
+    fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
         let mut l = Library::default();
         let machine = Machine::cloud("project-a");
         let server_sessions = vec![
@@ -1120,8 +1315,8 @@ mod tests {
         assert_eq!(card.sessions.len(), 2);
         assert_eq!(card.sessions[0].title, "Team Channel v2");
 
-        // Archiving the Card suppresses zombie re-insertion on future server polls.
-        assert!(l.archive_card(&team_card_id));
+        // Removing the Card suppresses zombie re-insertion on future server polls.
+        assert!(l.remove_card(&team_card_id));
         assert!(l.cards.is_empty());
         assert!(!l.reconcile_cloud_sessions("project-a", &updated));
         assert!(l.cards.is_empty());
@@ -1149,5 +1344,60 @@ mod tests {
             .count(),
             1
         );
+    }
+
+    #[test]
+    fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
+        let mut l = Library::default();
+        let sessions = vec![
+            crate::workspace::cloud::agent::Session {
+                id: "alice-task".into(),
+                agent_id: "agent-1".into(),
+                title: Some("Alice's report".into()),
+                mode: "cloud_pi".into(),
+                visibility: Some("project".into()),
+                owner_user_id: Some("user-alice".into()),
+                owner_name: Some("Alice".into()),
+                updated_at: "2026-12-04T02:00:00Z".into(),
+            },
+            crate::workspace::cloud::agent::Session {
+                id: "bob-task".into(),
+                agent_id: "agent-1".into(),
+                title: Some("Bob's draft".into()),
+                mode: "cloud_pi".into(),
+                visibility: Some("private".into()),
+                owner_user_id: Some("user-bob".into()),
+                owner_name: Some("Bob".into()),
+                updated_at: "2026-12-04T01:00:00Z".into(),
+            },
+        ];
+        assert!(l.reconcile_cloud_sessions("project-team", &sessions));
+        let alice = l
+            .cards
+            .iter()
+            .flat_map(|c| &c.sessions)
+            .find(|s| s.thread_id() == Some("alice-task"))
+            .unwrap();
+        assert_eq!(alice.owner_user_id.as_deref(), Some("user-alice"));
+        assert_eq!(alice.owner_name.as_deref(), Some("Alice"));
+        assert!(alice.shared);
+
+        // Bob toggles his own task visibility to shared.
+        assert!(l.set_cloud_session_shared("project-team", "bob-task", true));
+        assert!(
+            l.cards
+                .iter()
+                .flat_map(|c| &c.sessions)
+                .find(|s| s.thread_id() == Some("bob-task"))
+                .unwrap()
+                .shared
+        );
+
+        // Alice locks her task -> server omits `alice-task` from Bob's list.
+        let present: HashSet<&str> = ["bob-task"].into_iter().collect();
+        let pruned = l.prune_absent_teammate_cloud_sessions("project-team", "user-bob", &present);
+        assert_eq!(pruned.len(), 1);
+        assert_eq!(l.cards.len(), 1);
+        assert_eq!(l.cards[0].sessions[0].thread_id(), Some("bob-task"));
     }
 }

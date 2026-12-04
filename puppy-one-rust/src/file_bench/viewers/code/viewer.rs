@@ -19,9 +19,11 @@ use crate::{
     file_bench::{
         viewers::code::{
             extension::{
-                CodeExtension, SetCodeLanguage, SetFoldedLines, SetVisualHighlight, UnfoldOffset,
+                CodeExtension, SetCodeLanguage, SetCodeLexicalLanguage, SetFoldedLines,
+                SetVisualHighlight, UnfoldOffset,
             },
             language::Language,
+            lexical::{LexLang, resolve_lexical_language_for_file},
         },
         registry::{
             CompanionHistory, HostCommand, PaneEntries, SurfaceEvent, SurfaceEvents,
@@ -50,6 +52,7 @@ pub const HISTORY_BYTES: usize = MAX_BYTES;
 pub struct CodeView {
     pub editor: Entity<EditorView>,
     language: Language,
+    lexical_language: Option<LexLang>,
     language_override: Option<String>,
     read_only: bool,
     history_owner: Option<SurfaceHistory>,
@@ -83,13 +86,19 @@ impl CodeView {
         }
         let explicit = language_override.or(request.format.monaco_language.as_deref());
         let language = Language::resolve(explicit, request.name);
+        let lexical_language = if language.grammar().is_none() && !language.is_markdown() {
+            resolve_lexical_language_for_file(explicit, request.name)
+        } else {
+            None
+        };
         let text = match request.input {
             SurfaceInput::Text(text) => text,
             _ => "",
         };
         let dark = request.dark;
         let scale = request.scale;
-        let ext = CodeExtension::new(language, soft_wrap, dark, scale);
+        let ext = CodeExtension::new(language, soft_wrap, dark, scale)
+            .with_lexical_language(lexical_language);
         let editor = cx.new(|cx| {
             let mut view = EditorView::new(text, Box::new(ext), cx);
             view.set_appearance(dark, scale, cx);
@@ -112,6 +121,7 @@ impl CodeView {
         Self {
             editor,
             language,
+            lexical_language,
             language_override: language_override.map(str::to_owned),
             read_only: false,
             history_owner: None,
@@ -179,10 +189,24 @@ impl CodeView {
             .as_deref()
             .or(format.monaco_language.as_deref());
         let language = Language::resolve(explicit, name);
+        let lexical_language = if language.grammar().is_none() && !language.is_markdown() {
+            resolve_lexical_language_for_file(explicit, name)
+        } else {
+            None
+        };
         if self.language != language {
             self.language = language;
             self.editor.update(cx, |e, cx| {
                 e.dispatch(config_transaction(SetCodeLanguage(language)), cx);
+            });
+        }
+        if self.lexical_language != lexical_language {
+            self.lexical_language = lexical_language;
+            self.editor.update(cx, |e, cx| {
+                e.dispatch(
+                    config_transaction(SetCodeLexicalLanguage(lexical_language)),
+                    cx,
+                );
             });
         }
     }

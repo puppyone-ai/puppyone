@@ -3,7 +3,10 @@
 use super::super::agent_history_presentation::agent_history_notice;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::run_feedback;
-use super::view::{CONTENT_INSET, CONTENT_MAX, TranscriptInput, TranscriptView};
+use super::view::{
+    CONTENT_INSET, CONTENT_MAX, TranscriptInput, TranscriptModel, TranscriptView,
+    on_transcript_click,
+};
 use crate::agent::contract::dto::{AgentProjection, ConnectionStatus, Part, Turn};
 use crate::features::desktop_agent::application::agent_controller_state::AgentSubmissionStage;
 use crate::features::desktop_agent::domain::agent_activity_presentation::{
@@ -210,13 +213,13 @@ pub(super) fn live_tail(input: &TranscriptInput) -> LiveTail {
     }
 }
 
-impl TranscriptView {
+impl TranscriptModel {
     /// `AgentHistoryNotice`.
     pub(super) fn render_history_notice(
         &self,
         projection: &AgentProjection,
         a: &AgentTheme,
-        cx: &mut Context<Self>,
+        weak: &WeakEntity<TranscriptView>,
     ) -> Option<AnyElement> {
         let notice = agent_history_notice(projection)?;
         let m = theme::ty();
@@ -239,8 +242,11 @@ impl TranscriptView {
                         .debug_selector(|| "agent-history-notice".into())
                         .gap(px(7.))
                         .cursor(theme::clickable_cursor())
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.history_notice_open = !s.history_notice_open;
+                        .on_click(on_transcript_click(weak, |s, _, _, cx| {
+                            {
+                                let mut m = s.model.borrow_mut();
+                                m.history_notice_open = !m.history_notice_open;
+                            }
                             s.refresh();
                             cx.notify();
                         }))
@@ -272,7 +278,11 @@ impl TranscriptView {
 
     /// `desktop-agent-live-tail`: the connection status and the run status
     /// with its running reasoning summary.
-    pub(super) fn render_live_tail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_live_tail(
+        &mut self,
+        weak: &WeakEntity<TranscriptView>,
+        cx: &App,
+    ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
@@ -328,8 +338,11 @@ impl TranscriptView {
                                     .cursor(theme::clickable_cursor())
                                     .hover(move |s| s.bg(a.row_hover))
                                     .child(indicator)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.run_summary_open = !s.run_summary_open;
+                                    .on_click(on_transcript_click(weak, |s, _, _, cx| {
+                                        {
+                                            let mut m = s.model.borrow_mut();
+                                            m.run_summary_open = !m.run_summary_open;
+                                        }
                                         s.refresh();
                                         cx.notify();
                                     })),

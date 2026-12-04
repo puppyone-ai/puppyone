@@ -1,0 +1,219 @@
+//! Embedded Right Sidebar web preview pane (`Surface::Browser`) for ADE View:
+//! clicking any `http://` or `https://` link chip in Chat opens the page right
+//! inside the Right Sidebar using the shared native `WebFrame` engine, with a
+//! clean 40px toolbar (`Back`, URL pill with full-URL tooltip, `Reload`, and
+//! `Open in external browser`).
+use crate::{
+    file_bench::viewers::web::{WebFallbackAction, WebFrame},
+    localization::t as tr,
+    platform::webview::{Content, Entry},
+    theme::{self, metric},
+    ui::{
+        appearance::ActiveAppearance,
+        components::{Icon, tooltip},
+    },
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::Sizable as _,
+};
+
+/// Events emitted by [`BrowserPane`] to its hosting [`super::ContextDrawer`].
+pub(super) enum BrowserPaneEvent {
+    Close,
+}
+
+/// Live web preview pane hosted inside ADE View's Right Sidebar.
+pub(super) struct BrowserPane {
+    url: Option<String>,
+    frame: Entity<WebFrame>,
+}
+
+impl EventEmitter<BrowserPaneEvent> for BrowserPane {}
+
+impl BrowserPane {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let dark = cx.palette().dark;
+        let frame = cx.new(|_| WebFrame::new(None, dark));
+        Self { url: None, frame }
+    }
+
+    /// Loads `url` (`http://` or `https://`) in the embedded WebView.
+    pub fn open(&mut self, url: String, cx: &mut Context<Self>) {
+        let open_external_url = url.clone();
+        let content = Content {
+            root: None,
+            source: None,
+            entry: Entry::LiveUrl(url.clone()),
+            max_bytes: 0,
+            assets: Vec::new(),
+            ipc: None,
+            policy: None,
+            frames: None,
+            disk_assets: None,
+            locked: false,
+        };
+        self.frame.update(cx, |frame, cx| {
+            frame.set_fallback_actions(vec![WebFallbackAction::custom(
+                "browser-pane-open-external",
+                "native.web.openInBrowser",
+                move |_, cx| cx.open_url(&open_external_url),
+            )]);
+            frame.set_content(Some(content), cx);
+        });
+        self.url = Some(url);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
+    fn display_url(url: &str) -> String {
+        let Ok(parsed) = url::Url::parse(url) else {
+            return url.to_owned();
+        };
+        let host = parsed.host_str().unwrap_or(url);
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        let authority = match parsed.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        let path = parsed.path().trim_end_matches('/');
+        if path.is_empty() {
+            authority
+        } else {
+            format!("{authority}{path}")
+        }
+    }
+}
+
+impl Render for BrowserPane {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.palette();
+        let hover_bg = theme::alpha(t.hover, 0.9);
+        let back_fg = theme::mix(t.text, t.muted, 0.45);
+        let url_str = self.url.clone().unwrap_or_default();
+        let display = Self::display_url(&url_str);
+        let external_url = url_str.clone();
+        let icon_btn = |id: &'static str, icon: &'static str, tip: SharedString| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .size(px(26.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .text_color(t.muted)
+                .cursor(theme::navigation_cursor())
+                .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                .tooltip(tooltip(tip))
+                .child(Icon::new(icon).with_size(px(14.)).stroke(1.8))
+        };
+
+        let toolbar = h_flex()
+            .id("context-browser-bar")
+            .debug_selector(|| "context-browser-bar".into())
+            .w_full()
+            .h(px(40.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .gap(px(6.))
+            .items_center()
+            .bg(t.canvas)
+            .border_b_1()
+            .border_color(t.divider)
+            .child(
+                h_flex()
+                    .id("context-browser-back")
+                    .debug_selector(|| "context-browser-back".into())
+                    .flex_shrink_0()
+                    .h(px(26.))
+                    .px(px(6.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                    .text_color(back_fg)
+                    .cursor(theme::navigation_cursor())
+                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserPaneEvent::Close)))
+                    .child(Icon::new("arrow-left").with_size(px(13.)).stroke(1.9))
+                    .child(
+                        div()
+                            .text_size(px(theme::ty().left.meta))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr("puppytwo.inspector.files")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id("context-browser-url")
+                    .debug_selector(|| "context-browser-url".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .bg(t.sidebar)
+                    .tooltip(tooltip(url_str.clone()))
+                    .child(
+                        Icon::new("globe-2")
+                            .with_size(px(12.5))
+                            .stroke(1.8)
+                            .color(t.subtle),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(theme::ty().right.code))
+                            .text_color(t.muted)
+                            .child(display),
+                    ),
+            )
+            .child(
+                icon_btn(
+                    "context-browser-reload",
+                    "refresh-cw",
+                    tr("common.reload").into(),
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.frame.update(cx, |frame, _| frame.reload());
+                })),
+            )
+            .child(
+                icon_btn(
+                    "context-browser-open-external",
+                    "external-link",
+                    tr("native.web.openInBrowser").into(),
+                )
+                .on_click(move |_, _, cx| {
+                    if !external_url.is_empty() {
+                        cx.open_url(&external_url);
+                    }
+                }),
+            );
+
+        v_flex()
+            .id("context-browser-pane")
+            .debug_selector(|| "context-browser-pane".into())
+            .size_full()
+            .bg(t.canvas)
+            .child(toolbar)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.frame.clone()),
+            )
+    }
+}

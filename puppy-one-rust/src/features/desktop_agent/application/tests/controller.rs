@@ -970,10 +970,13 @@ fn opens_an_explicitly_selected_saved_conversation() {
         );
         let controller = f.controller();
         controller.initialize(false).await.expect("initialize");
-        controller
-            .open_saved_session("saved-session", "opencode")
-            .await
-            .expect("open");
+        let opening = controller.open_saved_session("saved-session", "opencode");
+        assert_eq!(
+            controller.get_snapshot().phase,
+            crate::features::desktop_agent::AgentControllerPhase::Restoring,
+            "open_saved_session must leave Idle synchronously before the first async poll"
+        );
+        opening.await.expect("open");
         assert!(f.bridge.calls("openAgentSession").contains(
             &json!({ "rootPath": ROOT, "sessionId": "saved-session", "runtimeId": "opencode" })
         ));

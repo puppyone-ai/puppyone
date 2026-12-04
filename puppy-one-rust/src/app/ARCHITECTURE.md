@@ -1,31 +1,117 @@
-# Window Dual-Core & Multi-Machine Context Architecture (`src/app/`)
+# Window Dual-Core, Dual-Plane Cloud & Multi-Machine Context Architecture (`src/app/`)
 
 `Shell` (`src/app/mod.rs`) is the lean composition root of a PuppyOne window. Both
 perspectives — **IDE View** (`WorkspaceView::Files`) and **ADE View**
 (`WorkspaceView::Agent`) — run over the exact same **symmetric Dual-Core
-runtime** (`AgentCore` ↔ `ContextCore`) and the same **Atomic Multi-Machine
-Navigation Contract**. IDE View is simply a single-machine projection over the
-same pools and invariants.
+runtime** (`AgentCore` ↔ `ContextCore`), the same **Atomic Multi-Machine
+Navigation Contract**, and the **Dual-Plane Cloud Architecture** (Control Plane
+vs. Compute/Sandbox Plane). IDE View is simply a Files-first single-machine
+projection over the same pools and invariants.
 
 ```text
 Layer 4: Outer Perspectives & Views (stateless projections — never mutate in render)
          AgentSidebar / ContextDrawer / FilesBrowser / FilesRightShell / WindowChrome
 ─────────────────────────────────────────────────────────────────────────────────────
-Layer 3: Window Orchestration & Atomic Navigation (Single Source of Truth)
-         Shell + ActiveContext (generation-fenced) + Sessions + command/{route,events,pump}.rs
+Layer 3: Window Orchestration, Atomic Navigation & Intent Wake Router
+         Shell + ActiveContext (generation-fenced) + Sessions + IntentWakeRouter
+         + command/{route,events,pump}.rs
 ─────────────────────────────────────────────────────────────────────────────────────
-Layer 2: Symmetric Dual Cores (multi-machine hot pools, zero teardown on switch)
-         ├── AgentCore    : AgentBench + MachinePool (Hubs + watchers) + TranscriptCache (SWR)
-         └── ContextCore  : Documents + WorkspacePool (LRU Arc<Workspace>) + ExplorerSession
-                            (retained SWR trees) + EditorArea + ContextTools
+Layer 2: Symmetric Dual Cores × Dual Cloud Planes (zero teardown on switch)
+         ├── AgentCore (Chat Control Plane — 0ms instant, zero sandbox wake)
+         │     AgentBench + MachinePool::ControlPlane (Hubs + SSE/history watchers)
+         │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
+         └── ContextCore (Compute / Sandbox Plane — intent-woken, single-flight)
+               Documents + MachinePool::ComputeState + WorkspacePool (LRU Arc<Workspace>)
+               + ExplorerSession (retained SWR trees) + EditorArea + ContextTools
 ─────────────────────────────────────────────────────────────────────────────────────
-Layer 1: Foundation Crates (compiler-enforced downward dependencies)
-         po-contracts ← po-platform ← po-workspace ← po-agent; po-ui; po-file-bench
+Layer 1: Foundation Crates & Ports (compiler-enforced downward dependencies)
+         po-contracts ← po-platform ← po-workspace (cloud::storage_identity,
+         AgentTarget { workbench: Option<String> }, single-flight ensure_workbench)
+         ← po-agent; po-ui; po-file-bench
 ```
 
 ---
 
-## 1. Atomic Context Switching (`ActiveContext` — Single Source of Truth)
+## 1. Dual-Plane Cloud Architecture (Control Plane vs. Compute Plane)
+
+Cloud-native Chat **must never** wait for a sleeping Cloud Sandbox/Workbench to
+boot before rendering historical conversations or accepting user input. Every
+Cloud Machine is modeled as **two strictly decoupled planes** that share one
+deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project_id)`):
+
+```text
++---------------------------------------------------------------------------------+
+|                              PuppyOne Desktop UI                                |
+|                                                                                 |
+|  [Left Sidebar]           [Main Canvas: Chat]          [Right Sidebar Drawer]   |
+|  - Machines & Sessions     - Transcript / SSE / Input   - Files / Screen / Web  |
+|  (Control Plane only)      (0ms open — never blocked)   (Compute Plane on open) |
++-----------+------------------------+-----------------------------+--------------+
+            |                        |                             |
+            v                        v                             v
++-----------------------------------+    +----------------------------------------+
+|  Chat Control Plane (Always Hot)  |    |  Compute / Sandbox Plane (On-Demand)   |
+|  Identity: (storage, binding)     |    |  FSM: Sleeping -> Waking(gen)          |
+|                                   |    |                -> Live(workbench_id)   |
+|  - Hub created synchronously @0ms |<===|                -> Failed(reason)       |
+|  - TranscriptCache SWR @0ms       |bind|  - WorkspacePool (LRU Arc<Workspace>)  |
+|  - GET /agents/sessions           |wb  |  - ExplorerSession retained trees      |
+|  - GET /agents/sessions/:id/runs  |id  |  - GET/POST /projects/:id/workbench    |
+|  - GET /agents/runs/:id/events    |    |  - Single-flight dedupe (never 2xPOST) |
+|  - Pending durable submission     |    +----------------------------------------+
++-----------------------------------+                        ^
+                                                             |
+                                         +-------------------+--------------------+
+                                         |           IntentWakeRouter             |
+                                         |  NewChat | Typing(400ms) |             |
+                                         |  ComputeSurfaceVisible | Submit        |
+                                         +----------------------------------------+
+```
+
+### Plane 1: Chat Control Plane (`ControlPlane` — Instant & Zero Compute Cost)
+- **Zero-handshake construction**: `AgentTarget::control_plane(broker, binding, project_id)`
+  derives the exact same `StorageId` (`puppyone-cloud://<api>/<user>/<project>/root/`)
+  as an opened Cloud `Workspace` with **zero network calls** and `workbench: None`.
+- **Single stable `Hub` identity**: `HostedChats` indexes Hubs by
+  `(storage, binding.instance, binding.epoch)` — never by ephemeral `workbench_id`.
+  When Compute Plane later becomes `Live`, `Hub::attach_workbench(workbench_id)`
+  upgrades the existing `Hub` in place with zero tab teardown and zero history reset.
+- **Full read & observation without compute**: Listing sessions
+  (`/agents/sessions`), loading transcripts (`/agents/sessions/{id}/runs`),
+  streaming active runs (`/agents/runs/{id}/events`), stopping runs, approvals,
+  visibility changes, and task takeover all run purely over the Control Plane.
+- **No full-screen sandbox gate**: Switching to any saved Cloud Card when signed
+  in immediately mounts the real `CloudAgentConversation` tab (hydrating
+  `TranscriptCache` at `0ms` and revalidating runs over the Control Plane).
+  `PendingCard` (`src/app/agent_bench/pending.rs`) is reserved strictly for
+  fallback states where no authenticated Cloud Control Plane is available yet.
+
+### Plane 2: Compute / Sandbox Plane (`ComputeState` — Intent-Based Tiered Wake)
+- **Explicit per-machine FSM** inside `MachinePool` (`src/app/agent_bench/machine_pool.rs`):
+  `Sleeping → Waking { generation } → Live { workbench_id } | Failed(reason)`.
+- **Tiered Intent Wake Matrix (`IntentWakeRouter`)**:
+
+| User Action / Signal | Control Plane | Compute Plane Wake? | UX Contract |
+|---|---|---|---|
+| Click saved Cloud Card (Right Drawer **closed**) | Instant `Hub` + SWR + `GET /runs` | **No** (`Sleeping`) | `0ms` transcript open, `0` `/workbench` calls, zero billing burn |
+| Expand folded Cloud Computer in left sidebar | Instant `Hub` + `GET /sessions` | **No** (`Sleeping`) | Lists all Cloud chats within ~150ms without booting sandbox |
+| Click `+` **New Chat** or select Cloud Machine in Place picker | Instant `Hub` | **Yes** (`WakeReason::NewChat`) | Blank composer opens immediately; sandbox warms silently in background |
+| Type / paste non-empty text in Cloud Chat composer | Active | **Yes** (`WakeReason::TypingIntent`, debounced `400ms`) | Hides sandbox cold start behind typing latency; empty focus/backspace never wakes |
+| Right Drawer **open** on `Files \| Preview \| Screen \| CloudHistory` (on switch or drawer toggle) | Active | **Yes** (`WakeReason::ComputeSurfaceVisible`) | Right drawer shows retained tree or localized `LoadingMark`; main Chat stays unblocked |
+| Press **Send** while Compute is `Sleeping` or `Waking` | Optimistic Pending + durable `request_id` | **Yes** (`WakeReason::Submit`) | User message renders immediately; quiet single-line `Waking...` inline status; auto-dispatches `POST /agents/runs` once ready |
+| Switch to Cloud Machine in **IDE View** (`WorkspaceView::Files`) | Instant `Hub` | **Yes** (Files is primary surface) | Full workspace opens immediately for file editing |
+
+- **Protocol-level single-flight wake (`BrokerTransport::ensure_workbench`)**:
+  1. Always begins with `GET /projects/{project}/workbench`.
+  2. If `state == "running"` and `!operation.pending` → returns `workbench_id` immediately.
+  3. If `state == "retained" | "cleanup_pending"` → refuses implicit replacement (`409 workbench_requires_recovery`).
+  4. If already `starting` or `operation.pending == true` (e.g., background `prewarm_cloud` already issued `POST`) → **never sends a second `POST`**; joins `GET ?wait_seconds=10` polling directly until `running`.
+  5. Only when truly stopped/absent → sends exactly one `POST /projects/{project}/workbench` and polls until `running`.
+  6. Idle-reclamation self-healing: if a previously live sandbox sleeps after inactivity, `Client::submit()` catches `workbench_stale`, clears the stale ID, runs `ensure_workbench()`, and transparently retries the same idempotent `request_id`.
+
+---
+
+## 2. Atomic Context Switching (`ActiveContext` — Single Source of Truth)
 
 Left sidebar (`AgentSidebar`), Main canvas (`AgentBench`), and Right drawer
 (`ContextDrawer` / `FilesBrowser` / `EditorArea`) are **three simultaneous views
@@ -62,28 +148,24 @@ pub struct ActiveContext {
    - Switching cards suppresses `ClosedLastTab → ensure_open_tab` while closing
      an abandoned untouched draft on the previous card so no ghost empty tab is
      ever created mid-transition.
-   - Selecting a sleeping card on a cold Cloud Machine keeps `Sessions.shown`
-     locked on that card (`Sessions::refresh` never overwrites `shown` while a
-     pending card switch is in flight) and renders a dedicated **Pending Card
-     surface** (real card title + target machine identity + quiet message
-     skeleton, or inline error + Retry on failure) — never an empty void or a
-     blank new-chat composer.
+   - Selecting a saved card on a signed-in Cloud Machine immediately mounts its
+     real `CloudAgentConversation` over the Control Plane without waiting for
+     Compute; `Sessions.shown` stays locked on that card across every refresh.
 
 ---
 
-## 2. Symmetric Multi-Machine Runtime Pools (`MachinePool` ↔ `WorkspacePool`)
+## 3. Symmetric Multi-Machine Runtime Pools (`MachinePool` ↔ `WorkspacePool`)
 
-Historically, `AgentCore` gained `MachinePool` (hot multi-machine Hubs) while
-`ContextCore` remained a single-slot IDE model (`Documents.workspace`), forcing
-every `Cloud A → Cloud B → Cloud A` switch to rerun the full network
-`opening::prepare` pipeline (`repository-context` → `workbench/open` → root
-`list`). Both cores are now symmetric:
+Both cores keep multiple Cloud Machines hot simultaneously with zero teardown on
+switch:
 
 ### `MachinePool` (`src/app/agent_bench/machine_pool.rs`)
-- Tracks per-Cloud-Machine connection FSM:
-  `Cold → Connecting { generation } → Live | Failed(reason)`.
-- Keeps multiple Cloud `Hub`s and `watch_history` subscriptions hot
-  simultaneously in one window (`A ↔ B ↔ This Mac` = `0ms` Hub reuse).
+- **Control Plane (`HostedChats`)**: Instant per-project `Hub` + persistent
+  `watch_history` subscription (`A ↔ B ↔ This Mac` = `0ms` Hub reuse).
+- **Compute Plane (`ComputeState`)**: Independent per-project sandbox FSM
+  (`Sleeping → Waking { generation } → Live { workbench_id } | Failed(reason)`).
+  Attaching a live `workbench_id` upgrades the existing Control-Plane `Hub` in
+  place via `Hub::attach_workbench`.
 
 ### `WorkspacePool` (`src/documents/workspace_pool.rs`)
 - Bounded LRU pool (capacity 6) of live, authorized Cloud `Arc<Workspace>`
@@ -93,17 +175,19 @@ every `Cloud A → Cloud B → Cloud A` switch to rerun the full network
   `Arc<Workspace>` immediately, and triggers a silent background root listing
   revalidation.
 - **Authority & Lease Safety**:
-  - Account sign-out or session/binding change clears every entry immediately.
+  - Account sign-out or session/binding change clears every entry in both
+    `MachinePool` and `WorkspacePool` immediately.
   - Any invalidated lease (`ErrorKind::Invalidated` / stale workbench) evicts
-    that project from `WorkspacePool` so the next open cleanly re-prepares.
-- **In-Flight Promotion**: If a speculative pre-warm for `project_id` is already
-  running when the user activates `project_id`, `open_cloud` promotes the
-  in-flight preparation rather than cancelling and restarting network handshakes
-  from zero.
+    that project from `WorkspacePool` and resets its `ComputeState` to
+    `Sleeping` so the next compute intent cleanly re-wakes.
+- **In-Flight Promotion**: If a background compute pre-warm (`prewarm_cloud`) is
+  already running when the user opens a compute surface (`Files`/`Screen`) or
+  submits a prompt, `open_cloud` promotes the in-flight preparation rather than
+  cancelling and restarting network handshakes from zero.
 
 ---
 
-## 3. Deterministic Cloud Session Reopening & Dual SWR Caches
+## 4. Deterministic Cloud Session Reopening & Dual SWR Caches
 
 ### Deterministic Reopen by `session_id`
 `Hub::new_with_user` begins with an empty `history` until its asynchronous
@@ -116,8 +200,8 @@ known `thread_id` (and known title / shared flag) straight to
 
 ### Dual Stale-While-Revalidate (SWR) Caches
 1. **Cloud Transcript SWR Cache (`src/features/cloud/agent/transcript_cache.rs`)**:
-   - Bounded in-memory + atomic on-disk cache keyed by `(hub.storage, session_id)`
-     storing the latest projected `Vec<Run>`.
+   - Bounded in-memory LRU (`MAX_MEMORY_SESSIONS = 64`) + atomic on-disk cache
+     keyed by `(hub.storage, session_id)` storing the latest projected `Vec<Run>`.
    - On reopen, `CloudAgentController` hydrates `runs` synchronously from cache
      at `0ms` so the transcript paints immediately while `Core::load()`
      revalidates in the background without blanking or flashing an empty state.
@@ -127,33 +211,14 @@ known `thread_id` (and known title / shared flag) straight to
    - At frame 0 of a machine switch, `Shell` notifies `ExplorerSession` and
      `RightSidebar`:
      - **Warm cache hit**: `ExplorerSession` immediately swaps its visible tree
-       to the cached snapshot (`0ms`), updates `FilesBrowser`'s bottom Path Bar
-       to the target machine, and revalidates silently once the workspace
-       completes.
+       to the cached snapshot (`0ms`), updates `FilesBrowser` to the target
+       machine, and revalidates silently once compute is live.
      - **Cold miss**: `ExplorerSession` enters an explicit switching target
        state, `ContextDrawer` automatically exits any previous-machine file
-       `Preview` back to `Surface::Files`, and `FilesBrowser` immediately renders
-       the target machine's toolbar title, `[MachineMark] MachineName` bottom
-       path bar, and view-matched skeleton (`Icons` tiles / `List` rows /
-       `Outline` loading) — never leaving the previous machine's files on screen.
-
----
-
-## 4. Speculative Background Pre-warming
-
-Expanding a folded Cloud Computer heading in `AgentSidebar` emits
-`AgentSidebarEvent::PrewarmCloudMachine(project_id)` when that machine is still
-`Cold`:
-- `Documents::prewarm_cloud` prepares the workspace on `IoLane::Background`
-  without cancelling or touching the currently active workspace or `ActiveContext`.
-- On completion (`pumped.prewarmed`), `Shell` silently seeds:
-  1. `WorkspacePool` with the live `Arc<Workspace>`,
-  2. `ExplorerSession.retained` with its initial root `Vec<Node>`, and
-  3. `MachinePool` with its `AgentTarget` (bringing the `Hub` + history watcher
-     `Live`).
-- Because `ActiveContext` is untouched, the current conversation and right
-  sidebar do not flicker; when the user clicks a conversation inside the
-  expanded machine moments later, both Chat and Files switch in `0ms`.
+       `Preview` back to `Surface::Files`, and `FilesBrowser` renders PuppyOne's
+       canonical centered `LoadingMark::area()` (only inside the right drawer —
+       never leaving the previous machine's files on screen and never blocking
+       the main Chat canvas).
 
 ---
 
@@ -167,8 +232,25 @@ All changes under `src/app/`, `src/documents/`, and `src/features/` must satisfy
   `sync_*()`, `guard_*()`, or `persist()`).
 - `src/features/agent_bench/` remains contribution-neutral (never imports
   `features::cloud` or `features::desktop_agent`; pending-card UI is rendered
-  through the `AgentBenchHost` trait).
+  through the `AgentBenchHost` trait, and compute-intent signals pass only a
+  neutral `root: PathBuf`).
 - `src/documents/` and `src/app/explorer/` never touch `std::fs` or
   `workspace::local` directly — all storage flows through `Workspace` ports.
-- No colour literals outside `theme.rs`; all skeleton & chrome colours derive
+- No colour literals outside `theme.rs`; all chrome and status surfaces derive
   from `cx.palette()` via `theme::alpha` / `theme::mix`.
+- **Chat Transcript High-FPS Scroll & Cache Guardrails** (full architecture in
+  `src/features/chat_session/README.md`):
+  - `TranscriptView` isolates `TranscriptListView` inside `.cached(fill())` and
+    mounts scroll-reactive chrome (`JumpLatestOverlay` hosting `TopFade`,
+    fading `Scrollbar`, and the "Jump to latest" pill) as an uncached sibling so
+    composer typing, dock updates, and 900ms scrollbar fade animations execute
+    `0` `render_row` calls.
+  - The view owning `list()` (`TranscriptListView`) must never read scroll
+    offsets in `render()`, never wrap `list()` inside `with_bounds::prepaint`,
+    and never call `weak.update()` / `cx.notify()` on routine wheel ticks or
+    inside `list`'s row closure (render rows via non-entity
+    `Rc<RefCell<TranscriptModel>>`).
+  - Expensive Markdown and text layout work (AST, flattened inline runs, GFM
+    table column `shape_line` metrics, highlighted code `TextRun`s, and
+    `RichText` `TextLayout` via `StyledText::with_layout`) lives behind bounded
+    LRU caches so 120Hz scrolling avoids repeat shaping and font resolution.

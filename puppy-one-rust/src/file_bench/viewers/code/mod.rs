@@ -7,6 +7,7 @@ pub mod extension;
 pub mod folding;
 pub mod highlight;
 pub mod language;
+pub mod lexical;
 pub mod viewer;
 
 pub use viewer::*;

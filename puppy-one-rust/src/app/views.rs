@@ -75,13 +75,9 @@ pub(super) fn install_agent_bench_top_chrome(
                             .ok()
                     })
                     .flatten();
-                let trailing_el = captions
-                    .then(|| {
-                        chrome_weak
-                            .read_with(cx, |c, cx| c.agent_main_trailing(window, cx))
-                            .ok()
-                            .flatten()
-                    })
+                let trailing_el = chrome_weak
+                    .read_with(cx, |c, cx| c.agent_main_trailing(captions, window, cx))
+                    .ok()
                     .flatten();
                 crate::features::agent_bench::WindowTopChrome {
                     window_top: true,

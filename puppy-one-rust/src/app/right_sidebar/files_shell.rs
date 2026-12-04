@@ -62,7 +62,12 @@ impl Render for FilesRightShell {
                 .into_any_element(),
             Surface::CloudHistory => self.cloud_history.clone().cached(fill()).into_any_element(),
             Surface::HostTools => self.host_tools.clone().into_any_element(),
-            Surface::Agent | Surface::Files | Surface::Preview | Surface::Screen => {
+            Surface::Agent
+            | Surface::Files
+            | Surface::Preview
+            | Surface::Browser
+            | Surface::Screen
+            | Surface::ComputerSettings => {
                 self.bench.clone().cached(fill()).into_any_element()
             }
         };

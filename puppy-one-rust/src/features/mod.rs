@@ -1,5 +1,6 @@
 pub mod agent_presence;
 pub mod build_info;
+pub mod chat_session;
 pub mod cloud;
 pub mod computer_mode;
 pub mod create_new;

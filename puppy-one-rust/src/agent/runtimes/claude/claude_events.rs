@@ -323,12 +323,21 @@ pub fn normalize_claude_history(messages: &[Value], provider_session_id: &str) -
                 // A history page/group ending is not evidence that the native
                 // turn succeeded.
                 let turn_id = next_turn_id(&events);
+                let mut payload =
+                    json!({ "status": "running", "prompt": human_text, "restored": true });
+                if let Some(ts) = message
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    payload["timestamp"] = Value::from(ts);
+                }
                 events.push(event(
                     "turn.started",
                     Some(provider_session_id),
                     Some(&turn_id),
                     None,
-                    json!({ "status": "running", "prompt": human_text, "restored": true }),
+                    payload,
                 ));
                 turn = Some((turn_id.clone(), ClaudeEventState::new(Some(&turn_id), true)));
                 continue;
@@ -351,7 +360,13 @@ pub fn normalize_claude_history(messages: &[Value], provider_session_id: &str) -
         }
         if let Some((_, state)) = turn.as_mut() {
             let message = js::with(message, "session_id", provider_session_id);
-            events.extend(normalize_claude_message(&message, state));
+            let mut normalized = normalize_claude_message(&message, state);
+            for ev in &mut normalized {
+                if let Some(payload) = ev.get_mut("payload").and_then(Value::as_object_mut) {
+                    payload.entry("restored").or_insert(Value::Bool(true));
+                }
+            }
+            events.extend(normalized);
         }
     }
     events
@@ -453,12 +468,20 @@ fn normalize_assistant(
         if block_type == Some("text")
             && let Some(raw_text) = block.text.as_deref().filter(|t| !t.is_empty())
         {
+            let mut payload = json!({ "text": raw_text });
+            if let Some(ts) = message
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                payload["timestamp"] = Value::from(ts);
+            }
             result.push(event(
                 "assistant.completed",
                 session_id,
                 turn.as_deref(),
                 Some(&item_id),
-                json!({ "text": raw_text }),
+                payload,
             ));
         } else if block_type == Some("thinking")
             && block.thinking.as_deref().is_some_and(|t| !t.is_empty())

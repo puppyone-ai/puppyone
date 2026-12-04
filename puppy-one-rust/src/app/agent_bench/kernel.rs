@@ -50,6 +50,7 @@ impl AgentCore {
             l.set_cloud_catalog(catalog_for_launcher, cx);
         });
         let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
+        launcher.update(cx, |l, cx| l.set_sessions(sessions.clone(), cx));
         let sidebar = cx.new(|cx| {
             AgentSidebar::new(sessions.clone(), catalog, preferences.clone(), window, cx)
         });
@@ -98,6 +99,7 @@ impl AgentCore {
                 .unwrap_or_else(crate::platform::paths::home_dir);
             self.launcher
                 .update(cx, |l, cx| l.ensure_local_root(local_root, cx));
+            self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
             if let Some(target) = workspace.and_then(|ws| ws.agent_target()) {
                 let project_id = target.project.clone();
                 self.launcher.update(cx, |l, cx| {
@@ -105,7 +107,6 @@ impl AgentCore {
                     l.begin_cloud_switch(project_id, cx);
                 });
             }
-            self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
         } else if let Some(ws) = workspace {
             if let Some(root) = ws.local_root() {
                 let root = root.to_owned();

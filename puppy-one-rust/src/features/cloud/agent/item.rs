@@ -106,6 +106,20 @@ impl AgentBenchItem for CloudAgentItem {
                 root: root.clone(),
                 path: path.clone(),
             }),
+            ConversationEvent::OpenUrl(url) => cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone())),
+            ConversationEvent::ForkTask { title, owner_name } => {
+                cx.emit(AgentBenchEvent::ForkCloudTask {
+                    root: root.clone(),
+                    title: title.clone(),
+                    owner_name: owner_name.clone(),
+                })
+            }
+            ConversationEvent::ComputeIntent { submit } => {
+                cx.emit(AgentBenchEvent::CloudComputeIntent {
+                    root: root.clone(),
+                    submit: *submit,
+                })
+            }
         })
     }
 }

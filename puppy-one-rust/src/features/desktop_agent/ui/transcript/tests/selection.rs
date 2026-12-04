@@ -89,8 +89,9 @@ fn drag_selection_inside_cached_host_repaints_focuses_and_copies_across_messages
         "sibling starts focused"
     );
 
-    let rows: Vec<String> =
-        view.read_with(cx, |v, _| v.rows.iter().map(|r| r.row.id.clone()).collect());
+    let rows: Vec<String> = view.read_with(cx, |v, _| {
+        v.model.borrow().rows.iter().map(|r| r.row.id.clone()).collect()
+    });
     assert_eq!(rows.len(), 3);
     let user_row = cx
         .debug_bounds(leak(format!("agent-row:{}", rows[0])))
@@ -245,8 +246,9 @@ fn cross_scroll_selection_stays_alive_and_copies_offscreen_rows(cx: &mut TestApp
     draw(cx);
     draw(cx);
 
-    let rows: Vec<String> =
-        view.read_with(cx, |v, _| v.rows.iter().map(|r| r.row.id.clone()).collect());
+    let rows: Vec<String> = view.read_with(cx, |v, _| {
+        v.model.borrow().rows.iter().map(|r| r.row.id.clone()).collect()
+    });
     let row0 = cx
         .debug_bounds(leak(format!("agent-row:{}", rows[0])))
         .expect("row 0 visible at top");
@@ -328,8 +330,9 @@ fn a_drag_from_outside_the_text_selects_nothing(cx: &mut TestAppContext) {
     ]);
     show(&view, projection, cx);
     draw(cx);
-    let rows: Vec<String> =
-        view.read_with(cx, |v, _| v.rows.iter().map(|r| r.row.id.clone()).collect());
+    let rows: Vec<String> = view.read_with(cx, |v, _| {
+        v.model.borrow().rows.iter().map(|r| r.row.id.clone()).collect()
+    });
     let first = cx
         .debug_bounds(leak(format!("agent-row:{}", rows[0])))
         .expect("first row bounds");

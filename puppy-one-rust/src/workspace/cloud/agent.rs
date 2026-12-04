@@ -19,16 +19,36 @@ use std::{
 };
 
 /// The hosted target an Agent conversation runs against: the same identity
-/// (account binding and generation) as the Cloud files on screen.
+/// (account binding and storage namespace) as the Cloud files on screen.
+///
+/// Under the Dual-Plane Cloud Architecture (`src/app/ARCHITECTURE.md`),
+/// `workbench` is `None` while only the Chat Control Plane is attached (read
+/// history, stream active runs, stop/approve/takeover at 0ms with zero sandbox
+/// wake) and becomes `Some(workbench_id)` once Compute Plane wakes or attaches.
 #[derive(Clone)]
 pub struct AgentTarget {
     pub broker: Arc<Broker>,
     pub binding: Binding,
     pub project: String,
-    pub workbench: String,
+    pub workbench: Option<String>,
     /// The workspace's storage identity (API, account, Project, root): the
     /// persistence namespace of conversations and pending receipts.
     pub storage: String,
+}
+impl AgentTarget {
+    /// Builds a zero-latency Control-Plane target for `project` without waking
+    /// or allocating compute. Shares the exact same `storage` identity as an
+    /// opened Cloud `Workspace`.
+    pub fn control_plane(broker: Arc<Broker>, binding: Binding, project: String) -> Option<Self> {
+        let storage = super::storage_identity(&binding, &project).ok()?;
+        Some(Self {
+            broker,
+            binding,
+            project,
+            workbench: None,
+            storage: storage.as_str().to_owned(),
+        })
+    }
 }
 impl std::fmt::Debug for AgentTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -83,6 +103,10 @@ pub struct Run {
     pub sender_avatar_url: Option<String>,
     #[serde(default)]
     pub session_visibility: Option<String>,
+    #[serde(default)]
+    pub session_owner_user_id: Option<String>,
+    #[serde(default)]
+    pub session_owner_name: Option<String>,
     pub request_id: String,
     #[serde(default)]
     pub prompt: String,
@@ -435,20 +459,56 @@ impl Transport for BrokerTransport {
         }
     }
     fn ensure_workbench(&self, project: &str) -> Result<Option<String>> {
+        enum Snapshot {
+            Running(String),
+            Starting,
+            NeedsRecovery,
+            Stopped,
+        }
         let path = format!("/projects/{}/workbench", segment(project)?);
-        let extract = |value: &Value| -> Option<(String, bool)> {
+        let classify = |value: &Value| -> Snapshot {
             let row = value.get("workspace").unwrap_or(value);
+            if row.is_null() {
+                return Snapshot::Stopped;
+            }
             if row.get("project_id").and_then(Value::as_str) != Some(project) {
-                return None;
+                return Snapshot::Stopped;
+            }
+            let state = row.get("state").and_then(Value::as_str).unwrap_or("");
+            if matches!(state, "retained" | "cleanup_pending") {
+                return Snapshot::NeedsRecovery;
             }
             let id = row
                 .get("id")
                 .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())?;
-            let running = row.get("state").and_then(Value::as_str) == Some("running")
-                && row.pointer("/operation/pending").and_then(Value::as_bool) != Some(true);
-            Some((id.to_owned(), running))
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let pending = row.pointer("/operation/pending").and_then(Value::as_bool) == Some(true);
+            if state == "running" && !pending {
+                if let Some(id) = id {
+                    return Snapshot::Running(id);
+                }
+            }
+            if pending
+                || matches!(
+                    state,
+                    "starting" | "resuming" | "allocating" | "provisioning" | "pending"
+                )
+            {
+                return Snapshot::Starting;
+            }
+            Snapshot::Stopped
         };
+        let needs_recovery = || Error {
+            status: Some(409),
+            code: Some("workbench_requires_recovery"),
+            request_id: None,
+            unknown: false,
+            message: "Cloud machine requires recovery before running.".into(),
+        };
+
+        // 1. Always inspect via GET first (never double-POST if a background
+        //    IntentWakeRouter pre-warm already started waking this sandbox).
         let status = self.request(ApiRequest {
             method: Method::GET,
             path: path.clone(),
@@ -456,18 +516,61 @@ impl Transport for BrokerTransport {
             body: None,
             idempotency_key: None,
         })?;
-        if let Some((id, true)) = extract(&status) {
-            return Ok(Some(id));
+        match classify(&status) {
+            Snapshot::Running(id) => return Ok(Some(id)),
+            Snapshot::NeedsRecovery => return Err(needs_recovery()),
+            Snapshot::Starting => {}
+            Snapshot::Stopped => {
+                // Prompt submission is an explicit user action (`cloudWorkspaceClient.ensure`).
+                let woken = self.request(ApiRequest {
+                    method: Method::POST,
+                    path: path.clone(),
+                    query: vec![],
+                    body: None,
+                    idempotency_key: None,
+                })?;
+                match classify(&woken) {
+                    Snapshot::Running(id) => return Ok(Some(id)),
+                    Snapshot::NeedsRecovery => return Err(needs_recovery()),
+                    Snapshot::Starting | Snapshot::Stopped => {}
+                }
+            }
         }
-        // Prompt submission is an explicit user action (`cloudWorkspaceClient.ensure`).
-        let woken = self.request(ApiRequest {
-            method: Method::POST,
-            path,
-            query: vec![],
-            body: None,
-            idempotency_key: None,
-        })?;
-        Ok(extract(&woken).map(|(id, _)| id))
+
+        // 2. Poll GET ?wait_seconds=10 until running (or cancelled / deadline).
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let poll_floor = if cfg!(test) {
+            Duration::from_millis(10)
+        } else {
+            Duration::from_secs(1)
+        };
+        while std::time::Instant::now() < deadline {
+            self.cancel.check().map_err(Error::from_auth)?;
+            let started = std::time::Instant::now();
+            let next = self.request(ApiRequest {
+                method: Method::GET,
+                path: path.clone(),
+                query: vec![("wait_seconds".into(), "10".into())],
+                body: None,
+                idempotency_key: None,
+            })?;
+            match classify(&next) {
+                Snapshot::Running(id) => return Ok(Some(id)),
+                Snapshot::NeedsRecovery => return Err(needs_recovery()),
+                Snapshot::Starting | Snapshot::Stopped => {}
+            }
+            while started.elapsed() < poll_floor && std::time::Instant::now() < deadline {
+                self.cancel.check().map_err(Error::from_auth)?;
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+        Err(Error {
+            status: Some(504),
+            code: Some("workbench_start_timeout"),
+            request_id: None,
+            unknown: false,
+            message: "Timed out waiting for Cloud machine to wake.".into(),
+        })
     }
 }
 
@@ -503,18 +606,45 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 pub struct Client {
     transport: Arc<dyn Transport>,
     pub project: String,
-    workbench: Arc<Mutex<String>>,
+    workbench: Arc<Mutex<Option<String>>>,
 }
 impl Client {
     pub fn new(transport: Arc<dyn Transport>, project: String, workbench: String) -> Self {
+        Self::new_optional(transport, project, Some(workbench))
+    }
+    pub fn new_optional(
+        transport: Arc<dyn Transport>,
+        project: String,
+        workbench: Option<String>,
+    ) -> Self {
+        let workbench = workbench.filter(|id| !id.trim().is_empty());
         Self {
             transport,
             project,
             workbench: Arc::new(Mutex::new(workbench)),
         }
     }
-    pub fn workbench(&self) -> String {
+    pub fn workbench(&self) -> Option<String> {
         self.workbench.lock().unwrap().clone()
+    }
+    pub fn has_workbench(&self) -> bool {
+        self.workbench
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+    }
+    /// Attaches or refreshes the live Compute-Plane `workbench_id` on an
+    /// existing Control-Plane client without recreating its `Hub` or tabs.
+    pub fn attach_workbench(&self, workbench: String) {
+        if !workbench.trim().is_empty() {
+            *self.workbench.lock().unwrap() = Some(workbench);
+        }
+    }
+    /// Clears any cached `workbench_id` (e.g. when Compute Plane lease is
+    /// revoked or sleeps), keeping Control-Plane reads intact.
+    pub fn detach_workbench(&self) {
+        *self.workbench.lock().unwrap() = None;
     }
     fn call(
         &self,
@@ -562,14 +692,43 @@ impl Client {
         Ok(run)
     }
     pub fn submit(&self, input: &Submission) -> Result<Run> {
-        let current = self.workbench();
+        self.submit_with_progress(input, || {})
+    }
+    /// Submits `input` to `POST /agents/runs`, waking the Cloud sandbox on
+    /// demand when `workbench` is not yet attached (or stale) and invoking
+    /// `on_waking` before waiting on compute so the UI can show a quiet inline
+    /// status without blocking the chat surface.
+    pub fn submit_with_progress(
+        &self,
+        input: &Submission,
+        mut on_waking: impl FnMut(),
+    ) -> Result<Run> {
+        let current = match self.workbench() {
+            Some(wb) if !wb.trim().is_empty() => wb,
+            _ => {
+                on_waking();
+                let Some(woken) = self.transport.ensure_workbench(&self.project)? else {
+                    return Err(Error {
+                        status: Some(503),
+                        code: Some("workbench_not_running"),
+                        request_id: None,
+                        unknown: false,
+                        message: "Cloud machine could not start.".into(),
+                    });
+                };
+                self.attach_workbench(woken.clone());
+                woken
+            }
+        };
         match self.submit_for(input, &current) {
             Ok(run) => Ok(run),
             Err(error) if error.is_workbench_stale() => {
+                on_waking();
+                self.detach_workbench();
                 let Some(refreshed) = self.transport.ensure_workbench(&self.project)? else {
                     return Err(error);
                 };
-                *self.workbench.lock().unwrap() = refreshed.clone();
+                self.attach_workbench(refreshed.clone());
                 self.submit_for(input, &refreshed)
             }
             Err(error) => Err(error),
@@ -658,6 +817,23 @@ impl Client {
     pub fn stop(&self, run: &str) -> Result<Run> {
         let path = format!("/agents/runs/{}/stop", segment(run)?);
         self.owned(decode(self.call(Method::POST, path, vec![], None)?)?)
+    }
+    /// Updates a task session's visibility (`"private"` or `"project"`). Only
+    /// the current session owner is permitted by the server.
+    pub fn set_session_visibility(&self, session: &str, visibility: &str) -> Result<Session> {
+        let path = format!("/agents/sessions/{}/visibility", segment(session)?);
+        decode(self.call(
+            Method::PATCH,
+            path,
+            vec![],
+            Some(json!({ "visibility": visibility })),
+        )?)
+    }
+    /// Transfers ownership of a team-visible task session to the signed-in
+    /// user (stopping any active run by the previous owner on the server).
+    pub fn takeover_session(&self, session: &str) -> Result<Session> {
+        let path = format!("/agents/sessions/{}/takeover", segment(session)?);
+        decode(self.call(Method::POST, path, vec![], None)?)
     }
     pub fn approve(&self, run: &str, call: &str, decision: &str, allow: bool) -> Result<Run> {
         let path = format!(
@@ -892,11 +1068,129 @@ mod tests {
         };
         let submitted = client.submit(&input).unwrap();
         assert_eq!(submitted.workbench_id.as_deref(), Some("wb-2"));
-        assert_eq!(client.workbench(), "wb-2");
+        assert_eq!(client.workbench().as_deref(), Some("wb-2"));
         assert_eq!(transport.ensures.load(Ordering::SeqCst), 1);
         assert_eq!(
             *transport.seen_workbenches.lock().unwrap(),
             vec!["wb-1".to_owned(), "wb-2".to_owned()]
         );
+    }
+
+    #[test]
+    fn control_plane_client_reads_without_workbench_and_wakes_lazily_on_submit() {
+        struct LazyWakeTransport {
+            ensures: std::sync::atomic::AtomicUsize,
+            requests: Mutex<Vec<String>>,
+        }
+        impl Transport for LazyWakeTransport {
+            fn request(&self, request: ApiRequest) -> Result<Value> {
+                self.requests.lock().unwrap().push(request.path.clone());
+                if request.path == "/agents/sessions" {
+                    return Ok(json!({"data": [
+                        {"id": "s1", "agent_id": "agent-1", "mode": "cloud_pi", "updated_at": "2026-10-01T00:00:00Z"}
+                    ]}));
+                }
+                if request.path == "/agents/runs" {
+                    let wb = request
+                        .body
+                        .as_ref()
+                        .and_then(|b| b["workbench_id"].as_str())
+                        .unwrap_or_default();
+                    let mut reply = run("project-a");
+                    reply["data"]["workbench_id"] = json!(wb);
+                    return Ok(reply);
+                }
+                Ok(json!({"data": []}))
+            }
+            fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>> {
+                Ok(vec![])
+            }
+            fn ensure_workbench(&self, project: &str) -> Result<Option<String>> {
+                assert_eq!(project, "project-a");
+                self.ensures.fetch_add(1, Ordering::SeqCst);
+                Ok(Some("wb-woken".into()))
+            }
+        }
+        let transport = Arc::new(LazyWakeTransport {
+            ensures: Default::default(),
+            requests: Mutex::default(),
+        });
+        let client = Client::new_optional(transport.clone(), "project-a".into(), None);
+        assert!(!client.has_workbench());
+        // Control-plane read succeeds with ZERO sandbox wakes.
+        let sessions = client.sessions("agent-1").unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(transport.ensures.load(Ordering::SeqCst), 0);
+
+        // Cold submit fires on_waking, calls ensure_workbench once, attaches wb, and posts run.
+        let input = Submission {
+            request_id: "req-1".into(),
+            prompt: "hi".into(),
+            session_id: None,
+            agent_id: None,
+            session_visibility: None,
+        };
+        let mut woke_notified = 0usize;
+        let submitted = client
+            .submit_with_progress(&input, || woke_notified += 1)
+            .unwrap();
+        assert_eq!(woke_notified, 1);
+        assert_eq!(transport.ensures.load(Ordering::SeqCst), 1);
+        assert_eq!(submitted.workbench_id.as_deref(), Some("wb-woken"));
+        assert_eq!(client.workbench().as_deref(), Some("wb-woken"));
+        assert!(client.has_workbench());
+    }
+
+    #[test]
+    fn ensure_workbench_joins_in_flight_starting_without_double_post() {
+        let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let responder: auth::Responder = Arc::new({
+            let posts = posts.clone();
+            let gets = gets.clone();
+            move |req| {
+                assert_eq!(req.path, "/projects/project-a/workbench");
+                if req.method == Method::POST {
+                    posts.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    let n = gets.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        // Already waking from a background pre-warm!
+                        return Ok(json!({
+                            "workspace": {
+                                "id": "wb-77",
+                                "project_id": "project-a",
+                                "state": "starting",
+                                "operation": {"pending": true}
+                            }
+                        }));
+                    }
+                }
+                Ok(json!({
+                    "workspace": {
+                        "id": "wb-77",
+                        "project_id": "project-a",
+                        "state": "running",
+                        "operation": {"pending": false}
+                    }
+                }))
+            }
+        });
+        let (broker, _browser, _live) = auth::responding_live_account_fixture(responder);
+        let binding = broker.signed_in_binding().expect("fixture binding");
+        let transport = BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+            wait: BATCH_WAIT,
+        };
+        let wb = transport.ensure_workbench("project-a").unwrap();
+        assert_eq!(wb.as_deref(), Some("wb-77"));
+        assert_eq!(
+            posts.load(Ordering::SeqCst),
+            0,
+            "must NOT send a duplicate POST when workbench is already starting"
+        );
+        assert_eq!(gets.load(Ordering::SeqCst), 2);
     }
 }

@@ -36,23 +36,29 @@ pub fn hosted_installation() -> Installation {
 pub struct HostedChats {
     /// The isolated hosted location shown in IDE View (single-project sidebar).
     hosted: Option<Arc<Hub>>,
-    /// All warm Hubs keyed by `(storage, binding instance/epoch, workbench)`.
+    /// All warm Hubs keyed by `(storage, binding instance/epoch)` so upgrading
+    /// a Control-Plane Hub with a newly woken `workbench_id` mutates it in
+    /// place without replacing the Hub or tearing down open tabs.
     hubs: HashMap<String, Arc<Hub>>,
     /// Latest live `(Hub, isolated_root)` indexed by Cloud Machine `project_id`.
     by_project: HashMap<String, (Arc<Hub>, PathBuf)>,
 }
 
 impl HostedChats {
-    /// Registers (or reuses) a warm [`Hub`] for `target` in the multi-machine
-    /// pool without disturbing any other Cloud Machine's live Hub.
+    /// Registers (or reuses/upgrades in place) a warm [`Hub`] for `target` in
+    /// the multi-machine pool without disturbing any other Cloud Machine's Hub.
+    ///
+    /// When `target.workbench` is `None`, registers the zero-latency Chat
+    /// Control Plane immediately; when `Some(workbench_id)` arrives later,
+    /// attaches it to the exact same `Hub` in place.
     pub fn register(
         &mut self,
         target: AgentTarget,
         published: Box<dyn Fn() + Send + Sync>,
     ) -> (Arc<Hub>, PathBuf) {
         let identity = format!(
-            "{}#{}#{}#{}",
-            target.storage, target.binding.instance, target.binding.epoch, target.workbench
+            "{}#{}#{}",
+            target.storage, target.binding.instance, target.binding.epoch
         );
         let hub = self
             .hubs
@@ -65,7 +71,11 @@ impl HostedChats {
                     wait: crate::workspace::cloud::agent::BATCH_WAIT,
                 });
                 Hub::new_with_user(
-                    Client::new(transport, target.project.clone(), target.workbench.clone()),
+                    Client::new_optional(
+                        transport,
+                        target.project.clone(),
+                        target.workbench.clone(),
+                    ),
                     target.storage.clone(),
                     storage_dir(),
                     Some(target.binding.user.clone()),
@@ -73,6 +83,9 @@ impl HostedChats {
                 )
             })
             .clone();
+        if let Some(wb) = target.workbench {
+            hub.attach_workbench(wb);
+        }
         let isolated_root = PathBuf::from(format!(
             "puppyone-cloud-agent-{}",
             blake3::hash(target.storage.as_bytes()).to_hex()
@@ -277,18 +290,13 @@ impl HostedChats {
             .find(|s| s.id == id)
     }
 
-    /// All cached sessions for a specific warm Cloud Machine (Team Channels
-    /// first, then newest `updated_at`).
+    /// All cached sessions for a specific warm Cloud Machine, newest activity first.
     pub fn sessions_for_project(&self, project_id: &str) -> Vec<Session> {
         let Some(hub) = self.hub_for(project_id) else {
             return Vec::new();
         };
         let mut sessions = hub.history().sessions;
-        sessions.sort_by(|a, b| {
-            b.is_shared()
-                .cmp(&a.is_shared())
-                .then_with(|| b.updated_at.cmp(&a.updated_at))
-        });
+        sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         sessions
     }
 

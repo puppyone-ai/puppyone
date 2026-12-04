@@ -30,7 +30,7 @@ pub struct CodeBlockStyle {
 }
 
 impl CodeBlockStyle {
-    pub fn resolve(t: &Tokens, size: f32) -> Self {
+    pub fn resolve(t: &Tokens, size: f32, dark: bool) -> Self {
         let code = t.len("--po-md-code-block-font-size", size);
         Self {
             background: t.color("--po-md-code-block-background"),
@@ -44,19 +44,7 @@ impl CodeBlockStyle {
             gap_after: t.len("--po-md-code-block-gap-after", size),
             caret: t.color("--po-md-code-caret-color"),
             focus_background: t.color("--po-md-code-focus-background"),
-            syntax: SyntaxColors {
-                comment: t.color("--po-md-syntax-comment"),
-                keyword: t.color("--po-md-syntax-keyword"),
-                string: t.color("--po-md-syntax-string"),
-                constant: t.color("--po-md-syntax-constant"),
-                special: t.color("--po-md-syntax-special"),
-                type_name: t.color("--po-md-syntax-type"),
-                function: t.color("--po-md-syntax-function"),
-                property: t.color("--po-md-syntax-property"),
-                operator: t.color("--po-md-syntax-operator"),
-                meta: t.color("--po-md-syntax-meta"),
-                invalid: t.color("--po-md-error-color"),
-            },
+            syntax: SyntaxColors::from_tokens(t, dark),
         }
     }
 

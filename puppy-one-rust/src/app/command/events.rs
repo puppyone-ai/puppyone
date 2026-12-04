@@ -2,6 +2,22 @@
 //! and to each other.
 use super::super::*;
 
+/// Explicit user compute intents accepted by `IntentWakeRouter`
+/// (`src/app/ARCHITECTURE.md` §1). Read-only history browsing never wakes
+/// a sleeping Cloud sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum WakeReason {
+    /// User started a new chat or selected a Cloud Machine in the Place picker.
+    NewChat,
+    /// User typed non-empty draft text in a Cloud Chat composer (400ms debounced).
+    TypingIntent,
+    /// User opened or switched to a compute-dependent right-drawer surface
+    /// (`Files`, `Preview`, `Screen`, `CloudHistory`) while viewing a Cloud card.
+    ComputeSurfaceVisible,
+    /// User submitted a prompt while Compute Plane was not yet `Live`.
+    Submit,
+}
+
 /// What the window's owners ask of it.
 impl Shell {
     /// Applies initial preferences and hydrates preloaded launch state on window build.
@@ -744,9 +760,38 @@ impl Shell {
             self.receive(window, cx);
         }
     }
+    /// Attaches the zero-latency Chat Control Plane (`Hub`) and refreshes
+    /// Cloud session history for `project_id` with ZERO sandbox/compute wake.
+    pub(in crate::app) fn sync_cloud_sessions(
+        &mut self,
+        project_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() || !self.is_agent_view(cx) {
+            return;
+        }
+        self.agent.launcher.update(cx, |l, cx| {
+            if l.ensure_cloud_chat_plane(&project_id, cx)
+                && let Some(hub) = l.hub_for_cloud(&project_id)
+            {
+                hub.refresh_history();
+            }
+        });
+    }
+    /// Whether `project_id` already has a live, authorized `Arc<Workspace>` in
+    /// `WorkspacePool` (0ms warm hit without waking compute).
+    fn has_warm_cloud(&self, project_id: &str, cx: &App) -> bool {
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return false;
+        };
+        self.session
+            .docs
+            .read(cx)
+            .has_warm_cloud(&binding, project_id)
+    }
     /// Speculatively warms a Cloud Machine (`WorkspacePool` + `ExplorerSession`
-    /// retained tree + `MachinePool` Hub) on the low-priority background lane
-    /// without altering the window's active context or focus.
+    /// retained tree + `MachinePool` Compute Plane) on the low-priority
+    /// background lane without altering the window's active context or focus.
     pub(in crate::app) fn prewarm_cloud_machine(
         &mut self,
         project_id: String,
@@ -755,6 +800,11 @@ impl Shell {
         if self.file_mode() || !self.is_agent_view(cx) {
             return;
         }
+        self.agent
+            .launcher
+            .update(cx, |l, cx| {
+                l.ensure_cloud_chat_plane(&project_id, cx);
+            });
         if self.agent.launcher.read(cx).is_cloud_live(&project_id)
             && self.hosted_project(cx).as_deref() == Some(project_id.as_str())
         {
@@ -764,22 +814,62 @@ impl Shell {
         else {
             return;
         };
+        self.agent
+            .launcher
+            .update(cx, |l, cx| l.begin_cloud_compute_wake(&project_id, cx));
         self.session
             .docs
             .update(cx, |d, _| d.prewarm_cloud(broker, binding, project_id));
     }
-    /// Quietly connects a Cloud Machine in `MachinePool` (if not already `Live`)
-    /// and syncs the window's file workspace (Explorer / Cloud History / Screen)
-    /// to `project_id` in the background without disturbing the live ADE canvas.
-    fn sync_cloud_workspace_silently(
+    /// `IntentWakeRouter` (`src/app/ARCHITECTURE.md` §1): wakes a Cloud
+    /// Machine's Compute / Sandbox Plane only for explicit compute intents
+    /// (`NewChat`, debounced `TypingIntent`, open right-drawer compute surface,
+    /// or `Submit`) while keeping read-only history browsing zero-cost.
+    pub(in crate::app) fn wake_cloud_compute(
         &mut self,
         project_id: String,
+        reason: WakeReason,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.file_mode() {
             return;
         }
+        self.agent.launcher.update(cx, |l, cx| {
+            l.ensure_cloud_chat_plane(&project_id, cx);
+        });
+        let drawer_needs_compute = self.sidebar.read(cx).needs_cloud_compute(cx);
+        match reason {
+            WakeReason::ComputeSurfaceVisible | WakeReason::NewChat => {
+                self.sync_cloud_workspace_silently(project_id, true, window, cx);
+            }
+            WakeReason::TypingIntent | WakeReason::Submit => {
+                if drawer_needs_compute {
+                    self.sync_cloud_workspace_silently(project_id, true, window, cx);
+                } else if !self.agent.launcher.read(cx).is_cloud_live(&project_id) {
+                    self.prewarm_cloud_machine(project_id, cx);
+                }
+            }
+        }
+    }
+    /// Syncs `ActiveContext`, Control Plane (`Hub` @ `0ms`), and right-drawer
+    /// state for `project_id`, waking the Cloud Compute / Sandbox Plane ONLY
+    /// when `wake_compute` is requested, the right drawer displays a compute
+    /// surface (`Files | Preview | Screen | CloudHistory`), the machine is
+    /// already warm in `WorkspacePool` (`0ms` hit), or we are in IDE View.
+    fn sync_cloud_workspace_silently(
+        &mut self,
+        project_id: String,
+        wake_compute: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() {
+            return;
+        }
+        self.agent.launcher.update(cx, |l, cx| {
+            l.ensure_cloud_chat_plane(&project_id, cx);
+        });
         if !self.session.active_context.matches_cloud(&project_id) {
             self.session
                 .active_context
@@ -833,6 +923,12 @@ impl Shell {
             return;
         }
         if self.is_agent_view(cx) {
+            let warm_hit = self.has_warm_cloud(&project_id, cx);
+            let should_wake =
+                wake_compute || warm_hit || self.sidebar.read(cx).needs_cloud_compute(cx);
+            if !should_wake {
+                return;
+            }
             if !self.agent.launcher.read(cx).is_cloud_live(&project_id) {
                 self.agent
                     .launcher
@@ -898,7 +994,12 @@ impl Shell {
                         }
                     }
                     ActivationTarget::Cloud(project_id) => {
-                        self.sync_cloud_workspace_silently(project_id.clone(), window, cx);
+                        self.sync_cloud_workspace_silently(
+                            project_id.clone(),
+                            *is_draft,
+                            window,
+                            cx,
+                        );
                     }
                 }
             }
@@ -914,30 +1015,37 @@ impl Shell {
     ) {
         use agent_sidebar::AgentSidebarEvent;
         match event {
+            AgentSidebarEvent::NewThread => {
+                return self.command(Command::NewThread, window, cx);
+            }
             AgentSidebarEvent::OpenCloudProject {
                 project_id,
                 new_chat,
             } => {
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                if self.is_agent_view(cx) && self.agent.launcher.read(cx).is_cloud_live(project_id)
-                {
+                let chat_ready = self.is_agent_view(cx)
+                    && self
+                        .agent
+                        .launcher
+                        .update(cx, |l, cx| l.ensure_cloud_chat_plane(project_id, cx));
+                if chat_ready {
                     if *new_chat {
                         self.agent.sessions.update(cx, |s, cx| {
                             s.new_hosted_team_chat(Some(project_id), window, cx)
                         });
                     }
-                    self.sync_cloud_workspace_silently(project_id.clone(), window, cx);
+                    self.sync_cloud_workspace_silently(project_id.clone(), *new_chat, window, cx);
                     cx.notify();
                     return;
                 }
                 self.session.project.update(cx, |p, _| {
                     p.record.pending_new_hosted_chat = new_chat.then(|| project_id.clone());
                 });
-                self.sync_cloud_workspace_silently(project_id.clone(), window, cx);
+                self.sync_cloud_workspace_silently(project_id.clone(), *new_chat, window, cx);
             }
-            AgentSidebarEvent::PrewarmCloudMachine(project_id) => {
-                self.prewarm_cloud_machine(project_id.clone(), cx);
+            AgentSidebarEvent::SyncCloudSessions(project_id) => {
+                self.sync_cloud_sessions(project_id.clone(), cx);
                 return;
             }
             AgentSidebarEvent::RefreshCloudCatalog => {
@@ -968,17 +1076,87 @@ impl Shell {
             }
             AgentBenchEvent::OpenAccount => self.open_settings(Page::Account, window, cx),
             AgentBenchEvent::OpenAgentFile { root, path } => {
-                use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
-                if let Some(path) = resolve(&root.to_string_lossy(), path) {
-                    let path = root.join(path);
-                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                    self.session
-                        .docs
-                        .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
-                    if self.is_agent_view(cx) {
-                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                let clean = crate::features::desktop_agent::strip_file_line_anchor(path);
+                if let Some(project_id) =
+                    crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
+                {
+                    let rows = &self.explorer.session.read(cx).tree().rows;
+                    if let Some(rel_path) = resolve_cloud_agent_file_relative(&clean, rows) {
+                        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                        let is_ready = |s: &Self, cx: &App| {
+                            s.hosted_project(cx).as_deref() == Some(project_id)
+                                && s.files(cx).workspace.is_some()
+                                && s.files(cx).cloud_opening().is_none()
+                        };
+                        if !is_ready(self, cx) {
+                            self.sync_cloud_workspace_silently(
+                                project_id.to_owned(),
+                                true,
+                                window,
+                                cx,
+                            );
+                        }
+                        if is_ready(self, cx) {
+                            self.session
+                                .docs
+                                .update(cx, |d, _| d.begin(Intent::OpenFile(rel_path)));
+                        } else {
+                            self.session
+                                .project
+                                .update(cx, |p, _| p.record.open_first = Some(rel_path));
+                        }
+                        if self.is_agent_view(cx) {
+                            self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                        }
                         self.receive(window, cx);
                     }
+                } else {
+                    let expanded = if let Some(rest) = clean.strip_prefix("~/") {
+                        crate::platform::paths::home_dir()
+                            .join(rest)
+                            .to_string_lossy()
+                            .into_owned()
+                    } else {
+                        clean
+                    };
+                    if let Some(rel_path) = resolve_local_agent_file_relative(root, &expanded) {
+                        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                        let is_ready = |s: &Self, cx: &App| {
+                            s.workspace_root(cx).as_deref() == Some(root.as_path())
+                                && s.files(cx).workspace.is_some()
+                        };
+                        if !is_ready(self, cx) {
+                            self.sync_local_workspace_silently(root.clone(), window, cx);
+                        }
+                        if is_ready(self, cx) {
+                            self.session
+                                .docs
+                                .update(cx, |d, _| d.begin(Intent::OpenFile(rel_path)));
+                        } else {
+                            self.session
+                                .project
+                                .update(cx, |p, _| p.record.open_first = Some(rel_path));
+                        }
+                        if self.is_agent_view(cx) {
+                            self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                        }
+                        self.receive(window, cx);
+                    } else {
+                        let candidate = std::path::PathBuf::from(&expanded);
+                        if candidate.is_absolute() && candidate.is_file() {
+                            let _ = crate::app::windows::open_file(candidate, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            AgentBenchEvent::OpenAgentUrl(url) => {
+                if self.is_agent_view(cx) {
+                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                    self.sidebar
+                        .update(cx, |s, cx| s.open_url(url.clone(), cx));
+                } else {
+                    cx.open_url(url);
                 }
                 cx.notify();
             }
@@ -1000,7 +1178,12 @@ impl Shell {
                     if let Some(project_id) =
                         crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                     {
-                        self.sync_cloud_workspace_silently(project_id.to_owned(), window, cx);
+                        self.sync_cloud_workspace_silently(
+                            project_id.to_owned(),
+                            false,
+                            window,
+                            cx,
+                        );
                     } else if *root != crate::platform::paths::home_dir()
                         || self.hosted_project(cx).is_some()
                         || self.files(cx).cloud_opening().is_some()
@@ -1010,6 +1193,41 @@ impl Shell {
                     }
                 }
                 cx.notify();
+            }
+            AgentBenchEvent::ForkCloudTask {
+                title, owner_name, ..
+            } => {
+                if !self.is_agent_view(cx) {
+                    let seed = match owner_name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+                    {
+                        Some(name) => crate::localization::tf(
+                            "cloud.agent.task.forkSeed",
+                            &[
+                                ("name", crate::localization::Arg::Text(name.to_owned())),
+                                ("title", crate::localization::Arg::Text(title.clone())),
+                            ],
+                        ),
+                        None => crate::localization::tf(
+                            "cloud.agent.task.forkSeedAnon",
+                            &[("title", crate::localization::Arg::Text(title.clone()))],
+                        ),
+                    };
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.fork_cloud_task_isolated(seed, window, cx));
+                }
+            }
+            AgentBenchEvent::CloudComputeIntent { root, submit } => {
+                if let Some(project_id) =
+                    crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
+                {
+                    let reason = if *submit {
+                        WakeReason::Submit
+                    } else {
+                        WakeReason::TypingIntent
+                    };
+                    self.wake_cloud_compute(project_id.to_owned(), reason, window, cx);
+                }
             }
             // The Agent sidebar (`Sessions`) arranges panes and cards.
             AgentBenchEvent::PaneDropped { .. }
@@ -1046,7 +1264,16 @@ impl Shell {
             LauncherEvent::OpenCloudProject { project_id } => {
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                self.sync_cloud_workspace_silently(project_id.clone(), window, cx);
+                self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+                cx.notify();
+            }
+            LauncherEvent::WakeCloudCompute { project_id, submit } => {
+                let reason = if *submit {
+                    WakeReason::Submit
+                } else {
+                    WakeReason::NewChat
+                };
+                self.wake_cloud_compute(project_id.clone(), reason, window, cx);
                 cx.notify();
             }
             LauncherEvent::SelectLocalFolder { root } => {
@@ -1112,6 +1339,19 @@ impl Shell {
             // page, which asks for the organization before it uploads.
             SidebarEvent::BackUpToCloud => {
                 return self.cloud.update(cx, |c, cx| c.put_in_cloud(window, cx));
+            }
+            SidebarEvent::ComputeSurfaceOpened => {
+                if self.is_agent_view(cx)
+                    && let Some(project_id) =
+                        self.session.active_context.hosted_project().map(str::to_owned)
+                {
+                    self.wake_cloud_compute(
+                        project_id,
+                        WakeReason::ComputeSurfaceVisible,
+                        window,
+                        cx,
+                    );
+                }
             }
         }
         self.receive(window, cx);
@@ -1763,5 +2003,206 @@ impl Shell {
             self.command(Command::Quit, window, cx);
             false
         }
+    }
+}
+
+/// Resolves a Cloud Agent Chat file reference to a clean **workspace-relative**
+/// `PathBuf` accepted by `Intent::OpenFile` (`Workspace::entry_path`).
+/// Handles direct relative paths (`Archived/H.md`), `./` prefixes, remote
+/// Linux container absolute paths (`/workspace/Archived/H.md`), and bare
+/// filenames matched against the loaded Cloud Explorer tree (`H.md` → `Archived/H.md`).
+fn resolve_cloud_agent_file_relative(
+    candidate: &str,
+    explorer_rows: &[crate::model::Row],
+) -> Option<PathBuf> {
+    let normalized = candidate.trim().replace('\\', "/");
+    if normalized.is_empty() || normalized.contains("://") {
+        return None;
+    }
+
+    let mut rel_str = normalized.as_str();
+    if rel_str.starts_with('/') {
+        // 1. Match longest trailing suffix against already-loaded Explorer rows first
+        //    (handles arbitrary remote workspace mount roots like `/home/ubuntu/repo/...`).
+        let trimmed_abs = rel_str.trim_start_matches('/');
+        if let Some(row) = explorer_rows
+            .iter()
+            .filter(|r| !r.folder)
+            .filter(|r| {
+                let rp = r.path.to_string_lossy().replace('\\', "/");
+                trimmed_abs == rp || trimmed_abs.ends_with(&format!("/{rp}"))
+            })
+            .max_by_key(|r| r.path.as_os_str().len())
+        {
+            return Some(row.path.clone());
+        }
+        // 2. Strip common Cloud container workspace roots.
+        for prefix in ["/workspace/", "/app/", "/project/", "/home/ubuntu/workspace/"] {
+            if let Some(rest) = rel_str.strip_prefix(prefix) {
+                rel_str = rest;
+                break;
+            }
+        }
+        rel_str = rel_str.trim_start_matches('/');
+    }
+
+    // Normalize relative segments safely (reject `..` escapes).
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rel_str.split('/') {
+        match seg {
+            "" | "." => continue,
+            ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let rel_path: PathBuf = parts.iter().collect();
+
+    // If the Cloud Explorer already loaded a file matching this exact relative
+    // path, return it directly; otherwise try a suffix match for bare basenames
+    // (`H.md` -> `Archived/H.md`).
+    if explorer_rows
+        .iter()
+        .any(|r| !r.folder && r.path == rel_path)
+    {
+        return Some(rel_path);
+    }
+    if let Some(row) = explorer_rows
+        .iter()
+        .find(|r| !r.folder && r.path.ends_with(&rel_path))
+    {
+        return Some(row.path.clone());
+    }
+    Some(rel_path)
+}
+
+/// Resolves a Local Agent Chat file reference against the local workspace `root`,
+/// returning a **workspace-relative** `PathBuf` for `Intent::OpenFile`:
+/// checks direct workspace match first, then single-level nested monorepo
+/// subdirectories (e.g. `puppy-one-rust/src/...`), and finally a bounded BFS
+/// suffix match for short filenames mentioned in chat (`table.rs`, `agent_theme.rs`).
+fn resolve_local_agent_file_relative(root: &std::path::Path, candidate: &str) -> Option<PathBuf> {
+    use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
+    let rel = resolve(&root.to_string_lossy(), candidate)?;
+    let rel_path = PathBuf::from(&rel);
+    let direct = root.join(&rel_path);
+    if !root.is_dir() || direct.exists() {
+        return Some(rel_path);
+    }
+    // 1. Check immediate subdirectories (common for monorepo workspaces).
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                let nested = entry.path().join(&rel_path);
+                if nested.is_file()
+                    && let Ok(stripped) = nested.strip_prefix(root)
+                {
+                    return Some(stripped.to_path_buf());
+                }
+            }
+        }
+    }
+    // 2. Fast bounded BFS suffix search skipping heavy build/VCS directories.
+    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    let mut visited = 0usize;
+    while let Some(dir) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 2000 {
+                return Some(rel_path);
+            }
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                if matches!(
+                    name.as_ref(),
+                    ".git" | "target" | "node_modules" | ".next" | "dist" | "build" | ".venv"
+                ) {
+                    continue;
+                }
+                queue.push_back(path);
+            } else if path.ends_with(&rel_path)
+                && let Ok(stripped) = path.strip_prefix(root)
+            {
+                return Some(stripped.to_path_buf());
+            }
+        }
+    }
+    Some(rel_path)
+}
+
+#[cfg(test)]
+mod agent_file_resolution_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn file_row(path: &str) -> crate::model::Row {
+        crate::model::Row {
+            path: PathBuf::from(path),
+            name: path.rsplit('/').next().unwrap_or(path).into(),
+            folder: false,
+            expanded: false,
+            depth: path.matches('/').count(),
+            display: path.into(),
+            extension: path.rsplit('.').next().map(str::to_owned),
+            error: None,
+            status: false,
+        }
+    }
+
+    #[test]
+    fn cloud_resolver_returns_clean_workspace_relative_paths() {
+        let rows = vec![file_row("Archived/H.md"), file_row("notes.md")];
+        // Direct workspace-relative path (matches tooltip in Cloud Chat screenshot).
+        assert_eq!(
+            resolve_cloud_agent_file_relative("Archived/H.md", &rows),
+            Some(PathBuf::from("Archived/H.md"))
+        );
+        // Bare basename resolves via loaded Cloud Explorer tree.
+        assert_eq!(
+            resolve_cloud_agent_file_relative("H.md", &rows),
+            Some(PathBuf::from("Archived/H.md"))
+        );
+        // Remote Linux container absolute path strips mount prefix cleanly.
+        assert_eq!(
+            resolve_cloud_agent_file_relative("/workspace/Archived/H.md", &rows),
+            Some(PathBuf::from("Archived/H.md"))
+        );
+        assert_eq!(
+            resolve_cloud_agent_file_relative("/home/dev/myrepo/Archived/H.md", &rows),
+            Some(PathBuf::from("Archived/H.md"))
+        );
+        // Path traversal is rejected.
+        assert_eq!(resolve_cloud_agent_file_relative("../secret.txt", &rows), None);
+    }
+
+    #[test]
+    fn local_resolver_returns_workspace_relative_paths_including_nested_subdirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("puppy-one-rust/src/ui");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("motion.rs"), "// hi").unwrap();
+
+        // Nested monorepo path resolves to workspace-relative path (not absolute!).
+        let rel = resolve_local_agent_file_relative(dir.path(), "src/ui/motion.rs").unwrap();
+        assert!(!rel.is_absolute());
+        assert_eq!(rel, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
+
+        // Basename BFS also returns workspace-relative path.
+        let by_name = resolve_local_agent_file_relative(dir.path(), "motion.rs").unwrap();
+        assert!(!by_name.is_absolute());
+        assert_eq!(by_name, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
+
+        // Absolute path inside workspace strips workspace root cleanly.
+        let abs_inside = nested.join("motion.rs").to_string_lossy().into_owned();
+        let stripped = resolve_local_agent_file_relative(dir.path(), &abs_inside).unwrap();
+        assert!(!stripped.is_absolute());
+        assert_eq!(stripped, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
     }
 }

@@ -16,29 +16,24 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 impl AgentChatTabPanel {
-    /// `desktop-agent-dock-region`: blocking interactions, recovery, notices
-    /// and the composer.
-    pub(super) fn render_dock(
+    /// Banners stacked inside [`crate::features::chat_session::ChatSessionShell`]'s
+    /// unified bottom dock region above the composer.
+    pub(super) fn render_dock_banners(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let mut column = v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(px(super::super::CHAT_COLUMN_MAX))
-            .mx_auto()
-            .gap(px(8.));
+        let mut banners: Vec<AnyElement> = Vec::new();
         if view.model_connections {
             let compute = self.compute_view(
                 &view.runtime.runtime_models,
                 state.selected_model.as_deref(),
             );
-            column = column.child(self.render_compute(
+            banners.push(self.render_compute(
                 &compute,
                 state.selected_model.as_deref(),
                 view.compute_disabled,
@@ -46,16 +41,17 @@ impl AgentChatTabPanel {
             ));
         }
         if view.read_only {
-            column = column.child(
+            banners.push(
                 div()
                     .px(px(8.))
                     .text_size(px(m.right.caption))
                     .text_color(a.text_subtle)
-                    .child(t("settings.modelConnections.readOnly")),
+                    .child(t("settings.modelConnections.readOnly"))
+                    .into_any_element(),
             );
         }
         if let Some(model) = self.pending_connection_model.clone() {
-            column = column.child(
+            banners.push(
                 v_flex()
                     .gap(px(8.))
                     .px(px(12.))
@@ -106,14 +102,15 @@ impl AgentChatTabPanel {
                                     },
                                 )),
                             ),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
         if view.approval.is_some() || view.question.is_some() {
-            column = column.child(self.docks.clone());
+            banners.push(self.docks.clone().into_any_element());
         }
         if let Some(recovery) = view.degraded_recovery.clone() {
-            column = column.child(self.render_recovery_surface(
+            banners.push(self.render_recovery_surface(
                 &recovery.turn_id,
                 &recovery.recovery,
                 view,
@@ -121,17 +118,9 @@ impl AgentChatTabPanel {
             ));
         }
         if !self.notices.read(cx).is_empty() {
-            column = column.child(self.notices.clone());
+            banners.push(self.notices.clone().into_any_element());
         }
-        v_flex()
-            .debug_selector(|| "agent-dock".into())
-            .w_full()
-            .flex_shrink_0()
-            .pt(px(8.))
-            .px(px(super::super::CHAT_GUTTER))
-            .pb(px(20.))
-            .child(column.child(self.composer.clone()))
-            .into_any_element()
+        banners
     }
 
     /// `AgentRecoverySurface`.

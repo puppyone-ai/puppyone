@@ -277,6 +277,9 @@ impl AgentBenchItem for AgentChatItem {
                     root: root.clone(),
                     path: path.clone(),
                 }),
+                AgentChatPanelEvent::OpenUrl(url) => {
+                    cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone()))
+                }
             }
         })
     }

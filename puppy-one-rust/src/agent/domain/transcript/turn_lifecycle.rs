@@ -75,6 +75,7 @@ pub fn reconcile_terminal_agent_turn(projection: &mut Projection, event: &Value)
             a.insert("status".into(), status.into());
         });
     }
+    let at_ms = super::turn_timing::parse_agent_event_time(event.get("emittedAt"));
     for part in d.parts.iter_mut() {
         if !in_turn(part) {
             continue;
@@ -84,11 +85,13 @@ pub fn reconcile_terminal_agent_turn(projection: &mut Projection, event: &Value)
             *part = revise(part, |p| {
                 p.insert("streaming".into(), false.into());
                 p.insert("terminalState".into(), terminal_state.into());
+                close_detail_timing(p, at_ms);
             });
         } else if kind == "permission" || kind == "question" {
             if part.get("state") == Some(&Value::from("pending")) {
                 *part = revise(part, |p| {
                     p.insert("state".into(), "resolved".into());
+                    close_detail_timing(p, at_ms);
                 });
             }
         } else if is_agent_activity_part(part) && is_live_agent_activity_status(part.get("status"))
@@ -96,6 +99,7 @@ pub fn reconcile_terminal_agent_turn(projection: &mut Projection, event: &Value)
             let status = unconfirmed_child_status(kind, terminal_state);
             *part = revise(part, |p| {
                 p.insert("status".into(), status.into());
+                close_detail_timing(p, at_ms);
             });
         }
     }
@@ -104,6 +108,18 @@ pub fn reconcile_terminal_agent_turn(projection: &mut Projection, event: &Value)
     d.questions.retain(|q| other_turn(q));
     // Collection replacement invalidates every lazily rebuilt positional index.
     projection.invalidate();
+}
+
+fn close_detail_timing(part: &mut serde_json::Map<String, Value>, at_ms: Option<i64>) {
+    let Some(at_ms) = at_ms else {
+        return;
+    };
+    if let Some(detail) = part.get_mut("detail").and_then(Value::as_object_mut)
+        && detail.contains_key("startedAtMs")
+        && !detail.contains_key("completedAtMs")
+    {
+        detail.insert("completedAtMs".into(), Value::from(at_ms));
+    }
 }
 
 fn is_agent_activity_part(part: &Value) -> bool {

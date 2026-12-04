@@ -23,3 +23,15 @@ own tests do not build outside Zed) wraps a Chinese sentence at many widths
 and checks no line starts with closing punctuation or ends with an opening
 bracket; it fails on the unpatched crate. Remove this patch once upstream wrapping follows the CJK
 line-start rules.
+
+# Cached `TextLayout` reuse (`StyledText::with_layout`)
+
+In virtualized chat transcripts (`list()`), scrolling rebuilds visible `RichText`
+elements on every frame. `TextLayout::layout` already short-circuits when its
+`TextLayoutInner` holds a cached size for the same `wrap_width`, but
+`StyledText::new` always started with an empty `TextLayout::default()`. Adding
+`StyledText::with_layout(self, layout: TextLayout) -> Self` in
+`src/elements/text.rs` lets `src/ui/rich_text` reuse the previously shaped
+`TextLayout` across scroll frames when text, runs, style, scale factor, and
+container width are unchanged, avoiding repeated `shape_text` and `resolve_font`
+work on every 120Hz scroll tick.

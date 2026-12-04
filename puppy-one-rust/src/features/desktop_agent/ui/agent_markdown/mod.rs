@@ -5,10 +5,13 @@ mod ast;
 mod autolink;
 mod blocks;
 mod cache;
+mod chips;
 mod code;
+pub(crate) mod highlight;
 mod inline;
 mod mermaid;
 mod parse;
+pub(crate) mod reference;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -18,11 +21,23 @@ use crate::ui::rich_text::{DocumentSelection, RichText};
 use crate::{theme, theme::Theme};
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf, rc::Rc};
 
 use ast::*;
 use blocks::*;
 use cache::cached_parse;
+
+pub type OpenFileCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type OpenUrlCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Interactive navigation handlers and workspace root passed into Markdown
+/// rendering so file/web chips and inline images open directly in Right Sidebar.
+#[derive(Clone, Default)]
+pub struct RenderActions {
+    pub workspace_root: Option<PathBuf>,
+    pub on_open_file: Option<OpenFileCallback>,
+    pub on_open_url: Option<OpenUrlCallback>,
+}
 
 pub struct Context<'a> {
     pub t: Theme,
@@ -39,6 +54,14 @@ pub struct Context<'a> {
     pub width: f32,
     /// The text alignment of the table column being laid out.
     pub align: Option<TextAlign>,
+    /// Optional ink override for muted blocks (table headers, blockquotes).
+    pub ink_override: Option<Rgba>,
+    /// Workspace root for resolving relative inline image previews.
+    pub workspace_root: Option<PathBuf>,
+    /// Opens a mentioned file in Right Sidebar `Surface::Preview` (or editor).
+    pub on_open_file: Option<OpenFileCallback>,
+    /// Opens a mentioned web URL in Right Sidebar `Surface::Browser`.
+    pub on_open_url: Option<OpenUrlCallback>,
 }
 
 /// Renders an Agent answer `width` wide. `key` identifies the message.
@@ -52,7 +75,41 @@ pub fn render(
     window: &mut Window,
     app: &mut App,
 ) -> Div {
-    render_impl(text, t, key, order, 0, width, false, None, None, window, app)
+    render_impl(
+        text,
+        t,
+        key,
+        order,
+        0,
+        width,
+        false,
+        None,
+        None,
+        RenderActions::default(),
+        window,
+        app,
+    )
+}
+
+#[cfg(test)]
+pub fn render_with_actions(
+    text: &str,
+    t: Theme,
+    key: &str,
+    order: u64,
+    width: f32,
+    actions: RenderActions,
+    window: &mut Window,
+    app: &mut App,
+) -> Div {
+    render_impl(
+        text, text_theme(t), key, order, 0, width, false, None, None, actions, window, app,
+    )
+}
+
+#[cfg(test)]
+fn text_theme(t: Theme) -> Theme {
+    t
 }
 
 /// Renders an Agent answer inside a `TranscriptView`, sharing its single
@@ -67,6 +124,7 @@ pub fn render_in_transcript(
     streaming: bool,
     language_hint: Option<&str>,
     selection: DocumentSelection,
+    actions: RenderActions,
     window: &mut Window,
     app: &mut App,
 ) -> Div {
@@ -80,6 +138,7 @@ pub fn render_in_transcript(
         streaming,
         language_hint,
         Some(selection),
+        actions,
         window,
         app,
     )
@@ -115,6 +174,7 @@ fn render_impl(
     streaming: bool,
     language_hint: Option<&str>,
     selection: Option<DocumentSelection>,
+    actions: RenderActions,
     window: &mut Window,
     app: &mut App,
 ) -> Div {
@@ -139,6 +199,10 @@ fn render_impl(
         app,
         width,
         align: None,
+        ink_override: None,
+        workspace_root: actions.workspace_root,
+        on_open_file: actions.on_open_file,
+        on_open_url: actions.on_open_url,
     };
     let top = parsed.first().map_or(0., inner_top);
     let bottom = parsed.last().map_or(0., inner_bottom);

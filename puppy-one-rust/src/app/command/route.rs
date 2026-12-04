@@ -283,8 +283,8 @@ impl Shell {
                 }
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.agent
-                    .sessions
-                    .update(cx, |s, cx| s.new_session(None, window, cx));
+                    .sidebar
+                    .update(cx, |s, cx| s.new_chat_in_active_machine(window, cx));
             }
             Command::SearchSessions => {
                 if self.is_agent_view(cx) {

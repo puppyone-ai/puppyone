@@ -119,28 +119,31 @@ pub fn project_cloud_agent_runs_with_context(
         seen.len()
     };
     let show_senders = shared || runs.iter().any(Run::is_shared) || distinct_senders > 1;
+    let mut prev_sender: Option<&str> = None;
     for (index, run) in runs.iter().enumerate() {
         let sequence = index as u64 * 1000;
         let updated = sequence + run.sequence;
         let is_self = current_user
             .filter(|me| !me.is_empty())
             .and_then(|me| run.user_id.as_deref().map(|uid| uid == me));
+        let resolved_name = run
+            .sender_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                if is_self == Some(true) {
+                    Some("You".into())
+                } else {
+                    run.user_id
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|uid| uid.chars().take(8).collect())
+                }
+            });
         let sender_name = if show_senders {
-            run.sender_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    if is_self == Some(true) {
-                        Some("You".into())
-                    } else {
-                        run.user_id
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .map(|uid| uid.chars().take(8).collect())
-                    }
-                })
+            resolved_name.clone()
         } else {
             None
         };
@@ -150,10 +153,26 @@ pub fn project_cloud_agent_runs_with_context(
             None
         };
         let sender_is_self = if show_senders { is_self } else { None };
+        let run_uid = run.user_id.as_deref().filter(|s| !s.is_empty());
+        let handoff_by = if index > 0
+            && let (Some(prev), Some(curr)) = (prev_sender, run_uid)
+            && prev != curr
+        {
+            resolved_name.clone()
+        } else {
+            None
+        };
+        if run_uid.is_some() {
+            prev_sender = run_uid;
+        }
+        let user_created_at_ms = crate::clock::date_parse(&run.created_at);
+        let assistant_created_at_ms = crate::clock::date_parse(&run.updated_at)
+            .or(user_created_at_ms);
         messages.push(json!({
             "turnId": run.id, "itemId": null, "updatedSequence": updated,
             "id": format!("{}:user", run.id), "role": "user", "submissionId": run.request_id,
             "senderId": sender_id, "senderName": sender_name, "senderIsSelf": sender_is_self,
+            "handoffBy": handoff_by, "createdAtMs": user_created_at_ms,
             "text": run.prompt, "streaming": false, "terminalState": null, "sequence": sequence + 1,
         }));
         for (tool_index, tool) in run.tools.iter().flatten().enumerate() {
@@ -189,6 +208,7 @@ pub fn project_cloud_agent_runs_with_context(
                 "turnId": run.id, "itemId": null, "updatedSequence": updated,
                 "id": format!("{}:assistant", run.id), "role": "assistant", "text": text,
                 "streaming": run.active(), "terminalState": terminal_state(run),
+                "createdAtMs": assistant_created_at_ms,
                 "sequence": sequence + 999,
             }));
         }
@@ -302,8 +322,14 @@ mod tests {
         assert_eq!(user_msgs.len(), 2);
         assert_eq!(user_msgs[0].sender_name.as_deref(), Some("Alice"));
         assert_eq!(user_msgs[0].sender_is_self, Some(false));
+        assert_eq!(user_msgs[0].handoff_by, None);
         assert_eq!(user_msgs[1].sender_name.as_deref(), Some("Bob"));
         assert_eq!(user_msgs[1].sender_is_self, Some(true));
+        assert_eq!(
+            user_msgs[1].handoff_by.as_deref(),
+            Some("Bob"),
+            "switching sender from Alice to Bob emits a handoff notice"
+        );
 
         // Private single-user session omits sender badges completely.
         let mut private = alice;
@@ -311,5 +337,6 @@ mod tests {
         let private_proj = project_cloud_agent_runs_with_context(&[private], Some("user-alice"), false);
         assert_eq!(private_proj.messages[0].sender_name, None);
         assert_eq!(private_proj.messages[0].sender_is_self, None);
+        assert_eq!(private_proj.messages[0].handoff_by, None);
     }
 }

@@ -126,6 +126,13 @@ impl DocumentSession {
     ) {
         self.files.open_cloud(broker, binding, project, &self.wake);
     }
+    pub fn has_warm_cloud(
+        &self,
+        binding: &crate::cloud::auth::model::Binding,
+        project: &str,
+    ) -> bool {
+        self.files.has_warm_cloud(binding, project)
+    }
     pub fn prewarm_cloud(
         &mut self,
         broker: std::sync::Arc<crate::cloud::auth::Broker>,

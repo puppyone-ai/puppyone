@@ -68,7 +68,7 @@ pub fn agent_timeline_gap_after(
     }
     match row.kind.as_str() {
         "user" => spacing.turn_handoff,
-        "assistant" | "turn-summary" => spacing.work_handoff,
+        "assistant" | "turn-summary" | "turn-live" => spacing.work_handoff,
         "tool" | "command" | "file-change" => spacing.compact,
         _ => spacing.default,
     }

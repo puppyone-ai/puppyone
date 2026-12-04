@@ -73,6 +73,8 @@ pub enum AgentChatPanelEvent {
     Presentation,
     /// `onOpenFile(path)`.
     OpenFile(String),
+    /// `onOpenUrl(url)`.
+    OpenUrl(String),
     /// `onOpenModelConnections`.
     OpenModelConnections,
     /// `onOpenAccount`.
@@ -215,6 +217,7 @@ impl AgentChatTabPanel {
         let transcript = cx.new(TranscriptView::new);
         cx.subscribe(&transcript, |s: &mut Self, _, event, cx| match event {
             TranscriptEvent::OpenFile(path) => s.open_file(path.clone(), cx),
+            TranscriptEvent::OpenUrl(url) => s.open_url(url.clone(), cx),
         })
         .detach();
         Self {
@@ -466,7 +469,11 @@ impl AgentChatTabPanel {
         view: &AgentChatViewModel,
         cx: &mut Context<Self>,
     ) {
-        let transcript = TranscriptInput::of(state, view);
+        let mut transcript = TranscriptInput::of(state, view);
+        let root = self.controller.workspace_root();
+        if !root.is_empty() {
+            transcript.workspace_root = Some(std::path::PathBuf::from(root));
+        }
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));
         let docks = DocksInput::of(state, view);
@@ -529,12 +536,17 @@ impl AgentChatTabPanel {
             ComposerEvent::Command(name) => self
                 .controller
                 .set_draft_document(&format!("/{name} "), &[]),
+            ComposerEvent::SetShared(_) => {}
         }
         cx.notify();
     }
 
     fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         cx.emit(AgentChatPanelEvent::OpenFile(path));
+    }
+
+    fn open_url(&mut self, url: String, cx: &mut Context<Self>) {
+        cx.emit(AgentChatPanelEvent::OpenUrl(url));
     }
 
     fn select_session_control(
@@ -559,49 +571,41 @@ impl AgentChatTabPanel {
 
 impl Render for AgentChatTabPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.palette();
         let state = self.state();
         let view = self.view_model(&state);
-        let panel = v_flex()
-            .id("agent-chat-panel")
-            .debug_selector(|| "agent-chat-panel".into())
-            .key_context("AgentChatPanel")
-            .size_full()
-            .min_h_0()
-            .bg(t.agent())
-            .text_size(px(crate::theme::ty().left.content))
-            .text_color(t.text)
-            .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)));
         if view.show_runtime_launcher {
-            return panel.child(self.render_launcher(&view, cx));
+            let t = cx.palette();
+            return v_flex()
+                .id("agent-chat-panel")
+                .debug_selector(|| "agent-chat-panel".into())
+                .key_context("AgentChatPanel")
+                .size_full()
+                .min_h_0()
+                .bg(t.agent())
+                .text_size(px(crate::theme::ty().left.content))
+                .text_color(t.text)
+                .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
+                .child(self.render_launcher(&view, cx));
         }
-        let panel = panel
-            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                s.add_external_paths(paths.paths().to_vec(), cx)
-            }))
-            .on_drop(
-                cx.listener(|s, drag: &crate::ui::resource_drag::ResourceDrag, _, cx| {
-                    s.drop_resources(drag, cx)
-                }),
-            );
-        let status = view
-            .show_status
-            .then(|| self.render_status(&state, &view, cx));
-        // `desktop-agent-conversation-region` and the empty-state overlay.
+
+        let status_items = if view.show_status {
+            self.render_status_items(&state, &view, cx)
+        } else {
+            Vec::new()
+        };
         let empty = view.show_ready_empty_state.then(|| {
             div()
                 .debug_selector(|| "agent-empty-state".into())
                 .absolute()
                 .inset_0()
                 .child(self.empty_state.clone())
+                .into_any_element()
         });
-        let conversation = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(self.transcript.clone())
-            .children(empty);
-        let dock = (!view.startup_loading).then(|| self.render_dock(&state, &view, cx));
+        let dock_banners = if !view.startup_loading {
+            self.render_dock_banners(&state, &view, cx)
+        } else {
+            Vec::new()
+        };
         // `role="status"`, read but not shown.
         let announcer = self.announcement.clone().map(|text| {
             let selector = format!("agent-announcer:{text}");
@@ -614,11 +618,28 @@ impl Render for AgentChatTabPanel {
                 .absolute()
                 .size_0()
                 .overflow_hidden()
+                .into_any_element()
         });
-        panel
-            .children(status)
-            .child(conversation)
-            .children(dock)
-            .children(announcer)
+
+        crate::features::chat_session::ChatSessionShell::new(self.transcript.clone())
+            .status_items(status_items)
+            .empty_state(empty)
+            .dock_banners(dock_banners)
+            .footer(Some(self.composer.clone().into_any_element()))
+            .show_dock(!view.startup_loading)
+            .announcer(announcer)
+            .build(cx)
+            .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, window, cx| {
+                s.add_external_paths(paths.paths().to_vec(), cx);
+                s.focus_composer(window, cx);
+            }))
+            .on_drop(
+                cx.listener(|s, drag: &crate::ui::resource_drag::ResourceDrag, window, cx| {
+                    if s.drop_resources(drag, cx) {
+                        s.focus_composer(window, cx);
+                    }
+                }),
+            )
     }
 }

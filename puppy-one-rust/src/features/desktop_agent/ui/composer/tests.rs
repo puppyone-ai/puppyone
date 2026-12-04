@@ -50,6 +50,7 @@ fn describe(event: &ComposerEvent) -> String {
         ComposerEvent::Paste(_) => "paste".into(),
         ComposerEvent::PickFiles => "pick files".into(),
         ComposerEvent::Command(name) => format!("command {name}"),
+        ComposerEvent::SetShared(shared) => format!("shared {shared}"),
     }
 }
 

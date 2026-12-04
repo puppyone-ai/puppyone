@@ -18,9 +18,33 @@ mod persistence;
 mod state;
 
 pub(in crate::app) use library::{
-    Archived, CARD_SESSIONS, Card, Library, Machine, Place, Session, Space,
+    CARD_SESSIONS, Card, CardPlacement, Library, Machine, Place, Session, Space,
 };
 pub(in crate::app) use state::{AgentState, Mark, State};
+
+/// Metadata about a started pane currently being dragged from [`AgentBench`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct PaneDragSource {
+    pub session_id: String,
+    pub card_id: String,
+    pub machine: Machine,
+    /// `true` when the pane shares its current card with at least one other session.
+    pub shared: bool,
+}
+
+/// Semantic drop intent when a pane dragged by its header grip lands in the sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum PaneDrop {
+    /// Merge/combine the dragged session into existing card `card_id`.
+    CombineInto { card_id: String },
+    /// Extract the dragged session into its own standalone card (or reposition
+    /// it if already standalone) inside `place` (defaults to the session's own
+    /// machine loose list when `None`) at `placement`.
+    Standalone {
+        place: Option<Place>,
+        placement: CardPlacement,
+    },
+}
 
 use super::agent_bench::AgentBenchLauncher;
 use crate::{
@@ -196,6 +220,7 @@ impl Sessions {
                                     saved.insert_first(card);
                                 }
                                 self.library = saved;
+                                self.launcher.update(cx, |_, cx| cx.notify());
                             }
                         }
                         // The first run brings in the app's earlier conversations.
@@ -295,6 +320,54 @@ impl Sessions {
         self.launcher.read(cx).cloud_state(project_id)
     }
 
+    /// Whether `project_id` lives on a shared Team Cloud Computer (as opposed
+    /// to a Personal Cloud Computer).
+    pub fn is_team_cloud(&self, project_id: &str, cx: &App) -> bool {
+        self.launcher.read(cx).is_team_cloud_project(project_id, cx)
+    }
+
+    /// Signed-in Cloud user id recorded on the warm Hub for `project_id`.
+    pub fn current_cloud_user(&self, project_id: &str, cx: &App) -> Option<String> {
+        self.launcher.read(cx).current_cloud_user(project_id)
+    }
+
+    /// Locks (`shared = false`) or shares (`shared = true`) one of the signed-in
+    /// user's Cloud tasks on `project_id`, updating the server and local library.
+    pub fn set_cloud_session_visibility(
+        &mut self,
+        project_id: String,
+        thread_id: String,
+        shared: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(hub) = self.launcher.read(cx).hub_for_cloud(&project_id) else {
+            return;
+        };
+        let (tx, rx) = async_channel::bounded(1);
+        hub.set_session_visibility(
+            thread_id.clone(),
+            shared,
+            Box::new(move |result| {
+                let _ = tx.send_blocking(result);
+            }),
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(updated)) = rx.recv().await {
+                let _ = this.update(cx, |s, cx| {
+                    if s.library.set_cloud_session_shared(
+                        &project_id,
+                        &thread_id,
+                        updated.is_shared(),
+                    ) {
+                        s.persist();
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Reconciles live Cloud Machine sessions from `MachinePool` into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -303,8 +376,34 @@ impl Sessions {
         self.refresh(cx);
         let live_sessions = self.launcher.read(cx).all_live_cloud_sessions();
         let mut changed = false;
+        let mut tabs_to_close = Vec::new();
         for (project_id, sessions) in live_sessions {
             changed |= self.library.reconcile_cloud_sessions(&project_id, &sessions);
+            let hub = self.launcher.read(cx).hub_for_cloud(&project_id);
+            if let Some(hub) = hub
+                && hub.history().loaded
+                && let Some(me) = hub.current_user()
+            {
+                let present: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+                let vanished = self
+                    .library
+                    .prune_absent_teammate_cloud_sessions(&project_id, me, &present);
+                if !vanished.is_empty() {
+                    changed = true;
+                    for session_id in vanished {
+                        self.unread.remove(&session_id);
+                        self.recent.retain(|r| r != &session_id);
+                        if let Some(live) = self.live.get(&session_id)
+                            && !live.state.busy()
+                        {
+                            tabs_to_close.push(live.tab);
+                        }
+                    }
+                }
+            }
+        }
+        for tab in tabs_to_close {
+            self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
         }
         if changed {
             self.persist();
@@ -312,7 +411,11 @@ impl Sessions {
         if let Some(pending) = self.pending_cloud_card.clone() {
             if pending.generation != self.nav_generation {
                 self.pending_cloud_card = None;
-            } else if self.launcher.read(cx).is_cloud_live(&pending.project_id) {
+            } else if self
+                .launcher
+                .read(cx)
+                .has_cloud_chat_plane(&pending.project_id)
+            {
                 self.pending_cloud_card = None;
                 self.show_card(&pending.card_id, pending.focus, window, cx);
                 return;
@@ -343,7 +446,8 @@ impl Sessions {
     }
 
     /// Activates a Cloud Machine from the ADE sidebar (either focusing/retargeting
-    /// a blank chat composer in place or starting a fresh Team Channel).
+    /// a blank chat composer in place or starting a fresh hosted task).
+    #[allow(dead_code)]
     pub fn activate_cloud_machine(
         &mut self,
         project_id: String,
@@ -351,7 +455,11 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if new_team_chat && self.launcher.read(cx).is_cloud_live(&project_id) {
+        if new_team_chat
+            && self
+                .launcher
+                .update(cx, |l, cx| l.ensure_cloud_chat_plane(&project_id, cx))
+        {
             self.pending_cloud_card = None;
             self.workbench.update(cx, |w, cx| w.set_pending_card(None, cx));
             self.new_hosted_team_chat(Some(&project_id), window, cx);
@@ -368,6 +476,16 @@ impl Sessions {
     /// The card shown on the right.
     pub fn shown(&self) -> Option<&str> {
         self.shown.as_deref()
+    }
+
+    /// The computer holding the currently shown card, defaulting to `This Mac`
+    /// when nothing is selected.
+    pub fn active_machine(&self) -> Machine {
+        self.shown
+            .as_deref()
+            .and_then(|id| self.library.card(id))
+            .map(|c| c.machine.clone())
+            .unwrap_or(Machine::Local)
     }
 
     /// Card `card`'s session focused there last, if it is still the card's.
@@ -611,7 +729,7 @@ impl Sessions {
             return;
         };
         let live = self.live.remove(&id).expect("bound to the tab");
-        // An archived session left the library before its tab closed.
+        // A removed session left the library before its tab closed.
         let Some(card) = self.library.card_of(&id).map(|c| c.id.clone()) else {
             return cx.notify();
         };
@@ -685,6 +803,49 @@ impl Sessions {
             AgentBenchEvent::GlobalPanesResized => self.keep_sizes(cx),
             AgentBenchEvent::Split { tab, edge } => self.new_beside(*tab, *edge, window, cx),
             AgentBenchEvent::Close(tab) => self.close_pane(*tab, window, cx),
+            AgentBenchEvent::ForkCloudTask {
+                root,
+                title,
+                owner_name,
+            } => {
+                if !self.workbench.read(cx).is_global_tabs() {
+                    return;
+                }
+                let Some(project_id) = Machine::cloud_project_from_tab_root(root)
+                    .map(str::to_owned)
+                    .or_else(|| self.hosted_project(cx))
+                else {
+                    return;
+                };
+                let seed = match owner_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                    Some(name) => crate::localization::tf(
+                        "cloud.agent.task.forkSeed",
+                        &[
+                            ("name", crate::localization::Arg::Text(name.to_owned())),
+                            ("title", crate::localization::Arg::Text(title.clone())),
+                        ],
+                    ),
+                    None => crate::localization::tf(
+                        "cloud.agent.task.forkSeedAnon",
+                        &[("title", crate::localization::Arg::Text(title.clone()))],
+                    ),
+                };
+                self.new_session_on(Machine::cloud(project_id), None, window, cx);
+                if let Some(card_id) = self.shown.clone()
+                    && let Some(session_id) = self
+                        .library
+                        .card(&card_id)
+                        .and_then(|c| c.sessions.first())
+                        .map(|s| s.id.clone())
+                    && let Some(tab) = self.live.get(&session_id).map(|l| l.tab)
+                {
+                    let group = self.workbench.read(cx).group_of(tab).unwrap_or(0);
+                    let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
+                    self.launcher.update(cx, |l, cx| {
+                        l.seed_draft_prompt(slot, group, Some(tab), seed, window, cx);
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -822,10 +983,13 @@ impl Sessions {
                 continue;
             };
             if let Some(project_id) = &session.cloud_project {
-                if !self.launcher.read(cx).is_cloud_live(project_id) {
-                    // Defer reopening until MachinePool marks this Cloud Machine Live,
-                    // keeping left-sidebar selection locked on this card and rendering
-                    // a dedicated pending skeleton instead of an empty blank composer.
+                let chat_plane_ready = self
+                    .launcher
+                    .update(cx, |l, cx| l.ensure_cloud_chat_plane(project_id, cx));
+                if !chat_plane_ready {
+                    // Fallback only when no authenticated Control Plane is
+                    // available yet: keep left-sidebar selection locked and
+                    // render the centered pending card rather than a blank draft.
                     self.pending_cloud_card = Some(PendingCloudCard {
                         project_id: project_id.clone(),
                         card_id: card.id.clone(),
@@ -1096,40 +1260,81 @@ impl Sessions {
         }
     }
 
-    /// Pane `tab` dropped on card `card` moves into it (last), or, with no
-    /// card, leaves for a card of its own in `place`.
+    /// Resolves the started session, owning card, and machine for a pane being
+    /// dragged from [`AgentBench`] so the sidebar can validate drop zones live.
+    pub fn pane_drag_source(&self, tab: Id) -> Option<PaneDragSource> {
+        let session_id = self.session_of_tab(tab).filter(|c| self.has_started(c))?;
+        let card = self.library.card_of(&session_id)?;
+        Some(PaneDragSource {
+            session_id,
+            card_id: card.id.clone(),
+            machine: card.machine.clone(),
+            shared: card.sessions.len() >= 2,
+        })
+    }
+
+    /// Handles a pane dragged by its header grip and dropped onto the sidebar:
+    /// - [`PaneDrop::CombineInto`]: merges the session into an existing card on
+    ///   the same machine (forming or expanding a multi-pane card).
+    /// - [`PaneDrop::Standalone`]: pulls the session out of a multi-pane card
+    ///   as its own standalone card at the requested gap/place, or repositions
+    ///   an already standalone card there.
     pub fn drop_pane(
         &mut self,
         tab: Id,
-        card: Option<&str>,
-        place: Place,
+        target: PaneDrop,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        // A new conversation not started stays in the card it was opened in.
-        let Some(session) = self.session_of_tab(tab).filter(|c| self.has_started(c)) else {
-            return;
+    ) -> bool {
+        let Some(source) = self.pane_drag_source(tab) else {
+            return false;
         };
-        let Some(from) = self.library.card_of(&session).map(|c| c.id.clone()) else {
-            return;
-        };
-        let moved = match card {
-            Some(card) if card != from => self.library.move_session(&session, card, None),
-            Some(_) => false,
-            None => self.library.take_out(&session, Some(place)).is_some(),
+        let (moved, combined_into) = match target {
+            PaneDrop::CombineInto { card_id } => {
+                if card_id == source.card_id {
+                    return false;
+                }
+                let can_combine = self.library.card(&card_id).is_some_and(|c| {
+                    !c.is_draft()
+                        && c.machine == source.machine
+                        && c.sessions.len() < CARD_SESSIONS
+                });
+                if !can_combine {
+                    return false;
+                }
+                let ok = self.library.move_session(&source.session_id, &card_id, None);
+                (ok, ok.then_some(card_id))
+            }
+            PaneDrop::Standalone { place, placement } => {
+                let target_place = place.unwrap_or_else(|| Place::loose(source.machine.clone()));
+                let dest = self
+                    .library
+                    .take_out_at(&source.session_id, Some(target_place), placement);
+                (dest.is_some(), None)
+            }
         };
         if !moved {
-            return;
+            return false;
         }
         // The card it left stays shown without it, unless it went.
-        if self.shown.as_deref() == Some(from.as_str()) && self.library.card(&from).is_some() {
-            self.show_card(&from, None, window, cx);
-        } else if let Some(card) = card {
-            self.show_card(card, Some(session), window, cx);
+        if let Some(card_id) = combined_into {
+            if self.shown.as_deref() == Some(source.card_id.as_str())
+                && self.library.card(&source.card_id).is_some()
+            {
+                self.show_card(&source.card_id, None, window, cx);
+            } else {
+                self.show_card(&card_id, Some(source.session_id), window, cx);
+            }
+        } else if source.shared
+            && self.shown.as_deref() == Some(source.card_id.as_str())
+            && self.library.card(&source.card_id).is_some()
+        {
+            self.show_card(&source.card_id, None, window, cx);
         } else {
             self.persist();
             cx.notify();
         }
+        true
     }
 
     /// Terminal `session` closes: its process ends (asked about first while a
@@ -1146,9 +1351,9 @@ impl Sessions {
         cx.notify();
     }
 
-    /// Card `id` leaves for the Archived list with its conversations; its
-    /// tabs close after it. Nothing archives while it works.
-    pub fn archive_card(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Removes card `id` from the sidebar and closes any open tabs for it.
+    /// Nothing is removed while it works.
+    pub fn remove_card(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(card) = self.library.card(id) else {
             return;
         };
@@ -1160,7 +1365,7 @@ impl Sessions {
             .iter()
             .filter_map(|c| self.live.get(&c.id).map(|l| l.tab))
             .collect();
-        if !self.library.archive_card(id) {
+        if !self.library.remove_card(id) {
             return;
         }
         for tab in tabs {
@@ -1170,7 +1375,7 @@ impl Sessions {
         cx.notify();
     }
 
-    pub fn archive_space(&mut self, space: &str, cx: &mut Context<Self>) {
+    pub fn remove_space(&mut self, space: &str, cx: &mut Context<Self>) {
         let cards: Vec<Card> = self
             .library
             .cards
@@ -1181,7 +1386,7 @@ impl Sessions {
         if cards.iter().any(|c| self.card_busy(c)) {
             return;
         }
-        if !self.library.archive_space(space) {
+        if !self.library.remove_space(space) {
             return;
         }
         for session in cards.iter().flat_map(|c| &c.sessions) {
@@ -1193,12 +1398,15 @@ impl Sessions {
         cx.notify();
     }
 
-    pub fn restore(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let cards = self.library.restore(index);
+    pub fn set_computer_identity(
+        &mut self,
+        key: String,
+        identity: crate::ui::components::ComputerIdentity,
+        cx: &mut Context<Self>,
+    ) {
+        self.library.set_computer_identity(key, identity);
         self.persist();
-        if let Some(card) = cards.first() {
-            self.show_card(card, None, window, cx);
-        }
+        self.launcher.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -1210,6 +1418,19 @@ impl Sessions {
         cx: &mut Context<Self>,
     ) {
         if self.library.move_to(id, place, before) {
+            self.persist();
+            cx.notify();
+        }
+    }
+
+    pub fn move_card_at(
+        &mut self,
+        id: &str,
+        place: Place,
+        placement: CardPlacement,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library.move_to_placement(id, place, placement) {
             self.persist();
             cx.notify();
         }
@@ -1487,22 +1708,11 @@ impl Sessions {
         };
         self.move_card(card, place, None, cx);
     }
-    pub(in crate::app) fn archive_for_test(&mut self, card: &str, cx: &mut Context<Self>) {
-        self.archive_card(card, cx);
+    pub(in crate::app) fn remove_for_test(&mut self, card: &str, cx: &mut Context<Self>) {
+        self.remove_card(card, cx);
     }
-    pub(in crate::app) fn archive_space_for_test(&mut self, space: &str, cx: &mut Context<Self>) {
-        self.archive_space(space, cx);
-    }
-    pub(in crate::app) fn restore_for_test(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.restore(index, window, cx);
-    }
-    pub(in crate::app) fn archived_len_for_test(&self) -> usize {
-        self.library.archived.len()
+    pub(in crate::app) fn remove_space_for_test(&mut self, space: &str, cx: &mut Context<Self>) {
+        self.remove_space(space, cx);
     }
     /// Whether every session of card `card` runs in a tab.
     pub(in crate::app) fn is_open_for_test(&self, card: &str) -> bool {

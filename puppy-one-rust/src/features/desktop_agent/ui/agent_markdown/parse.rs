@@ -255,9 +255,12 @@ fn inline_container<'a>(events: &mut std::iter::Peekable<Parser<'a>>, tag: Tag<'
         Tag::Link { dest_url, .. } => {
             Inline::Link(dest_url.to_string(), inlines(events, TagEnd::Link))
         }
-        Tag::Image { .. } => {
+        Tag::Image { dest_url, .. } => {
             let alt = inlines(events, TagEnd::Image);
-            Inline::Image(plain(&alt))
+            Inline::Image {
+                src: dest_url.to_string(),
+                alt: plain(&alt),
+            }
         }
         _ => Inline::Text(String::new()),
     }

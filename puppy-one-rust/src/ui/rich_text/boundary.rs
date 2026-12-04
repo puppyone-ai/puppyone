@@ -10,9 +10,18 @@ pub(super) type RowTextProvider = Rc<dyn Fn(usize) -> Option<String>>;
 
 pub(super) struct PaintedRun {
     pub(super) row_index: usize,
+    pub(super) local_index: usize,
     pub(super) text: SharedString,
     pub(super) layout: TextLayout,
     pub(super) join_before: &'static str,
+    /// Accumulated window-space Y translation applied by `gpui-fast` scroll
+    /// compositing since `layout` was painted (`0` on freshly prepainted rows).
+    pub(super) visual_offset_y: Pixels,
+}
+
+#[inline]
+pub(super) fn to_layout_space(window_point: Point<Pixels>, visual_offset_y: Pixels) -> Point<Pixels> {
+    Point::new(window_point.x, window_point.y - visual_offset_y)
 }
 
 #[derive(Clone, Debug)]
@@ -45,14 +54,15 @@ pub(super) fn capture_boundary(
         .iter()
         .find(|run| {
             let (top, bottom) = text_rows_extent(&run.layout);
-            window_point.y >= top && window_point.y < bottom
+            let local_y = window_point.y - run.visual_offset_y;
+            local_y >= top && local_y < bottom
         })
         .or_else(|| {
             // If the pointer landed in a vertical gap between blocks, anchor to
             // the preceding run (or the first visible run if above all text).
             runs.iter()
                 .rev()
-                .find(|run| text_rows_extent(&run.layout).0 <= window_point.y)
+                .find(|run| text_rows_extent(&run.layout).0 + run.visual_offset_y <= window_point.y)
         })
         .or_else(|| runs.first())?;
     let row_index = hit.row_index;
@@ -60,6 +70,7 @@ pub(super) fn capture_boundary(
     let mut split: Option<(usize, usize)> = None;
     for run in runs.iter().filter(|r| r.row_index == row_index) {
         let (top, bottom) = text_rows_extent(&run.layout);
+        let local_point = to_layout_space(window_point, run.visual_offset_y);
         let prev_end = row_text.len();
         if !row_text.is_empty() && !run.join_before.is_empty() && !run.text.is_empty() {
             row_text.push_str(run.join_before);
@@ -67,10 +78,10 @@ pub(super) fn capture_boundary(
         let run_start = row_text.len();
         row_text.push_str(&run.text);
         if split.is_none() {
-            if window_point.y < top {
+            if local_point.y < top {
                 split = Some((prev_end, run_start));
-            } else if window_point.y < bottom {
-                let rel = closest_index_for_position(&run.text, &run.layout, window_point);
+            } else if local_point.y < bottom {
+                let rel = closest_index_for_position(&run.text, &run.layout, local_point);
                 split = Some((run_start + rel, run_start + rel));
             }
         }
@@ -164,7 +175,12 @@ pub(super) fn copy_selected_text(
     // always up to date even before the next paint pass.
     let mut visible_rows: Vec<(usize, String)> = Vec::new();
     for run in &frame.runs {
-        let Some(range) = project_run_range(&run.text, &run.layout, anchor_pt, cursor_pt) else {
+        let Some(range) = project_run_range(
+            &run.text,
+            &run.layout,
+            to_layout_space(anchor_pt, run.visual_offset_y),
+            to_layout_space(cursor_pt, run.visual_offset_y),
+        ) else {
             continue;
         };
         let slice = &run.text[range];

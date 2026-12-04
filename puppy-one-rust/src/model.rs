@@ -90,24 +90,50 @@ pub struct Visibility {
     pub patterns: Vec<String>,
 }
 impl Visibility {
+    /// Pre-normalizes exclude globs once per batch traversal so large directory
+    /// rebuilds and Finder views avoid re-normalizing every pattern per entry.
+    pub(crate) fn normalized_patterns(&self) -> Vec<String> {
+        if self.show_hidden {
+            return Vec::new();
+        }
+        self.patterns
+            .iter()
+            .filter_map(|raw| {
+                let pattern = raw.trim().replace('\\', "/");
+                let pattern = pattern.trim_start_matches('/');
+                if pattern.is_empty() {
+                    return None;
+                }
+                if pattern.contains('/') {
+                    Some(pattern.to_owned())
+                } else {
+                    Some(format!("**/{pattern}"))
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn excluded_with(patterns: &[String], path: &Path) -> bool {
+        if patterns.is_empty() {
+            return false;
+        }
+        let lossy = path.to_string_lossy();
+        let text: std::borrow::Cow<'_, str> = if lossy.contains('\\') {
+            std::borrow::Cow::Owned(lossy.replace('\\', "/"))
+        } else {
+            lossy
+        };
+        patterns
+            .iter()
+            .any(|target| crate::formats::glob(target, &text))
+    }
+
     pub fn excluded(&self, path: &Path) -> bool {
         if self.show_hidden {
             return false;
         }
-        let text = path.to_string_lossy().replace('\\', "/");
-        self.patterns.iter().any(|raw| {
-            let pattern = raw.trim().replace('\\', "/");
-            let pattern = pattern.trim_start_matches('/');
-            if pattern.is_empty() {
-                return false;
-            }
-            let target = if pattern.contains('/') {
-                pattern.to_owned()
-            } else {
-                format!("**/{pattern}")
-            };
-            crate::formats::glob(&target, &text)
-        })
+        let patterns = self.normalized_patterns();
+        Self::excluded_with(&patterns, path)
     }
 }
 
@@ -240,10 +266,10 @@ impl Tree {
         tree
     }
     pub fn rebuild(&mut self) {
-        fn visit(nodes: &[Node], depth: usize, visibility: &Visibility, rows: &mut Vec<Row>) {
+        fn visit(nodes: &[Node], depth: usize, patterns: &[String], rows: &mut Vec<Row>) {
             let visible: Vec<&Node> = nodes
                 .iter()
-                .filter(|n| !visibility.excluded(&n.path))
+                .filter(|n| !Visibility::excluded_with(patterns, &n.path))
                 .collect();
             let names: Vec<(String, Option<String>)> = visible
                 .iter()
@@ -288,12 +314,13 @@ impl Tree {
                             status: true,
                         });
                     }
-                    visit(&n.children, depth + 1, visibility, rows);
+                    visit(&n.children, depth + 1, patterns, rows);
                 }
             }
         }
+        let patterns = self.visibility.normalized_patterns();
         self.rows.clear();
-        visit(&self.roots, 0, &self.visibility, &mut self.rows);
+        visit(&self.roots, 0, &patterns, &mut self.rows);
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         if !self.selection.is_empty() {
             let shown: HashSet<&Path> = self.rows.iter().map(|r| r.path.as_path()).collect();
@@ -337,17 +364,19 @@ impl Tree {
     /// immediate children of `path` (`""` for root or any loaded folder).
     pub fn visible_children(&self, path: &Path) -> Option<Vec<&Node>> {
         let children = self.loaded_children(path)?;
-        let mut visible: Vec<&Node> = children
+        let patterns = self.visibility.normalized_patterns();
+        let mut keyed: Vec<(String, &Node)> = children
             .iter()
-            .filter(|n| !self.visibility.excluded(&n.path))
+            .filter(|n| !Visibility::excluded_with(&patterns, &n.path))
+            .map(|n| (n.name.to_lowercase(), n))
             .collect();
-        visible.sort_by(|a, b| {
+        keyed.sort_by(|(a_low, a), (b_low, b)| {
             b.folder
                 .cmp(&a.folder)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a_low.cmp(b_low))
                 .then_with(|| a.name.cmp(&b.name))
         });
-        Some(visible)
+        Some(keyed.into_iter().map(|(_, n)| n).collect())
     }
     /// Read-only lookup of a node at `path`.
     pub fn find(&self, path: &Path) -> Option<&Node> {

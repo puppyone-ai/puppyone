@@ -1002,7 +1002,8 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
     draw(cx);
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
     assert!(cx.debug_bounds("inspector-tab-screen").is_some());
-    assert!(cx.debug_bounds("inspector-tab-changes").is_some());
+    assert!(cx.debug_bounds("inspector-computer-more").is_some());
+    assert!(cx.debug_bounds("inspector-tab-changes").is_none());
 
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
     cx.simulate_click(screen_tab, Modifiers::none());
@@ -1038,6 +1039,25 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
     let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
     cx.simulate_click(files_tab, Modifiers::none());
     draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
+
+    // Reopen Screen, then simulate a Cloud Computer without Desktop/Screen
+    // installed: the Screen tab hides and the drawer falls back to Files.
+    let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
+    cx.simulate_click(screen_tab, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Screen, cx));
+    });
+    sync_sandbox(&view, cx, &sandbox_json(false, false, false));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("inspector-tab-screen").is_none(),
+        "Cloud Computer without Screen installed must hide the Screen tab"
+    );
     view.read_with(cx, |s, cx| {
         assert!(s.right_shows(Surface::Files, cx));
         assert!(!s.cloud.read(cx).screen_shown(cx));

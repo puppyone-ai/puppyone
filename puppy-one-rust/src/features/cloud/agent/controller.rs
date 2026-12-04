@@ -26,7 +26,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -57,6 +57,10 @@ struct Saved {
     agent_id: Option<String>,
     #[serde(default)]
     visibility: Option<String>,
+    #[serde(default)]
+    owner_user_id: Option<String>,
+    #[serde(default)]
+    owner_name: Option<String>,
     pending: Option<Submission>,
 }
 
@@ -76,6 +80,7 @@ pub struct Hub {
     dir: PathBuf,
     storage: String,
     current_user: Option<String>,
+    team_machine: AtomicBool,
     idle_poll_ms: AtomicU64,
     agents: Mutex<BTreeSet<String>>,
     open: Mutex<HashMap<u64, String>>,
@@ -109,6 +114,7 @@ impl Hub {
             dir,
             storage,
             current_user,
+            team_machine: AtomicBool::new(false),
             idle_poll_ms: AtomicU64::new(IDLE_SHARED_POLL_MS),
             agents: Mutex::new(agents),
             open: Mutex::default(),
@@ -122,6 +128,50 @@ impl Hub {
     pub fn current_user(&self) -> Option<&str> {
         self.current_user.as_deref()
     }
+    /// Marks whether this Hub serves a shared Team Cloud Computer (as opposed
+    /// to the user's own Personal Cloud Computer).
+    pub fn set_team_machine(&self, team: bool) {
+        if self.team_machine.swap(team, Ordering::SeqCst) != team {
+            self.notify_all();
+        }
+    }
+    /// Whether this Hub serves a shared Team Cloud Computer.
+    pub fn is_team_machine(&self) -> bool {
+        self.team_machine.load(Ordering::SeqCst)
+    }
+    /// Updates a session's visibility (`"project"` or `"private"`) on the
+    /// server and immediately refreshes the local history snapshot.
+    pub fn set_session_visibility(
+        self: &Arc<Self>,
+        session_id: String,
+        shared: bool,
+        done: Box<dyn FnOnce(crate::workspace::cloud::agent::Result<Session>) + Send>,
+    ) {
+        let hub = self.clone();
+        let visibility = if shared { "project" } else { "private" };
+        std::thread::spawn(move || {
+            let result = hub.client.set_session_visibility(&session_id, visibility);
+            if let Ok(updated) = &result {
+                {
+                    let mut history = hub.history.lock().unwrap();
+                    if let Some(existing) = history.sessions.iter_mut().find(|s| s.id == updated.id)
+                    {
+                        existing.visibility = updated.visibility.clone();
+                        existing.owner_user_id = updated.owner_user_id.clone();
+                        existing.owner_name = updated.owner_name.clone();
+                        if !updated.updated_at.is_empty() {
+                            existing.updated_at = updated.updated_at.clone();
+                        }
+                    } else {
+                        history.sessions.insert(0, updated.clone());
+                    }
+                    history.revision += 1;
+                }
+                hub.notify_all();
+            }
+            done(result);
+        });
+    }
     #[cfg(test)]
     pub(crate) fn set_idle_poll_ms(&self, ms: u64) {
         self.idle_poll_ms.store(ms.max(20), Ordering::SeqCst);
@@ -130,6 +180,65 @@ impl Hub {
         for wake in self.wakes.lock().unwrap().values() {
             wake.notify();
         }
+    }
+    /// Upserts a confirmed run's session metadata (visibility, owner, title)
+    /// into the local history snapshot so the sidebar immediately reflects
+    /// newly created tasks without waiting for a full history poll.
+    fn upsert_session_from_run(&self, run: &Run, fallback_visibility: Option<&str>) {
+        if run.session_id.is_empty() {
+            return;
+        }
+        let visibility = run
+            .session_visibility
+            .clone()
+            .or_else(|| fallback_visibility.map(str::to_owned));
+        let owner_user_id = run
+            .session_owner_user_id
+            .clone()
+            .or_else(|| run.user_id.clone())
+            .or_else(|| self.current_user.clone());
+        let owner_name = run
+            .session_owner_name
+            .clone()
+            .or_else(|| run.sender_name.clone());
+        let prompt_title = Some(run.prompt.chars().take(80).collect::<String>())
+            .filter(|t| !t.trim().is_empty());
+        {
+            let mut history = self.history.lock().unwrap();
+            if let Some(existing) = history.sessions.iter_mut().find(|s| s.id == run.session_id) {
+                if visibility.is_some() {
+                    existing.visibility = visibility;
+                }
+                if owner_user_id.is_some() {
+                    existing.owner_user_id = owner_user_id;
+                }
+                if owner_name.is_some() {
+                    existing.owner_name = owner_name;
+                }
+                if existing.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                    existing.title = prompt_title;
+                }
+                if !run.updated_at.is_empty() {
+                    existing.updated_at = run.updated_at.clone();
+                }
+            } else {
+                history.sessions.insert(
+                    0,
+                    Session {
+                        id: run.session_id.clone(),
+                        agent_id: run.agent_id.clone(),
+                        title: prompt_title,
+                        mode: "cloud_pi".into(),
+                        visibility,
+                        owner_user_id,
+                        owner_name,
+                        updated_at: run.updated_at.clone(),
+                    },
+                );
+            }
+            history.revision += 1;
+        }
+        self.notify_all();
     }
     fn remember_agent(&self, agent: &str) {
         let mut agents = self.agents.lock().unwrap();
@@ -188,6 +297,15 @@ impl Hub {
     pub fn project(&self) -> &str {
         &self.client.project
     }
+    /// Whether this Hub currently has a live Compute-Plane `workbench_id`.
+    pub fn has_workbench(&self) -> bool {
+        self.client.has_workbench()
+    }
+    /// Attaches or refreshes the live Compute-Plane `workbench_id` on this Hub
+    /// without replacing the Hub or interrupting open chat controllers.
+    pub fn attach_workbench(&self, workbench: String) {
+        self.client.attach_workbench(workbench);
+    }
     /// The conversation `id` a link names, when this person can read it
     /// (`GET /agents/sessions/{id}/runs` is the Cloud's own check): `done`
     /// gets it, or `None` when it is unknown, not theirs or unreachable.
@@ -201,16 +319,28 @@ impl Hub {
         std::thread::spawn(move || {
             let found = hub.client.runs(&id).ok().and_then(|runs| {
                 let first = runs.first()?;
+                let last = runs.last()?;
                 Some(Session {
                     id: id.clone(),
                     agent_id: first.agent_id.clone(),
                     title: Some(first.prompt.chars().take(80).collect::<String>())
                         .filter(|t| !t.is_empty()),
                     mode: "cloud_pi".into(),
-                    visibility: first.session_visibility.clone(),
-                    owner_user_id: first.user_id.clone(),
-                    owner_name: first.sender_name.clone(),
-                    updated_at: runs.last()?.updated_at.clone(),
+                    visibility: last
+                        .session_visibility
+                        .clone()
+                        .or_else(|| first.session_visibility.clone()),
+                    owner_user_id: last
+                        .session_owner_user_id
+                        .clone()
+                        .or_else(|| first.session_owner_user_id.clone())
+                        .or_else(|| first.user_id.clone()),
+                    owner_name: last
+                        .session_owner_name
+                        .clone()
+                        .or_else(|| first.session_owner_name.clone())
+                        .or_else(|| first.sender_name.clone()),
+                    updated_at: last.updated_at.clone(),
                 })
             });
             done(found);
@@ -271,11 +401,15 @@ struct CoreState {
     runs: Vec<Run>,
     loading: bool,
     submitting: bool,
+    /// Compute Plane is currently waking (`ensure_workbench`) to accept this submission.
+    waking_compute: bool,
     /// `send` handed a prompt over; `submit` has not taken it yet.
     sending: bool,
     /// The composer's text (`state.draft`).
     draft: String,
     resolving: Option<String>,
+    visibility_updating: bool,
+    taken_over_notice: Option<String>,
     error: Option<String>,
     /// The failed request's HTTP status (`error.status`).
     error_status: Option<u16>,
@@ -374,8 +508,39 @@ impl Core {
     }
     /// A newer copy of a run; receipts without tools keep the known ones.
     fn accept(state: &mut CoreState, run: Run) {
-        if run.is_shared() {
-            state.saved.visibility = Some("project".into());
+        if let Some(vis) = run
+            .session_visibility
+            .as_deref()
+            .filter(|v| matches!(*v, "project" | "private"))
+        {
+            state.saved.visibility = Some(vis.to_owned());
+        }
+        if let Some(owner_id) = run
+            .session_owner_user_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            state.saved.owner_user_id = Some(owner_id.to_owned());
+        } else if state.saved.owner_user_id.is_none()
+            && let Some(uid) = run.user_id.as_deref().filter(|s| !s.is_empty())
+        {
+            state.saved.owner_user_id = Some(uid.to_owned());
+        }
+        if let Some(owner_name) = run
+            .session_owner_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            state.saved.owner_name = Some(owner_name.to_owned());
+        } else if state.saved.owner_name.is_none()
+            && let Some(sender) = run
+                .sender_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            state.saved.owner_name = Some(sender.to_owned());
         }
         if state
             .saved
@@ -411,6 +576,14 @@ impl Core {
             .session_visibility
             .clone()
             .or_else(|| old.and_then(|o| o.session_visibility.clone()));
+        let session_owner_user_id = run
+            .session_owner_user_id
+            .clone()
+            .or_else(|| old.and_then(|o| o.session_owner_user_id.clone()));
+        let session_owner_name = run
+            .session_owner_name
+            .clone()
+            .or_else(|| old.and_then(|o| o.session_owner_name.clone()));
         state.runs.retain(|r| r.id != run.id);
         state.runs.push(Run {
             tools: Some(tools),
@@ -418,13 +591,78 @@ impl Core {
             sender_name,
             sender_avatar_url,
             session_visibility,
+            session_owner_user_id,
+            session_owner_name,
             ..run
         });
         state.runs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        if state.taken_over_notice.is_some()
+            && state.runs.last().is_some_and(|last| {
+                last.user_id.is_some() && last.user_id == state.saved.owner_user_id
+            })
+        {
+            state.taken_over_notice = None;
+        }
+    }
+    /// Mirrors session-level metadata (visibility, owner) updated from sidebar
+    /// actions or background history polls into this open tab's state.
+    fn sync_from_history(&self, revision: u64) {
+        let session_id = {
+            let s = self.state.lock().unwrap();
+            if s.revision != revision {
+                return;
+            }
+            s.saved.session_id.clone()
+        };
+        let Some(session_id) = session_id else {
+            return;
+        };
+        let remote = self
+            .hub
+            .history()
+            .sessions
+            .into_iter()
+            .find(|s| s.id == session_id);
+        let Some(remote) = remote else {
+            return;
+        };
+        let mut changed = false;
+        self.patch(|s| {
+            if s.revision != revision {
+                return;
+            }
+            if let Some(vis) = remote.visibility.as_deref()
+                && s.saved.visibility.as_deref() != Some(vis)
+            {
+                s.saved.visibility = Some(vis.to_owned());
+                changed = true;
+            }
+            if let Some(owner_id) = remote.owner_user_id.as_deref().filter(|v| !v.is_empty())
+                && s.saved.owner_user_id.as_deref() != Some(owner_id)
+            {
+                s.saved.owner_user_id = Some(owner_id.to_owned());
+                changed = true;
+            }
+            if let Some(owner_name) = remote
+                .owner_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                && s.saved.owner_name.as_deref() != Some(owner_name)
+            {
+                s.saved.owner_name = Some(owner_name.to_owned());
+                changed = true;
+            }
+        });
+        if changed {
+            self.save();
+        }
     }
     fn confirm(&self, run: Run, revision: u64) -> bool {
         let agent = run.agent_id.clone();
+        let confirmed_run = run.clone();
         let mut confirmed = false;
+        let mut fallback_visibility = None;
         self.patch(|s| {
             if s.revision != revision {
                 return;
@@ -441,22 +679,31 @@ impl Core {
             s.saved.pending = None;
             s.clear_error();
             Self::accept(s, run);
+            fallback_visibility = s.saved.visibility.clone();
             confirmed = true;
         });
         if confirmed {
             self.hub.remember_agent(&agent);
             self.save();
             self.persist_transcript_cache();
+            self.hub
+                .upsert_session_from_run(&confirmed_run, fallback_visibility.as_deref());
         }
         confirmed
     }
     /// `load`: the pending receipt, the session's runs, its latest snapshot.
+    /// Fetches `runs` and the latest run's full `snapshot` (including tools)
+    /// before committing them in one atomic patch so reopening a chat never
+    /// paints a tool-less page first and jumps once tools arrive.
     fn load(self: &Arc<Self>) {
         let revision = self.revision();
         self.patch(|s| {
             s.loading = true;
             s.clear_error();
         });
+        let mut fetched_runs: Vec<Run> = Vec::new();
+        let mut fetched_last: Option<Run> = None;
+        let mut learned_agent: Option<String> = None;
         let result = (|| -> Result<(), crate::workspace::cloud::agent::Error> {
             let pending = self.state.lock().unwrap().saved.pending.clone();
             if let Some(pending) = pending {
@@ -475,33 +722,36 @@ impl Core {
                     return Ok(());
                 }
                 let last = runs.last().map(|r| r.id.clone());
-                let learned_agent = runs
+                learned_agent = runs
                     .iter()
                     .rev()
                     .find(|r| !r.agent_id.trim().is_empty())
                     .map(|r| r.agent_id.clone());
-                self.patch(|s| {
-                    for run in runs {
-                        Self::accept(s, run);
-                    }
-                });
-                if let Some(agent) = learned_agent {
-                    self.hub.remember_agent(&agent);
-                    self.save();
-                }
+                fetched_runs = runs;
                 if let Some(last) = last {
                     let next = self.hub.client.snapshot(&last)?;
-                    self.patch(|s| {
-                        if s.revision == revision {
-                            Self::accept(s, next);
-                        }
-                    });
+                    if self.revision() != revision {
+                        return Ok(());
+                    }
+                    fetched_last = Some(next);
                 }
             }
             Ok(())
         })();
+        if self.revision() == revision
+            && let Some(agent) = learned_agent
+        {
+            self.hub.remember_agent(&agent);
+            self.save();
+        }
         self.patch(|s| {
             if s.revision == revision {
+                for run in fetched_runs {
+                    Self::accept(s, run);
+                }
+                if let Some(next) = fetched_last {
+                    Self::accept(s, next);
+                }
                 if let Err(e) = result {
                     s.set_error(&e);
                 }
@@ -567,13 +817,22 @@ impl Core {
         };
         self.save();
         self.wake.notify();
+        let on_waking = || {
+            self.patch(|s| {
+                if s.revision == revision {
+                    s.waking_compute = true;
+                }
+            });
+        };
         let result = if pending.is_some() {
             match self.hub.client.receipt(&input.request_id) {
-                Err(e) if e.status == Some(404) => self.hub.client.submit(&input),
+                Err(e) if e.status == Some(404) => {
+                    self.hub.client.submit_with_progress(&input, on_waking)
+                }
                 other => other,
             }
         } else {
-            self.hub.client.submit(&input)
+            self.hub.client.submit_with_progress(&input, on_waking)
         };
         match result {
             Ok(run) => {
@@ -596,6 +855,7 @@ impl Core {
         self.patch(|s| {
             if s.revision == revision {
                 s.submitting = false;
+                s.waking_compute = false;
             }
         });
     }
@@ -725,6 +985,187 @@ impl Core {
             self.submit(text);
         }
     }
+    /// Changes a live session's visibility (`"project"` or `"private"`) on the
+    /// server. Pre-send drafts are mutated locally by `set_shared`.
+    fn update_visibility(self: &Arc<Self>, shared: bool) {
+        let (session_id, revision) = {
+            let mut s = self.state.lock().unwrap();
+            if s.saved.session_id.is_none() && s.runs.is_empty() && !s.submitting {
+                s.saved.visibility = if shared {
+                    Some("project".into())
+                } else {
+                    Some("private".into())
+                };
+                s.changed += 1;
+                drop(s);
+                self.save();
+                self.wake.notify();
+                return;
+            }
+            if s.visibility_updating {
+                return;
+            }
+            let Some(sid) = s.saved.session_id.clone() else {
+                return;
+            };
+            s.visibility_updating = true;
+            s.clear_error();
+            s.changed += 1;
+            (sid, s.revision)
+        };
+        self.wake.notify();
+        let visibility = if shared { "project" } else { "private" };
+        let result = self
+            .hub
+            .client
+            .set_session_visibility(&session_id, visibility);
+        match result {
+            Ok(session) => {
+                self.patch(|s| {
+                    if s.revision == revision {
+                        s.saved.visibility = session
+                            .visibility
+                            .clone()
+                            .or_else(|| Some(visibility.to_owned()));
+                        if session.owner_user_id.is_some() {
+                            s.saved.owner_user_id = session.owner_user_id.clone();
+                        }
+                        if session.owner_name.is_some() {
+                            s.saved.owner_name = session.owner_name.clone();
+                        }
+                        s.visibility_updating = false;
+                    }
+                });
+                self.save();
+                {
+                    let mut history = self.hub.history.lock().unwrap();
+                    if let Some(existing) =
+                        history.sessions.iter_mut().find(|s| s.id == session.id)
+                    {
+                        existing.visibility = session.visibility.clone();
+                        existing.owner_user_id = session.owner_user_id.clone();
+                        existing.owner_name = session.owner_name.clone();
+                        if !session.updated_at.is_empty() {
+                            existing.updated_at = session.updated_at.clone();
+                        }
+                        history.revision += 1;
+                    }
+                }
+                self.hub.notify_all();
+            }
+            Err(error) => {
+                self.patch(|s| {
+                    if s.revision == revision {
+                        s.visibility_updating = false;
+                        s.set_error(&error);
+                    }
+                });
+            }
+        }
+    }
+    /// Explicitly takes over a teammate's team-visible task so it becomes yours
+    /// (stopping any active run by the previous owner and unlocking the
+    /// composer). Falls back cleanly if talking to an older server without
+    /// `POST /agents/sessions/{id}/takeover`.
+    fn takeover_task(self: &Arc<Self>) {
+        let (session_id, active_run, revision) = {
+            let mut s = self.state.lock().unwrap();
+            if s.resolving.is_some() {
+                return;
+            }
+            let Some(sid) = s.saved.session_id.clone() else {
+                return;
+            };
+            let active = s
+                .runs
+                .last()
+                .filter(|r| r.active())
+                .map(|r| (r.id.clone(), r.stop_requested));
+            s.resolving = Some("takeover".into());
+            s.clear_error();
+            s.changed += 1;
+            (sid, active, s.revision)
+        };
+        self.wake.notify();
+        let me_id = self.hub.current_user().map(str::to_owned);
+        match self.hub.client.takeover_session(&session_id) {
+            Ok(session) => {
+                let notice_name = session
+                    .owner_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| crate::localization::t("cloud.agent.sender.you").to_owned());
+                self.patch(|s| {
+                    if s.revision == revision {
+                        s.saved.owner_user_id = session.owner_user_id.clone().or(me_id.clone());
+                        s.saved.owner_name = session.owner_name.clone();
+                        if session.visibility.is_some() {
+                            s.saved.visibility = session.visibility.clone();
+                        }
+                        s.taken_over_notice = Some(notice_name);
+                        s.resolving = None;
+                    }
+                });
+                self.save();
+                if let Some((run_id, _)) = active_run
+                    && let Ok(next) = self.hub.client.snapshot(&run_id)
+                {
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            Self::accept(s, next);
+                        }
+                    });
+                }
+                {
+                    let mut history = self.hub.history.lock().unwrap();
+                    if let Some(existing) =
+                        history.sessions.iter_mut().find(|s| s.id == session.id)
+                    {
+                        existing.owner_user_id = session.owner_user_id.clone().or(me_id);
+                        existing.owner_name = session.owner_name.clone();
+                        existing.visibility = session.visibility.clone();
+                        history.revision += 1;
+                    }
+                }
+                self.hub.notify_all();
+            }
+            Err(error) if matches!(error.status, Some(404 | 405)) => {
+                // Backward-compatible fallback for older cloud backends that
+                // do not yet expose `/agents/sessions/{id}/takeover`.
+                if let Some((run_id, already_stopping)) = active_run
+                    && !already_stopping
+                    && let Ok(run) = self.hub.client.stop(&run_id)
+                {
+                    self.patch(|s| {
+                        if s.revision == revision {
+                            Self::accept(s, run);
+                        }
+                    });
+                }
+                let notice_name = crate::localization::t("cloud.agent.sender.you").to_owned();
+                self.patch(|s| {
+                    if s.revision == revision {
+                        s.saved.owner_user_id = me_id.clone();
+                        s.saved.owner_name = None;
+                        s.taken_over_notice = Some(notice_name);
+                        s.resolving = None;
+                    }
+                });
+                self.save();
+                self.hub.notify_all();
+            }
+            Err(error) => {
+                self.patch(|s| {
+                    if s.revision == revision {
+                        s.resolving = None;
+                        s.set_error(&error);
+                    }
+                });
+            }
+        }
+    }
     /// The same decision UUID for a retried answer; a different answer to
     /// the same call is refused.
     fn approve(self: &Arc<Self>, call: String, allow: bool) {
@@ -774,6 +1215,7 @@ impl Core {
         let mut last_idle_sync = std::time::Instant::now();
         while self.alive() {
             let revision = self.revision();
+            self.sync_from_history(revision);
             let (run, shared_session) = {
                 let s = self.state.lock().unwrap();
                 let is_shared = s.saved.visibility.as_deref() == Some("project")
@@ -810,23 +1252,23 @@ impl Core {
                                     })
                                 };
                                 if changed {
+                                    let active_snapshot = latest_active
+                                        .as_deref()
+                                        .and_then(|active_id| self.hub.client.snapshot(active_id).ok());
+                                    if !self.alive() || self.revision() != revision {
+                                        continue;
+                                    }
                                     self.patch(|s| {
                                         if s.revision == revision {
                                             for run in runs {
                                                 Self::accept(s, run);
                                             }
+                                            if let Some(next) = active_snapshot {
+                                                Self::accept(s, next);
+                                            }
                                             s.reconnecting = false;
                                         }
                                     });
-                                    if let Some(active_id) = latest_active
-                                        && let Ok(next) = self.hub.client.snapshot(&active_id)
-                                    {
-                                        self.patch(|s| {
-                                            if s.revision == revision {
-                                                Self::accept(s, next);
-                                            }
-                                        });
-                                    }
                                     self.persist_transcript_cache();
                                     self.notify_publications();
                                     continue;
@@ -926,6 +1368,17 @@ impl Core {
     }
 }
 
+/// Coarse lifecycle badge for a Cloud task's top bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloudTaskStatus {
+    #[default]
+    Draft,
+    Running,
+    WaitingApproval,
+    Done,
+    Failed,
+}
+
 /// `CloudAgentState`: what a hosted chat shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CloudAgentState {
@@ -933,12 +1386,18 @@ pub struct CloudAgentState {
     pub agent_id: Option<String>,
     pub visibility: Option<String>,
     pub seed_title: Option<String>,
+    pub owner_user_id: Option<String>,
+    pub owner_name: Option<String>,
     pub current_user: Option<String>,
+    pub team_machine: bool,
+    pub visibility_updating: bool,
+    pub taken_over_notice: Option<String>,
     pub pending: Option<Submission>,
     pub draft: String,
     pub runs: Vec<Run>,
     pub loading: bool,
     pub submitting: bool,
+    pub waking_compute: bool,
     pub resolving: Option<String>,
     pub error: Option<String>,
     pub error_status: Option<u16>,
@@ -952,9 +1411,93 @@ impl CloudAgentState {
     pub fn running(&self) -> bool {
         self.runs.last().is_some_and(Run::active)
     }
-    /// Whether this conversation is a project-shared team channel.
+    /// Whether this task is visible to the team (`visibility == "project"`).
+    /// Note: locking a previously shared task clears `visibility` to `"private"`
+    /// on the session, so explicit `"private"` wins over older run snapshots.
     pub fn is_shared(&self) -> bool {
-        self.visibility.as_deref() == Some("project") || self.runs.iter().any(Run::is_shared)
+        match self.visibility.as_deref() {
+            Some("project") => true,
+            Some("private") => false,
+            _ => self.runs.last().is_some_and(Run::is_shared),
+        }
+    }
+    /// Whether this task currently belongs to the signed-in user (or is an
+    /// unsent draft / legacy task without owner attribution).
+    pub fn is_owner(&self) -> bool {
+        if self.session_id.is_none() && self.runs.is_empty() {
+            return true;
+        }
+        let Some(me) = self.current_user.as_deref().filter(|s| !s.is_empty()) else {
+            return true;
+        };
+        let owner = self
+            .owner_user_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.runs
+                    .last()
+                    .and_then(|r| r.session_owner_user_id.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                self.runs
+                    .first()
+                    .and_then(|r| r.user_id.as_deref())
+                    .filter(|s| !s.is_empty())
+            });
+        owner.is_none_or(|uid| uid == me)
+    }
+    /// Whether this task is currently owned by a teammate (read-only until the
+    /// user explicitly clicks Take Over or Starts a New Task from it).
+    pub fn is_teammate_task(&self) -> bool {
+        !self.is_owner()
+    }
+    /// Display name of the current task owner, when known.
+    pub fn owner_display_name(&self) -> Option<String> {
+        self.owner_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                self.runs
+                    .last()
+                    .and_then(|r| r.session_owner_name.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                self.runs
+                    .first()
+                    .and_then(|r| r.sender_name.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                self.owner_user_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|uid| uid.chars().take(8).collect())
+            })
+    }
+    /// Task status shown next to the title in the task header bar.
+    pub fn task_status(&self) -> CloudTaskStatus {
+        if self.runs.is_empty() && !self.submitting {
+            return CloudTaskStatus::Draft;
+        }
+        if let Some(last) = self.runs.last() {
+            match last.state.as_str() {
+                "waiting_approval" => CloudTaskStatus::WaitingApproval,
+                "queued" | "running" | "publishing" => CloudTaskStatus::Running,
+                "failed" | "conflict" | "outcome_unknown" => CloudTaskStatus::Failed,
+                _ => CloudTaskStatus::Done,
+            }
+        } else {
+            CloudTaskStatus::Running
+        }
     }
     /// Whether the currently active run was started by a teammate rather than
     /// the signed-in user.
@@ -1041,6 +1584,8 @@ impl CloudAgentController {
                 session_id: Some(session.id.clone()),
                 agent_id,
                 visibility,
+                owner_user_id: session.owner_user_id.clone(),
+                owner_name: session.owner_name.clone(),
                 pending: None,
             };
         } else if shared && saved.session_id.is_none() {
@@ -1113,12 +1658,18 @@ impl CloudAgentController {
             agent_id: s.saved.agent_id.clone(),
             visibility: s.saved.visibility.clone(),
             seed_title: s.seed_title.clone(),
+            owner_user_id: s.saved.owner_user_id.clone(),
+            owner_name: s.saved.owner_name.clone(),
             current_user: self.core.hub.current_user().map(str::to_owned),
+            team_machine: self.core.hub.is_team_machine(),
+            visibility_updating: s.visibility_updating,
+            taken_over_notice: s.taken_over_notice.clone(),
             pending: s.saved.pending.clone(),
             draft: s.draft.clone(),
             runs: s.runs.clone(),
             loading: s.loading,
             submitting: s.submitting || s.sending,
+            waking_compute: s.waking_compute,
             resolving: s.resolving.clone(),
             error: s.error.clone(),
             error_status: s.error_status,
@@ -1128,15 +1679,30 @@ impl CloudAgentController {
         }
     }
 
-    /// Toggles project-shared team channel mode before the first message is
-    /// sent; once a session exists on the server, its visibility is immutable.
+    /// Toggles task visibility before the first message is sent (for live
+    /// sessions use [`Self::update_visibility`]).
     pub fn set_shared(&self, shared: bool) {
         self.core.patch(|s| {
             if s.saved.session_id.is_none() && s.runs.is_empty() && !s.submitting {
-                s.saved.visibility = shared.then(|| "project".into());
+                s.saved.visibility = if shared {
+                    Some("project".into())
+                } else {
+                    Some("private".into())
+                };
             }
         });
         self.core.save();
+    }
+
+    /// Updates task visibility before or after the first message is sent.
+    pub fn update_visibility(&self, shared: bool) {
+        self.spawn(move |core| core.update_visibility(shared));
+    }
+
+    /// Transfers ownership of a teammate's team-visible task to the current
+    /// user so they can continue it directly.
+    pub fn takeover_task(&self) {
+        self.spawn(|core| core.takeover_task());
     }
 
     /// `setDraft(draft)`.

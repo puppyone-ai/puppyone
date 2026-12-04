@@ -413,6 +413,14 @@ impl StyledText {
         &self.layout
     }
 
+    /// PuppyOne patch: attach a previously measured [`TextLayout`] so scrolling
+    /// virtualized rows can skip `shape_text` and font resolution when content,
+    /// style, and wrap width are unchanged.
+    pub fn with_layout(mut self, layout: TextLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
     /// Set the styling attributes for the given text, as well as
     /// as any ranges of text that have had their style customized.
     pub fn with_default_highlights(

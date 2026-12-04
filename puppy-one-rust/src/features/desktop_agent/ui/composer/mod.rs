@@ -28,6 +28,7 @@ use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
+use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use gpui_kit::component::Sizable as _;
@@ -57,6 +58,18 @@ pub struct ComposerInput {
     pub composer_disabled: bool,
     /// The runtime takes attachments or workspace entries.
     pub accepts_files: bool,
+    /// Whether the composer highlights on workspace [`ResourceDrag`] hover
+    /// (both local workspaces and hosted Cloud Machines).
+    pub accepts_resource_drop: bool,
+    /// Render every reference as an inline `@path` mention chip without a
+    /// local 40px image thumbnail shelf (used by Cloud Agent conversations).
+    pub inline_only_references: bool,
+    /// Optional `团队可见 | 只有我` toggle shown in the leading toolbar slot for
+    /// empty Team Cloud drafts (when `!accepts_files`).
+    pub team_visibility: Option<bool>,
+    /// Renders a quiet fixed-runtime badge beside Send when `session_controls`
+    /// is empty (e.g. Cloud Agent sessions), keeping toolbar density consistent.
+    pub show_runtime_badge: bool,
     pub commands: Vec<SlashCommand>,
 }
 impl ComposerInput {
@@ -92,6 +105,10 @@ impl ComposerInput {
                     || c.workspace.files
                     || c.workspace.directories
             }),
+            accepts_resource_drop: !view.read_only,
+            inline_only_references: false,
+            team_visibility: None,
+            show_runtime_badge: false,
             commands: view.commands.clone(),
         }
     }
@@ -117,6 +134,8 @@ pub enum ComposerEvent {
     PickFiles,
     /// A slash command was chosen.
     Command(String),
+    /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
+    SetShared(bool),
 }
 impl EventEmitter<ComposerEvent> for ComposerView {}
 
@@ -401,6 +420,12 @@ impl ComposerView {
         (text, mentions)
     }
 
+    /// Whether `reference` belongs on the 40px visual image shelf rather than
+    /// as an inline `@path` mention chip.
+    pub(super) fn is_visual_media(&self, reference: &DraftReference) -> bool {
+        !self.data.inline_only_references && is_agent_media_reference(reference)
+    }
+
     /// `AgentPromptEditor`'s controlled sync: the controller's draft shows in
     /// the editor, and new non-media references become mentions at the caret.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -435,7 +460,7 @@ impl ComposerView {
         let insertions: Vec<(String, String)> = state
             .references
             .iter()
-            .filter(|reference| !is_agent_media_reference(reference))
+            .filter(|reference| !self.is_visual_media(reference))
             .filter(|reference| !existing.contains(&reference.id))
             .map(|reference| (reference.id.clone(), agent_prompt_mention_text(reference)))
             .collect();
@@ -498,7 +523,7 @@ impl ComposerView {
         let view = self.data.clone();
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
-        let attach = self.render_attach(&view, &a, cx);
+        let leading = self.render_leading(&view, &a, cx);
         let primary = self.render_primary_action(&view, &a, cx);
         let unified_control = self.render_unified_control(&view, cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
@@ -515,11 +540,13 @@ impl ComposerView {
             )
             .child(
                 composer_toolbar()
-                    .child(attach)
+                    .children(leading)
                     .child(div().flex_1())
                     .children(unified_control)
                     .child(primary),
             );
+        let drop_border = a.accent;
+        let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         div()
             .w_full()
             .min_w_0()
@@ -533,6 +560,19 @@ impl ComposerView {
                     .child(
                         composer_frame(&a, focused)
                             .when(view.composer_disabled, |d| d.opacity(0.72))
+                            .when(
+                                !view.composer_disabled && view.accepts_resource_drop,
+                                |card| {
+                                    card.drag_over::<ResourceDrag>(move |s, _, _, _| {
+                                        s.border_color(drop_border).bg(drop_surface)
+                                    })
+                                },
+                            )
+                            .when(!view.composer_disabled && view.accepts_files, |card| {
+                                card.drag_over::<ExternalPaths>(move |s, _, _, _| {
+                                    s.border_color(drop_border).bg(drop_surface)
+                                })
+                            })
                             .children(visual)
                             .child(body),
                     ),

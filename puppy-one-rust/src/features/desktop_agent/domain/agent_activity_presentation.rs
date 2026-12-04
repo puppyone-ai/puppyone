@@ -52,15 +52,34 @@ pub fn agent_activity_tool_id<A: ActivityFields + ?Sized>(activity: &A) -> Strin
     };
     let tool = trimmed(source).to_lowercase();
     let known = match tool.as_str() {
-        "bash" | "shell" | "command" => "bash",
-        "read" => "read",
-        "write" => "write",
-        "edit" | "apply_patch" | "patch" | "file-change" => "edit",
-        "glob" => "glob",
-        "grep" => "grep",
-        "search" | "websearch" => "search",
-        "list" => "list",
-        "webfetch" => "fetch",
+        "bash" | "shell" | "command" | "exec" | "terminal" | "run_command" | "runcommand"
+        | "execute_command" | "executecommand" | "bash_command" | "shell_command" => "bash",
+        "read" | "cat" | "head" | "tail" | "read_file" | "readfile" | "view" | "view_file"
+        | "viewfile" | "open_file" | "openfile" | "get_file" | "getfile" => "read",
+        "write" | "write_file" | "writefile" | "create_file" | "createfile" | "save_file"
+        | "savefile" => "write",
+        "edit"
+        | "apply_patch"
+        | "patch"
+        | "file-change"
+        | "file_change"
+        | "edit_file"
+        | "editfile"
+        | "replace"
+        | "str_replace"
+        | "str_replace_editor"
+        | "str_replace_based_edit_tool"
+        | "multi_edit"
+        | "multiedit"
+        | "update_file"
+        | "updatefile" => "edit",
+        "glob" | "find" | "fd" | "find_files" | "findfiles" | "find_by_name" => "glob",
+        "grep" | "rg" | "ripgrep" | "grep_search" | "grepsearch" | "file_search"
+        | "filesearch" | "code_search" | "codesearch" => "grep",
+        "search" | "websearch" | "web_search" => "search",
+        "list" | "ls" | "dir" | "list_dir" | "listdir" | "list_files" | "listfiles"
+        | "list_directory" | "listdirectory" | "readdir" | "read_dir" => "list",
+        "fetch" | "webfetch" | "web_fetch" | "browse" | "fetch_url" | "fetchurl" => "fetch",
         "reasoning" => "thinking",
         "plan" => "plan",
         _ => "",
@@ -323,17 +342,25 @@ pub fn command_metadata<A: ActivityFields + ?Sized>(activity: &A) -> (Option<f64
     (
         finite(&[
             (detail, "exitCode"),
+            (detail, "exit_code"),
+            (detail, "exit"),
             (metadata, "exitCode"),
+            (metadata, "exit_code"),
             (metadata, "exit"),
             (metadata, "code"),
         ]),
         finite(&[
             (detail, "duration"),
             (detail, "durationMs"),
+            (detail, "duration_ms"),
             (detail, "elapsedMs"),
+            (detail, "elapsed_ms"),
             (metadata, "duration"),
             (metadata, "durationMs"),
+            (metadata, "duration_ms"),
             (metadata, "elapsed"),
+            (metadata, "elapsedMs"),
+            (metadata, "elapsed_ms"),
         ]),
     )
 }

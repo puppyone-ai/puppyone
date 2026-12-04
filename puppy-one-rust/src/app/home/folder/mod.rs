@@ -15,18 +15,20 @@ pub(in crate::app) use computer::{ComputerKind, ComputerPower};
 
 use super::previews::{PreviewKind, ProjectAssetPreview};
 use crate::{
-    theme::{self, Theme},
+    theme::{self, FolderTone, Theme},
     ui::{
         appearance::ActiveAppearance as _,
-        components::{Icon, ProductIcon},
+        components::{
+            FOLDER_HOME_GRID_SIZE, FOLDER_HOME_LIST_SIZE, FolderIcon, Icon, ProductIcon,
+        },
     },
     workspace::cloud::catalog::Location,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 
-pub(super) const GRID_FOLDER_SIZE: (f32, f32) = (104., 78.);
-pub(super) const LIST_FOLDER_SIZE: (f32, f32) = (34., 26.);
+pub(super) const GRID_FOLDER_SIZE: (f32, f32) = FOLDER_HOME_GRID_SIZE;
+pub(super) const LIST_FOLDER_SIZE: (f32, f32) = FOLDER_HOME_LIST_SIZE;
 
 /// A Cloud Agent connected to a Cloud project (shown on the folder corner and
 /// named in its tile's tooltip).
@@ -201,57 +203,23 @@ pub(super) struct Tones {
     pub front: Rgba,
 }
 
-fn base_tones(t: Theme) -> Tones {
-    if t.dark {
-        Tones {
-            back: theme::mix(t.text, t.canvas, 0.20),
-            front: theme::mix(t.text, t.canvas, 0.32),
-        }
-    } else {
-        Tones {
-            back: theme::mix(t.text, t.canvas, 0.34),
-            front: theme::mix(t.text, t.canvas, 0.22),
-        }
-    }
-}
-
 /// Resting fill (`80%` back, `78%` front against `--po-canvas`).
+#[cfg(test)]
 pub(super) fn tones(t: Theme) -> Tones {
-    let base = base_tones(t);
+    let pal = t.folder_palette(FolderTone::Gray, false);
     Tones {
-        back: theme::mix(base.back, t.canvas, 0.80),
-        front: theme::mix(base.front, t.canvas, 0.78),
+        back: pal.back,
+        front: pal.front,
     }
 }
 
 /// Hovered / focused / menu-open fill (`90%` back, `88%` front against `--po-canvas`).
 pub(super) fn lit(t: Theme) -> Tones {
-    let base = base_tones(t);
+    let pal = t.folder_palette(FolderTone::Gray, true);
     Tones {
-        back: theme::mix(base.back, t.canvas, 0.90),
-        front: theme::mix(base.front, t.canvas, 0.88),
+        back: pal.back,
+        front: pal.front,
     }
-}
-
-/// Fades an unavailable (`0.4`) or offline (`0.5`) folder cleanly into `--po-canvas`.
-pub(super) fn faded(tones: Tones, strength: Option<f32>, t: Theme) -> Tones {
-    let Some(w) = strength else { return tones };
-    let fade = |c| theme::mix(c, t.canvas, w);
-    Tones {
-        back: fade(tones.back),
-        front: fade(tones.front),
-    }
-}
-
-fn layer(path: &'static str, w: f32, h: f32, color: Rgba) -> Svg {
-    svg()
-        .path(path)
-        .absolute()
-        .top_0()
-        .left_0()
-        .w(px(w))
-        .h(px(h))
-        .text_color(color)
 }
 
 /// `ProjectFolderGlyph`: `104 × 78` Grid folder or `34 × 26` compact List
@@ -320,34 +288,38 @@ impl RenderOnce for ProjectFolderGlyph {
         } else {
             GRID_FOLDER_SIZE
         });
-        let folder = faded(if self.is_lit { lit(t) } else { tones(t) }, self.fade, t);
         let paper = sheet::Paper::new(self.fade, t);
         let count = self.sheets.len();
-        let sheets: Vec<Div> = match count {
+        let sheets: Vec<AnyElement> = match count {
             0 => vec![],
             _ if self.compact => {
                 let (placements, order) = sheet::compact_sheet_placements(count);
                 order
                     .iter()
-                    .map(|&i| sheet::render_compact_sheet(placements[i], self.sheets[i], &paper))
+                    .map(|&i| {
+                        sheet::render_compact_sheet(placements[i], self.sheets[i], &paper)
+                            .into_any_element()
+                    })
                     .collect()
             }
             _ => {
                 let (placements, order) = sheet::grid_sheet_placements(count);
                 order
                     .iter()
-                    .map(|&i| sheet::render_grid_sheet(placements[i], self.sheets[i], &paper))
+                    .map(|&i| {
+                        sheet::render_grid_sheet(placements[i], self.sheets[i], &paper)
+                            .into_any_element()
+                    })
                     .collect()
             }
         };
-        div()
-            .relative()
-            .flex_none()
-            .w(px(w))
-            .h(px(h))
-            .child(layer("home/folder-back.svg", w, h, folder.back))
-            .children(sheets)
-            .child(layer("home/folder-front.svg", w, h, folder.front))
+        FolderIcon::gray()
+            .size(w, h)
+            .lit(self.is_lit)
+            .fade(self.fade)
+            .with_rim(false)
+            .theme(t)
+            .between_layers(sheets)
     }
 }
 

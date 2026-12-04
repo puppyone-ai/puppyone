@@ -180,6 +180,8 @@ pub enum AgentBenchEvent {
         root: PathBuf,
         path: String,
     },
+    /// A chat opened a web URL (`onOpenUrl`), e.g. in the Right Sidebar Browser.
+    OpenAgentUrl(String),
     /// The user closed the last remaining tab in the active project, leaving
     /// the workbench empty so the right sidebar can collapse cleanly.
     ClosedLastTab,
@@ -211,6 +213,20 @@ pub enum AgentBenchEvent {
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).
     GlobalPanesResized,
+    /// Start a fresh task on the Cloud Computer at `root`, seeded from an
+    /// existing teammate task.
+    ForkCloudTask {
+        root: PathBuf,
+        title: String,
+        owner_name: Option<String>,
+    },
+    /// A Cloud conversation signaled an explicit compute intent (debounced
+    /// typing or prompt submission) so the shell can silently wake the Cloud
+    /// sandbox/workspace without blocking the chat canvas.
+    CloudComputeIntent {
+        root: PathBuf,
+        submit: bool,
+    },
 }
 impl EventEmitter<AgentBenchEvent> for AgentBench {}
 pub struct AgentBench {
@@ -366,11 +382,16 @@ impl AgentBench {
         self.top_chrome = provider;
         cx.notify();
     }
-    /// Whether the active project currently displays a group tab header bar
-    /// (2+ tabs in any group, or split groups).
+    /// Whether the active project currently renders its own Row-1 header bar
+    /// (global ADE pane bar — including while showing a pending Cloud card — or
+    /// any group holding tabs). Must stay aligned with `view.rs`'s `show_header`
+    /// so `seam::agent_main_pane` never stacks a duplicate top bar above it.
     pub fn has_top_header(&self) -> bool {
-        self.project()
-            .is_some_and(|p| !p.loading && p.layout.groups.values().any(|g| !g.tabs.is_empty()))
+        self.project().is_some_and(|p| {
+            !p.loading
+                && (self.is_showing_global()
+                    || p.layout.groups.values().any(|g| !g.tabs.is_empty()))
+        })
     }
     #[cfg(test)]
     pub fn content_visible(&self) -> bool {

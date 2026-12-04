@@ -1,12 +1,12 @@
 //! GPUI wrapper elements for single-handle document selection:
 //! [`DocumentSelectionHost`] (viewport registration + one-pass projection) and
 //! `RowAnchor` (visual scroll anchor tracking across virtualized rows).
-use super::boundary::capture_boundary;
+use super::boundary::{capture_boundary, to_layout_space};
 use super::geometry::project_run_range;
 use super::selection::DocumentSelection;
 use gpui::{prelude::*, *};
 use gpui_kit::base::TextSelectionRegistration;
-use std::ops::Range;
+use std::rc::Rc;
 
 /// Element wrapper that records a visible row's top coordinate for scroll anchoring.
 pub(super) struct RowAnchor {
@@ -70,7 +70,7 @@ impl Element for RowAnchor {
         self.selection
             .frame
             .borrow_mut()
-            .record_row_top(self.row_index, bounds.origin.y);
+            .begin_row(self.row_index, bounds.origin.y);
         self.child
             .as_mut()
             .expect("RowAnchor child")
@@ -98,7 +98,8 @@ impl Element for RowAnchor {
 pub struct DocumentSelectionHost {
     id: ElementId,
     selection: DocumentSelection,
-    raw_scroll_y: Pixels,
+    scroll_y: Rc<dyn Fn() -> Pixels>,
+    on_bounds: Option<Rc<dyn Fn(Bounds<Pixels>)>>,
     child: Option<AnyElement>,
 }
 
@@ -106,15 +107,23 @@ impl DocumentSelectionHost {
     pub(super) fn new(
         id: impl Into<ElementId>,
         selection: DocumentSelection,
-        raw_scroll_y: Pixels,
+        scroll_y: Rc<dyn Fn() -> Pixels>,
         child: AnyElement,
     ) -> Self {
         Self {
             id: id.into(),
             selection,
-            raw_scroll_y,
+            scroll_y,
+            on_bounds: None,
             child: Some(child),
         }
+    }
+
+    /// Invoked in `prepaint` with the host's resolved viewport bounds immediately
+    /// before prepainting the child list (without mutating any GPUI entity).
+    pub fn on_bounds(mut self, callback: impl Fn(Bounds<Pixels>) + 'static) -> Self {
+        self.on_bounds = Some(Rc::new(callback));
+        self
     }
 }
 
@@ -160,6 +169,9 @@ impl Element for DocumentSelectionHost {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(on_bounds) = &self.on_bounds {
+            on_bounds(bounds);
+        }
         self.selection.frame.borrow_mut().begin_frame();
         // Clip the participant hitbox to the viewport so drag auto-scroll
         // measures against the visible scrollable bounds.
@@ -171,10 +183,12 @@ impl Element for DocumentSelectionHost {
             .expect("DocumentSelectionHost child")
             .prepaint(window, cx);
 
+        let raw_scroll_y = (self.scroll_y)();
         let is_active = self.selection.handle.snapshot(cx).is_some();
+        let row_count = self.selection.configured_row_count();
         let (scroll_offset, has_text, hit_runs) = {
             let mut frame = self.selection.frame.borrow_mut();
-            frame.update_scroll(bounds.origin, self.raw_scroll_y, is_active);
+            frame.finish_prepaint(bounds, raw_scroll_y, is_active, row_count);
             (
                 point(px(0.), frame.visual_scroll_y),
                 !frame.text_bounds.is_empty(),
@@ -209,24 +223,28 @@ impl Element for DocumentSelectionHost {
             let mut frame = self.selection.frame.borrow_mut();
             frame.projected.clear();
             if select_all {
-                let ranges = frame
+                let projected = frame
                     .runs
                     .iter()
-                    .map(|run| Some(0..run.text.len()))
+                    .map(|run| ((run.row_index, run.local_index), 0..run.text.len()))
                     .collect();
-                frame.projected = ranges;
+                frame.projected = projected;
                 self.selection.row_count.get() > 0 || !frame.runs.is_empty()
             } else if let Some(snapshot) = snapshot
                 && let Some(points) = snapshot.window_points()
             {
-                let ranges: Vec<Option<Range<usize>>> = frame
-                    .runs
-                    .iter()
-                    .map(|run| {
-                        project_run_range(&run.text, &run.layout, points.anchor(), points.cursor())
-                    })
-                    .collect();
-                let any_visible = ranges.iter().any(Option::is_some);
+                let mut projected = std::collections::HashMap::new();
+                for run in &frame.runs {
+                    if let Some(range) = project_run_range(
+                        &run.text,
+                        &run.layout,
+                        to_layout_space(points.anchor(), run.visual_offset_y),
+                        to_layout_space(points.cursor(), run.visual_offset_y),
+                    ) {
+                        projected.insert((run.row_index, run.local_index), range);
+                    }
+                }
+                let any_visible = !projected.is_empty();
                 if any_visible {
                     if frame
                         .anchor_boundary
@@ -247,7 +265,7 @@ impl Element for DocumentSelectionHost {
                         frame.cursor_boundary = Some(boundary);
                     }
                 }
-                frame.projected = ranges;
+                frame.projected = projected;
                 any_visible || frame.anchor_boundary.is_some() || frame.cursor_boundary.is_some()
             } else {
                 frame.clear_boundaries();

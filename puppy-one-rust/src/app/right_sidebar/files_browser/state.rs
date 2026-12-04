@@ -1,14 +1,17 @@
-//! Pure navigation state machine and Finder display formatters for the ADE
-//! View right-sidebar `Files` browser (`ade-computer-identity` v2.1).
+//! Pure navigation state machine, recursive tree search, long-path breadcrumb
+//! collapsing, and Finder display formatters for the ADE View right-sidebar
+//! `Files` browser (`ade-drawer-cleanup/v3.1.html`).
 //!
 //! Kept completely free of GPUI/window dependencies so history traversal,
-//! external-deletion fallback, responsive grid column math, and human date/size
-//! formatting can be exhaustively unit-tested.
-use crate::model::{Node, Tree};
+//! external-deletion fallback, long-path collapsing, search hits, responsive
+//! grid column math, and human date/size formatting can be exhaustively
+//! unit-tested.
+use crate::model::Tree;
 use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _};
 use std::path::{Path, PathBuf};
 
 const MAX_HISTORY: usize = 64;
+const MAX_SEARCH_HITS: usize = 80;
 
 /// Per-drawer Finder folder navigation state (resets automatically whenever the
 /// active workspace / computer changes).
@@ -149,27 +152,239 @@ impl BrowserNav {
     }
 }
 
-/// Filters `items` by a case-insensitive substring query (empty query returns
-/// all items in their Finder order).
-pub(super) fn filter_items<'a>(items: Vec<&'a Node>, query: &str) -> Vec<&'a Node> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return items;
-    }
-    items
-        .into_iter()
-        .filter(|n| n.name.to_lowercase().contains(&needle))
-        .collect()
+/// Result of collapsing a deep breadcrumb trail (`v3.1.html` "路径太长").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CollapsedBreadcrumbs {
+    /// Leading ancestor segments collapsed into the clickable `…` menu
+    /// (empty when the full trail fits).
+    pub hidden: Vec<(String, PathBuf)>,
+    /// Always-visible trailing segments (at least `[parent, current]` when
+    /// collapsed, or the full `[root, ...]` trail when short).
+    pub visible: Vec<(String, PathBuf)>,
 }
 
-/// Responsive `repeat(auto-fill, minmax(100px, 1fr))` column count matching
-/// `v2.1.html`'s `.grid` (`14px` horizontal padding each side, `4px` column gap).
+/// Collapses `[root_name, ...crumbs]` into `… › parent › current` whenever the
+/// full trail exceeds `max_visible` segments (matching `v3.1.html` `C2`).
+pub(super) fn collapse_breadcrumbs(
+    root_name: &str,
+    crumbs: &[(String, PathBuf)],
+    max_visible: usize,
+) -> CollapsedBreadcrumbs {
+    let mut all = Vec::with_capacity(1 + crumbs.len());
+    all.push((root_name.to_owned(), PathBuf::new()));
+    all.extend(crumbs.iter().cloned());
+    let keep = max_visible.max(2);
+    if all.len() <= keep {
+        return CollapsedBreadcrumbs {
+            hidden: Vec::new(),
+            visible: all,
+        };
+    }
+    let split = all.len() - 2;
+    let visible = all.split_off(split);
+    CollapsedBreadcrumbs {
+        hidden: all,
+        visible,
+    }
+}
+
+/// Flat, non-recursive projection of one child entry in the active folder.
+///
+/// Unlike [`crate::model::Node`] (which owns a recursive `children: Vec<Node>`
+/// subtree), [`BrowserEntry`] holds only the display fields needed by Grid and
+/// List rows and is materialized once per `(tree.id, tree.revision, folder)`
+/// inside [`DirectoryCache`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BrowserEntry {
+    pub path: PathBuf,
+    pub name: String,
+    /// Preformatted debug selector (`ade-files-item:<path>`).
+    pub selector: String,
+    pub folder: bool,
+    /// Preformatted human file size (`"42 KB"`), empty for folders.
+    pub size_text: String,
+    pub modified_ms: Option<i64>,
+}
+
+/// Revision-keyed projection cache for the active folder's visible children.
+///
+/// Prevents per-frame glob filtering, sorting, and recursive `Node` subtree
+/// cloning during 60–120 Hz scrolling and hover repaints.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DirectoryCache {
+    key: Option<(u64, u64, PathBuf)>,
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub entries: Vec<BrowserEntry>,
+    #[cfg(test)]
+    pub rebuilds: usize,
+}
+
+impl DirectoryCache {
+    /// Synchronizes the cached entries against `(tree.id, tree.revision, folder)`.
+    /// Returns `true` when the cache was rebuilt.
+    pub fn sync(&mut self, tree: &Tree, folder: &Path) -> bool {
+        if let Some((tid, rev, cached_folder)) = &self.key
+            && *tid == tree.id
+            && *rev == tree.revision
+            && cached_folder.as_path() == folder
+        {
+            return false;
+        }
+        self.key = Some((tree.id, tree.revision, folder.to_path_buf()));
+        self.error = (!folder.as_os_str().is_empty())
+            .then(|| tree.find(folder).and_then(|n| n.error.clone()))
+            .flatten();
+        match tree.visible_children(folder) {
+            None => {
+                self.loaded = false;
+                self.entries.clear();
+            }
+            Some(children) => {
+                self.loaded = true;
+                self.entries.clear();
+                self.entries.reserve(children.len());
+                for node in children {
+                    let selector = format!("ade-files-item:{}", node.path.to_string_lossy());
+                    let size_text = if node.folder {
+                        String::new()
+                    } else {
+                        node.size.map(format_byte_size).unwrap_or_default()
+                    };
+                    self.entries.push(BrowserEntry {
+                        path: node.path.clone(),
+                        name: node.name.clone(),
+                        selector,
+                        folder: node.folder,
+                        size_text,
+                        modified_ms: node.modified_ms,
+                    });
+                }
+            }
+        }
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
+        true
+    }
+}
+
+/// One flat recursive search match across loaded workspace folders (`v3.1.html` `C3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SearchHit {
+    pub path: PathBuf,
+    pub name: String,
+    /// Preformatted debug selector (`ade-files-search-hit:<path>`).
+    pub selector: String,
+    pub folder: bool,
+    /// Quiet parent folder location shown on the right (last 2 segments joined
+    /// with ` › `, e.g. `app › agent_sidebar` or `puppyone-qubits`).
+    pub location: String,
+}
+
+/// Revision- and query-keyed cache for recursive search matches so scrolling
+/// search results never re-walks the workspace tree.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SearchCache {
+    key: Option<(u64, u64, String, String)>,
+    pub hits: Vec<SearchHit>,
+    #[cfg(test)]
+    pub rebuilds: usize,
+}
+
+impl SearchCache {
+    pub fn sync(&mut self, tree: &Tree, root_name: &str, query: &str) -> bool {
+        let trimmed = query.trim();
+        if let Some((tid, rev, cached_root, cached_query)) = &self.key
+            && *tid == tree.id
+            && *rev == tree.revision
+            && cached_root == root_name
+            && cached_query == trimmed
+        {
+            return false;
+        }
+        self.key = Some((
+            tree.id,
+            tree.revision,
+            root_name.to_owned(),
+            trimmed.to_owned(),
+        ));
+        self.hits = search_tree(tree, root_name, trimmed);
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.key = None;
+        self.hits.clear();
+    }
+}
+
+/// Searches all loaded visible folders in `tree` for names matching `query`
+/// (case-insensitive substring), returning up to [`MAX_SEARCH_HITS`] matches
+/// with their short parent breadcrumb location.
+pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<SearchHit> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    let mut parents = vec![root_name.to_owned()];
+    fn walk(
+        tree: &Tree,
+        dir: &Path,
+        parents: &mut Vec<String>,
+        needle: &str,
+        hits: &mut Vec<SearchHit>,
+    ) {
+        if hits.len() >= MAX_SEARCH_HITS {
+            return;
+        }
+        let Some(children) = tree.visible_children(dir) else {
+            return;
+        };
+        let location = {
+            let start = parents.len().saturating_sub(2);
+            parents[start..].join(" › ")
+        };
+        for node in children {
+            if hits.len() >= MAX_SEARCH_HITS {
+                return;
+            }
+            if node.name.to_lowercase().contains(needle) {
+                let selector = format!("ade-files-search-hit:{}", node.path.to_string_lossy());
+                hits.push(SearchHit {
+                    path: node.path.clone(),
+                    name: node.name.clone(),
+                    selector,
+                    folder: node.folder,
+                    location: location.clone(),
+                });
+            }
+            if node.folder && node.loaded {
+                parents.push(node.name.clone());
+                walk(tree, &node.path, parents, needle, hits);
+                parents.pop();
+            }
+        }
+    }
+    walk(tree, Path::new(""), &mut parents, &needle, &mut hits);
+    hits
+}
+
+/// Responsive `repeat(auto-fill, minmax(82px, 1fr))` column count matching
+/// `v3.1.html`'s tighter `.g2` grid (`10px` horizontal padding each side, `4px`
+/// column gap) so icons stay compact and single-line labels fit cleanly.
 pub(super) fn grid_columns(pane_width: f32) -> usize {
     if !pane_width.is_finite() || pane_width <= 0. {
         return 4;
     }
-    let inner = (pane_width - 28.).max(100.);
-    ((inner + 4.) / 104.).floor().max(1.) as usize
+    let inner = (pane_width - 20.).max(82.);
+    ((inner + 4.) / 86.).floor().max(1.) as usize
 }
 
 /// Compact Finder file size (`42 KB`, `1.4 MB`, `880 B`).
@@ -208,7 +423,7 @@ pub(super) fn format_modified_date(
     yesterday_label: &str,
 ) -> String {
     let Some(dt) = Local.timestamp_millis_opt(modified_ms).single() else {
-        return "—".into();
+        return String::new();
     };
     let today = now.date_naive();
     let date = dt.date_naive();
@@ -233,6 +448,7 @@ pub(super) fn format_modified_date(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Node;
     use core::prelude::v1::test;
 
     fn sample_tree() -> Tree {
@@ -249,6 +465,13 @@ mod tests {
                         folder: true,
                         loaded: true,
                         path: PathBuf::from("dashboard/data"),
+                        children: vec![Node {
+                            name: "mod.rs".into(),
+                            folder: false,
+                            path: PathBuf::from("dashboard/data/mod.rs"),
+                            size: Some(1_024),
+                            ..Default::default()
+                        }],
                         ..Default::default()
                     },
                     Node {
@@ -314,6 +537,105 @@ mod tests {
     }
 
     #[test]
+    fn long_breadcrumbs_collapse_leading_ancestors_into_ellipsis_menu() {
+        let short = vec![
+            ("src".into(), PathBuf::from("src")),
+            ("app".into(), PathBuf::from("src/app")),
+        ];
+        let c_short = collapse_breadcrumbs("repo", &short, 3);
+        assert!(c_short.hidden.is_empty());
+        assert_eq!(c_short.visible.len(), 3);
+
+        let deep = vec![
+            ("puppy-one-rust".into(), PathBuf::from("puppy-one-rust")),
+            ("src".into(), PathBuf::from("puppy-one-rust/src")),
+            ("app".into(), PathBuf::from("puppy-one-rust/src/app")),
+            (
+                "agent_sidebar".into(),
+                PathBuf::from("puppy-one-rust/src/app/agent_sidebar"),
+            ),
+        ];
+        let c_deep = collapse_breadcrumbs("puppyone-qubits", &deep, 3);
+        assert_eq!(
+            c_deep.hidden,
+            vec![
+                ("puppyone-qubits".into(), PathBuf::new()),
+                ("puppy-one-rust".into(), PathBuf::from("puppy-one-rust")),
+                ("src".into(), PathBuf::from("puppy-one-rust/src")),
+            ]
+        );
+        assert_eq!(
+            c_deep.visible,
+            vec![
+                ("app".into(), PathBuf::from("puppy-one-rust/src/app")),
+                (
+                    "agent_sidebar".into(),
+                    PathBuf::from("puppy-one-rust/src/app/agent_sidebar")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn recursive_search_returns_nested_matches_with_parent_location() {
+        let tree = sample_tree();
+        let hits = search_tree(&tree, "workspace", "mod");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "mod.rs");
+        assert_eq!(hits[0].location, "dashboard › data");
+        assert_eq!(hits[0].selector, "ade-files-search-hit:dashboard/data/mod.rs");
+
+        let root_hits = search_tree(&tree, "workspace", "readme");
+        assert_eq!(root_hits.len(), 1);
+        assert_eq!(root_hits[0].name, "README.md");
+        assert_eq!(root_hits[0].location, "workspace");
+    }
+
+    #[test]
+    fn directory_and_search_caches_reuse_entries_until_revision_or_folder_changes() {
+        let mut tree = sample_tree();
+        let mut dir_cache = DirectoryCache::default();
+
+        assert!(dir_cache.sync(&tree, Path::new("")));
+        assert_eq!(dir_cache.rebuilds, 1);
+        assert!(dir_cache.loaded);
+        assert_eq!(dir_cache.entries.len(), 2);
+        assert_eq!(dir_cache.entries[0].name, "dashboard");
+        assert!(dir_cache.entries[0].folder);
+        assert_eq!(dir_cache.entries[0].size_text, "");
+        assert_eq!(dir_cache.entries[1].name, "README.md");
+        assert_eq!(dir_cache.entries[1].size_text, "2 KB");
+
+        // Repeated syncs at the same `(tree.id, tree.revision, folder)` are O(1) no-ops.
+        assert!(!dir_cache.sync(&tree, Path::new("")));
+        assert!(!dir_cache.sync(&tree, Path::new("")));
+        assert_eq!(dir_cache.rebuilds, 1);
+
+        // Navigating to a subfolder rebuilds once.
+        assert!(dir_cache.sync(&tree, Path::new("dashboard")));
+        assert_eq!(dir_cache.rebuilds, 2);
+        assert_eq!(dir_cache.entries.len(), 2);
+        assert_eq!(dir_cache.entries[0].name, "data");
+        assert_eq!(dir_cache.entries[1].name, "dashboard.html");
+
+        // Mutating the tree bumps `tree.revision` and invalidates the cache.
+        tree.roots[0].children.retain(|n| n.name != "data");
+        tree.rebuild();
+        assert!(dir_cache.sync(&tree, Path::new("dashboard")));
+        assert_eq!(dir_cache.rebuilds, 3);
+        assert_eq!(dir_cache.entries.len(), 1);
+
+        // Search cache behaves identically across repeated queries and revisions.
+        let mut search_cache = SearchCache::default();
+        assert!(search_cache.sync(&tree, "workspace", "dash"));
+        assert_eq!(search_cache.rebuilds, 1);
+        assert!(!search_cache.sync(&tree, "workspace", "  dash  "));
+        assert_eq!(search_cache.rebuilds, 1);
+        assert!(search_cache.sync(&tree, "workspace", "readme"));
+        assert_eq!(search_cache.rebuilds, 2);
+    }
+
+    #[test]
     fn external_folder_deletion_climbs_to_nearest_existing_ancestor() {
         let mut tree = sample_tree();
         let mut nav = BrowserNav::default();
@@ -329,9 +651,9 @@ mod tests {
 
     #[test]
     fn responsive_grid_columns_and_byte_size_formatting() {
-        assert_eq!(grid_columns(560.), 5);
-        assert_eq!(grid_columns(420.), 3);
-        assert_eq!(grid_columns(320.), 2);
+        assert_eq!(grid_columns(560.), 6);
+        assert_eq!(grid_columns(420.), 4);
+        assert_eq!(grid_columns(320.), 3);
         assert_eq!(grid_columns(120.), 1);
 
         assert_eq!(format_byte_size(512), "512 B");

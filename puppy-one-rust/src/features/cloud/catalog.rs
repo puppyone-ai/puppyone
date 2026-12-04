@@ -180,6 +180,13 @@ pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
 }
 
 impl CloudCatalog {
+    /// Loaded project entries (`State::Ready`), or an empty slice otherwise.
+    pub fn projects(&self) -> &[CloudEntry] {
+        match &self.state {
+            State::Ready(entries) => entries,
+            _ => &[],
+        }
+    }
     /// A new launch's catalog: nothing loaded for any account yet.
     #[cfg(test)]
     pub fn forget(&mut self) {

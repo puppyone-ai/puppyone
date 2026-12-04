@@ -117,6 +117,7 @@ pub fn monochrome_mark(
         .justify_center()
         .rounded(px(3.));
     let mark = match runtime {
+        AgentMark::PuppyOne => Some("agents/built-in-agent.svg"),
         AgentMark::Codex => Some(CHATGPT_MARK),
         AgentMark::Claude => Some("agents/claude-code.svg"),
         AgentMark::Cursor => Some("agents/cursor-monochrome.svg"),
@@ -138,7 +139,11 @@ pub fn monochrome_mark(
         _ => 1.,
     };
     slot.when(runtime == AgentMark::OpenCode, |d| d.bg(canvas))
-        .child(brand_image(runtime, dark, size * scale).flex_shrink_0())
+        .child(
+            brand_image(runtime, dark, size * scale)
+                .grayscale(true)
+                .flex_shrink_0(),
+        )
 }
 /// What `AgentLauncherIcon` draws: an Agent brand or the shell. (Native chats
 /// always know their runtime, so the product's chat fallback glyph is unused.)

@@ -106,10 +106,14 @@ impl DocksView {
             let selector = format!("agent-approval-detail:{text}");
             div()
                 .debug_selector(move || selector)
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(7.))
+                .bg(a.code_surface)
                 .font_family(theme::mono())
                 .text_size(px(m.right.code))
-                .line_height(px(m.right.code * 1.5))
-                .text_color(a.text_muted)
+                .line_height(px(m.right.code * 1.55))
+                .text_color(a.text)
                 .whitespace_normal()
                 .child(text)
         };

@@ -10,7 +10,7 @@ fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
-    view.update(cx, |v, _| v.reduce_motion = true);
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
     cx.simulate_resize(size(px(760.), px(720.)));
 
     let stream_text = |text: &str, completed: bool| {
@@ -40,7 +40,7 @@ fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion
     //    must NOT inject a phantom empty line (+line_height jump).
     show(&view, stream_text("第一段中文说明文字。", false), cx);
     settle_stream(cx);
-    let row_id = view.read_with(cx, |v, _| v.rows[0].row.id.clone());
+    let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
     let row_sel = leak(format!("agent-row:{row_id}"));
     let h_single = cx.debug_bounds(row_sel).expect("row bounds").size.height;
 
@@ -116,6 +116,8 @@ fn live_tail_disappearance_does_not_reset_scroll_when_scrolled_up(cx: &mut TestA
     draw(cx);
     assert_eq!(
         view.read_with(cx, |v, _| v
+            .model
+            .borrow()
             .row_signatures
             .last()
             .map(|(id, _)| id.clone()))

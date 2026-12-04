@@ -47,6 +47,9 @@ impl AssetSource for Assets {{
         if path.starts_with("file-icons/") {{
             return Ok(crate::file_kind::glyph_svg(path).map(Cow::Owned));
         }}
+        if path.starts_with("file-tiles/") {{
+            return Ok(crate::ui::components::file_tile_svg(path).map(Cow::Owned));
+        }}
         if let Some(svg) = stroke_variant(path) {{
             return Ok(Some(Cow::Owned(svg)));
         }}

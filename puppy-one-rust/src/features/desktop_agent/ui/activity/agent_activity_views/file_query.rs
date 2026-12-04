@@ -88,13 +88,20 @@ fn file_query_subject(activity: &Part, step_kind: AgentToolStepKind) -> Option<S
         ]);
         let scope = first_trimmed(&[input.text("path"), detail.text("path")]);
         if !pattern.is_empty() {
-            let context = (!scope.is_empty())
-                .then(|| tf("agent.toolStep.searchScope", &[("path", Arg::Text(scope))]));
-            return Some(StepSubject::code(&pattern, context));
+            let text = if scope.is_empty() {
+                format!("“{pattern}”")
+            } else {
+                let in_scope = tf("agent.toolStep.searchScope", &[("path", Arg::Text(scope))]);
+                format!("“{pattern}” {in_scope}")
+            };
+            return Some(StepSubject::text(&text));
         }
     }
     let path = path_for_activity(activity);
     if !path.is_empty() {
+        if step_kind == AgentToolStepKind::List {
+            return Some(StepSubject::text(&path));
+        }
         return Some(StepSubject::path(&path));
     }
     let summary = agent_activity_summary(activity);

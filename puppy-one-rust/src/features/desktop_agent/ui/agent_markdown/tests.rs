@@ -1,18 +1,19 @@
 use super::{
-    ast::*, autolink::autolink, blocks::*, inline::*, language, parse::parse, render, table::*,
+    RenderActions, ast::*, autolink::autolink, blocks::*, inline::*, language, parse::parse,
+    reference::*, render, render_with_actions, table::*,
 };
 use core::prelude::v1::test;
 use gpui::{prelude::*, *};
 
 #[test]
 fn block_margins_collapse_like_the_product_document() {
-    // p → ul: the paragraph's 0.75em wins over the list's 0.5em;
-    // ul → table 10px.
+    // p → ul: paragraph's 10px wins over list's 8px;
+    // ul → table: table's 12px wins.
     let blocks = parse("Two follow-ups:\n\n- one\n- two\n\n| A | B |\n| - | - |\n| c | d |");
     assert_eq!(blocks.len(), 3);
     let gap = |a: &Block, b: &Block| edge_bottom(a).max(edge_top(b));
-    assert!((gap(&blocks[0], &blocks[1]) - em(0.75)).abs() < 0.01);
-    assert!((gap(&blocks[1], &blocks[2]) - 10.).abs() < 0.01);
+    assert!((gap(&blocks[0], &blocks[1]) - 10.).abs() < 0.01);
+    assert!((gap(&blocks[1], &blocks[2]) - 12.).abs() < 0.01);
     let Block::List { items, .. } = &blocks[1] else {
         panic!("list")
     };
@@ -31,8 +32,8 @@ fn headings_keep_their_level_and_stand_clear_of_the_text_before() {
     assert!(matches!(blocks[1], Block::Heading(1, _)));
     assert!(matches!(blocks[3], Block::Heading(3, _)));
     let gap = |a: &Block, b: &Block| edge_bottom(a).max(edge_top(b));
-    assert!((gap(&blocks[0], &blocks[1]) - em(20. / 14.)).abs() < 0.01);
-    assert!((gap(&blocks[1], &blocks[2]) - em(0.75)).abs() < 0.01);
+    assert!((gap(&blocks[0], &blocks[1]) - 20.).abs() < 0.01);
+    assert!((edge_bottom(&blocks[1]) - 4.).abs() < 0.01);
 }
 
 #[test]
@@ -44,8 +45,9 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
     let palette = Palette {
         text: Rgba::default(),
         strong: Rgba::default(),
+        link: Rgba::default(),
     };
-    let mut out = (String::new(), vec![], vec![]);
+    let mut out = Flattened::default();
     flatten(
         inlines,
         true,
@@ -53,21 +55,28 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
         &mut out,
         (FontWeight::NORMAL, false, false, None),
     );
-    // Inline code is its own monospace run, with no padding around it.
-    assert!(out.0.contains("Use pad and"), "{}", out.0);
+    // Inline code is its own monospace run backed by a rounded inline pill.
+    assert!(
+        out.text.replace('\u{2009}', "").contains("Use pad and"),
+        "{}",
+        out.text
+    );
     let code = out
-        .1
+        .runs
         .iter()
         .scan(0, |at, run| {
             let start = *at;
             *at += run.len;
             Some((start..*at, run))
         })
-        .find(|(range, _)| &out.0[range.clone()] == "pad")
+        .find(|(range, _)| out.text[range.clone()].replace('\u{2009}', "") == "pad")
         .expect("inline code run");
     assert_eq!(code.1.font.family.as_ref(), crate::theme::mono());
-    assert_eq!(out.2.len(), 1, "only the https link is navigable");
-    assert_eq!(out.1.iter().map(|r| r.len).sum::<usize>(), out.0.len());
+    assert!(code.1.background_color.is_none());
+    assert_eq!(out.code_pills, vec![code.0]);
+    assert_eq!(out.links.len(), 1, "only the https link is navigable");
+    assert_eq!(out.chips.len(), 1, "the https link is decorated as an inline chip");
+    assert_eq!(out.runs.iter().map(|r| r.len).sum::<usize>(), out.text.len());
 }
 
 /// `Agent Markdown renderer`: GFM tables, task lists, nested lists,
@@ -109,12 +118,13 @@ fn gfm_blocks_parse_and_unsafe_content_stays_inert() {
     let palette = Palette {
         text: Rgba::default(),
         strong: Rgba::default(),
+        link: Rgba::default(),
     };
     let mut targets = 0;
     let mut images = vec![];
     for block in &blocks {
         if let Block::Paragraph { inlines, .. } = block {
-            let mut out = (String::new(), vec![], vec![]);
+            let mut out = Flattened::default();
             flatten(
                 inlines,
                 true,
@@ -122,9 +132,9 @@ fn gfm_blocks_parse_and_unsafe_content_stays_inert() {
                 &mut out,
                 (FontWeight::NORMAL, false, false, None),
             );
-            targets += out.2.len();
+            targets += out.links.len();
             images.extend(inlines.iter().filter_map(|i| match i {
-                Inline::Image(alt) => Some(alt.clone()),
+                Inline::Image { alt, .. } => Some(alt.clone()),
                 _ => None,
             }));
         }
@@ -334,10 +344,233 @@ fn an_answer_names_its_language_and_its_table_viewport_takes_the_keyboard(
     cx.simulate_keystrokes("left left");
     draw(cx);
     assert_eq!(grid(cx), start, "never before the start");
+
+    // A narrow table that fits inside the column does not claim a tab stop or
+    // focus box when clicked.
+    let narrow = "| Col | N |\n| --- | --- |\n| Foo | 9 |";
+    let (_, narrow_cx) = cx.add_window_view(|_, _| Answer(narrow));
+    draw(narrow_cx);
+    let narrow_vp = narrow_cx.debug_bounds("agent-markdown-table-scroll").unwrap();
+    let narrow_grid = narrow_cx.debug_bounds("agent-markdown-table-grid").unwrap();
+    assert!(
+        narrow_grid.size.width <= narrow_vp.size.width + px(0.5),
+        "narrow table fits without horizontal overflow"
+    );
+    narrow_cx.update(|w, cx| w.focus_next(cx));
+    draw(narrow_cx);
+    assert!(
+        narrow_cx.update(|w, _cx| w.focused(_cx).is_none()),
+        "a non-overflowing table must not steal focus"
+    );
 }
 
 #[test]
-fn table_columns_share_extra_width_in_proportion() {
-    assert_eq!(column_widths(&[100., 100.], 300.), vec![150., 150.]);
+fn table_columns_size_to_content_and_detect_numeric_cells() {
+    // Medium 2-column table stays content-sized instead of stretching to 660px.
+    assert_eq!(column_widths(&[240., 100.], 660.), vec![240., 100.]);
+    // Very tiny table gently lifts to the calm minimum floor (~48%, capped at 320px).
+    assert_eq!(column_widths(&[80., 80.], 660.), vec![160., 160.]);
+    // Wide table preserves natural widths for horizontal scrolling.
     assert_eq!(column_widths(&[200., 300.], 400.), vec![200., 300.]);
+
+    assert!(is_numeric_cell("9"));
+    assert!(is_numeric_cell(" 35 "));
+    assert!(is_numeric_cell("$1,024.50"));
+    assert!(is_numeric_cell("+42%"));
+    assert!(!is_numeric_cell("排除 .git/ 目录"));
+    assert!(!is_numeric_cell(""));
+}
+
+#[test]
+fn reference_classifier_converts_file_links_code_paths_and_urls_without_false_positives() {
+    // Explicit Markdown file link preserves authored human label & full path tooltip.
+    let svg = classify_link(
+        "/Users/supersayajin/Documents/Codex/outputs/Blackstar-mark.svg",
+        "完整 SVG",
+    )
+    .expect("svg file link");
+    assert_eq!(svg.label, "完整 SVG");
+    assert_eq!(
+        svg.tooltip,
+        "/Users/supersayajin/Documents/Codex/outputs/Blackstar-mark.svg"
+    );
+    assert_eq!(
+        svg.target,
+        Target::File {
+            path: "/Users/supersayajin/Documents/Codex/outputs/Blackstar-mark.svg".into(),
+            line: None,
+            kind: FileChipKind::Image,
+        }
+    );
+
+    // Raw file:// URL link with line range shortens to basename:range and decodes path.
+    let rust = classify_link(
+        "file:///Users/demo/project/src/agent_markdown/table.rs#L10-L25",
+        "file:///Users/demo/project/src/agent_markdown/table.rs#L10-L25",
+    )
+    .expect("file:// rust link");
+    assert_eq!(rust.label, "table.rs:L10-25");
+    assert_eq!(
+        rust.tooltip,
+        "/Users/demo/project/src/agent_markdown/table.rs:L10-25"
+    );
+    assert_eq!(
+        strip_file_line_anchor("file:///Users/demo/project/src/agent_markdown/table.rs#L10-L25"),
+        "/Users/demo/project/src/agent_markdown/table.rs"
+    );
+
+    // Inline code path upgrades cleanly while ordinary code identifiers stay plain.
+    let code_path =
+        classify_inline_code_path("src/features/desktop_agent/ui/agent_markdown/table.rs:230")
+            .expect("inline code path");
+    assert_eq!(code_path.label, "table.rs:230");
+    assert_eq!(
+        code_path.target,
+        Target::File {
+            path: "src/features/desktop_agent/ui/agent_markdown/table.rs".into(),
+            line: Some("230".into()),
+            kind: FileChipKind::Code,
+        }
+    );
+    assert!(classify_inline_code_path("pad").is_none());
+    assert!(classify_inline_code_path("AgentTheme").is_none());
+    assert!(classify_inline_code_path("cargo test -p po-app").is_none());
+    assert!(classify_inline_code_path("/api/v1").is_none());
+    assert!(classify_inline_code_path("13/12").is_none());
+    assert!(classify_inline_code_path("std::path::Path").is_none());
+
+    // Web URLs normalize cleanly; unsafe schemes stay rejected.
+    let web = classify_link("http://localhost:3000/dashboard/", "").expect("localhost url");
+    assert_eq!(web.label, "localhost:3000/dashboard");
+    assert!(matches!(web.target, Target::Web { .. }));
+    assert!(classify_link("javascript:alert(1)", "bad").is_none());
+}
+
+struct InteractiveAnswer {
+    markdown: String,
+    actions: RenderActions,
+}
+impl Render for InteractiveAnswer {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        use crate::ui::appearance::ActiveAppearance as _;
+        let t = cx.palette();
+        div().w(px(480.)).child(render_with_actions(
+            &self.markdown,
+            t,
+            "interactive-answer",
+            0,
+            480.,
+            self.actions.clone(),
+            window,
+            cx,
+        ))
+    }
+}
+
+#[gpui::test]
+fn codex_chip_row_and_local_inline_image_route_clicks_to_sidebar(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let svg_path = dir.path().join("Blackstar-mark.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#000"/></svg>"##,
+    )
+    .unwrap();
+
+    let opened_files = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_urls = Rc::new(RefCell::new(Vec::<String>::new()));
+    let files_sink = opened_files.clone();
+    let urls_sink = opened_urls.clone();
+    let actions = RenderActions {
+        workspace_root: Some(dir.path().to_path_buf()),
+        on_open_file: Some(Rc::new(move |path, _, _| {
+            files_sink.borrow_mut().push(path);
+        })),
+        on_open_url: Some(Rc::new(move |url, _, _| {
+            urls_sink.borrow_mut().push(url);
+        })),
+    };
+
+    let md = format!(
+        "![Blackstar]({})\n\n[完整 SVG]({}) · [预览站点](http://localhost:3000/app)",
+        svg_path.display(),
+        svg_path.display(),
+    );
+    let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {
+        markdown: md,
+        actions,
+    });
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+
+    assert!(
+        cx.debug_bounds("agent-markdown-image:Blackstar").is_some(),
+        "local standalone image renders as an inline preview card"
+    );
+    assert!(
+        cx.debug_bounds("agent-markdown-chip-row").is_some(),
+        "file + web links render as a Codex-style interactive chip row"
+    );
+    let svg_chip = cx
+        .debug_bounds("agent-markdown-chip:完整 SVG")
+        .expect("file chip bounds");
+    let web_chip = cx
+        .debug_bounds("agent-markdown-chip:预览站点")
+        .expect("web chip bounds");
+
+    cx.simulate_click(svg_chip.center(), Modifiers::none());
+    cx.simulate_click(web_chip.center(), Modifiers::none());
+    assert_eq!(
+        *opened_files.borrow(),
+        vec![svg_path.to_string_lossy().into_owned()]
+    );
+    assert_eq!(
+        *opened_urls.borrow(),
+        vec!["http://localhost:3000/app".to_owned()]
+    );
+}
+
+#[test]
+fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
+    let blocks = parse(
+        "已修复 `src/features/desktop_agent/ui/agent_markdown/table.rs:230`，普通代码 `AgentTheme` 保持不变，打开 [本地预览](http://localhost:3000/chat) 查看。",
+    );
+    let Block::Paragraph { inlines, .. } = &blocks[0] else {
+        panic!("paragraph")
+    };
+    let palette = Palette {
+        text: Rgba::default(),
+        strong: Rgba::default(),
+        link: Rgba::default(),
+    };
+    let mut out = Flattened::default();
+    flatten(
+        inlines,
+        true,
+        palette,
+        &mut out,
+        (FontWeight::NORMAL, false, false, None),
+    );
+    assert_eq!(out.chips.len(), 2, "file path + web URL become inline chips");
+    assert_eq!(out.chips[0].icon_name, "code-xml");
+    assert_eq!(
+        out.chips[0].tooltip,
+        "src/features/desktop_agent/ui/agent_markdown/table.rs:230"
+    );
+    assert!(!out.chips[0].is_web);
+    assert_eq!(out.chips[1].icon_name, "globe-2");
+    assert_eq!(out.chips[1].tooltip, "http://localhost:3000/chat");
+    assert!(out.chips[1].is_web);
+    // Copying strips reserved icon spacers cleanly.
+    let copied = out.text.replace(['\u{2002}', '\u{2003}', '\u{2009}'], "");
+    assert!(
+        copied.contains("已修复 table.rs:230，普通代码 AgentTheme 保持不变，打开 本地预览 查看。"),
+        "unexpected copied text: {copied}"
+    );
 }

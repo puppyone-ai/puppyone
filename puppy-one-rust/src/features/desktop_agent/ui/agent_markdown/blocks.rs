@@ -1,30 +1,42 @@
 //! CSS margin collapsing (`transcript.css`) and block-level GPUI rendering.
-use super::{Context, ast::*, code::code_block, inline::*, mermaid::mermaid, table::table};
+use super::{
+    Context,
+    ast::*,
+    chips::{try_render_chip_row, try_render_inline_image},
+    code::code_block,
+    inline::*,
+    mermaid::mermaid,
+    reference::FILE_TARGET_PREFIX,
+    table::table,
+};
 use crate::{theme, theme::Theme, ui::rich_text::RichText};
 use gpui::{prelude::*, *};
+use gpui_kit::component::Sizable as _;
+use std::rc::Rc;
 
-pub(super) const ITEM_MARGIN: f32 = 0.18;
+pub(super) const ITEM_MARGIN: f32 = 0.22;
 
-/// h1–h6 in answer ems, in T3 Code's chat proportions (20, 18 and 16px
-/// over its 14px body), then the body size.
-const HEADING_EM: [f32; 6] = [20. / 14., 18. / 14., 16. / 14., 1., 1., 1.];
+/// Two-tier chat typography: headings stay at body size (1.0em) and separate
+/// sections via semibold weight + generous top spacing, avoiding noisy
+/// multi-size jumps inside a conversation.
+const HEADING_EM: [f32; 6] = [1., 1., 1., 1., 1., 1.];
 
 pub(super) fn em(value: f32) -> f32 {
     value * theme::ty().left.content
 }
 
-/// `(top, bottom)` margins of a block before collapsing (`transcript.css`).
-/// Paragraphs sit half a line apart and a heading stands clear of what came
-/// before it, so an answer reads as separate blocks rather than one wall.
+/// `(top, bottom)` margins of a block before collapsing:
+/// calm rhythmic cadence — paragraphs 10px, headings 20px top / 4px bottom,
+/// structured blocks (code / table / quote) 12px.
 fn margins(block: &Block) -> (f32, f32) {
     match block {
         Block::Paragraph { tight: true, .. } => (0., 0.),
-        Block::Paragraph { .. } => (em(0.75), em(0.75)),
-        Block::Heading(..) => (em(20. / 14.), em(8. / 14.)),
-        Block::List { depth, .. } if *depth > 1 => (em(0.24), em(0.24)),
-        Block::List { .. } => (em(0.5), em(0.5)),
-        Block::Quote(_) => (em(0.8), em(0.8)),
-        Block::Code { .. } | Block::Table { .. } => (10., 10.),
+        Block::Paragraph { .. } => (10., 10.),
+        Block::Heading(..) => (20., 4.),
+        Block::List { depth, .. } if *depth > 1 => (3., 3.),
+        Block::List { .. } => (8., 8.),
+        Block::Quote(_) => (12., 12.),
+        Block::Code { .. } | Block::Table { .. } => (12., 12.),
         Block::Rule => (16., 16.),
         // `[data-footnotes] { margin-top: 16px }`.
         Block::Footnotes(_) => (16., 0.),
@@ -68,6 +80,11 @@ pub(super) fn flow(children: &[Block], cx: &mut Context<'_>, path: &str, is_root
     for (index, block) in children.iter().enumerate() {
         let gap = if index == 0 {
             0.
+        } else if matches!(children[index - 1], Block::Heading(..))
+            && matches!(block, Block::Paragraph { .. } | Block::List { .. })
+        {
+            // Keep a heading visually coupled to the content directly under it.
+            edge_bottom(&children[index - 1])
         } else {
             edge_bottom(&children[index - 1]).max(edge_top(block))
         };
@@ -109,36 +126,102 @@ pub(super) fn rich(
     // softer, as T3 Code's chat does (`text-foreground/90`, #2f2f31 on
     // white; our lighter ink needs 94% to land there); headings and strong
     // runs take the full ink, so they stand out by colour as well as weight.
-    let palette = Palette {
-        text: theme::alpha(a.text, 0.94),
-        strong: a.text,
+    let base_ink = cx.ink_override.unwrap_or(theme::alpha(a.text, 0.94));
+    let strong_ink = cx.ink_override.unwrap_or(a.text);
+    let link_ink = if cx.t.dark {
+        cx.t.accent
+    } else {
+        cx.t.accent_text
     };
-    let mut out = (String::new(), vec![], vec![]);
-    flatten(
-        inlines,
-        preserve,
-        palette,
-        &mut out,
-        (weight, false, false, None),
-    );
-    if out.0.is_empty() {
+    let palette = Palette {
+        text: base_ink,
+        strong: strong_ink,
+        link: link_ink,
+    };
+    let prepared = super::cache::cached_prepared_inline(inlines, preserve, palette, weight);
+    if prepared.text.is_empty() {
         return div().h(px(line_height)).into_any_element();
     }
     cx.order += 1;
     let join_before = cx.next_join_override.take().unwrap_or(cx.join_before);
-    let mut rich = RichText::new(
+    let open_file = cx.on_open_file.clone();
+    let open_url = cx.on_open_url.clone();
+    let has_links = !prepared.links.is_empty();
+    let chip_hover_bg = theme::alpha(cx.t.accent, if cx.t.dark { 0.16 } else { 0.10 });
+    let chip_hover_underline = theme::alpha(link_ink, 0.72);
+    let transparent = Rgba::default();
+    let chips: Vec<crate::ui::rich_text::RichTextChip> = prepared
+        .chips
+        .iter()
+        .enumerate()
+        .map(|(idx, meta)| {
+            let icon = crate::ui::components::Icon::new(meta.icon_name)
+                .with_size(px(12.5))
+                .stroke(1.8)
+                .color(link_ink)
+                .into_any_element();
+            let tip = super::chips::format_chip_tooltip(&meta.tooltip, meta.is_web);
+            let anchor = div()
+                .id(SharedString::from(format!("{}:{path}:ctip:{idx}", cx.key)))
+                .size_full()
+                .tooltip(crate::ui::components::tooltip(tip))
+                .into_any_element();
+            crate::ui::rich_text::RichTextChip {
+                range: meta.range.clone(),
+                bg: a.code_surface,
+                hover_bg: chip_hover_bg,
+                border: transparent,
+                hover_border: transparent,
+                hover_underline: chip_hover_underline,
+                icon_slot_width: size * 1.55,
+                icon: Some(icon),
+                tooltip_anchor: Some(anchor),
+            }
+        })
+        .collect();
+    let pills: Vec<crate::ui::rich_text::RichTextPill> = prepared
+        .code_pills
+        .iter()
+        .map(|range| crate::ui::rich_text::RichTextPill {
+            range: range.clone(),
+            bg: a.inline_code_surface,
+            radius: 5.,
+        })
+        .collect();
+    let mut rich = RichText::with_shared_runs(
         SharedString::from(format!("{}:{path}", cx.key)),
-        out.0.into(),
-        out.1,
+        prepared.text.clone(),
+        prepared.runs.clone(),
+        prepared.fingerprint,
         TextStyleRefinement {
             text_align: cx.align,
             ..text_style(size, line_height, a.text)
         },
     )
+    .cache_width(cx.width)
     .document_order(cx.order)
     .join_before(join_before)
-    .links(out.2)
+    .links(prepared.links.clone())
+    .chips(chips)
+    .pills(pills)
     .selection_color(cx.t.selection.into());
+    if has_links {
+        rich = rich.on_link_click(Rc::new(move |target, window, app| {
+            if let Some(file_path) = target.strip_prefix(FILE_TARGET_PREFIX) {
+                if let Some(open) = &open_file {
+                    open(file_path.to_owned(), window, app);
+                }
+            } else if target.starts_with("http://") || target.starts_with("https://") {
+                if let Some(open) = &open_url {
+                    open(target.to_owned(), window, app);
+                } else {
+                    app.open_url(target);
+                }
+            } else {
+                app.open_url(target);
+            }
+        }));
+    }
     if let Some(selection) = cx.selection.clone() {
         rich = rich.with_host(selection, cx.row_index);
     }
@@ -154,10 +237,16 @@ fn render_block(
     let t = cx.t;
     let a = super::super::agent_theme::AgentTheme::new(&t);
     let size = theme::ty().left.content;
-    let line = size * 1.6;
+    let line = size * 1.7;
     match block {
         Block::Paragraph { inlines, tight } => {
-            rich(inlines, !tight, FontWeight::NORMAL, size, line, cx, path)
+            if let Some(image) = try_render_inline_image(inlines, cx, path) {
+                image
+            } else if let Some(chips) = try_render_chip_row(inlines, size, cx, path) {
+                chips
+            } else {
+                rich(inlines, !tight, FontWeight::NORMAL, size, line, cx, path)
+            }
         }
         Block::Heading(level, inlines) => {
             let heading = em(HEADING_EM[(*level).clamp(1, 6) - 1]);
@@ -166,7 +255,7 @@ fn render_block(
                 false,
                 FontWeight::SEMIBOLD,
                 heading,
-                heading * 1.3,
+                heading * 1.45,
                 cx,
                 path,
             )
@@ -178,13 +267,16 @@ fn render_block(
             .into_any_element(),
         Block::Quote(children) => {
             let outer = cx.width;
+            let prev_ink = cx.ink_override;
             cx.width = outer - 14.;
+            cx.ink_override = Some(a.text_muted);
             let content = flow(children, cx, path, false);
             cx.width = outer;
+            cx.ink_override = prev_ink;
             div()
                 .pl(px(12.))
                 .border_l_2()
-                .border_color(t.border_strong)
+                .border_color(a.border_subtle)
                 .child(content)
                 .into_any_element()
         }
@@ -301,9 +393,9 @@ fn render_list(
                         .left(px(-0.75 * size - diameter / 2.))
                         .size(px(diameter));
                     match depth {
-                        1 => shape.rounded_full().bg(a.text_muted),
-                        2 => shape.rounded_full().border_1().border_color(a.text_muted),
-                        _ => shape.bg(a.text_muted),
+                        1 => shape.rounded_full().bg(a.text_subtle),
+                        2 => shape.rounded_full().border_1().border_color(a.text_subtle),
+                        _ => shape.bg(a.text_subtle),
                     }
                     .into_any_element()
                 }

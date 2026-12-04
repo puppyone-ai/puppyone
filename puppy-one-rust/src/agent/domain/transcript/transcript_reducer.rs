@@ -201,7 +201,7 @@ fn apply_legacy_agent_event(
         || (event_type == "provider.activity"
             && is_transcript_activity(&classify_provider_activity(event)))
     {
-        seal_streaming_assistant_segments(next, event.turn_id());
+        seal_streaming_assistant_segments(next, event.turn_id(), event);
     }
 
     let Some(typed_payload) = typed else {
@@ -251,6 +251,7 @@ fn apply_legacy_agent_event(
                     .unwrap_or_else(|| sequence.to_string());
                 let id = format!("user:{identity}");
                 let restored = started.restored;
+                let created_at_ms = event_message_time_ms(event, restored);
                 let mut message = Obj::new()
                     .set("id", id.clone())
                     .set("role", "user")
@@ -276,6 +277,7 @@ fn apply_legacy_agent_event(
                     .set("terminalState", Value::Null)
                     .set("sequence", sequence)
                     .set("updatedSequence", sequence)
+                    .opt("createdAtMs", created_at_ms)
                     .build();
                 d.messages.push(entry(message));
                 indexes.messages.insert(id, message_index);
@@ -360,6 +362,8 @@ fn apply_legacy_agent_event(
             let (d, indexes) = next.split();
             match indexes.activities.get(&id).copied() {
                 None => {
+                    let mut detail = json!({});
+                    stamp_activity_timing(&mut detail, event, "running");
                     let activity = Obj::new()
                         .set("id", id.clone())
                         .set("turnId", event.turn_value())
@@ -368,7 +372,7 @@ fn apply_legacy_agent_event(
                         .set("label", "")
                         .set("labelCode", "command-output")
                         .set("status", "running")
-                        .set("detail", json!({}))
+                        .set("detail", detail)
                         .set("output", tail_bounded(delta, MAX_COMMAND_OUTPUT))
                         .set("sequence", sequence)
                         .set("updatedSequence", sequence)
@@ -705,6 +709,8 @@ fn upsert_user_message(projection: &mut Projection, event: &Value) {
         .unwrap_or_else(|| format!("event:{sequence}"));
     let id = format!("user:{identity}");
     let message_index = d.messages.len();
+    let restored = event.field("restored") == Some(&Value::Bool(true));
+    let created_at_ms = event_message_time_ms(event, restored);
     let message = Obj::new()
         .set("id", id.clone())
         .opt("clientUserMessageId", client_id)
@@ -725,6 +731,7 @@ fn upsert_user_message(projection: &mut Projection, event: &Value) {
         .set("terminalState", Value::Null)
         .set("sequence", sequence)
         .set("updatedSequence", sequence)
+        .opt("createdAtMs", created_at_ms)
         .build();
     d.messages.push(entry(message));
     indexes.messages.insert(id, message_index);
@@ -735,6 +742,27 @@ fn upsert_user_message(projection: &mut Projection, event: &Value) {
             .or_default()
             .push(message_index);
     }
+}
+
+/// Wall-clock epoch milliseconds for a transcript message event.
+///
+/// Prefers an explicit native timestamp carried in `payload.timestamp` or
+/// `payload.createdAtMs` (preserving real timestamps on restored history), and
+/// otherwise falls back to canonical `event.emittedAt` for live events.
+/// Restored replay events without a native timestamp yield `None` so replay
+/// observation time is never mistaken for original message time.
+fn event_message_time_ms(event: &Value, restored: bool) -> Option<i64> {
+    if let Some(ts) = event
+        .field("createdAtMs")
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|n| n.round() as i64)))
+        .or_else(|| super::turn_timing::parse_agent_event_time(event.field("timestamp")))
+    {
+        return Some(ts);
+    }
+    if restored {
+        return None;
+    }
+    super::turn_timing::parse_agent_event_time(event.get("emittedAt"))
 }
 
 fn set_or_remove(map: &mut Map<String, Value>, key: &str, value: Option<Value>) {
@@ -849,6 +877,8 @@ fn upsert_assistant(
     };
     let existing_index = if create_segment { None } else { latest_index };
     let segment_length = text::len16(&segmented_text);
+    let restored = event.field("restored") == Some(&Value::Bool(true));
+    let message_time_ms = event_message_time_ms(event, restored);
     let (d, indexes) = projection.split();
     if let Some(index) = existing_index {
         let existing = d.messages[index].clone();
@@ -876,6 +906,11 @@ fn upsert_assistant(
             m.insert("truncated".into(), truncated.into());
             m.insert("streaming".into(), streaming.into());
             m.insert("updatedSequence".into(), sequence.into());
+            if let Some(at_ms) = message_time_ms
+                && (!streaming || !m.contains_key("createdAtMs"))
+            {
+                m.insert("createdAtMs".into(), at_ms.into());
+            }
         });
         return;
     }
@@ -894,6 +929,7 @@ fn upsert_assistant(
         .set("terminalState", Value::Null)
         .set("sequence", sequence)
         .set("updatedSequence", sequence)
+        .opt("createdAtMs", message_time_ms)
         .build();
     d.messages.push(entry(message));
     indexes.messages.insert(id, message_index);
@@ -906,10 +942,16 @@ fn upsert_assistant(
     }
 }
 
-fn seal_streaming_assistant_segments(projection: &mut Projection, turn_id: Option<&str>) {
+fn seal_streaming_assistant_segments(
+    projection: &mut Projection,
+    turn_id: Option<&str>,
+    event: &Value,
+) {
     let Some(turn_id) = turn_id.filter(|t| !t.is_empty()) else {
         return;
     };
+    let restored = event.field("restored") == Some(&Value::Bool(true));
+    let at_ms = event_message_time_ms(event, restored);
     let d = &mut projection.d;
     let streaming_in_turn = |entry: &Value, key: &str| {
         entry[key] == "assistant" && entry["turnId"] == turn_id && entry["streaming"] == true
@@ -918,6 +960,9 @@ fn seal_streaming_assistant_segments(projection: &mut Projection, turn_id: Optio
         if streaming_in_turn(message, "role") {
             *message = revise(message, |m| {
                 m.insert("streaming".into(), false.into());
+                if let Some(at_ms) = at_ms {
+                    m.insert("createdAtMs".into(), at_ms.into());
+                }
             });
         }
     }
@@ -925,6 +970,13 @@ fn seal_streaming_assistant_segments(projection: &mut Projection, turn_id: Optio
         if streaming_in_turn(part, "kind") {
             *part = revise(part, |p| {
                 p.insert("streaming".into(), false.into());
+                if let Some(at_ms) = at_ms
+                    && let Some(detail) = p.get_mut("detail").and_then(Value::as_object_mut)
+                    && detail.contains_key("startedAtMs")
+                    && !detail.contains_key("completedAtMs")
+                {
+                    detail.insert("completedAtMs".into(), Value::from(at_ms));
+                }
             });
         }
     }
@@ -1012,7 +1064,7 @@ fn upsert_activity(
     match indexes.activities.get(&id).copied() {
         Some(index) => {
             let existing = d.activities[index].clone();
-            let detail = match detail_field {
+            let mut detail = match detail_field {
                 Some(field) => {
                     let current = js::str_or_empty(existing["detail"].get(field));
                     let mutation = apply_agent_event_content_update(
@@ -1045,6 +1097,8 @@ fn upsert_activity(
                 }
                 None => Obj::from(&existing["detail"]).spread(&safe_detail).build(),
             };
+            let next_status = js::str_or_empty(value.get("status"));
+            stamp_activity_timing(&mut detail, event, next_status);
             let label = js::str_or_empty(value.get("label"));
             let label_code = if label.is_empty() {
                 value
@@ -1069,7 +1123,7 @@ fn upsert_activity(
             let initial = detail_field.and_then(|_| {
                 apply_agent_event_content_update(Some(""), content_event, Some(MAX_ACTIVITY_TEXT))
             });
-            let detail = match detail_field.zip(initial) {
+            let mut detail = match detail_field.zip(initial) {
                 Some((field, mutation)) => {
                     let mut detail = Obj::from(&safe_detail).set(field, mutation.text);
                     if mutation.truncated {
@@ -1079,6 +1133,8 @@ fn upsert_activity(
                 }
                 None => safe_detail,
             };
+            let next_status = js::str_or_empty(value.get("status"));
+            stamp_activity_timing(&mut detail, event, next_status);
             let activity = Obj::new()
                 .set("id", id.clone())
                 .set("turnId", event.turn_value())
@@ -1104,5 +1160,32 @@ fn append_bounded(current: &str, incoming: &str, limit: usize) -> String {
         )
     } else {
         text::head16(current, limit).to_string()
+    }
+}
+
+/// Stamps monotonic wall-clock `startedAtMs` / `completedAtMs` into `detail`
+/// from canonical event `emittedAt` so the Renderer's turn timeline can plot
+/// true step durations without mutating any wire schema.
+fn stamp_activity_timing(detail: &mut Value, event: &Value, status: &str) {
+    let Some(map) = detail.as_object_mut() else {
+        return;
+    };
+    let Some(at_ms) = super::turn_timing::parse_agent_event_time(event.get("emittedAt")) else {
+        return;
+    };
+    if !map.contains_key("startedAtMs") {
+        let inferred_start = map
+            .get("durationMs")
+            .and_then(js::finite_number)
+            .filter(|d| *d >= 0.0)
+            .map(|d| (at_ms as f64 - d).round() as i64)
+            .unwrap_or(at_ms);
+        map.insert("startedAtMs".into(), Value::from(inferred_start));
+    }
+    if matches!(
+        status,
+        "completed" | "succeeded" | "failed" | "warning" | "blocked" | "cancelled" | "interrupted"
+    ) {
+        map.insert("completedAtMs".into(), Value::from(at_ms));
     }
 }

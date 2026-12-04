@@ -69,7 +69,7 @@ impl MarkdownTheme {
             list: ListStyle::resolve(t, size),
             block: BlockStyle::resolve(t, size),
             task: TaskStyle::resolve(t, size),
-            code_block: CodeBlockStyle::resolve(t, size),
+            code_block: CodeBlockStyle::resolve(t, size, dark),
             table: TableStyle::resolve(t, size),
             rule: RuleStyle::resolve(t, size),
         }

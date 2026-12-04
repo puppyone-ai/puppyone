@@ -66,10 +66,16 @@ pub fn project_typed_part(
         .and_then(|i| d.parts[i].get("sequence").cloned())
         .or_else(|| part.get("sequence").cloned())
         .unwrap_or(Value::Null);
-    let projected = Obj::from(&part)
+    let mut projected = Obj::from(&part)
         .set("sequence", sequence)
         .set("updatedSequence", event.sequence())
         .build();
+    stamp_part_timing(
+        &mut projected,
+        existing_index.and_then(|i| d.parts.get(i)),
+        event,
+        typed,
+    );
     let projected = entry(projected);
     match existing_index {
         Some(index) => d.parts[index] = projected.clone(),
@@ -537,6 +543,58 @@ fn message_part(message: &Value) -> Value {
 fn activity_part(activity: &Value) -> Value {
     let detail = pick_safe_activity_detail(activity.get("detail").unwrap_or(&Value::Null));
     Obj::from(activity).set("detail", detail).build()
+}
+
+fn stamp_part_timing(
+    projected: &mut Value,
+    existing: Option<&Entry>,
+    event: &Value,
+    typed: Option<&EventPayload>,
+) {
+    let is_assistant = matches!(
+        typed,
+        Some(EventPayload::AssistantDelta(_) | EventPayload::AssistantCompleted(_))
+    );
+    let is_blocker = matches!(
+        typed,
+        Some(
+            EventPayload::ApprovalRequested(_)
+                | EventPayload::ApprovalResolved(_)
+                | EventPayload::QuestionRequested(_)
+                | EventPayload::QuestionResolved(_)
+        )
+    );
+    if !is_assistant && !is_blocker {
+        return;
+    }
+    let Some(part_map) = projected.as_object_mut() else {
+        return;
+    };
+    let existing_detail = existing
+        .and_then(|e| e.get("detail"))
+        .and_then(Value::as_object)
+        .cloned();
+    let at_ms = parse_agent_event_time(event.get("emittedAt"));
+    if existing_detail.is_none() && at_ms.is_none() {
+        return;
+    }
+    let mut detail = existing_detail.unwrap_or_default();
+    if let Some(at_ms) = at_ms {
+        detail
+            .entry("startedAtMs".to_string())
+            .or_insert_with(|| Value::from(at_ms));
+        if matches!(
+            typed,
+            Some(
+                EventPayload::AssistantCompleted(_)
+                    | EventPayload::ApprovalResolved(_)
+                    | EventPayload::QuestionResolved(_)
+            )
+        ) {
+            detail.insert("completedAtMs".to_string(), Value::from(at_ms));
+        }
+    }
+    part_map.insert("detail".to_string(), Value::Object(detail));
 }
 
 fn estimate_part_height(part: &Value) -> i64 {

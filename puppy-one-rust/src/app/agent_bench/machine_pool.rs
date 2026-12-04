@@ -1,17 +1,18 @@
-//! Multi-machine runtime pool (`MachinePool`) shared by IDE View and ADE View.
+//! Multi-machine Dual-Plane Cloud runtime pool (`MachinePool`) shared by IDE
+//! View and ADE View (`src/app/ARCHITECTURE.md` §1 & §3).
 //!
-//! Replaces the legacy single-slot `hosted: Option<Arc<Hub>>` bottleneck with
-//! an explicit per-Cloud-Machine connection FSM (`Cold -> Connecting(gen) ->
-//! Live | Failed`) and concurrent background history watchers so multiple Cloud
-//! Machines stay hot simultaneously in one window:
-//!
-//! - Switching between warm Cloud Machines (`A -> B -> A`) or between `This Mac`
-//!   and a warm Cloud Machine is 0ms (no teardown, no reconnect).
-//! - Every warm Cloud Machine keeps its own `Hub::watch_history` subscription
-//!   alive so background session updates and live status marks stay fresh across
-//!   all connected Cloud Machines at once.
-//! - IDE View's single-project right sidebar continues to focus one isolated
-//!   project slot over the exact same warm Hubs without disconnecting the pool.
+//! Strictly separates two independent planes per Cloud Machine:
+//! 1. **Chat Control Plane (`HostedChats`)**: instantiated synchronously at `0ms`
+//!    from `(broker, binding, project_id)` with `workbench: None` via
+//!    [`MachinePool::register_control_plane`]. Powers instant history reads,
+//!    SWR transcript hydration, active-run SSE streaming, and sidebar session
+//!    reconciliation with zero sandbox wake cost.
+//! 2. **Compute / Sandbox Plane (`ConnectionState`)**: explicit per-machine
+//!    sandbox FSM (`Cold/Sleeping -> Connecting(gen)/Waking -> Live | Failed`)
+//!    driven only by explicit compute intents (`NewChat`, debounced `Typing`,
+//!    open right-drawer compute surfaces, or `Submit`). When compute becomes
+//!    `Live`, [`MachinePool::mark_live`] upgrades the existing Control-Plane
+//!    `Hub` in place via `attach_workbench` with zero tab teardown.
 use crate::agent::contract::dto::SessionMetadata;
 use crate::features::cloud::{HostedChats, Hub};
 use crate::features::desktop_agent::HistoryBrowser;
@@ -64,8 +65,26 @@ impl MachinePool {
         generation
     }
 
-    /// Registers (or reuses) a live Cloud Machine Hub in the hot pool and
-    /// attaches a persistent history watcher for `target.project`.
+    /// Registers (or reuses) a zero-latency Chat Control-Plane [`Hub`] for
+    /// `target` without waking compute or changing `ComputeState` (`Cold` stays
+    /// `Cold`, `Connecting` stays `Connecting`, `Live` stays `Live`).
+    ///
+    /// Returns `(hub, isolated_root, newly_created)`.
+    pub(crate) fn register_control_plane(
+        &mut self,
+        target: AgentTarget,
+        wake: &Wake,
+        published: Box<dyn Fn() + Send + Sync>,
+    ) -> (Arc<Hub>, PathBuf, bool) {
+        let project_id = target.project.clone();
+        let existed = self.hosted.hub_for(&project_id).is_some();
+        let (hub, isolated_root) = self.hosted.register(target, published);
+        self.ensure_watch(&project_id, &hub, wake);
+        (hub, isolated_root, !existed)
+    }
+
+    /// Registers (or upgrades in place) a Cloud Machine `Hub` with its live
+    /// Compute-Plane `workbench_id` and transitions Compute Plane to `Live`.
     ///
     /// Returns `(hub, isolated_ide_root)`. Other Cloud Machines stay untouched.
     pub(crate) fn mark_live(
@@ -143,27 +162,33 @@ impl MachinePool {
         }
     }
 
-    /// Current FSM state of `project_id`.
+    /// Current Compute-Plane FSM state of `project_id` (`Cold` = Sleeping,
+    /// `Connecting` = Waking, `Live` = Sandbox Live, `Failed`). Independent of
+    /// whether the Chat Control Plane Hub is already attached.
     pub(crate) fn state(&self, project_id: &str) -> ConnectionState {
-        if self.hosted.hub_for(project_id).is_some() {
-            return ConnectionState::Live;
-        }
         self.states
             .get(project_id)
             .cloned()
             .unwrap_or(ConnectionState::Cold)
     }
 
-    pub(crate) fn is_live(&self, project_id: &str) -> bool {
+    /// Whether the Chat Control Plane (`Hub`) is ready for `project_id`
+    /// (instant read history, SSE streaming, composer, and cold-submit).
+    pub(crate) fn has_chat_plane(&self, project_id: &str) -> bool {
         self.hosted.hub_for(project_id).is_some()
     }
 
+    /// Whether `project_id`'s Compute / Sandbox Plane is currently `Live`
+    /// (i.e., has a live `workbench_id` / workspace).
+    pub(crate) fn is_live(&self, project_id: &str) -> bool {
+        matches!(self.states.get(project_id), Some(ConnectionState::Live))
+    }
+
     pub(crate) fn is_connecting(&self, project_id: &str) -> bool {
-        !self.is_live(project_id)
-            && matches!(
-                self.states.get(project_id),
-                Some(ConnectionState::Connecting { .. })
-            )
+        matches!(
+            self.states.get(project_id),
+            Some(ConnectionState::Connecting { .. })
+        )
     }
 
     /// Looks up a warm `Hub` by `project_id`.
@@ -333,5 +358,53 @@ mod tests {
         assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
         assert_eq!(pool.state("proj-b"), ConnectionState::Cold);
         assert!(pool.warm_projects().is_empty());
+    }
+
+    #[test]
+    fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_hub_in_place() {
+        let responder: crate::cloud::auth::Responder =
+            Arc::new(|_| Ok(serde_json::json!({"data": []})));
+        let (broker, _browser, _live) =
+            crate::cloud::auth::responding_live_account_fixture(responder);
+        let binding = broker.signed_in_binding().expect("fixture binding");
+        let (wake, _rx) = Wake::channel();
+        let mut pool = MachinePool::default();
+
+        // 1. Control Plane mounts synchronously at 0ms while Compute stays Cold (Sleeping).
+        let cp_target =
+            AgentTarget::control_plane(broker.clone(), binding.clone(), "proj-a".into())
+                .expect("control plane target");
+        let storage = cp_target.storage.clone();
+        let (cp_hub, _, created) = pool.register_control_plane(cp_target, &wake, Box::new(|| {}));
+        assert!(created);
+        assert!(pool.has_chat_plane("proj-a"));
+        assert!(!pool.is_live("proj-a"));
+        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
+        assert!(!cp_hub.has_workbench());
+
+        // 2. Starting compute wake transitions Compute Plane to Connecting without touching Hub.
+        let generation = pool.begin_connect("proj-a");
+        assert_eq!(
+            pool.state("proj-a"),
+            ConnectionState::Connecting { generation }
+        );
+        assert!(pool.has_chat_plane("proj-a"));
+
+        // 3. When Compute Plane wakes, mark_live upgrades the EXACT SAME Hub in place!
+        let live_target = AgentTarget {
+            broker,
+            binding,
+            project: "proj-a".into(),
+            workbench: Some("wb-live-99".into()),
+            storage,
+        };
+        let (live_hub, _) = pool.mark_live(live_target, &wake, Box::new(|| {}));
+        assert!(
+            Arc::ptr_eq(&cp_hub, &live_hub),
+            "must upgrade Hub in place without replacement"
+        );
+        assert!(live_hub.has_workbench());
+        assert!(pool.is_live("proj-a"));
+        assert_eq!(pool.state("proj-a"), ConnectionState::Live);
     }
 }

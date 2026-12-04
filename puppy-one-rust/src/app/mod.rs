@@ -223,6 +223,10 @@ impl Shell {
                 cx,
             )
         });
+        let sidebar_catalog = cloud.read(cx).catalog.clone();
+        sidebar.update(cx, |sb, cx| {
+            sb.set_sessions(agent.sessions.clone(), sidebar_catalog, cx)
+        });
         let coachmarks = cx.new(|cx| {
             coachmarks::HeaderCoachmarks::new(preferences.clone(), sidebar.clone(), context.source_control.clone(), dialogs.clone(), window, cx)
         });

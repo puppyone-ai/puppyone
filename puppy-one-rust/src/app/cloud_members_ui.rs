@@ -165,6 +165,107 @@ pub(in crate::app) fn member_faces_pill(
     )
 }
 
+/// Bare borderless user avatar(s) placed directly at the top-right edge above
+/// the ADE View Cloud Chat composer — no outer capsule container, no ring or
+/// border around each avatar circle. Clicking still opens the member popover.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn member_faces_bare(
+    id: impl Into<ElementId>,
+    selector: &'static str,
+    members: &[WorkbenchMemberPresence],
+    space_name: &str,
+    anchor: MembersAnchor,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let online: Vec<&WorkbenchMemberPresence> = members.iter().filter(|m| m.here).collect();
+    if online.is_empty() {
+        return None;
+    }
+    let t = cx.palette();
+    let shown = online.len().min(MAX_FACES);
+    let overflow = online.len().saturating_sub(MAX_FACES);
+
+    let mut row = h_flex().items_center().gap(px(4.));
+    for member in online.iter().take(shown) {
+        let bg = livery_rgba(member.avatar_rgb(), 1.0);
+        row = row.child(
+            div()
+                .flex_none()
+                .size(px(FACE_SIZE))
+                .rounded_full()
+                .bg(bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.5))
+                .line_height(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Rgba {
+                    r: 1.,
+                    g: 1.,
+                    b: 1.,
+                    a: 1.,
+                })
+                .child(member.initial()),
+        );
+    }
+
+    if overflow > 0 {
+        row = row.child(
+            div()
+                .flex_none()
+                .size(px(FACE_SIZE))
+                .rounded_full()
+                .bg(theme::mix(t.text, t.canvas, 0.12))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.5))
+                .line_height(px(10.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text)
+                .child(format!("+{overflow}")),
+        );
+    }
+
+    let tip = format!(
+        "{} · {}",
+        tf(
+            "cloud.presence.onSpaceNow",
+            &[("space", Arg::Text(space_name.to_owned()))],
+        ),
+        tf(
+            "cloud.presence.onlineCount",
+            &[("count", Arg::Number(online.len() as i64))],
+        ),
+    );
+    let writer = anchor;
+    Some(
+        h_flex()
+            .id(id)
+            .debug_selector(move || selector.into())
+            .relative()
+            .flex_none()
+            .pr(px(2.))
+            .items_center()
+            .cursor(theme::clickable_cursor())
+            .tooltip(tooltip(tip))
+            .child(row)
+            .child(
+                canvas(move |bounds, _, _| writer.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_toggle(event, window, cx);
+            })
+            .into_any_element(),
+    )
+}
+
 /// Anchored `"On {Space} now"` popover showing online Space members, what each
 /// is doing, away count, and an optional `"Customize livery…"` shortcut.
 #[allow(clippy::too_many_arguments)]

@@ -1,6 +1,7 @@
 //! Finder-style 3-view file browser (`Icons` Grid, `List`, `Outline` Tree)
 //! mounted inside the ADE View right-sidebar [`ContextDrawer`](super::context_drawer::ContextDrawer)
-//! (`ade-computer-identity` v2.1).
+//! (`ade-drawer-cleanup/v3.1.html`, with low-frequency view switching tucked
+//! into `···` and `Settings`).
 //!
 //! Architecture:
 //! - Borrows the window's single first-class `Explorer` / `ExplorerSession`
@@ -11,17 +12,20 @@
 //!   code duplication.
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
-mod artwork;
 mod state;
 mod views;
 
-use self::state::{BrowserNav, filter_items};
+use self::state::{BrowserNav, DirectoryCache, SearchCache};
 use crate::{
     app::{
         explorer::{Explorer, ExplorerSession},
         fill,
+        sessions::Sessions,
     },
-    features::settings::{AdeFilesView, PreferencesStore},
+    features::{
+        cloud::CloudCatalog,
+        settings::{AdeFilesView, PreferencesStore, observe_slice},
+    },
     localization::t as tr,
     ui::{
         appearance::ActiveAppearance as _,
@@ -36,6 +40,23 @@ use std::{
     rc::Rc,
 };
 
+/// Preference slice rendered by [`FilesBrowser`]: writes to unrelated
+/// preferences (window geometry, editor settings, etc.) never re-render it.
+#[derive(PartialEq)]
+struct FilesBrowserPreferences {
+    ade_files_view: AdeFilesView,
+    file_icon_theme: String,
+}
+
+impl FilesBrowserPreferences {
+    fn of(store: &PreferencesStore) -> Self {
+        Self {
+            ade_files_view: store.state.ade_files_view,
+            file_icon_theme: store.state.file_icon_theme.clone(),
+        }
+    }
+}
+
 /// User actions emitted upward to `ContextDrawer` -> `RightSidebar`.
 pub(super) enum FilesBrowserEvent {
     OpenFile(PathBuf),
@@ -46,13 +67,27 @@ pub(super) struct FilesBrowser {
     explorer: Entity<Explorer>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
+    sessions: Option<WeakEntity<Sessions>>,
+    cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
     hosted_project: Option<String>,
     pane_width: Rc<Cell<f32>>,
+    dir_cache: DirectoryCache,
+    search_cache: SearchCache,
+    grid_scroll: UniformListScrollHandle,
+    list_scroll: UniformListScrollHandle,
+    search_scroll: UniformListScrollHandle,
+    crumbs_menu_open: bool,
     search_open: bool,
     search_input: Option<Entity<TextInput>>,
     search_query: String,
     _search_sub: Option<Subscription>,
+    #[cfg(test)]
+    pub(super) painted_grid_rows: usize,
+    #[cfg(test)]
+    pub(super) painted_list_rows: usize,
+    #[cfg(test)]
+    pub(super) painted_search_rows: usize,
 }
 
 impl EventEmitter<FilesBrowserEvent> for FilesBrowser {}
@@ -69,32 +104,108 @@ impl FilesBrowser {
         cx.observe(&session, |s, session, cx| {
             let tree = session.read(cx).tree();
             if s.nav.sync_tree(tree) {
+                s.crumbs_menu_open = false;
                 s.search_open = false;
                 s.search_query.clear();
+                s.search_cache.clear();
+                s.reset_folder_scroll();
             }
             cx.notify();
         })
         .detach();
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+        observe_slice(
+            &preferences,
+            FilesBrowserPreferences::of,
+            |_: &mut Self, _, cx| cx.notify(),
+            cx,
+        )
+        .detach();
         let machines = crate::features::cloud::global_machines(cx);
-        cx.observe(&machines, |_, _, cx| cx.notify()).detach();
+        cx.observe(&machines, |s, _, cx| {
+            if s.session.read(cx).switching_target().is_some() {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             explorer,
             session,
             preferences,
+            sessions: None,
+            cloud_catalog: None,
             nav,
             hosted_project: None,
             pane_width: Rc::new(Cell::new(560.)),
+            dir_cache: DirectoryCache::default(),
+            search_cache: SearchCache::default(),
+            grid_scroll: UniformListScrollHandle::new(),
+            list_scroll: UniformListScrollHandle::new(),
+            search_scroll: UniformListScrollHandle::new(),
+            crumbs_menu_open: false,
             search_open: false,
             search_input: None,
             search_query: String::new(),
             _search_sub: None,
+            #[cfg(test)]
+            painted_grid_rows: 0,
+            #[cfg(test)]
+            painted_list_rows: 0,
+            #[cfg(test)]
+            painted_search_rows: 0,
         }
+    }
+
+    fn reset_folder_scroll(&self) {
+        self.grid_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
+        self.list_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
+    }
+
+    fn reset_search_scroll(&self) {
+        self.search_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
     }
 
     pub fn set_hosted_project(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         if self.hosted_project != hosted_project {
             self.hosted_project = hosted_project;
+            cx.notify();
+        }
+    }
+
+    /// Connects the ADE `Sessions` store and `CloudCatalog` so loading labels
+    /// share the exact computer names used across the left sidebar and drawer.
+    pub fn set_sessions(
+        &mut self,
+        sessions: Entity<Sessions>,
+        cloud_catalog: Entity<CloudCatalog>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(&sessions, |s, _, cx| {
+            if s.session.read(cx).switching_target().is_some() {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe(&cloud_catalog, |s, _, cx| {
+            if s.session.read(cx).switching_target().is_some() {
+                cx.notify();
+            }
+        })
+        .detach();
+        self.sessions = Some(sessions.downgrade());
+        self.cloud_catalog = Some(cloud_catalog);
+        if self.session.read(cx).switching_target().is_some() {
             cx.notify();
         }
     }
@@ -105,13 +216,12 @@ impl FilesBrowser {
     }
 
     /// Persists the chosen Finder view mode so the next open remembers it.
-    pub(super) fn set_view_mode(&mut self, mode: AdeFilesView, cx: &mut Context<Self>) {
+    pub fn set_view_mode(&mut self, mode: AdeFilesView, cx: &mut Context<Self>) {
         if self.view_mode(cx) == mode {
             return;
         }
         if mode == AdeFilesView::Tree {
-            self.search_open = false;
-            self.search_query.clear();
+            self.crumbs_menu_open = false;
         }
         self.preferences.update(cx, |store, cx| {
             store.change(|p| p.ade_files_view = mode, cx);
@@ -143,38 +253,42 @@ impl FilesBrowser {
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
     }
 
-    pub(super) fn navigate_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.nav.go(path.clone()) {
-            return;
-        }
-        self.search_query.clear();
-        if let Some(input) = &self.search_input {
-            input.update(cx, |i, cx| i.clear(cx));
-        }
-        self.session.update(cx, |s, cx| {
-            s.ensure_loaded(&path, cx);
-        });
-        cx.notify();
+    pub fn go_root(&mut self, cx: &mut Context<Self>) {
+        self.navigate_to(PathBuf::new(), cx);
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.nav.go_back() else {
             return;
         };
-        self.search_query.clear();
-        self.session.update(cx, |s, cx| {
-            s.ensure_loaded(&target, cx);
-        });
-        cx.notify();
+        self.after_nav(target, cx);
     }
 
     pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.nav.go_forward() else {
             return;
         };
+        self.after_nav(target, cx);
+    }
+
+    pub(super) fn navigate_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.nav.go(path.clone()) {
+            return;
+        }
+        self.after_nav(path, cx);
+    }
+
+    fn after_nav(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.crumbs_menu_open = false;
+        self.search_open = false;
         self.search_query.clear();
+        self.search_cache.clear();
+        self.reset_folder_scroll();
+        if let Some(input) = &self.search_input {
+            input.update(cx, |i, cx| i.clear(cx));
+        }
         self.session.update(cx, |s, cx| {
-            s.ensure_loaded(&target, cx);
+            s.ensure_loaded(&path, cx);
         });
         cx.notify();
     }
@@ -198,6 +312,7 @@ impl FilesBrowser {
             self.close_search(window, cx);
             return;
         }
+        self.crumbs_menu_open = false;
         let input = match &self.search_input {
             Some(existing) => existing.clone(),
             None => {
@@ -210,6 +325,7 @@ impl FilesBrowser {
                 let sub = cx.subscribe(&created, |s, input, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Changed) {
                         s.search_query = input.read(cx).current_text(cx);
+                        s.reset_search_scroll();
                         cx.notify();
                     }
                 });
@@ -226,20 +342,50 @@ impl FilesBrowser {
     pub(super) fn close_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = false;
         self.search_query.clear();
+        self.search_cache.clear();
+        self.reset_search_scroll();
         if let Some(input) = &self.search_input {
             input.update(cx, |i, cx| i.clear(cx));
         }
         cx.notify();
     }
+
+    #[cfg(test)]
+    pub(in crate::app) fn test_metrics(&self) -> (usize, usize, usize, usize) {
+        (
+            self.dir_cache.rebuilds,
+            self.painted_grid_rows,
+            self.painted_list_rows,
+            self.painted_search_rows,
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn test_scroll_grid_to(&self, row: usize) {
+        self.grid_scroll
+            .scroll_to_item_strict(row, ScrollStrategy::Top);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn test_scroll_list_to(&self, row: usize) {
+        self.list_scroll
+            .scroll_to_item_strict(row, ScrollStrategy::Top);
+    }
 }
 
 impl Render for FilesBrowser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.painted_grid_rows = 0;
+            self.painted_list_rows = 0;
+            self.painted_search_rows = 0;
+        }
         let t = cx.palette();
         let view_mode = self.view_mode(cx);
         let tree_mode = view_mode == AdeFilesView::Tree;
         let root_name = self.root_name(cx);
-        let title = self.nav.folder_title(&root_name, tree_mode);
+        let active_search = self.search_open && !self.search_query.trim().is_empty();
 
         let (switching_target, switching_error) = {
             let session = self.session.read(cx);
@@ -250,61 +396,46 @@ impl Render for FilesBrowser {
                     .map(|(t, msg)| (t.clone(), msg.to_owned())),
             )
         };
-        let effective_title = if switching_target.is_some() {
-            root_name.clone()
-        } else {
-            title
-        };
 
-        let (body, item_count): (AnyElement, Option<usize>) =
-            if let Some((_, err)) = switching_error {
-                (self.render_switching_error(err, cx), None)
-            } else if switching_target.is_some() {
-                (self.render_switching_skeleton(view_mode, cx), None)
-            } else if tree_mode {
-                (
-                    div()
-                        .id("ade-files-tree")
-                        .debug_selector(|| "ade-files-tree".into())
-                        .size_full()
-                        .child(self.explorer.clone().cached(fill()))
-                        .into_any_element(),
-                    None,
-                )
+        let body: AnyElement = if let Some((_, err)) = switching_error {
+            self.render_switching_error(err, cx)
+        } else if switching_target.is_some() {
+            self.render_switching_skeleton(view_mode, cx)
+        } else if active_search {
+            {
+                let session = self.session.read(cx);
+                self.search_cache
+                    .sync(session.tree(), &root_name, &self.search_query);
+            }
+            if self.search_cache.hits.is_empty() {
+                self.render_state_body(false, None, true, cx)
             } else {
-                let (current_error, loaded) = {
-                    let session = self.session.read(cx);
-                    let tree = session.tree();
-                    let current_error = (!self.nav.current.as_os_str().is_empty())
-                        .then(|| tree.find(&self.nav.current).and_then(|n| n.error.clone()))
-                        .flatten();
-                    let loaded = tree.visible_children(&self.nav.current).map(|children| {
-                        filter_items(children, &self.search_query)
-                            .into_iter()
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    });
-                    (current_error, loaded)
-                };
-                match loaded {
-                    None => (
-                        self.render_state_body(current_error.is_none(), current_error, false, cx),
-                        None,
-                    ),
-                    Some(items) => {
-                        let filtered = !self.search_query.trim().is_empty();
-                        let count = items.len();
-                        let content = if items.is_empty() {
-                            self.render_state_body(false, current_error, filtered, cx)
-                        } else if view_mode == AdeFilesView::Grid {
-                            self.render_grid(&items, cx)
-                        } else {
-                            self.render_list(&items, cx)
-                        };
-                        (content, Some(count))
-                    }
-                }
-            };
+                self.render_search_results(cx)
+            }
+        } else if tree_mode {
+            div()
+                .id("ade-files-tree")
+                .debug_selector(|| "ade-files-tree".into())
+                .size_full()
+                .child(self.explorer.clone().cached(fill()))
+                .into_any_element()
+        } else {
+            {
+                let session = self.session.read(cx);
+                self.dir_cache.sync(session.tree(), &self.nav.current);
+            }
+            if !self.dir_cache.loaded {
+                let error = self.dir_cache.error.clone();
+                self.render_state_body(error.is_none(), error, false, cx)
+            } else if self.dir_cache.entries.is_empty() {
+                let error = self.dir_cache.error.clone();
+                self.render_state_body(false, error, false, cx)
+            } else if view_mode == AdeFilesView::Grid {
+                self.render_grid(cx)
+            } else {
+                self.render_list(cx)
+            }
+        };
 
         v_flex()
             .id("ade-files-browser")
@@ -318,10 +449,8 @@ impl Render for FilesBrowser {
                     s.close_search(window, cx);
                 }
             }))
-            .child(self.render_toolbar(view_mode, effective_title, cx))
-            .children(self.render_search_bar(cx))
+            .child(self.render_toolbar(view_mode, root_name, cx))
             .child(div().relative().flex_1().min_h_0().w_full().child(body))
-            .child(self.render_pathbar(view_mode, root_name, item_count, cx))
             .into_any_element()
     }
 }

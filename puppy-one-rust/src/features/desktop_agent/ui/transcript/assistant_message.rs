@@ -1,27 +1,32 @@
 //! Assistant answer renderer (`AgentMessagePart` for `part.kind == "assistant"`):
 //! unified streaming Markdown flow with progressive disclosure and terminal notices.
 use super::super::agent_markdown;
-use super::super::agent_markdown_policy::initial_window;
+use super::super::agent_markdown_policy::initial_window_cow;
 use super::super::agent_theme::AgentTheme;
-use super::view::{CONTENT_INSET, TranscriptView};
+use super::view::{
+    CONTENT_INSET, TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click,
+};
 use crate::agent::contract::dto::Part;
 use crate::localization::t;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
+use std::rc::Rc;
 
-impl TranscriptView {
+impl TranscriptModel {
     /// `AgentMessagePart` for the Agent: the answer stays in one unified
     /// Markdown flow during streaming and after completion so paragraph
     /// margins, list indents, fonts, and selection stay pixel-stable.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_assistant_message(
         &mut self,
         row_index: usize,
         row_id: &str,
         part: &Part,
         content_width: f32,
+        weak: &WeakEntity<TranscriptView>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
@@ -33,14 +38,14 @@ impl TranscriptView {
         // window until it is opened in full.
         let full = self.full_answers.contains(&id);
         let (shown, truncated) = if full {
-            (text.clone(), false)
+            (std::borrow::Cow::Borrowed(text.as_str()), false)
         } else {
-            initial_window(&text)
+            initial_window_cow(&text)
         };
-        let body = if text.is_empty() && streaming {
-            "…".to_string()
+        let body: &str = if text.is_empty() && streaming {
+            "…"
         } else {
-            shown
+            shown.as_ref()
         };
         let language = self.resolved_language(&id, &part.text);
         let terminal = part
@@ -53,7 +58,33 @@ impl TranscriptView {
                     t(&format!("agent.turn.status.{state}")).to_string(),
                 )
             });
+        let weak_file = weak.clone();
+        let weak_url = weak.clone();
+        let actions = agent_markdown::RenderActions {
+            workspace_root: self.input.workspace_root.clone(),
+            on_open_file: Some(Rc::new(move |path, _, cx| {
+                let _ = weak_file.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
+            })),
+            on_open_url: Some(Rc::new(move |url, _, cx| {
+                let _ = weak_url.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenUrl(url)));
+            })),
+        };
+        let hover_group = SharedString::from(format!("agent-assistant-msg-group:{id}"));
+        let timestamp_ms = self.message_timestamp_ms(part, true);
+        let footer = self.render_message_footer(
+            &id,
+            row_id,
+            &part.text,
+            timestamp_ms,
+            false,
+            streaming,
+            hover_group.clone(),
+            &a,
+            palette,
+            weak,
+        );
         div()
+            .group(hover_group)
             .relative()
             .w_full()
             .pt(px(2.))
@@ -67,6 +98,7 @@ impl TranscriptView {
                     streaming,
                     Some(language.as_ref()),
                     self.selection.clone(),
+                    actions,
                     window,
                     cx,
                 ))
@@ -119,11 +151,14 @@ impl TranscriptView {
                                     .bg(palette.hover)
                                     .text_color(palette.text)
                             })
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                if !s.full_answers.remove(&answer) {
-                                    s.full_answers.insert(answer.clone());
+                            .on_click(on_transcript_click(weak, move |s, _, _, cx| {
+                                {
+                                    let mut m = s.model.borrow_mut();
+                                    if !m.full_answers.remove(&answer) {
+                                        m.full_answers.insert(answer.clone());
+                                    }
                                 }
-                                s.splice_row(&row);
+                                s.splice_row(&row, cx);
                                 cx.notify();
                             }))
                             .child(t(if full {
@@ -144,6 +179,7 @@ impl TranscriptView {
                         .child(t("agent.message.partial")),
                 )
             })
+            .child(footer)
             .into_any_element()
     }
 }

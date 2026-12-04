@@ -1,4 +1,5 @@
 //! TS history-status acceptance through the real virtualized transcript.
+mod scroll_compositing;
 mod selection;
 mod streaming;
 
@@ -59,13 +60,13 @@ fn unknown_native_history_is_disclosed_even_without_message_rows_and_clears_on_r
         cx.debug_bounds("agent-history-summary:Some history messages may not be shown.")
             .is_some()
     );
-    assert!(!view.read_with(cx, |view, _| view.history_notice_open));
+    assert!(!view.read_with(cx, |view, _| view.model.borrow().history_notice_open));
     let bounds = cx
         .debug_bounds("agent-history-notice")
         .expect("a recoverable native history gap must be visible");
     cx.simulate_click(bounds.center(), Modifiers::none());
     draw(cx);
-    assert!(view.read_with(cx, |view, _| view.history_notice_open));
+    assert!(view.read_with(cx, |view, _| view.model.borrow().history_notice_open));
     assert!(cx.debug_bounds("agent-history-reason:This Agent does not confirm whether it has returned every message.").is_some());
     actor
         .dispatch(json!({ "type": "history.loaded", "coverage": "complete" }))
@@ -128,7 +129,7 @@ fn changing_native_coverage_remeasures_the_existing_first_message_row(cx: &mut T
         AgentProjection::project(&actor.snapshot().display, None).unwrap(),
         cx,
     );
-    let original = view.read_with(cx, |view, _| view.row_signatures[0].clone());
+    let original = view.read_with(cx, |view, _| view.model.borrow().row_signatures[0].clone());
     actor
         .dispatch(json!({"type": "history.loaded", "coverage": "unknown", "reason": "unverified"}))
         .unwrap();
@@ -137,7 +138,7 @@ fn changing_native_coverage_remeasures_the_existing_first_message_row(cx: &mut T
         AgentProjection::project(&actor.snapshot().display, None).unwrap(),
         cx,
     );
-    let current = view.read_with(cx, |view, _| view.row_signatures[0].clone());
+    let current = view.read_with(cx, |view, _| view.model.borrow().row_signatures[0].clone());
     assert_eq!(current.0, original.0, "the message identity remains stable");
     assert_ne!(
         current.1, original.1,
@@ -676,8 +677,10 @@ fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut Te
         .cloned()
         .collect();
     let segments = super::super::activity::agent_tool_steps::agent_tool_step_segments(&tools);
-    let super::super::activity::agent_tool_steps::AgentToolStepSegment::Explored {
-        id, parts, ..
+    let super::super::activity::agent_tool_steps::AgentToolStepSegment::Group {
+        id,
+        kind: super::super::activity::folding_policy::StepGroupKind::Explored { .. },
+        parts,
     } = &segments[segments.len() - 1]
     else {
         panic!("an Explored line: {segments:?}")
@@ -727,8 +730,9 @@ fn a_long_conversation_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
     show(&view, answers((0..2_000).map(|i| format!("Row {i}"))), cx);
     draw(cx);
-    let ids: Vec<String> =
-        view.read_with(cx, |v, _| v.rows.iter().map(|r| r.row.id.clone()).collect());
+    let ids: Vec<String> = view.read_with(cx, |v, _| {
+        v.model.borrow().rows.iter().map(|r| r.row.id.clone()).collect()
+    });
     assert_eq!(ids.len(), 2_000);
     let drawn: Vec<&String> = ids
         .iter()
@@ -738,16 +742,27 @@ fn a_long_conversation_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(drawn.contains(&ids.last().unwrap()), "followed to the end");
 }
 
-/// `renders fenced output with a visible language and an icon-only copy
-/// action`.
+/// Meaningful fence languages surface a quiet corner label while generic
+/// `text` fences omit the noise; copying works on both.
 #[gpui::test]
 fn a_fence_names_its_language_and_copies_its_source(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    show(&view, answers(["```rust\nfn hi() {}\n```".to_owned()]), cx);
+    draw(cx);
+    assert!(cx.debug_bounds("agent-code-language:rust").is_some());
+    let copy = cx.debug_bounds("agent-code-copy").unwrap();
+    cx.simulate_click(copy.center(), Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("fn hi() {}")
+    );
+
+    // Plain `text` fences hide the meaningless language tag while keeping copy.
     show(&view, answers(["```text\n项目备注\n```".to_owned()]), cx);
     draw(cx);
-    assert!(cx.debug_bounds("agent-code-language:text").is_some());
+    assert!(cx.debug_bounds("agent-code-language:text").is_none());
     let copy = cx.debug_bounds("agent-code-copy").unwrap();
     cx.simulate_click(copy.center(), Modifiers::default());
     assert_eq!(
@@ -775,7 +790,7 @@ fn a_long_answer_shows_its_first_window_until_opened_in_full(cx: &mut TestAppCon
         crate::localization::t("agent.markdown.collapse")
     ));
     let disclosure = cx.debug_bounds(show_full).expect("a first window");
-    let row = view.read_with(cx, |v, _| v.rows[0].row.id.clone());
+    let row = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
     let row = leak(format!("agent-row:{row}"));
     let first = cx.debug_bounds(row).unwrap().size.height;
     cx.simulate_click(disclosure.center(), Modifiers::default());
@@ -799,7 +814,7 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
         let rows: Vec<String> = view.read_with(cx, |v, _| {
-            v.rows.iter().map(|row| row.row.id.clone()).collect()
+            v.model.borrow().rows.iter().map(|row| row.row.id.clone()).collect()
         });
         rows.into_iter()
             .filter(|id| {
@@ -819,7 +834,7 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
             AgentProjection::project(&actor.snapshot().display, None).unwrap()
         };
         let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
-        view.update(cx, |v, _| v.reduce_motion = reduce_motion);
+        view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = reduce_motion);
         show(&view, answer(0), cx);
         assert!(
             entering(&view, cx).is_empty(),
@@ -833,13 +848,13 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
             continue;
         }
         assert_eq!(new.len(), 1, "{new:?}");
-        let rows = view.read_with(cx, |v, _| v.rows.len());
+        let rows = view.read_with(cx, |v, _| v.model.borrow().rows.len());
         assert_eq!(
             new[0],
-            view.read_with(cx, |v, _| v.rows[rows - 1].row.id.clone())
+            view.read_with(cx, |v, _| v.model.borrow().rows[rows - 1].row.id.clone())
         );
         view.update(cx, |v, _| {
-            for timeline in v.entering.values_mut() {
+            for timeline in v.model.borrow_mut().entering.values_mut() {
                 timeline.advance(std::time::Duration::from_millis(140));
             }
         });
@@ -850,8 +865,81 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
             entering(&view, cx).is_empty(),
             "a rerender does not replay it"
         );
-        assert!(view.read_with(cx, |v, _| v.entering.is_empty()));
+        assert!(view.read_with(cx, |v, _| v.model.borrow().entering.is_empty()));
     }
+}
+
+/// Opening a saved chat starts with an empty `startup_loading` frame before its
+/// persisted turns arrive. That empty frame must not prematurely mark the
+/// transcript as seeded, otherwise every loaded tool step and assistant answer
+/// flashes in from opacity 0.
+#[gpui::test]
+fn loading_frame_then_saved_transcript_never_flashes_tools_or_answers(cx: &mut TestAppContext) {
+    use crate::agent::domain::agent_session_actor::EventInput;
+    cx.update(gpui_kit::init);
+    let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
+        let rows: Vec<String> = view.read_with(cx, |v, _| {
+            v.model.borrow().rows.iter().map(|row| row.row.id.clone()).collect()
+        });
+        rows.into_iter()
+            .filter(|id| {
+                let selector: &'static str =
+                    Box::leak(format!("agent-row-entering:{id}").into_boxed_str());
+                cx.debug_bounds(selector).is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = false);
+    // Frame 0: empty startup_loading state (exact sequence when opening a saved chat).
+    view.update(cx, |v, cx| {
+        v.set_input(
+            TranscriptInput {
+                startup_loading: true,
+                ..TranscriptInput::default()
+            },
+            cx,
+        );
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-startup-loading").is_some());
+
+    // Frame 1: saved conversation hydrates with user, tool step, and assistant answer.
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for ev in [
+        json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Check status"}}),
+        json!({"type": "tool.completed", "turnId": "t1", "itemId": "tool-1", "payload": {"kind": "command", "label": "git status", "detail": {"command": "git status"}, "output": "clean"}}),
+        json!({"type": "assistant.completed", "turnId": "t1", "itemId": "ans-1", "payload": {"text": "Repository is clean."}}),
+    ] {
+        actor
+            .append_event(EventInput {
+                session_id: "s".into(),
+                runtime_id: "codex".into(),
+                provider_session_id: Some("native".into()),
+                event: ev,
+            })
+            .unwrap();
+    }
+    let loaded = AgentProjection::project(&actor.snapshot().display, None).unwrap();
+    show(&view, loaded, cx);
+    assert!(
+        entering(&view, cx).is_empty(),
+        "hydrated tools and answers must appear immediately at full opacity without flashing"
+    );
+
+    // Frame 2: a genuinely new live reply afterwards still gets its entrance motion.
+    actor
+        .append_event(EventInput {
+            session_id: "s".into(),
+            runtime_id: "codex".into(),
+            provider_session_id: Some("native".into()),
+            event: json!({"type": "assistant.completed", "turnId": "t2", "itemId": "ans-2", "payload": {"text": "Follow-up reply."}}),
+        })
+        .unwrap();
+    let updated = AgentProjection::project(&actor.snapshot().display, None).unwrap();
+    show(&view, updated, cx);
+    assert_eq!(entering(&view, cx).len(), 1);
 }
 
 #[gpui::test]
@@ -1034,7 +1122,9 @@ fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summ
         "short mention prompt right edge must align with centered 680px column ({col_right}): {mention_bubble:?}"
     );
 
-    // 4. Turn summary ("Worked for ...") is a meta-sized footnote aligned on the column.
+    // 4. Turn summary ("Worked for ...") sits at the TOP of the turn (above
+    //    the answer), aligns on the centered 680px column, and expands into
+    //    the 4-lane timeline chart & table on click.
     let actor_summary = SessionActor::new(ActorOptions::default()).unwrap();
     for event in [
         json!({"type": "turn.started", "turnId": "timed", "payload": {"restored": true}}),
@@ -1055,17 +1145,421 @@ fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summ
     let summary = cx
         .debug_bounds("agent-turn-summary:Worked for 1m 2s")
         .expect("turn summary row");
-    let expected_h = crate::theme::ty().right.meta_line_height;
+    let answer = cx
+        .debug_bounds("agent-markdown-lang:en")
+        .expect("assistant answer below top turn header");
     assert!(
-        (f32::from(summary.size.height) - expected_h).abs() <= 0.5,
-        "Worked for summary must take one meta line ({expected_h}): {summary:?}"
+        summary.origin.y < answer.origin.y,
+        "Worked for header must sit at the TOP of the turn above the answer: summary={summary:?} answer={answer:?}"
     );
     assert!(
-        (f32::from(summary.origin.x) - col_left).abs() <= 2.,
+        f32::from(summary.size.height) <= 30.,
+        "Collapsed Worked for header must remain one compact row: {summary:?}"
+    );
+    assert!(
+        (f32::from(summary.origin.x) - col_left).abs() <= 12.,
         "Worked for summary must align with centered 680px column left ({col_left}): {summary:?}"
     );
     assert!(
-        f32::from(summary.size.width) <= col_max + 2.,
+        f32::from(summary.size.width) <= col_max + 22.,
         "Worked for summary must stay within centered 680px column: {summary:?}"
+    );
+
+    // Clicking the top bar opens the timeline chart smoothly along the 220ms
+    // disclosure curve; once settled, clicking Table switches to table view.
+    assert!(cx.debug_bounds("agent-turn-timeline-chart").is_none());
+    cx.simulate_click(summary.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-turn-timeline-chart").is_some(),
+        "clicking Worked for expands the swimlane timeline"
+    );
+    std::thread::sleep(crate::ui::motion::DISCLOSURE_DURATION + std::time::Duration::from_millis(25));
+    draw(cx);
+    let table_btn = cx
+        .debug_bounds("agent-turn-timeline-table-toggle")
+        .expect("Table toggle button");
+    cx.simulate_click(table_btn.center(), Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-turn-timeline-table").is_some(),
+        "clicking Table switches the expanded card into tabular breakdown view"
+    );
+}
+
+#[gpui::test]
+fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let v = TranscriptView::new(cx);
+        v.model.borrow_mut().reduce_motion = true;
+        v
+    });
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "t-align", "emittedAt": "2026-12-04T00:00:00.000Z", "payload": {}}),
+        json!({"type": "tool.completed", "turnId": "t-align", "itemId": "cmd-1", "emittedAt": "2026-12-04T00:00:03.000Z", "payload": {"kind": "command", "command": "echo hello", "output": "hello\n", "exitCode": 0, "durationMs": 1200}}),
+        json!({"type": "assistant.completed", "turnId": "t-align", "itemId": "ans-1", "emittedAt": "2026-12-04T00:00:05.000Z", "payload": {"text": "Done."}}),
+        json!({"type": "turn.completed", "turnId": "t-align", "emittedAt": "2026-12-04T00:00:05.000Z", "payload": {"durationMs": 5000}}),
+    ] {
+        actor
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "session".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    let summary = cx
+        .debug_bounds("agent-turn-summary:Worked for 5s")
+        .expect("turn summary");
+    cx.simulate_click(summary.center(), Modifiers::none());
+    draw(cx);
+
+    let step = cx
+        .debug_bounds("agent-step:activity:cmd-1")
+        .expect("command step row");
+    cx.simulate_click(step.center(), Modifiers::none());
+    draw(cx);
+
+    let timeline_card = cx
+        .debug_bounds("agent-turn-timeline-card")
+        .expect("expanded timeline card");
+    let detail_card = cx
+        .debug_bounds("agent-step-detail:activity:cmd-1")
+        .expect("expanded command detail card");
+    // Detail wrapper is `mx(4)` outer + `tool_detail_surface` has `mx(6)` inside it,
+    // so the visual surface sits 6px inside `detail_card`'s right edge while
+    // `timeline_card` sits directly at `CONTENT_INSET` (`10px`).
+    let visual_detail_right = f32::from(detail_card.right()) - 6.;
+    let timeline_right = f32::from(timeline_card.right());
+    assert!(
+        (visual_detail_right - timeline_right).abs() < 1.0,
+        "expanded tool detail card right edge ({visual_detail_right}) must align with timeline card right edge ({timeline_right})"
+    );
+}
+
+#[gpui::test]
+fn short_conversation_never_shows_jump_to_latest_and_long_conversation_centers_it(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+
+    // 1. Short conversation (fits easily in viewport): upward scroll NEVER spawns jump-latest.
+    let short_actor = SessionActor::new(ActorOptions::default()).unwrap();
+    short_actor
+        .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            session_id: "s-short".into(),
+            runtime_id: "agent".into(),
+            provider_session_id: None,
+            event: json!({"type": "assistant.completed", "turnId": "t1", "itemId": "a1", "payload": {"text": "Short answer."}}),
+        })
+        .unwrap();
+    present(&view, &short_actor, cx);
+    draw(cx);
+    let viewport = view.read_with(cx, |v, _| v.list.viewport_bounds());
+    cx.simulate_event(ScrollWheelEvent {
+        position: viewport.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(120.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-jump-latest").is_none(),
+        "short non-overflowing conversation must never display Jump to latest"
+    );
+
+    // 2. Long conversation scrolled well up (> 96px): Jump to latest appears horizontally centered.
+    let long_actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for i in 0..35 {
+        long_actor
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "s-long".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event: json!({"type": "assistant.completed", "turnId": format!("t-{i}"), "itemId": format!("a-{i}"), "payload": {"text": format!("Paragraph {i}\n\nMore detail here.")}}),
+            })
+            .unwrap();
+    }
+    present(&view, &long_actor, cx);
+    draw(cx);
+    let viewport = view.read_with(cx, |v, _| v.list.viewport_bounds());
+    cx.simulate_event(ScrollWheelEvent {
+        position: viewport.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(240.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let jump = cx
+        .debug_bounds("agent-jump-latest")
+        .expect("Jump to latest button when scrolled far up");
+    let vp_center_x = f32::from(viewport.center().x);
+    let btn_center_x = f32::from(jump.center().x);
+    assert!(
+        (btn_center_x - vp_center_x).abs() <= 2.0,
+        "Jump to latest button must be horizontally centered ({btn_center_x} vs {vp_center_x})"
+    );
+}
+
+/// Regression test for single-tree `DisclosureReveal`: during expand and
+/// collapse animations (`0 < openness < 1`), the timeline card and its
+/// `flex_1()` swimlane bar tracks MUST preserve 100% exact final width on
+/// every frame (never shrink-wrapping to `0px` and snapping wide after settle).
+#[gpui::test]
+fn timeline_card_and_bars_keep_full_width_on_every_animation_frame(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    cx.update(|window, cx| {
+        window.resize(size(px(900.), px(600.)));
+        window.bounds_changed(cx);
+    });
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "t-anim", "emittedAt": "2026-12-04T00:00:00.000Z", "payload": {}}),
+        json!({"type": "tool.completed", "turnId": "t-anim", "itemId": "cmd-1", "emittedAt": "2026-12-04T00:00:04.000Z", "payload": {"kind": "command", "command": "echo hi", "output": "hi\n", "exitCode": 0, "durationMs": 2000}}),
+        json!({"type": "assistant.completed", "turnId": "t-anim", "itemId": "ans-1", "emittedAt": "2026-12-04T00:00:06.000Z", "payload": {"text": "Done."}}),
+        json!({"type": "turn.completed", "turnId": "t-anim", "emittedAt": "2026-12-04T00:00:06.000Z", "payload": {"durationMs": 6000}}),
+    ] {
+        actor
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "session".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    let row_id = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .rows
+            .iter()
+            .find(|r| r.row.kind == "turn-summary")
+            .unwrap()
+            .row
+            .id
+            .clone()
+    });
+    // Start a deterministic controlled open transition (`openness = 0.0 -> 0.5 -> 1.0`).
+    view.update(cx, |v, cx| {
+        {
+            let mut m = v.model.borrow_mut();
+            m.open_turn_timelines.insert(row_id.clone());
+            m.disclosures
+                .set_controlled_target(format!("turn-timeline:{row_id}"), &row_id, true);
+        }
+        v.splice_row(&row_id, cx);
+        cx.notify();
+    });
+    // Frame 0 (openness = 0): inner absolute stretch wrapper measures natural height
+    // at 100% full width.
+    draw(cx);
+    let frame0_card = cx
+        .debug_bounds("agent-turn-timeline-card")
+        .expect("card laid out on frame 0");
+    let frame0_track = cx
+        .debug_bounds("agent-turn-timeline-track")
+        .expect("bar track laid out on frame 0");
+
+    // Advance halfway (`openness = 0.5`): card & bar track must ALREADY have full width!
+    view.update(cx, |v, cx| {
+        v.model
+            .borrow_mut()
+            .disclosures
+            .advance_all(crate::ui::motion::DISCLOSURE_DURATION / 2);
+        v.splice_row(&row_id, cx);
+        cx.notify();
+    });
+    draw(cx);
+    let mid_card = cx
+        .debug_bounds("agent-turn-timeline-card")
+        .expect("card laid out mid-animation");
+    let mid_track = cx
+        .debug_bounds("agent-turn-timeline-track")
+        .expect("bar track laid out mid-animation");
+
+    // Finish animation (`openness = 1.0`, settled normal flow).
+    view.update(cx, |v, cx| {
+        v.model
+            .borrow_mut()
+            .disclosures
+            .advance_all(crate::ui::motion::DISCLOSURE_DURATION);
+        v.splice_row(&row_id, cx);
+        cx.notify();
+    });
+    draw(cx);
+    let settled_card = cx
+        .debug_bounds("agent-turn-timeline-card")
+        .expect("card settled");
+    let settled_track = cx
+        .debug_bounds("agent-turn-timeline-track")
+        .expect("bar track settled");
+
+    assert!(
+        f32::from(settled_track.size.width) > 300.,
+        "settled swimlane bar track must span remaining card width: {settled_track:?}"
+    );
+    assert!(
+        (f32::from(frame0_card.size.width) - f32::from(settled_card.size.width)).abs() < 0.5,
+        "frame-0 card width ({:?}) must equal settled width ({:?})",
+        frame0_card.size.width,
+        settled_card.size.width
+    );
+    assert!(
+        (f32::from(mid_card.size.width) - f32::from(settled_card.size.width)).abs() < 0.5,
+        "mid-animation card width ({:?}) must equal settled width ({:?})",
+        mid_card.size.width,
+        settled_card.size.width
+    );
+    assert!(
+        (f32::from(frame0_track.size.width) - f32::from(settled_track.size.width)).abs() < 0.5,
+        "frame-0 bar track width ({:?}) must equal settled width ({:?})",
+        frame0_track.size.width,
+        settled_track.size.width
+    );
+    assert!(
+        (f32::from(mid_track.size.width) - f32::from(settled_track.size.width)).abs() < 0.5,
+        "mid-animation bar track width ({:?}) must equal settled width ({:?})",
+        mid_track.size.width,
+        settled_track.size.width
+    );
+}
+
+#[gpui::test]
+fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    cx.update(|window, cx| {
+        window.resize(size(px(900.), px(600.)));
+        window.bounds_changed(cx);
+    });
+
+    let raw_prompt = "antigravity这个是咋回事？";
+    let raw_markdown = "Antigravity 连接失败，显示 `No Model Selected`。\n\n**修复步骤**：先按 `⌘Q` 退出。";
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({
+            "type": "turn.started",
+            "turnId": "t-footer",
+            "emittedAt": "2026-12-04T06:37:00.000Z",
+            "payload": {"prompt": raw_prompt, "userMessageId": "u-footer"}
+        }),
+        json!({
+            "type": "assistant.completed",
+            "turnId": "t-footer",
+            "itemId": "a-footer",
+            "emittedAt": "2026-12-04T06:38:00.000Z",
+            "payload": {"text": raw_markdown}
+        }),
+        json!({
+            "type": "turn.completed",
+            "turnId": "t-footer",
+            "emittedAt": "2026-12-04T06:38:00.000Z",
+            "payload": {"durationMs": 60_000}
+        }),
+    ] {
+        actor
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "session".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    let (user_id, assistant_id) = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        let u = m
+            .parts
+            .values()
+            .find(|p| p.kind == "user")
+            .expect("user part")
+            .id
+            .clone();
+        let a = m
+            .parts
+            .values()
+            .find(|p| p.kind == "assistant")
+            .expect("assistant part")
+            .id
+            .clone();
+        (u, a)
+    });
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+
+    // 1. User message reserves a fixed-height right-aligned footer with time + copy.
+    let user_bubble = cx
+        .debug_bounds(leak(format!("agent-user-message:{user_id}")))
+        .expect("user bubble");
+    let user_footer = cx
+        .debug_bounds(leak(format!("agent-user-footer:{user_id}")))
+        .expect("reserved user footer slot");
+    let user_time = cx
+        .debug_bounds(leak(format!("agent-user-timestamp:{user_id}")))
+        .expect("user timestamp");
+    let user_copy = cx
+        .debug_bounds(leak(format!("agent-user-copy:{user_id}")))
+        .expect("user copy button");
+    assert!(
+        user_footer.top() >= user_bubble.bottom() && user_footer.size.height >= px(20.),
+        "user footer must reserve space directly below bubble ({user_footer:?} vs {user_bubble:?})"
+    );
+    assert!(
+        user_time.right() <= user_copy.left(),
+        "user footer puts timestamp before copy button on the right ({user_time:?} vs {user_copy:?})"
+    );
+
+    // 2. AI reply reserves a fixed-height left-aligned footer with copy + time.
+    let ai_footer = cx
+        .debug_bounds(leak(format!("agent-assistant-footer:{assistant_id}")))
+        .expect("reserved AI footer slot");
+    let ai_copy = cx
+        .debug_bounds(leak(format!("agent-assistant-copy:{assistant_id}")))
+        .expect("AI copy button");
+    let ai_time = cx
+        .debug_bounds(leak(format!("agent-assistant-timestamp:{assistant_id}")))
+        .expect("AI timestamp");
+    assert!(
+        ai_footer.size.height >= px(20.),
+        "AI footer must reserve space directly below reply ({ai_footer:?})"
+    );
+    assert!(
+        ai_copy.right() <= ai_time.left(),
+        "AI footer puts copy button before timestamp on the left ({ai_copy:?} vs {ai_time:?})"
+    );
+
+    // 3. Clicking user copy writes the exact raw user prompt to clipboard.
+    cx.simulate_click(user_copy.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()),
+        Some(raw_prompt.to_string()),
+        "user copy must write exact raw prompt"
+    );
+
+    // 4. Clicking AI copy writes the exact raw Markdown source (not stripped text).
+    cx.simulate_click(ai_copy.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()),
+        Some(raw_markdown.to_string()),
+        "AI copy must preserve exact raw Markdown source"
     );
 }

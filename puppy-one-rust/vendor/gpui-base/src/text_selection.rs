@@ -361,10 +361,13 @@ pub struct TextSelectionRun {
     document_order: u64,
     /// The exact text used to produce `layout`.
     text: SharedString,
-    /// Laid-out glyph geometry in window coordinates.
+    /// Laid-out glyph geometry in window coordinates when the run was painted.
     layout: TextLayout,
-    /// The run's window-coordinate paint bounds.
+    /// The run's current window-coordinate paint bounds.
     bounds: Bounds<Pixels>,
+    /// PuppyOne patch: translation from `layout`'s painted coordinates to current
+    /// window coordinates when a `gpui-fast` scroll layer composites a held row.
+    visual_offset: Point<Pixels>,
 }
 
 impl TextSelectionRun {
@@ -375,12 +378,20 @@ impl TextSelectionRun {
             text: text.into(),
             layout,
             bounds,
+            visual_offset: Point::default(),
         }
     }
 
     /// Sets the run's logical order within the participant.
     pub const fn with_document_order(mut self, document_order: u64) -> Self {
         self.document_order = document_order;
+        self
+    }
+
+    /// PuppyOne patch: records the current window-space translation applied by a
+    /// composited scroll layer since `layout` was painted.
+    pub const fn with_visual_offset(mut self, visual_offset: Point<Pixels>) -> Self {
+        self.visual_offset = visual_offset;
         self
     }
 
@@ -542,7 +553,8 @@ fn points_for_multi_click(
     if run.text.len() != run.layout.len() {
         return None;
     }
-    let offset = run.layout.index_for_position(position).ok()?;
+    let local_position = position - run.visual_offset;
+    let offset = run.layout.index_for_position(local_position).ok()?;
     let range = match click_count {
         2 => word_range_at(&run.text, offset)?,
         3.. => line_range_at(&run.text, offset),
@@ -552,8 +564,8 @@ fn points_for_multi_click(
         return None;
     }
     Some((
-        run.layout.position_for_index(range.start)?,
-        run.layout.position_for_index(range.end)?,
+        run.layout.position_for_index(range.start)? + run.visual_offset,
+        run.layout.position_for_index(range.end)? + run.visual_offset,
     ))
 }
 
@@ -1803,8 +1815,13 @@ impl WindowSelectionState {
                 return;
             };
             let (Some(start), Some(end)) = (
-                first.layout.position_for_index(0),
-                last.layout.position_for_index(last.text.len()),
+                first
+                    .layout
+                    .position_for_index(0)
+                    .map(|p| p + first.visual_offset),
+                last.layout
+                    .position_for_index(last.text.len())
+                    .map(|p| p + last.visual_offset),
             ) else {
                 return;
             };

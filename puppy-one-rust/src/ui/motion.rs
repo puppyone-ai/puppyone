@@ -110,6 +110,29 @@ impl FrameTimeline {
     }
 }
 
+/// Shared duration for sidebar/tree disclosure expand & collapse animations
+/// (`EXPLORER_MOTION_DURATION_MS`).
+pub const DISCLOSURE_DURATION: Duration = Duration::from_millis(220);
+/// Share of a disclosure's duration spent accelerating (and again decelerating)
+/// along the symmetric jerk-limited trapezoid (`EXPLORER_MOTION_RAMP_FRACTION`).
+pub const DISCLOSURE_RAMP: f32 = 0.22;
+
+/// Position along the product's symmetric jerk-limited trapezoidal velocity
+/// profile (`getExplorerMotionProgress`), both input and output normalised to
+/// `0..=1`: smooth start, constant-speed middle, smooth stop.
+pub fn disclosure_progress(time: f32) -> f32 {
+    let time = time.clamp(0., 1.);
+    let plateau = 1. / (1. - DISCLOSURE_RAMP);
+    if time < DISCLOSURE_RAMP {
+        let ramp = time / DISCLOSURE_RAMP;
+        return DISCLOSURE_RAMP * plateau * (ramp.powi(3) - 0.5 * ramp.powi(4));
+    }
+    if time > 1. - DISCLOSURE_RAMP {
+        return 1. - disclosure_progress(1. - time);
+    }
+    DISCLOSURE_RAMP * plateau * 0.5 + (time - DISCLOSURE_RAMP) * plateau
+}
+
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at linear progress `t`: the curve is
 /// solved for x by bisection, then evaluated for y.
 pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
@@ -195,5 +218,26 @@ mod tests {
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-3);
         // `cubic-bezier(0.2, 0.7, 0.2, 1)` is front-loaded.
         assert!(cubic_bezier(0.2, 0.7, 0.2, 1., 0.25) > 0.6);
+    }
+
+    #[test]
+    fn disclosure_progress_is_a_symmetric_jerk_limited_trapezoid() {
+        assert_eq!(disclosure_progress(0.), 0.);
+        assert!((disclosure_progress(1.) - 1.).abs() < 1e-6);
+        assert!((disclosure_progress(0.5) - 0.5).abs() < 1e-6);
+        for step in 1..50 {
+            let t = step as f32 / 50.;
+            assert!(
+                (disclosure_progress(t) + disclosure_progress(1. - t) - 1.).abs() < 1e-5,
+                "symmetric at {t}"
+            );
+            assert!(
+                disclosure_progress(t) > disclosure_progress(t - 0.02),
+                "monotonic at {t}"
+            );
+        }
+        assert!(disclosure_progress(0.1) < 0.1);
+        let speed = (disclosure_progress(0.55) - disclosure_progress(0.45)) / 0.1;
+        assert!((speed - 1. / (1. - DISCLOSURE_RAMP)).abs() < 1e-4);
     }
 }

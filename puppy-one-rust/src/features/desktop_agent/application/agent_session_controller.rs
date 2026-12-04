@@ -793,6 +793,20 @@ impl Inner {
             .borrow()
             .as_ref()
             .map(|(_, task)| task.clone());
+        let already_bound = self.read(|state| {
+            state.initialized || state.inspection.is_some() || state.session.is_some()
+        });
+        // Leave `Idle` synchronously so a newly mounted `AgentChatTabPanel`
+        // does not fire a racing `initialize(false)` (`restore_latest = true`)
+        // before this task takes its first poll.
+        if pending.is_none() && !already_bound {
+            self.patch(
+                StatePatch::new()
+                    .phase(AgentControllerPhase::Discovering)
+                    .selected_runtime_id(Some(runtime_id.clone()))
+                    .error(None),
+            );
+        }
         start(&self.runtime, async move {
             if let Some(pending) = pending {
                 pending.await?;
@@ -995,13 +1009,27 @@ impl Inner {
             references.extend(pending);
             references
         });
+        let previous_session = self.read(|state| state.session_id().map(str::to_string));
         let reset = self.reference_drafts.reset(references);
         let inner = self.clone();
         let session_id = session_id.to_string();
         let runtime_id = runtime_id.to_string();
+        // Enter `Restoring` synchronously so mounting `AgentChatTabPanel`
+        // right after `open_saved_session` shows loading instead of firing a
+        // competing `initialize(false)` that flashes an empty or different chat.
+        self.patch(
+            StatePatch::new()
+                .phase(AgentControllerPhase::Restoring)
+                .session(None)
+                .projection(AgentProjection::default())
+                .selected_runtime_id(Some(runtime_id.clone()))
+                .error(None)
+                .references(Vec::new())
+                .session_preparation(AgentSessionPreparation::Preparing),
+        );
         start(&self.runtime, async move {
             reset.await;
-            if let Some(current) = inner.read(|state| state.session_id().map(str::to_string)) {
+            if let Some(current) = previous_session {
                 let bridge =
                     require_bridge(&inner.bridge_provider, &[AgentOperation::CloseSession])?;
                 bridge
@@ -1013,16 +1041,6 @@ impl Inner {
                     })
                     .await?;
             }
-            inner.patch(
-                StatePatch::new()
-                    .phase(AgentControllerPhase::Discovering)
-                    .session(None)
-                    .projection(AgentProjection::default())
-                    .selected_runtime_id(Some(runtime_id.clone()))
-                    .error(None)
-                    .references(Vec::new())
-                    .session_preparation(AgentSessionPreparation::Preparing),
-            );
             let result: AgentResult<bool> = async {
                 let inspection = bridge
                     .discover_runtimes(RuntimeQuery {

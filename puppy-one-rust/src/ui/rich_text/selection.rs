@@ -5,6 +5,7 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRun};
 use std::{
     cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     rc::Rc,
 };
@@ -21,16 +22,36 @@ pub struct DocumentSelection {
     pub(super) had_selection: Rc<Cell<bool>>,
 }
 
+struct CachedRunEntry {
+    text: SharedString,
+    layout: TextLayout,
+    /// Unclipped vertical bounds (horizontally clipped to inner scroll masks)
+    /// in current window coordinates.
+    raw_bounds: Bounds<Pixels>,
+    join_before: &'static str,
+}
+
+struct CachedRowRuns {
+    row_top: Pixels,
+    visual_offset_y: Pixels,
+    runs: Vec<CachedRunEntry>,
+}
+
 #[derive(Default)]
 pub(super) struct SelectionFrame {
     /// Visible glyph-bearing bounds (clipped to active content masks).
     pub(super) text_bounds: Vec<Bounds<Pixels>>,
-    /// Visible laid-out text runs in reading order.
+    /// Visible laid-out text runs in reading order (including held composited rows).
     pub(super) runs: Vec<PaintedRun>,
     /// Runs supplied to `WindowSelectionState` for double/triple-click hit testing.
     pub(super) hit_runs: Vec<TextSelectionRun>,
-    /// Pre-projected UTF-8 byte ranges paired with `runs` for this frame's paint.
-    pub(super) projected: Vec<Option<Range<usize>>>,
+    /// Pre-projected UTF-8 byte ranges keyed by `(row_index, local_index)` for this frame's paint.
+    pub(super) projected: HashMap<(usize, usize), Range<usize>>,
+    /// Per-row retained runs so `gpui-fast` composited scroll frames keep accurate
+    /// hit-test & selection geometry for rows whose prepaint was skipped.
+    cached_rows: BTreeMap<usize, CachedRowRuns>,
+    /// Row indices freshly prepainted during the current frame.
+    touched_rows: HashSet<usize>,
     /// `(row_index, window_top_y)` recorded on the previous and current frames.
     prev_row_tops: Vec<(usize, Pixels)>,
     curr_row_tops: Vec<(usize, Pixels)>,
@@ -49,50 +70,168 @@ pub(super) struct SelectionFrame {
 impl SelectionFrame {
     pub(super) fn begin_frame(&mut self) {
         self.prev_row_tops = std::mem::take(&mut self.curr_row_tops);
-        self.text_bounds.clear();
-        self.runs.clear();
-        self.hit_runs.clear();
+        self.touched_rows.clear();
         self.projected.clear();
     }
 
-    pub(super) fn record_row_top(&mut self, row_index: usize, y: Pixels) {
-        if self
+    pub(super) fn begin_row(&mut self, row_index: usize, y: Pixels) {
+        if !self
             .curr_row_tops
             .last()
             .is_some_and(|(last, _)| *last == row_index)
         {
-            return;
+            self.curr_row_tops.push((row_index, y));
         }
-        self.curr_row_tops.push((row_index, y));
+        self.touched_rows.insert(row_index);
+        self.cached_rows.insert(
+            row_index,
+            CachedRowRuns {
+                row_top: y,
+                visual_offset_y: px(0.),
+                runs: Vec::new(),
+            },
+        );
     }
 
-    pub(super) fn update_scroll(
+    pub(super) fn push_run_entry(
         &mut self,
-        origin: Point<Pixels>,
+        row_index: usize,
+        text: SharedString,
+        layout: TextLayout,
+        raw_bounds: Bounds<Pixels>,
+        join_before: &'static str,
+    ) -> (usize, usize) {
+        if self.touched_rows.insert(row_index) {
+            self.cached_rows.insert(
+                row_index,
+                CachedRowRuns {
+                    row_top: raw_bounds.origin.y,
+                    visual_offset_y: px(0.),
+                    runs: Vec::new(),
+                },
+            );
+        }
+        let row = self
+            .cached_rows
+            .entry(row_index)
+            .or_insert_with(|| CachedRowRuns {
+                row_top: raw_bounds.origin.y,
+                visual_offset_y: px(0.),
+                runs: Vec::new(),
+            });
+        let local_index = row.runs.len();
+        row.runs.push(CachedRunEntry {
+            text,
+            layout,
+            raw_bounds,
+            join_before,
+        });
+        (row_index, local_index)
+    }
+
+    pub(super) fn finish_prepaint(
+        &mut self,
+        viewport: Bounds<Pixels>,
         raw_scroll_y: Pixels,
         is_active: bool,
+        row_count: Option<usize>,
     ) {
-        if let Some(last_origin) = self.last_origin {
-            // Find any row visible in both frames to measure exact visual scroll delta
-            // independent of unmeasured rows above gaining heights.
-            let visual_delta = self.curr_row_tops.iter().find_map(|(ix, curr_y)| {
+        let (visual_delta, delta_y) = if let Some(last_origin) = self.last_origin {
+            // Find any row freshly measured in both frames to capture exact visual
+            // scroll delta independent of unmeasured rows above gaining heights.
+            let measured = self.curr_row_tops.iter().find_map(|(ix, curr_y)| {
                 self.prev_row_tops
                     .iter()
                     .find(|(prev_ix, _)| prev_ix == ix)
-                    .map(|(_, prev_y)| (*curr_y - origin.y) - (*prev_y - last_origin.y))
+                    .map(|(_, prev_y)| (*curr_y - viewport.origin.y) - (*prev_y - last_origin.y))
             });
-            if let Some(delta) = visual_delta {
-                self.visual_scroll_y += delta;
-            } else if is_active {
-                self.visual_scroll_y += raw_scroll_y - self.last_raw_scroll_y;
+            let origin_delta = viewport.origin.y - last_origin.y;
+            if let Some(vis) = measured {
+                (Some(vis), origin_delta + vis)
             } else {
-                self.visual_scroll_y = raw_scroll_y;
+                let raw_delta = raw_scroll_y - self.last_raw_scroll_y;
+                (None, origin_delta + raw_delta)
             }
+        } else {
+            (None, px(0.))
+        };
+        if let Some(vis) = visual_delta {
+            self.visual_scroll_y += vis;
+        } else if self.last_origin.is_some() && is_active {
+            self.visual_scroll_y += raw_scroll_y - self.last_raw_scroll_y;
         } else {
             self.visual_scroll_y = raw_scroll_y;
         }
-        self.last_origin = Some(origin);
+        self.last_origin = Some(viewport.origin);
         self.last_raw_scroll_y = raw_scroll_y;
+
+        let overscan = viewport.size.height.max(px(600.)) * 2.5;
+        let keep_top = viewport.top() - overscan;
+        let keep_bottom = viewport.bottom() + overscan;
+        let touched = &self.touched_rows;
+        self.cached_rows.retain(|&row_index, row| {
+            if row_count.is_some_and(|count| row_index >= count) {
+                return false;
+            }
+            if touched.contains(&row_index) {
+                return true;
+            }
+            if delta_y != px(0.) {
+                row.row_top += delta_y;
+                row.visual_offset_y += delta_y;
+                for entry in &mut row.runs {
+                    entry.raw_bounds.origin.y += delta_y;
+                }
+            }
+            if row.runs.is_empty() {
+                row.row_top >= keep_top && row.row_top <= keep_bottom
+            } else {
+                row.runs
+                    .iter()
+                    .any(|e| e.raw_bounds.bottom() >= keep_top && e.raw_bounds.top() <= keep_bottom)
+            }
+        });
+
+        self.runs.clear();
+        self.text_bounds.clear();
+        self.hit_runs.clear();
+        for (&row_index, row) in &self.cached_rows {
+            for (local_index, entry) in row.runs.iter().enumerate() {
+                let visible = entry.raw_bounds.intersect(&viewport);
+                let visible_non_empty =
+                    visible.size.width > px(0.) && visible.size.height > px(0.);
+                let doc_order = self.runs.len() as u64;
+                if visible_non_empty || row.visual_offset_y == px(0.) {
+                    self.runs.push(PaintedRun {
+                        row_index,
+                        local_index,
+                        text: entry.text.clone(),
+                        layout: entry.layout.clone(),
+                        join_before: entry.join_before,
+                        visual_offset_y: row.visual_offset_y,
+                    });
+                }
+                if visible_non_empty {
+                    self.text_bounds.push(visible);
+                    self.hit_runs.push(
+                        TextSelectionRun::new(entry.text.clone(), entry.layout.clone(), visible)
+                            .with_document_order(doc_order)
+                            .with_visual_offset(point(px(0.), row.visual_offset_y)),
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn invalidate_cached_rows(&mut self) {
+        self.cached_rows.clear();
+        self.touched_rows.clear();
+        self.prev_row_tops.clear();
+        self.curr_row_tops.clear();
+    }
+
+    pub(super) fn invalidate_cached_rows_from(&mut self, start_row: usize) {
+        self.cached_rows.retain(|&ix, _| ix < start_row);
     }
 
     pub(super) fn clear_boundaries(&mut self) {
@@ -194,6 +333,7 @@ impl DocumentSelection {
                         row_text.borrow().as_ref(),
                         cx,
                     )
+                    .replace(['\u{2002}', '\u{2003}', '\u{2009}'], "")
                 },
                 cx,
             );
@@ -218,6 +358,25 @@ impl DocumentSelection {
     ) {
         self.row_count.set(count);
         *self.row_text.borrow_mut() = Some(Rc::new(provider));
+    }
+
+    /// Drops retained per-row selection geometry after a full list reset.
+    pub fn invalidate_cached_rows(&self) {
+        self.frame.borrow_mut().invalidate_cached_rows();
+    }
+
+    /// Drops retained per-row selection geometry from `start_row` onward after a splice.
+    pub fn invalidate_cached_rows_from(&self, start_row: usize) {
+        self.frame
+            .borrow_mut()
+            .invalidate_cached_rows_from(start_row);
+    }
+
+    pub(super) fn configured_row_count(&self) -> Option<usize> {
+        self.row_text
+            .borrow()
+            .is_some()
+            .then(|| self.row_count.get())
     }
 
     /// Selects every row in the document.
@@ -255,13 +414,15 @@ impl DocumentSelection {
     }
 
     /// Wraps the scrollable viewport (`list`) so one participant coordinates all visible runs.
+    /// `scroll_y` is queried lazily during `prepaint` (never `render`) to keep `gpui-fast`
+    /// scroll-layer compositing intact.
     pub fn host(
         &self,
         id: impl Into<ElementId>,
-        raw_scroll_y: Pixels,
+        scroll_y: impl Fn() -> Pixels + 'static,
         child: AnyElement,
     ) -> DocumentSelectionHost {
-        DocumentSelectionHost::new(id, self.clone(), raw_scroll_y, child)
+        DocumentSelectionHost::new(id, self.clone(), Rc::new(scroll_y), child)
     }
 
     /// Wraps a document row so its visual top coordinate anchors scroll tracking.
@@ -274,32 +435,15 @@ impl DocumentSelection {
         row_index: usize,
         text: SharedString,
         layout: TextLayout,
-        visible_bounds: Bounds<Pixels>,
+        raw_bounds: Bounds<Pixels>,
         join_before: &'static str,
-    ) -> usize {
-        let mut frame = self.frame.borrow_mut();
-        let run_index = frame.runs.len();
-        frame.runs.push(PaintedRun {
-            row_index,
-            text: text.clone(),
-            layout: layout.clone(),
-            join_before,
-        });
-        if visible_bounds.size.width > px(0.) && visible_bounds.size.height > px(0.) {
-            frame.text_bounds.push(visible_bounds);
-            frame.hit_runs.push(
-                TextSelectionRun::new(text, layout, visible_bounds)
-                    .with_document_order(run_index as u64),
-            );
-        }
-        run_index
+    ) -> (usize, usize) {
+        self.frame
+            .borrow_mut()
+            .push_run_entry(row_index, text, layout, raw_bounds, join_before)
     }
 
-    pub(super) fn projected_range(&self, run_index: usize) -> Option<Range<usize>> {
-        self.frame
-            .borrow()
-            .projected
-            .get(run_index)
-            .and_then(|range| range.clone())
+    pub(super) fn projected_range(&self, key: (usize, usize)) -> Option<Range<usize>> {
+        self.frame.borrow().projected.get(&key).cloned()
     }
 }

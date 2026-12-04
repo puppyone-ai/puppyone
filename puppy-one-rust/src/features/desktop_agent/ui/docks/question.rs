@@ -105,10 +105,11 @@ impl DocksView {
                             "question-{request_id}-{index}-{label}"
                         )))
                         .items_start()
-                        .gap(px(8.))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .rounded(px(6.))
+                        .gap(px(9.))
+                        .px(px(9.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .when(checked, |d| d.bg(a.user_message_surface))
                         .when(!resolving, |d| {
                             d.cursor(theme::clickable_cursor())
                                 .hover(move |s| s.bg(a.row_hover))

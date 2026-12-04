@@ -1,18 +1,21 @@
-//! `AgentActivityShell` and `AgentToolActivityGroup` in the transcript: a
-//! step line whose detail opens beneath it, and a tool run's steps with
-//! long runs of settled exploration folded into one "Explored" line.
+//! `AgentActivityShell` and `AgentToolActivityGroup` in the transcript: quiet
+//! single-line steps with uniform left tool icons, right-side hover chevrons,
+//! unified folded groups (`Explored` / `Ran N commands`), and borderless 12px
+//! expanded detail blocks.
 use super::super::activity::agent_activity_views::{
-    ActivityShell, ActivityView, ShellDetail, StatusIcon, activity_view, status_icon,
+    ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view,
 };
 use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+use super::super::activity::folding_policy::StepGroupKind;
 use super::super::agent_markdown;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::{
-    EVIDENCE_RAIL_INLINE, OpenFile, context_divider, evidence_branch, evidence_tree,
-    metadata_element, plan_list, prose_branch, status_icon_element, step_icon, step_line,
-    subject_element,
+    GROUP_NEST_INDENT, OpenFile, STEP_OUTER_MARGIN, StepLine, TOOL_DETAIL_FONT_SIZE,
+    TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
+    context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
+    prose_branch, step_icon, step_line, subject_element,
 };
-use super::view::{TranscriptEvent, TranscriptView};
+use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
@@ -25,15 +28,19 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
-impl TranscriptView {
-    /// An activity part standalone, or as one step of a tool group.
+impl TranscriptModel {
+    /// An activity part standalone, as a tool-group step, or nested inside an
+    /// expanded group.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_activity(
         &mut self,
         row_index: usize,
         row_id: &str,
         part: &Part,
         in_group: bool,
-        cx: &mut Context<Self>,
+        nested: bool,
+        weak: &WeakEntity<TranscriptView>,
+        cx: &App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
@@ -44,7 +51,7 @@ impl TranscriptView {
                 .mx(px(10.))
                 .mb(px(6.))
                 .gap(px(6.))
-                .text_size(px(theme::ty().left.meta))
+                .text_size(px(TOOL_DETAIL_FONT_SIZE))
                 .text_color(if error {
                     palette.danger
                 } else {
@@ -62,12 +69,13 @@ impl TranscriptView {
                 .child(div().min_w_0().whitespace_normal().child(label))
                 .into_any_element(),
             ActivityView::Shell(shell) => {
-                self.render_shell(row_index, row_id, part, &shell, in_group, cx)
+                self.render_shell(row_index, row_id, part, &shell, in_group, nested, weak, cx)
             }
         }
     }
 
-    /// `AgentActivityShell`: a step line whose detail opens beneath it.
+    /// `AgentActivityShell`: a quiet step line whose detail opens beneath it.
+    #[allow(clippy::too_many_arguments)]
     fn render_shell(
         &mut self,
         row_index: usize,
@@ -75,34 +83,44 @@ impl TranscriptView {
         part: &Part,
         shell: &ActivityShell,
         in_group: bool,
-        cx: &mut Context<Self>,
+        nested: bool,
+        weak: &WeakEntity<TranscriptView>,
+        cx: &App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let part_id = part.id.clone();
         let key = format!("{row_id}:{part_id}");
+        let disclosure_key = format!("tool-step:{key}");
         let has_detail = shell.has_detail();
-        let expanded = if in_group {
-            self.group_selected.get(row_id) == Some(&part_id)
+        let group_hit = in_group && self.group_selected.get(row_id) == Some(&part_id);
+        let expanded = if group_hit {
+            true
         } else {
             self.expanded.contains(&key) != shell.default_expanded
         };
-        let failed = matches!(status_icon(&shell.status), StatusIcon::Failed { .. });
+        let step_open = expanded && has_detail;
+        let disclosure = self.disclosures.frame(&disclosure_key, step_open);
+        let detail_height = self.disclosures.height_slot(&disclosure_key);
         let line = step_line(
-            SharedString::from(format!("tool-step-{key}")),
-            step_icon(format!("step-{key}"), shell.icon, failed, &a, &palette),
-            shell.title.clone(),
-            shell
-                .subject
-                .as_ref()
-                .map(|subject| subject_element(subject, &a)),
-            shell
-                .metadata
-                .as_ref()
-                .map(|metadata| metadata_element(metadata, &a)),
-            status_icon_element(&status_icon(&shell.status), &a, &palette),
-            has_detail,
-            shell.active(),
+            StepLine {
+                id: SharedString::from(format!("tool-step-{key}")),
+                icon: step_icon(format!("step-{key}"), shell.icon, &a),
+                title: shell.title.clone(),
+                subject: shell
+                    .subject
+                    .as_ref()
+                    .map(|subject| subject_element(subject, &a)),
+                metadata: shell
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata_element(metadata, &a)),
+                expandable: has_detail,
+                expanded: step_open,
+                disclosure,
+                active: shell.active(),
+                nested,
+            },
             &a,
         );
         let line = line.debug_selector({
@@ -111,44 +129,91 @@ impl TranscriptView {
         });
         let line = if has_detail {
             let (row, id) = (row_id.to_string(), part_id.clone());
-            line.on_click(cx.listener(move |s, _, _, cx| {
-                if in_group {
-                    if s.group_selected.get(&row) == Some(&id) {
-                        s.group_selected.remove(&row);
-                    } else {
-                        s.group_selected.insert(row.clone(), id.clone());
+            let default_expanded = shell.default_expanded;
+            line.on_click(on_transcript_click(weak, move |s, _, _, cx| {
+                let key = format!("{row}:{id}");
+                {
+                    let mut m = s.model.borrow_mut();
+                    if m.group_selected.get(&row) == Some(&id) {
+                        m.group_selected.remove(&row);
+                        m.expanded.remove(&key);
+                    } else if !m.expanded.remove(&key) {
+                        m.expanded.insert(key.clone());
                     }
-                } else {
-                    let key = format!("{row}:{id}");
-                    if !s.expanded.remove(&key) {
-                        s.expanded.insert(key);
-                    }
+                    let now_open = m.expanded.contains(&key) != default_expanded;
+                    let animate = !m.reduce_motion;
+                    m.disclosures
+                        .set_target(format!("tool-step:{key}"), &row, now_open, animate);
                 }
-                s.splice_row(&row);
+                s.splice_row(&row, cx);
                 cx.notify();
             }))
         } else {
             line
         };
-        let weak = cx.weak_entity();
+        let weak_open = weak.clone();
         let open_file: OpenFile = Rc::new(move |path, _, cx| {
-            let _ = weak.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
+            let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
         });
-        let detail = (expanded && has_detail).then(|| match &shell.detail {
-            ShellDetail::Evidence(nodes) => evidence_branch(evidence_tree(
-                &key,
-                nodes,
-                Some(open_file),
-                Some((self.selection.clone(), row_index, palette.selection)),
-                &a,
-            ))
-            .into_any_element(),
+        let detail = (has_detail && disclosure.visible(expanded)).then(|| match &shell.detail {
+            ShellDetail::Command(cmd) => {
+                let show_all = self.expanded_detail_outputs.contains(&key);
+                let toggle_weak = weak.clone();
+                let (toggle_key, splice_row) = (key.clone(), row_id.to_string());
+                let on_toggle_lines: ToggleLines = Rc::new(move |_, cx| {
+                    let _ = toggle_weak.update(cx, |s, cx| {
+                        {
+                            let mut m = s.model.borrow_mut();
+                            if !m.expanded_detail_outputs.remove(&toggle_key) {
+                                m.expanded_detail_outputs.insert(toggle_key.clone());
+                            }
+                        }
+                        s.splice_row(&splice_row, cx);
+                        cx.notify();
+                    });
+                });
+                command_card(
+                    &key,
+                    cmd,
+                    show_all,
+                    on_toggle_lines,
+                    Some((self.selection.clone(), row_index, palette.selection)),
+                    &a,
+                )
+            }
+            ShellDetail::Evidence(nodes) => {
+                let toggle_weak = weak.clone();
+                let splice_row = row_id.to_string();
+                let on_toggle_key: ToggleDetailKey = Rc::new(move |detail_key, _, cx| {
+                    let _ = toggle_weak.update(cx, |s, cx| {
+                        {
+                            let mut m = s.model.borrow_mut();
+                            if !m.expanded_detail_outputs.remove(&detail_key) {
+                                m.expanded_detail_outputs.insert(detail_key);
+                            }
+                        }
+                        s.splice_row(&splice_row, cx);
+                        cx.notify();
+                    });
+                });
+                let hint_path = crate::features::desktop_agent::domain::agent_activity_presentation::path_for_activity(part);
+                evidence_detail(
+                    &key,
+                    nodes,
+                    (!hint_path.is_empty()).then_some(hint_path.as_str()),
+                    Some(open_file),
+                    &self.expanded_detail_outputs,
+                    on_toggle_key,
+                    Some((self.selection.clone(), row_index, palette.selection)),
+                    &a,
+                )
+            }
             ShellDetail::Prose { text, plan } => prose_branch(
                 v_flex()
                     .gap(px(6.))
                     .children(text.clone().map(|text| {
-                        let size = theme::ty().left.content;
-                        let line_height = size * 1.55;
+                        let size = TOOL_DETAIL_FONT_SIZE;
+                        let line_height = TOOL_DETAIL_LINE_HEIGHT;
                         let lang = agent_markdown::language(&text);
                         let font = Font {
                             family: theme::sans().into(),
@@ -167,7 +232,7 @@ impl TranscriptView {
                                 font,
                                 size,
                                 line_height,
-                                a.text_muted,
+                                a.tool_subject,
                                 WhiteSpace::Normal,
                             )
                             .with_host(self.selection.clone(), row_index)
@@ -189,118 +254,138 @@ impl TranscriptView {
         });
         let detail = detail.map(|detail| {
             let selector = format!("agent-step-detail:{part_id}");
-            div().debug_selector(move || selector).child(detail)
+            let wrapped = div()
+                .debug_selector(move || selector)
+                .child(detail)
+                .into_any_element();
+            disclosure_reveal(wrapped, disclosure, detail_height)
         });
         v_flex()
             .min_w_0()
-            .when(!in_group, |d| d.mx(px(4.)).mb(px(2.)))
+            .when(!in_group, |d| d.mx(px(STEP_OUTER_MARGIN)).mb(px(2.)))
             .child(line)
             .children(detail)
             .into_any_element()
     }
 
-    /// `AgentToolActivityGroup`: one line per step; long runs of settled
-    /// exploration fold into one "Explored" line.
+    /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
+    /// exploration steps or shell commands fold into one summary row.
     pub(super) fn render_tool_group(
         &mut self,
         row_index: usize,
         row_id: &str,
         parts: &[Arc<Part>],
-        cx: &mut Context<Self>,
+        weak: &WeakEntity<TranscriptView>,
+        cx: &App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
-        // Drop a selection whose step left the group.
         if let Some(selected) = self.group_selected.get(row_id)
             && !parts.iter().any(|part| part.id == *selected)
         {
             self.group_selected.remove(row_id);
         }
-        let mut group = v_flex().min_w_0().mx(px(4.)).mb(px(8.));
+        let mut group = v_flex()
+            .min_w_0()
+            .mx(px(STEP_OUTER_MARGIN))
+            .mb(px(8.));
         for segment in agent_tool_step_segments(parts) {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {
-                    group = group.child(self.render_activity(row_index, row_id, &part, true, cx));
+                    group = group.child(self.render_activity(
+                        row_index, row_id, &part, true, false, weak, cx,
+                    ));
                 }
-                AgentToolStepSegment::Explored {
+                AgentToolStepSegment::Group {
                     id,
+                    kind,
                     parts: folded,
-                    files,
-                    searches,
                 } => {
                     let key = format!("{row_id}:{id}");
+                    let disclosure_key = format!("tool-fold:{key}");
                     let open = self.open_folds.contains(&key);
-                    let summary = crate::localization::and_list(
-                        &[
-                            (files > 0).then(|| {
-                                tf(
-                                    "agent.toolStep.files",
-                                    &[
-                                        ("count", Arg::Number(files as i64)),
-                                        ("value", Arg::Text(format_number(files as i64))),
-                                    ],
-                                )
-                            }),
-                            (searches > 0).then(|| {
-                                tf(
-                                    "agent.toolStep.searches",
-                                    &[
-                                        ("count", Arg::Number(searches as i64)),
-                                        ("value", Arg::Text(format_number(searches as i64))),
-                                    ],
-                                )
-                            }),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>(),
-                    );
-                    let chevron = Icon::new("chevron-right")
-                        .with_size(px(13.))
-                        .stroke(1.85)
-                        .color(a.tool_glyph)
-                        .when(open, |icon| icon.rotate(std::f32::consts::FRAC_PI_2));
+                    let disclosure = self.disclosures.frame(&disclosure_key, open);
+                    let fold_height = self.disclosures.height_slot(&disclosure_key);
+                    let (icon, title, summary) = match kind {
+                        StepGroupKind::Explored {
+                            folders,
+                            files,
+                            searches,
+                        } => (
+                            explore_icon(&a),
+                            t("agent.toolStep.explored").into(),
+                            explored_summary(folders, files, searches),
+                        ),
+                        StepGroupKind::Commands { count } => (
+                            command_group_icon(&a),
+                            t("agent.toolStep.command.done").into(),
+                            tf(
+                                "agent.toolStep.commands",
+                                &[
+                                    ("count", Arg::Number(count as i64)),
+                                    ("value", Arg::Text(format_number(count as i64))),
+                                ],
+                            ),
+                        ),
+                    };
                     let (toggle, splice) = (key.clone(), row_id.to_string());
                     let line = step_line(
-                        SharedString::from(format!("tool-fold-{key}")),
-                        chevron.into_any_element(),
-                        t("agent.toolStep.explored").into(),
-                        Some(subject_element(
-                            &super::super::activity::agent_activity_views::StepSubject::Text(
-                                summary,
-                            ),
-                            &a,
-                        )),
-                        None,
-                        None,
-                        true,
-                        false,
+                        StepLine {
+                            id: SharedString::from(format!("tool-fold-{key}")),
+                            icon,
+                            title,
+                            subject: (!summary.is_empty())
+                                .then(|| subject_element(&StepSubject::Text(summary), &a)),
+                            metadata: None,
+                            expandable: true,
+                            expanded: open,
+                            disclosure,
+                            active: false,
+                            nested: false,
+                        },
                         &a,
                     )
                     .debug_selector({
                         let selector = format!("agent-fold:{id}");
                         move || selector
                     })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if !s.open_folds.remove(&toggle) {
-                            s.open_folds.insert(toggle.clone());
+                    .on_click(on_transcript_click(weak, move |s, _, _, cx| {
+                        {
+                            let mut m = s.model.borrow_mut();
+                            let now_open = if m.open_folds.remove(&toggle) {
+                                false
+                            } else {
+                                m.open_folds.insert(toggle.clone());
+                                true
+                            };
+                            let animate = !m.reduce_motion;
+                            m.disclosures.set_target(
+                                format!("tool-fold:{toggle}"),
+                                &splice,
+                                now_open,
+                                animate,
+                            );
                         }
-                        s.splice_row(&splice);
+                        s.splice_row(&splice, cx);
                         cx.notify();
                     }));
                     let mut fold = v_flex().min_w_0().child(line);
-                    if open {
+                    if disclosure.visible(open) {
                         let mut body = v_flex()
                             .min_w_0()
-                            .ml(px(EVIDENCE_RAIL_INLINE))
-                            .pl(px(6.))
-                            .border_l_1()
-                            .border_color(a.border_subtle);
+                            .ml(px(GROUP_NEST_INDENT))
+                            .mt(px(2.))
+                            .mb(px(6.));
                         for part in &folded {
-                            body =
-                                body.child(self.render_activity(row_index, row_id, part, true, cx));
+                            body = body.child(self.render_activity(
+                                row_index, row_id, part, true, true, weak, cx,
+                            ));
                         }
-                        fold = fold.child(body);
+                        fold = fold.child(disclosure_reveal(
+                            body.into_any_element(),
+                            disclosure,
+                            fold_height,
+                        ));
                     }
                     group = group.child(fold);
                 }
@@ -308,4 +393,40 @@ impl TranscriptView {
         }
         group.into_any_element()
     }
+}
+
+fn explored_summary(folders: usize, files: usize, searches: usize) -> String {
+    let items: Vec<String> = [
+        (folders > 0).then(|| {
+            tf(
+                "agent.toolStep.folders",
+                &[
+                    ("count", Arg::Number(folders as i64)),
+                    ("value", Arg::Text(format_number(folders as i64))),
+                ],
+            )
+        }),
+        (files > 0).then(|| {
+            tf(
+                "agent.toolStep.files",
+                &[
+                    ("count", Arg::Number(files as i64)),
+                    ("value", Arg::Text(format_number(files as i64))),
+                ],
+            )
+        }),
+        (searches > 0).then(|| {
+            tf(
+                "agent.toolStep.searches",
+                &[
+                    ("count", Arg::Number(searches as i64)),
+                    ("value", Arg::Text(format_number(searches as i64))),
+                ],
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    items.join(t("agent.toolStep.listSep"))
 }

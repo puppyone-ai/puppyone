@@ -66,10 +66,17 @@ fn switch_to_terminal_opens_a_plain_shell_without_starting_an_agent(cx: &mut Tes
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
     cx.run_until_parked();
-    // Offered in the pane bar of a local ADE View launcher whether or not an Agent is chosen.
+    // Offered in the bottom-right corner of a local ADE View launcher whether or not an Agent is chosen.
+    let page = cx
+        .debug_bounds("launcher-page")
+        .expect("local launcher page renders");
     let switch = cx
         .debug_bounds("launcher-switch-terminal")
         .expect("Switch to terminal on a local launcher");
+    assert!(
+        switch.center().y > page.center().y && switch.center().x > page.center().x,
+        "Switch to terminal sits in the bottom-right corner: switch={switch:?} page={page:?}"
+    );
     cx.simulate_click(switch.center(), Modifiers::none());
     workbench.update(cx, |w, cx| {
         assert!(!w.is_launcher(root.path(), tab));

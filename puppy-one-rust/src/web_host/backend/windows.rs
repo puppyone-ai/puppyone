@@ -179,14 +179,16 @@ impl BackendHost {
             });
         }
 
+        let initial_url = content.entry.initial_url();
+        let live_browser = content.entry.is_live_url();
         let view = builder
-            .with_url(entry_url())
+            .with_url(&initial_url)
             .with_incognito(true)
             .with_devtools(false)
             .with_clipboard(true)
             .with_visible(false)
             .with_drag_drop_handler(|_| true)
-            .with_navigation_handler(move |url| allow_navigation(&url, locked, &frames))
+            .with_navigation_handler(move |url| allow_navigation(&url, locked, live_browser, &frames))
             .with_new_window_req_handler(|url, _| {
                 if url.starts_with("https://") || url.starts_with("http://") {
                     let _ = crate::platform::desktop::open_url(&url);
@@ -250,7 +252,7 @@ impl BackendHost {
     pub(super) fn yield_focus_to_window(&self) {}
 
     pub(super) fn reload(&self) {
-        let _ = self.view.load_url(&entry_url());
+        let _ = self.view.load_url(&self.resources.entry.initial_url());
     }
 
     pub(super) fn evaluate(&self, script: &str) {

@@ -2,27 +2,30 @@
 use super::super::agent_markdown;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::mention_chip;
-use super::view::TranscriptView;
+use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use crate::features::desktop_agent::domain::agent_prompt_mentions::{
     PromptPart, is_agent_media_display, split_agent_prompt_mentions,
 };
-use crate::localization::t;
-use crate::theme::{self, metric};
+use crate::localization::{Arg, bidi_isolate, t, tf};
+use crate::theme;
+use crate::ui::components::PersonMark;
 use crate::ui::rich_text::RichText;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 
-impl TranscriptView {
+impl TranscriptModel {
     /// `AgentMessagePart` for the user: right-aligned bubble that hugs short
     /// prompts and caps wide prompts at 82% of the chat column, with media
     /// references above the prompt and mentions inline.
     pub(super) fn render_user_message(
         &self,
         row_index: usize,
+        row_id: &str,
         part: &Part,
         a: &AgentTheme,
         palette: theme::Theme,
+        weak: &WeakEntity<TranscriptView>,
     ) -> AnyElement {
         let m = theme::ty();
         let references = part.references.clone().unwrap_or_default();
@@ -59,7 +62,7 @@ impl TranscriptView {
             ..Font::default()
         };
         let content_size = m.left.content;
-        let line_height = content_size * 1.6;
+        let line_height = content_size * 1.65;
         let body: AnyElement = if !has_mentions {
             // Plain text lives in a single bounded selectable block so GPUI's
             // line wrapper wraps long paths, spaces, CJK, and explicit newlines
@@ -76,6 +79,7 @@ impl TranscriptView {
                     a.text,
                     WhiteSpace::Normal,
                 )
+                .cache_width(self.scroll.width())
                 .with_host(self.selection.clone(), row_index)
                 .selection_color(palette.selection.into())
                 .into_any_element()
@@ -106,6 +110,7 @@ impl TranscriptView {
                                 a.text,
                                 WhiteSpace::Normal,
                             )
+                            .cache_width(self.scroll.width())
                             .with_host(self.selection.clone(), row_index)
                             .join_before("")
                             .selection_color(palette.selection.into()),
@@ -124,14 +129,38 @@ impl TranscriptView {
             .map(str::trim)
             .filter(|name| !name.is_empty());
         let is_teammate = sender_name.is_some() && part.sender_is_self == Some(false);
+        let handoff_line = part
+            .handoff_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                let label = tf(
+                    "cloud.agent.task.tookOverNotice",
+                    &[("name", Arg::Text(bidi_isolate(name)))],
+                );
+                div()
+                    .debug_selector(|| format!("agent-task-handoff:{}", part.id))
+                    .w_full()
+                    .pb(px(10.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .line_height(px(m.right.meta_line_height))
+                            .text_color(a.text_subtle)
+                            .child(label),
+                    )
+            });
         let bubble = v_flex()
             .debug_selector(move || selector)
             .min_w_0()
             .max_w(relative(0.82))
             .overflow_hidden()
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(px(metric::CARD_RADIUS))
+            .px(px(13.))
+            .py(px(7.))
+            .rounded(px(12.))
             .bg(if is_teammate {
                 a.control_surface
             } else {
@@ -172,7 +201,7 @@ impl TranscriptView {
                         .min_w_0()
                         .max_w_full()
                         .text_size(px(m.left.content))
-                        .line_height(px(m.left.content * 1.6))
+                        .line_height(px(m.left.content * 1.65))
                         .text_color(a.text)
                         .child(body),
                 )
@@ -187,88 +216,87 @@ impl TranscriptView {
                     .text_color(a.text_muted)
                     .child(label)
             }));
-        if let Some(name) = sender_name {
+        let hover_group = SharedString::from(format!("agent-user-msg-group:{}", part.id));
+        let timestamp_ms = self.message_timestamp_ms(part, false);
+        let footer = self.render_message_footer(
+            &part.id,
+            row_id,
+            &part.text,
+            timestamp_ms,
+            true,
+            false,
+            hover_group.clone(),
+            a,
+            palette,
+            weak,
+        );
+        // Both your own messages and teammates' messages align right; only
+        // teammates carry a compact speaker badge (avatar + name) above the
+        // bubble so the chat stays quiet while making colleague turns clear.
+        let message_row = if is_teammate {
+            let name = sender_name.expect("is_teammate guarantees sender_name");
             let sender_key = part.sender_id.as_deref().unwrap_or(name);
-            let tint = sender_tint(sender_key, &palette);
+            let tone = person_tone(sender_key);
             let initial = name
                 .chars()
                 .next()
                 .map(|c| c.to_uppercase().to_string())
                 .unwrap_or_else(|| "?".into());
-            let label = if part.sender_is_self == Some(true) {
-                t("cloud.agent.sender.you").to_string()
-            } else {
-                name.to_owned()
-            };
             let sender_selector = format!("agent-user-sender:{}", part.id);
             let header = h_flex()
                 .debug_selector(move || sender_selector)
                 .items_center()
-                .gap(px(6.))
+                .justify_end()
+                .gap(px(5.))
                 .mb(px(4.))
-                .when(!is_teammate, |d| d.justify_end())
-                .when(is_teammate, |d| {
-                    d.child(
-                        div()
-                            .size(px(16.))
-                            .rounded_full()
-                            .bg(theme::alpha(tint, 0.18))
-                            .border_1()
-                            .border_color(theme::alpha(tint, 0.36))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tint)
-                            .child(initial),
-                    )
-                })
+                .child(PersonMark::new(tone, initial).side(16.))
                 .child(
                     div()
                         .text_size(px(m.left.meta))
                         .line_height(px(m.right.meta_line_height))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(a.text_muted)
-                        .child(label),
+                        .child(name.to_owned()),
                 );
             let column = v_flex()
                 .min_w_0()
                 .max_w_full()
-                .when(is_teammate, |d| d.items_start())
-                .when(!is_teammate, |d| d.items_end())
+                .items_end()
                 .child(header)
                 .child(bubble);
-            return div()
+            v_flex()
+                .group(hover_group)
                 .w_full()
                 .min_w_0()
-                .flex()
-                .when(is_teammate, |d| d.justify_start())
-                .when(!is_teammate, |d| d.justify_end())
+                .items_end()
                 .child(column)
-                .into_any_element();
+                .child(footer)
+        } else {
+            v_flex()
+                .group(hover_group)
+                .w_full()
+                .min_w_0()
+                .items_end()
+                .child(bubble)
+                .child(footer)
+        };
+        if let Some(handoff) = handoff_line {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .child(handoff)
+                .child(message_row)
+                .into_any_element()
+        } else {
+            message_row.into_any_element()
         }
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .justify_end()
-            .child(bubble)
-            .into_any_element()
     }
 }
 
-/// Deterministic muted badge accent for a teammate's speaker identity,
-/// strictly derived from the active [`theme::Theme`] semantic palette.
-fn sender_tint(key: &str, palette: &theme::Theme) -> Rgba {
-    let choices = [
-        palette.accent,
-        palette.success,
-        palette.warning,
-        palette.danger,
-        palette.muted,
-    ];
-    let hash = blake3::hash(key.as_bytes());
-    let idx = (hash.as_bytes()[0] as usize) % choices.len();
-    choices[idx]
+/// Deterministic tone index matching `crate::workspace::cloud::machines::mark_tone`
+/// so teammate avatars match across sidebar, task header, and chat transcript.
+fn person_tone(key: &str) -> usize {
+    (key.chars()
+        .fold(0u32, |hash, c| hash.wrapping_mul(31).wrapping_add(c as u32))
+        % 6) as usize
 }

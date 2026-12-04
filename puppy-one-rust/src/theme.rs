@@ -84,6 +84,50 @@ pub fn machine_mark(tone: usize, dark: bool) -> Rgba {
     const DARK: [u32; 6] = [0x4b6b8a, 0x7a5f96, 0x4f7d66, 0x8a6a45, 0x8a4f5c, 0x5c6470];
     rgb(if dark { DARK } else { LIGHT }[tone % LIGHT.len()])
 }
+/// Resolves a curated `ComputerMark` silhouette colour for the active light or
+/// dark appearance: in dark mode each muted colour is gently lifted so hollow
+/// silhouettes stay crisp against dark sidebars, menus and selected pills.
+pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
+    if !dark {
+        return rgb(color);
+    }
+    if color == 0x5F6670 {
+        rgb(0x8A929E)
+    } else {
+        tint(rgb(color), 0.84)
+    }
+}
+/// The ADE sidebar's one colour for computers: every computer's name and
+/// mark wear the quiet grey of `ade-computer-marks/v1.1.html` A (at the
+/// cards' size), so computers and the cards under them part at a glance
+/// without shouting. Light, then dark.
+pub fn sidebar_machine_ink(dark: bool) -> Rgba {
+    rgb(sidebar_machine_mark(dark))
+}
+/// A computer's name in the ADE sidebar, in the computer's own colour (the
+/// one its mark wears): as is on light grounds, lifted toward white on dark
+/// ones so it still reads as text.
+pub fn sidebar_machine_name(color: u32, dark: bool) -> Rgba {
+    if dark { tint(rgb(color), 0.62) } else { rgb(color) }
+}
+/// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
+pub const fn sidebar_machine_mark(dark: bool) -> u32 {
+    if dark { 0x9D9890 } else { 0x857F76 }
+}
+/// Busy phosphor LED colour on headless `ComputerMark` silhouettes.
+pub fn computer_mark_led() -> Rgba {
+    rgb(0x8EF0A8)
+}
+/// Warm brand amber for the left sidebar's jumping-bars `Running` status icon
+/// (`ade-sidebar-status/v1.1.html` Scheme A), lifted slightly in dark mode to
+/// match `built-in-agent-dark.svg`.
+pub fn sidebar_status_running(dark: bool) -> Rgba {
+    if dark { rgb(0xF29D4B) } else { rgb(0xE8862A) }
+}
+/// Foreground glyph ink (`?` / `!`) inside filled sidebar status badges.
+pub fn sidebar_status_badge_ink() -> Rgba {
+    rgb(0xffffff)
+}
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {
     rgb(0xffffff)
@@ -956,6 +1000,68 @@ fn parse_color(value: &str) -> Rgba {
     rgba(0x00000000)
 }
 
+/// Derived surface & folder materials for large (`48–56px`) file tiles
+/// Canonical folder color tones in the PuppyOne asset library.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FolderTone {
+    /// PuppyOne / Finder sky-blue folder (default for ADE Files Grid & List).
+    #[default]
+    Blue,
+    /// Quiet neutral gray folder (Homepage / IDE project folders & muted contexts).
+    Gray,
+}
+
+/// Harmonized layer fills for unified folder icons (`home/folder-back.svg`,
+/// `home/folder-front.svg`, `home/folder-rim.svg`, and outline ink).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FolderPalette {
+    pub back: Rgba,
+    pub front: Rgba,
+    pub rim: Rgba,
+    pub outline: Rgba,
+}
+
+impl FolderPalette {
+    /// Fades an unavailable or offline folder cleanly into `canvas`.
+    pub fn faded(self, strength: Option<f32>, canvas: Rgba) -> Self {
+        let Some(w) = strength else { return self };
+        Self {
+            back: mix(self.back, canvas, w),
+            front: mix(self.front, canvas, w),
+            rim: alpha(mix(self.rim, canvas, w), self.rim.a * w),
+            outline: mix(self.outline, canvas, w),
+        }
+    }
+}
+
+/// Harmonized flat-skeuomorphic paper, fold, and physical frame tokens for
+/// large file tiles ([`crate::ui::components::FileTileIcon`]), computed
+/// strictly from the active [`Theme`] across all built-in skins and light/dark
+/// modes (zero literal hex outside `theme.rs`).
+#[derive(Clone, Copy, Debug)]
+pub struct FileTilePalette {
+    pub paper_bg: Rgba,
+    pub paper_border: Rgba,
+    pub paper_fold: Rgba,
+    pub paper_crease_shadow: Rgba,
+    pub paper_ledge: Rgba,
+    pub ink_strong: Rgba,
+    pub ink_mid: Rgba,
+    pub ink_soft: Rgba,
+    pub archive_paper: Rgba,
+    pub archive_fold: Rgba,
+    pub archive_tooth: Rgba,
+    pub photo_well: Rgba,
+    pub photo_shape_back: Rgba,
+    pub photo_shape_front: Rgba,
+    pub photo_dot: Rgba,
+    pub video_body: Rgba,
+    pub video_rail: Rgba,
+    pub video_sprocket: Rgba,
+    pub video_play: Rgba,
+    pub video_border: Rgba,
+}
+
 impl Theme {
     /// Compiled icon bindings name semantic tokens, never a theme id or RGB.
     pub fn file_ink(&self, token: &str, foreground: Rgba) -> Rgba {
@@ -976,6 +1082,201 @@ impl Theme {
             "file-accent-sheet" => self.file.sheet,
             "file-accent-presentation" => self.file.presentation,
             _ => panic!("Unmapped file-icon semantic ink {token}"),
+        }
+    }
+    /// Theme-bound semantic accent for any canonical `formats::SEMANTIC_KINDS`
+    /// entry, matching `assets/file-icons.json` bindings across all 5 skins.
+    pub fn file_kind_accent(&self, kind: &str) -> Rgba {
+        match kind {
+            "app" | "context-map" | "workflow" | "whiteboard" => self.accent,
+            "markdown" => self.file.markdown,
+            "json" => self.file.json,
+            "html" => self.file.html,
+            "pdf" | "archive" => self.file.pdf,
+            "image" => self.file.image,
+            "audio" => self.file.audio,
+            "video" => self.file.video,
+            "code" | "database" => self.file.code,
+            "word" => self.file.word,
+            "excel" | "spreadsheet" => self.file.sheet,
+            "presentation" => self.file.presentation,
+            _ => self.file.default,
+        }
+    }
+    /// Harmonized folder layer palette for [`FolderTone::Blue`] and [`FolderTone::Gray`],
+    /// shared across skeuomorphic (`home/folder-*.svg`) and outline folder icons.
+    pub fn folder_palette(&self, tone: FolderTone, lit: bool) -> FolderPalette {
+        match tone {
+            FolderTone::Blue => {
+                if self.dark {
+                    let lifted = mix(self.brand_blue, self.text, 0.84);
+                    let (back, front, rim_a, outline) = if lit {
+                        (
+                            mix(self.brand_blue, self.canvas, 0.68),
+                            mix(lifted, self.canvas, 0.94),
+                            0.60,
+                            mix(self.brand_blue, self.text, 0.76),
+                        )
+                    } else {
+                        (
+                            mix(self.brand_blue, self.canvas, 0.58),
+                            mix(lifted, self.canvas, 0.84),
+                            0.52,
+                            lifted,
+                        )
+                    };
+                    FolderPalette {
+                        back,
+                        front,
+                        rim: alpha(mix(self.text, front, 0.45), rim_a),
+                        outline,
+                    }
+                } else {
+                    let (back, front, rim_a) = if lit {
+                        (
+                            mix(self.brand_blue, self.canvas, 0.98),
+                            mix(self.brand_blue, self.canvas, 0.74),
+                            0.84,
+                        )
+                    } else {
+                        (
+                            mix(self.brand_blue, self.canvas, 0.90),
+                            mix(self.brand_blue, self.canvas, 0.64),
+                            0.78,
+                        )
+                    };
+                    FolderPalette {
+                        back,
+                        front,
+                        rim: alpha(mix(self.canvas, front, 0.72), rim_a),
+                        outline: self.brand_blue,
+                    }
+                }
+            }
+            FolderTone::Gray => {
+                let (base_back, base_front) = if self.dark {
+                    (
+                        mix(self.text, self.canvas, 0.20),
+                        mix(self.text, self.canvas, 0.32),
+                    )
+                } else {
+                    (
+                        mix(self.text, self.canvas, 0.34),
+                        mix(self.text, self.canvas, 0.22),
+                    )
+                };
+                let (back_w, front_w) = if lit { (0.90, 0.88) } else { (0.80, 0.78) };
+                let back = mix(base_back, self.canvas, back_w);
+                let front = mix(base_front, self.canvas, front_w);
+                let rim = if self.dark {
+                    alpha(mix(self.text, front, 0.18), 0.42)
+                } else {
+                    alpha(mix(self.canvas, front, 0.65), 0.65)
+                };
+                FolderPalette {
+                    back,
+                    front,
+                    rim,
+                    outline: self.muted,
+                }
+            }
+        }
+    }
+    /// Harmonized paper and photo-frame tokens for large file tiles.
+    pub fn file_tile_palette(&self) -> FileTilePalette {
+        let paper_bg = if self.dark {
+            mix(self.panel_raised, self.file_icon_body, 0.55)
+        } else {
+            tint(self.canvas, 0.25)
+        };
+        let paper_border = if self.dark {
+            alpha(self.text, 0.14)
+        } else {
+            alpha(self.text, 0.14)
+        };
+        let paper_fold = if self.dark {
+            mix(self.text, paper_bg, 0.10)
+        } else {
+            mix(self.file_icon_body, self.canvas, 0.72)
+        };
+        let paper_crease_shadow = if self.dark {
+            alpha(rgb(0x000000), 0.28)
+        } else {
+            alpha(self.text, 0.065)
+        };
+        let paper_ledge = if self.dark {
+            alpha(rgb(0x000000), 0.45)
+        } else {
+            alpha(self.text, 0.085)
+        };
+        let ink_strong = mix(self.text, paper_bg, if self.dark { 0.52 } else { 0.46 });
+        let ink_mid = mix(self.text, paper_bg, if self.dark { 0.30 } else { 0.24 });
+        let ink_soft = mix(self.text, paper_bg, if self.dark { 0.17 } else { 0.13 });
+
+        // Warm matte stone paper for archive (.zip/.tar) tiles.
+        let archive_paper = if self.dark {
+            mix(self.file.json, paper_bg, 0.07)
+        } else {
+            mix(self.file.json, paper_bg, 0.06)
+        };
+        let archive_fold = mix(self.text, archive_paper, if self.dark { 0.11 } else { 0.08 });
+        let archive_tooth = mix(self.text, archive_paper, if self.dark { 0.48 } else { 0.50 });
+
+        // Restrained monochrome-slate gallery mat & recessed photo well.
+        let photo_well = if self.dark {
+            mix(self.canvas, paper_bg, 0.72)
+        } else {
+            mix(self.text, paper_bg, 0.075)
+        };
+        let photo_shape_back = mix(self.brand_blue, photo_well, if self.dark { 0.20 } else { 0.16 });
+        let photo_shape_back = mix(self.text, photo_shape_back, if self.dark { 0.18 } else { 0.22 });
+        let photo_shape_front = mix(self.text, photo_shape_back, if self.dark { 0.18 } else { 0.20 });
+        let photo_dot = mix(self.text, photo_well, if self.dark { 0.38 } else { 0.14 });
+
+        // Flat matte charcoal cinema slate frame for video tiles.
+        let video_body = if self.dark {
+            mix(self.panel_raised, self.canvas, 0.55)
+        } else {
+            mix(self.text, self.canvas, 0.84)
+        };
+        let video_rail = if self.dark {
+            mix(self.text, video_body, 0.09)
+        } else {
+            mix(self.canvas, video_body, 0.10)
+        };
+        let video_sprocket = alpha(if self.dark { self.text } else { self.canvas }, 0.25);
+        let video_play = if self.dark {
+            mix(self.text, video_body, 0.86)
+        } else {
+            mix(self.canvas, video_body, 0.94)
+        };
+        let video_border = if self.dark {
+            alpha(self.text, 0.14)
+        } else {
+            alpha(self.text, 0.20)
+        };
+
+        FileTilePalette {
+            paper_bg,
+            paper_border,
+            paper_fold,
+            paper_crease_shadow,
+            paper_ledge,
+            ink_strong,
+            ink_mid,
+            ink_soft,
+            archive_paper,
+            archive_fold,
+            archive_tooth,
+            photo_well,
+            photo_shape_back,
+            photo_shape_front,
+            photo_dot,
+            video_body,
+            video_rail,
+            video_sprocket,
+            video_play,
+            video_border,
         }
     }
     pub fn new(dark: bool) -> Self {

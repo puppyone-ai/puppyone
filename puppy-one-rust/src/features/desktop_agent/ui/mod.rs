@@ -1,10 +1,4 @@
-/// Shared max column width for active Agent chat (transcript, composer, docks,
-/// status cards), matching the L1 New Thread launcher stage on the main canvas.
-pub const CHAT_COLUMN_MAX: f32 = 680.;
-/// The room between the chat column and the pane's edges when the pane is
-/// narrow, the same in the transcript, the composer's dock and the first
-/// screen.
-pub const CHAT_GUTTER: f32 = 24.;
+pub use crate::features::chat_session::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 
 pub mod activity;
 pub mod agent_chat_view_model;

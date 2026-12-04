@@ -443,6 +443,24 @@ impl Ipc {
 #[derive(Clone, Debug)]
 pub enum Entry {
     Html(String),
+    /// Live `http://` or `https://` URL rendered directly in an embedded
+    /// browser pane (Right Sidebar `Surface::Browser`).
+    LiveUrl(String),
+}
+
+impl Entry {
+    /// Initial URL loaded when constructing or reloading the WebView.
+    pub fn initial_url(&self) -> String {
+        match self {
+            Self::Html(_) => entry_url(),
+            Self::LiveUrl(url) => url.clone(),
+        }
+    }
+
+    /// True when this WebView acts as a live browser pane for `http(s)://` URLs.
+    pub fn is_live_url(&self) -> bool {
+        matches!(self, Self::LiveUrl(_))
+    }
 }
 
 /// `text/html` etc. for a served path.

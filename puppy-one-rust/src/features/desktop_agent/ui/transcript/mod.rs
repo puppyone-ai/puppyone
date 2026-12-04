@@ -4,8 +4,11 @@
 mod activity;
 mod assistant_message;
 mod fade;
+mod jump_latest;
 mod live_tail;
+mod message_footer;
 mod parts;
+mod scroll_state;
 mod stream;
 mod sync;
 #[cfg(test)]
@@ -16,6 +19,7 @@ pub mod transcript_rows;
 /// position, so only the tests use them.
 #[cfg(test)]
 pub mod transcript_viewport;
+mod turn_header;
 mod user_message;
 mod view;
 

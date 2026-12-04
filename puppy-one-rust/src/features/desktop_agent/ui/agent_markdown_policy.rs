@@ -12,9 +12,30 @@ pub const INITIAL_TEXT_LIMIT: usize = 24 * 1024;
 /// `AGENT_MARKDOWN_INITIAL_BLOCK_LIMIT`.
 pub const INITIAL_BLOCK_LIMIT: usize = 240;
 
+/// Zero-allocation fast-path variant of [`initial_window`]: when `text` has no
+/// CR endings, fits within the UTF-8 byte budget (which bounds UTF-16 units),
+/// and has fewer lines than `INITIAL_BLOCK_LIMIT`, neither truncation rule can
+/// fire — skip regex scanning and string cloning completely.
+pub fn initial_window_cow(text: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    if !text.as_bytes().contains(&b'\r')
+        && text.len() <= INITIAL_TEXT_LIMIT
+        && text.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1 < INITIAL_BLOCK_LIMIT
+    {
+        return (std::borrow::Cow::Borrowed(text), false);
+    }
+    let (window, truncated) = initial_window(text);
+    (std::borrow::Cow::Owned(window), truncated)
+}
+
 /// `createInitialAgentMarkdownWindow(text)`: the source shown first, and
 /// whether it leaves anything out.
 pub fn initial_window(text: &str) -> (String, bool) {
+    if !text.as_bytes().contains(&b'\r')
+        && text.len() <= INITIAL_TEXT_LIMIT
+        && text.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1 < INITIAL_BLOCK_LIMIT
+    {
+        return (text.to_owned(), false);
+    }
     let source = text.replace("\r\n", "\n").replace('\r', "\n");
     let long = utf16_len(&source) > INITIAL_TEXT_LIMIT;
     let window = if long {

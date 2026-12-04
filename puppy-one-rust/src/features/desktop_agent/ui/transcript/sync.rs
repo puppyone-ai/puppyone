@@ -6,7 +6,8 @@ use super::super::agent_tool_group_presentation::{AgentTranscriptRow, group_agen
 use super::live_tail::live_tail;
 use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
 use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
-use super::view::TranscriptView;
+use super::turn_header::{TURN_LIVE_KIND, hoist_turn_headers};
+use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use gpui::SharedString;
 use std::collections::HashMap;
@@ -16,33 +17,53 @@ impl TranscriptView {
     /// Rebuilds the timeline and re-measures only rows whose content changed.
     /// Returns whether any row or live-tail state changed.
     pub(super) fn refresh(&mut self) -> bool {
-        let input = &self.input;
+        let mut m = self.model.borrow_mut();
         let timeline = build_agent_timeline(
-            &input.projection,
+            &m.input.projection,
             STANDARD_CONTROL_SIZE,
-            input.pending.as_ref(),
+            m.input.pending.as_ref(),
         );
-        let rows = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
+        let grouped = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
+        let rows = hoist_turn_headers(grouped, &m.input.projection, STANDARD_CONTROL_SIZE);
         let layout_rows: Vec<_> = rows.iter().map(|row| row.row.clone()).collect();
         let layout =
             build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
-        self.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
-        let tail = live_tail(input);
-        let history_notice = agent_history_notice(&input.projection);
-        self.parts = timeline.parts;
-        self.rows = rows;
-        if !self.seeded {
-            self.seeded = true;
-            let shown = self
+        m.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
+        let tail = live_tail(&m.input);
+        let history_notice = agent_history_notice(&m.input.projection);
+        m.parts = timeline.parts;
+        m.rows = rows;
+        // Capture wall-clock send time once per optimistic pending submission so
+        // its hover timestamp appears immediately without churning row hashes.
+        let m = &mut *m;
+        let part_keys: Vec<String> = m.parts.keys().cloned().collect();
+        m.pending_times.retain(|id, _| m.parts.contains_key(id));
+        let now_ms = crate::clock::now_ms() as f64;
+        for id in part_keys {
+            if id.starts_with("pending:") {
+                m.pending_times.entry(id).or_insert(now_ms);
+            }
+        }
+        if m.rows.is_empty() {
+            // Reset seeding while a conversation is empty/loading so the first
+            // hydrated snapshot of a saved chat never flashes tools & answers
+            // in from opacity 0.
+            m.seeded = false;
+            m.seen_parts.clear();
+            m.entering.clear();
+        } else if !m.seeded {
+            m.seeded = true;
+            let shown: Vec<String> = m
                 .rows
                 .iter()
-                .flat_map(|row| row.part_ids.iter().cloned());
-            self.seen_parts.extend(shown);
+                .flat_map(|row| row.part_ids.iter().cloned())
+                .collect();
+            m.seen_parts.extend(shown);
         }
-        let mut next: Vec<(String, blake3::Hash)> = self
+        let mut next: Vec<(String, blake3::Hash)> = m
             .rows
             .iter()
-            .map(|row| (row.row.id.clone(), self.row_signature(row)))
+            .map(|row| (row.row.id.clone(), m.row_signature(row)))
             .collect();
         if tail.connection.is_some() || tail.working.is_some() {
             let mut hasher = blake3::Hasher::new();
@@ -57,7 +78,7 @@ impl TranscriptView {
                         .as_bytes(),
                 );
             }
-            hasher.update(&[u8::from(self.run_summary_open)]);
+            hasher.update(&[u8::from(m.run_summary_open)]);
             next.push(("live-tail".into(), hasher.finalize()));
         }
         if let Some(first) = next.first_mut()
@@ -65,7 +86,7 @@ impl TranscriptView {
         {
             let mut hasher = blake3::Hasher::new();
             hasher.update(first.1.as_bytes());
-            hasher.update(&[1, u8::from(self.history_notice_open)]);
+            hasher.update(&[1, u8::from(m.history_notice_open)]);
             hasher.update(notice.kind.as_bytes());
             hasher.update(notice.message_key.as_bytes());
             for reason in notice.reason_keys {
@@ -73,7 +94,7 @@ impl TranscriptView {
             }
             first.1 = hasher.finalize();
         }
-        let previous = std::mem::take(&mut self.row_signatures);
+        let previous = std::mem::take(&mut m.row_signatures);
         let changed = next != previous;
         let added = next.len().saturating_sub(previous.len());
         if changed {
@@ -87,7 +108,23 @@ impl TranscriptView {
                 .count();
             if common_prefix == 0 && !previous.is_empty() && !next.is_empty() {
                 self.list.reset(next.len());
-                self.language_latch.clear();
+                self.selection.invalidate_cached_rows();
+                m.language_latch.clear();
+                m.copied_part = None;
+                self.copied_reset = None;
+                m.pending_times.clear();
+                m.expanded_detail_outputs.clear();
+                m.open_turn_timelines.clear();
+                m.turn_timeline_table.clear();
+                m.disclosures.clear();
+                m.entering.clear();
+                m.seen_parts.clear();
+                let seen: Vec<String> = m
+                    .rows
+                    .iter()
+                    .flat_map(|row| row.part_ids.iter().cloned())
+                    .collect();
+                m.seen_parts.extend(seen);
             } else {
                 for index in 0..common_prefix {
                     if previous[index].1 != next[index].1 {
@@ -97,24 +134,28 @@ impl TranscriptView {
                 if common_prefix < previous.len() || common_prefix < next.len() {
                     self.list
                         .splice(common_prefix..previous.len(), next.len() - common_prefix);
+                    self.selection.invalidate_cached_rows_from(common_prefix);
                 }
             }
-            self.sync_selection_row_source();
+            self.sync_selection_row_source(&m);
         }
+        let has_rows = !m.rows.is_empty();
+        self.scroll.set_has_rows(has_rows);
         if !self.following() && (added > 0 || changed) {
-            self.unread = (self.unread + added.max(1)).min(99);
+            let next_unread = (self.scroll.unread() + added.max(1)).min(99);
+            self.scroll.set_unread(next_unread);
         }
-        self.row_signatures = next;
+        m.row_signatures = next;
         if self.following() && changed {
-            self.unread = 0;
+            self.scroll.clear_unread();
             self.list.scroll_to_end();
         }
         changed
     }
 
-    fn sync_selection_row_source(&self) {
-        let rows = Arc::new(self.rows.clone());
-        let parts = Arc::new(self.parts.clone());
+    fn sync_selection_row_source(&self, m: &TranscriptModel) {
+        let rows = Arc::new(m.rows.clone());
+        let parts = Arc::new(m.parts.clone());
         let count = rows.len();
         self.selection.set_row_source(count, move |index| {
             let row = rows.get(index)?;
@@ -130,7 +171,25 @@ impl TranscriptView {
         });
     }
 
-    fn row_signature(&self, row: &AgentTranscriptRow) -> blake3::Hash {
+    /// Re-measure one row after its disclosure state or streaming frame changed,
+    /// preserving the list's scroll offset inside the row, and dirty the cached
+    /// list host so it repaints on the next frame.
+    pub(super) fn splice_row(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
+        let mut m = self.model.borrow_mut();
+        if let Some(index) = m.rows.iter().position(|r| r.row.id == row_id) {
+            self.list.remeasure_items(index..index + 1);
+            let signature = m.row_signature(&m.rows[index]);
+            if let Some(entry) = m.row_signatures.get_mut(index) {
+                entry.1 = signature;
+            }
+        }
+        drop(m);
+        self.notify_list(cx);
+    }
+}
+
+impl TranscriptModel {
+    pub(super) fn row_signature(&self, row: &AgentTranscriptRow) -> blake3::Hash {
         let mut hasher = blake3::Hasher::new();
         hasher.update(row.row.id.as_bytes());
         hasher.update(row.row.kind.as_bytes());
@@ -141,6 +200,9 @@ impl TranscriptView {
             }
             if self.full_answers.contains(id) {
                 hasher.update(b"full");
+            }
+            if self.copied_part.as_ref().is_some_and(|(copied, _)| copied == id) {
+                hasher.update(b"copied");
             }
         }
         hasher.update(
@@ -159,19 +221,38 @@ impl TranscriptView {
         for key in self.expanded.iter().filter(|k| k.starts_with(&row.row.id)) {
             hasher.update(key.as_bytes());
         }
-        hasher.finalize()
-    }
-
-    /// Re-measure one row after its disclosure state or streaming frame changed,
-    /// preserving the list's scroll offset inside the row.
-    pub(super) fn splice_row(&mut self, row_id: &str) {
-        if let Some(index) = self.rows.iter().position(|r| r.row.id == row_id) {
-            self.list.remeasure_items(index..index + 1);
-            let signature = self.row_signature(&self.rows[index]);
-            if let Some(entry) = self.row_signatures.get_mut(index) {
-                entry.1 = signature;
+        for key in self
+            .expanded_detail_outputs
+            .iter()
+            .filter(|k| k.starts_with(&row.row.id))
+        {
+            hasher.update(b"detail-all:");
+            hasher.update(key.as_bytes());
+        }
+        if matches!(row.row.kind.as_str(), "turn-summary" | TURN_LIVE_KIND) {
+            hasher.update(&[
+                u8::from(self.open_turn_timelines.contains(&row.row.id)),
+                u8::from(self.turn_timeline_table.contains(&row.row.id)),
+            ]);
+            if let Some(tid) = row.row.turn_id.as_deref() {
+                let mut turn_parts: Vec<&Arc<Part>> = self
+                    .parts
+                    .values()
+                    .filter(|p| p.turn_id.as_deref() == Some(tid))
+                    .collect();
+                turn_parts.sort_by_key(|p| p.sequence);
+                for part in turn_parts {
+                    hasher.update(part.id.as_bytes());
+                    hasher.update(part.status.as_bytes());
+                    hasher.update(&part.updated_sequence.unwrap_or(part.sequence).to_le_bytes());
+                }
+            }
+            if row.row.kind == TURN_LIVE_KIND {
+                let tenths = (crate::clock::now_ms() / 100) as i64;
+                hasher.update(&tenths.to_le_bytes());
             }
         }
+        hasher.finalize()
     }
 
     /// Resolves and latches a CJK content language for an assistant part from
@@ -229,6 +310,10 @@ fn hash_part(hasher: &mut blake3::Hasher, part: &Part) {
     }
     hasher.update(&[part.sender_is_self.map_or(2, u8::from)]);
     hasher.update(&[0]);
+    if let Some(v) = &part.handoff_by {
+        hasher.update(v.as_bytes());
+    }
+    hasher.update(&[0]);
     if let Some(v) = &part.terminal_state {
         hasher.update(v.as_bytes());
     }
@@ -237,6 +322,9 @@ fn hash_part(hasher: &mut blake3::Hasher, part: &Part) {
         hasher.update(v.as_bytes());
     }
     if let Some(ms) = part.duration_ms {
+        hasher.update(&ms.to_le_bytes());
+    }
+    if let Some(ms) = part.created_at_ms {
         hasher.update(&ms.to_le_bytes());
     }
     if let Some(refs) = &part.references {

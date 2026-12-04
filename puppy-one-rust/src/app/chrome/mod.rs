@@ -31,6 +31,7 @@ use super::{
 };
 use crate::features::settings::{PreferencesStore, WorkspaceView, observe_slice};
 use crate::theme;
+use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Button, ButtonVariant, IconButton};
 use crate::workspace::cloud::catalog::Item;
 use gpui::{prelude::*, *};
@@ -127,6 +128,8 @@ impl WindowChrome {
         cx.observe(&coachmarks, |_, _, cx| cx.notify()).detach();
         cx.observe(&owners.panes, |_, _, cx| cx.notify()).detach();
         cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
+        let cloud_screen = owners.cloud.read(cx).screen.clone();
+        cx.observe(&cloud_screen, |_, _, cx| cx.notify()).detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         observe_slice(
@@ -280,34 +283,24 @@ impl WindowChrome {
             .into_any_element()
     }
 
-    /// Agent-shell trailing button that toggles the right Inspector Drawer,
-    /// mirroring [`Self::toggle_sidebar_button`] on the opposite screen edge.
-    pub(super) fn toggle_right_sidebar_button(&self, open: bool) -> AnyElement {
-        use crate::localization::t as tr;
-        let label = tr(if open {
-            "puppytwo.inspector.collapse"
-        } else {
-            "puppytwo.inspector.expand"
-        });
-        IconButton::new("toggle-right-sidebar", "panel-right")
-            .debug_selector(|| "toggle-right-sidebar".into())
-            .label(label)
-            .w(px(theme::control()))
-            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-            .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)))
-            .into_any_element()
-    }
-
-    /// Agent-shell New thread button in the left Agent sidebar header.
-    pub(super) fn new_thread_button(&self) -> AnyElement {
-        use crate::localization::t as tr;
-        IconButton::new("agent-sidebar-new-thread", "plus")
-            .debug_selector(|| "agent-sidebar-new-thread".into())
-            .label(tr("puppytwo.sidebar.new"))
-            .w(px(theme::control()))
-            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-            .on_click(self.listener(|s, _, _, cx| s.command(Command::NewThread, cx)))
-            .into_any_element()
+    /// Agent-shell trailing button that toggles the right Computer drawer
+    /// (`Files | Screen | History`), adapting its emblem to the active machine
+    /// (`This Mac` vs `Cloud Computer`) and highlighting when open.
+    pub(super) fn toggle_right_sidebar_button(&self, open: bool, cx: &App) -> AnyElement {
+        let hosted = self.session.cloud_opening
+            || self.session.hosted.is_some()
+            || self.owners.cloud.read(cx).capture_hosted();
+        let screen = self.owners.cloud.read(cx).screen.read(cx);
+        let screen_working = screen.entry_available(cx)
+            && screen.operator().is_some()
+            && screen.state(cx) == crate::features::cloud::ScreenState::Running;
+        computer_toggle_button(
+            open,
+            hosted,
+            screen_working,
+            self.listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)),
+            cx,
+        )
     }
 
     /// `enableEditorTabsInHeader`: the editor's tabs when placed at the top.
@@ -481,12 +474,8 @@ impl WindowChrome {
             return self.sign_in(bar, cx);
         }
         if self.workspace_view(cx) == WorkspaceView::Agent {
-            let cloud = o.cloud.read(cx);
             let livery = self.titlebar_livery(cx);
-            let members = (!session.opening)
-                .then(|| cloud.members_control(cx))
-                .flatten();
-            let mut bar = header::TitleBar::new().livery(livery).members(members);
+            let mut bar = header::TitleBar::new().livery(livery);
             let panes = o.panes.read(cx);
             let left_open = panes.explorer().open;
             let right_open = panes.right().open;
@@ -494,7 +483,7 @@ impl WindowChrome {
             if self.shows_project() {
                 bar = bar.leading(self.project_context(self.rail, false, cx));
             }
-            return bar.action(self.toggle_right_sidebar_button(right_open));
+            return bar.action(self.toggle_right_sidebar_button(right_open, cx));
         }
         let cloud = o.cloud.read(cx);
         let livery = self.titlebar_livery(cx);
@@ -569,4 +558,57 @@ impl Render for WindowChrome {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.header(cx))
     }
+}
+
+/// Standard ADE View top-right toggle for the Computer drawer (`Files | Screen`):
+/// uses the quiet `panel-right` sidebar icon (mirroring `panel-left` on the
+/// left sidebar) with no permanent active fill and no cloud/laptop icon clutter,
+/// keeping a subtle live green dot only while collapsed with an active screen.
+pub(in crate::app) fn computer_toggle_button(
+    open: bool,
+    hosted: bool,
+    screen_working: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    use crate::localization::t as tr;
+    let t = cx.palette();
+    let label = tr(match (open, hosted) {
+        (true, true) => "puppytwo.inspector.collapseCloud",
+        (false, true) => "puppytwo.inspector.expandCloud",
+        (true, false) => "puppytwo.inspector.collapse",
+        (false, false) => "puppytwo.inspector.expand",
+    });
+    let button = IconButton::new("toggle-right-sidebar", "panel-right")
+        .debug_selector(|| "toggle-right-sidebar".into())
+        .label(label)
+        .size(px(theme::control_compact()))
+        .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
+        .on_click(on_click);
+    div()
+        .relative()
+        .flex_shrink_0()
+        .debug_selector(move || {
+            if hosted {
+                "toggle-right-sidebar-cloud".into()
+            } else {
+                "toggle-right-sidebar-local".into()
+            }
+        })
+        .child(button)
+        .when(!open && screen_working, |d| {
+            d.child(
+                div()
+                    .debug_selector(|| "toggle-right-sidebar-live-dot".into())
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(4.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(t.agent())
+                    .bg(t.success),
+            )
+        })
+        .into_any_element()
 }

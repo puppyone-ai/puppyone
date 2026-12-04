@@ -750,3 +750,127 @@ fn chrome_inset_avoids_titlebar_and_conflict_banner_is_shared_across_surfaces(
         assert_eq!(blocks.len(), 1, "CSV source detects conflict block");
     });
 }
+
+#[gpui::test]
+fn chromatic_editor_highlighting_covers_treesitter_escapes_and_rust_go_cpp_files(
+    cx: &mut TestAppContext,
+) {
+    // 1. Default Neutral palette must resolve visibly chromatic colours in Dark & Light.
+    for dark in [true, false] {
+        let colors = SyntaxColors::resolve(dark, Scale::Medium);
+        assert!(
+            !colors.is_achromatic(),
+            "CodeView syntax palette must be chromatic on default.neutral (dark={dark})"
+        );
+        assert_ne!(colors.keyword, colors.string);
+        assert_ne!(colors.keyword, colors.function);
+        assert_ne!(colors.type_name, colors.comment);
+    }
+
+    let colors = SyntaxColors::resolve(true, Scale::Medium);
+
+    // 2. Tree-sitter nested escape sequences (`\n`) inside strings are preserved, not swallowed.
+    let py_src = "def greet(name: str):\n    return \"hello\\nworld\"\n";
+    let (py_view, _, py_cx) = setup(cx, "worker.py", py_src);
+    py_view.read_with(py_cx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        let esc_start = py_src.find("\\n").unwrap();
+        let esc_range = esc_start..esc_start + 2;
+        assert!(
+            decos
+                .marks
+                .iter()
+                .any(|m| m.range == esc_range && m.style.color == Some(packed(colors.special))),
+            "Python string escape must get special colour instead of being swallowed: {:?}",
+            decos.marks
+        );
+    });
+
+    // 3. Tier-2 lexical languages (Rust, Go, C++, Swift, Dockerfile) highlight in full colour
+    //    and re-highlight live on single-line edits without clearing marks.
+    let rust_src = "#[derive(Debug)]\npub fn add(x: usize) -> String {\n    format!(\"hi\\n{}\", x) // note\n}\n";
+    let (rs_view, _, rs_cx) = setup(cx, "main.rs", rust_src);
+    rs_view.read_with(rs_cx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        for (needle, expected) in [
+            ("#[derive(Debug)]", colors.meta),
+            ("pub", colors.keyword),
+            ("fn", colors.keyword),
+            ("usize", colors.type_name),
+            ("String", colors.type_name),
+            ("format!", colors.function),
+            ("\\n", colors.special),
+            ("// note", colors.comment),
+        ] {
+            let s = rust_src.find(needle).unwrap();
+            let e = s + needle.len();
+            assert!(
+                decos.marks.iter().any(|m| {
+                    m.range.start <= s && m.range.end >= e && m.style.color == Some(packed(expected))
+                }),
+                "Rust token {needle:?} missing expected colour in CodeView: {:?}",
+                decos.marks
+            );
+        }
+    });
+
+    // Single-line edit in Rust keeps and updates syntax highlighting live.
+    rs_view.update_in(rs_cx, |v, w, cx| {
+        v.set_selected_text_range(0..0, w, cx);
+        v.replace_text_in_range(None, "const LIMIT: usize = 7; ", w, cx);
+    });
+    draw(rs_cx);
+    rs_view.read_with(rs_cx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        assert!(
+            decos
+                .marks
+                .iter()
+                .any(|m| m.range == (0..5) && m.style.color == Some(packed(colors.keyword))),
+            "Live edit in Rust file must keep chromatic keyword highlight: {:?}",
+            decos.marks
+        );
+    });
+
+    // Other major non-tree-sitter code files (Go, C++, Swift, Dockerfile) also highlight.
+    for (name, source, needle, expected) in [
+        (
+            "server.go",
+            "package main\nfunc serve() { fmt.Println(\"ok\") }\n",
+            "func",
+            colors.keyword,
+        ),
+        (
+            "app.cpp",
+            "#include <vector>\nint main() { return 0; }\n",
+            "#include",
+            colors.meta,
+        ),
+        (
+            "App.swift",
+            "struct View { func body() -> String { return \"ok\" } }\n",
+            "struct",
+            colors.keyword,
+        ),
+        (
+            "Dockerfile",
+            "FROM rust:1.85\nRUN cargo build\n",
+            "FROM",
+            colors.keyword,
+        ),
+    ] {
+        let (view, _, vcx) = setup(cx, name, source);
+        view.read_with(vcx, |v, cx| {
+            let decos = v.editor.read(cx).decorations();
+            let s = source.find(needle).unwrap();
+            let e = s + needle.len();
+            assert!(
+                decos.marks.iter().any(|m| {
+                    m.range.start <= s && m.range.end >= e && m.style.color == Some(packed(expected))
+                }),
+                "{name} token {needle:?} must highlight in CodeView: {:?}",
+                decos.marks
+            );
+        });
+    }
+}

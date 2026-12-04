@@ -69,6 +69,13 @@ impl WorkspacePool {
         }
     }
 
+    /// Read-only check for a warm Cloud `host_key` matching `(authority, project_id)`
+    /// without mutating LRU order.
+    pub fn peek(&self, authority: &AuthorityKey, project_id: &str) -> Option<&str> {
+        let entry = self.entries.get(project_id)?;
+        (&entry.authority == authority).then_some(entry.host_key.as_str())
+    }
+
     /// Looks up a warm Cloud `host_key` for `(authority, project_id)`.
     ///
     /// If an entry exists under a different authority (e.g. account switched),

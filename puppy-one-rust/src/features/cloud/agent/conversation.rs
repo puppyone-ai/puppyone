@@ -1,16 +1,19 @@
-//! `CloudAgentConversation.tsx`: the hosted Agent's conversation through
-//! the shared chat views (transcript, approval dock, composer, empty state
-//! and notices). Its runs are projected by `cloudAgentProjection`; it has no
-//! configuration, attachments or session preparation, and shows
-//! `CloudAgentStatus` instead of the readiness card. Every request goes to
-//! its [`CloudAgentController`].
+//! `CloudAgentConversation`: thin Cloud adapter over the shared
+//! [`crate::features::chat_session`] presentation layer (`ChatSessionShell`,
+//! `TaskBar`, `StatusCard`, `ReadOnlyTaskDock`) and shared chat primitives
+//! (`TranscriptView`, `ComposerView`, `DocksView`, `EmptyStateView`,
+//! `ProviderNoticesView`). Zero private shell margins or duplicated card CSS.
 use super::{
-    CloudAgentController, CloudAgentState, CloudHistory, LABEL, project_cloud_agent_runs,
+    CloudAgentController, CloudAgentState, CloudHistory, CloudTaskStatus, LABEL,
     project_cloud_agent_runs_with_context,
 };
 use crate::agent::contract::dto::{
-    Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness,
-    SessionMetadata,
+    Capabilities, DraftReference, EntryType, PromptMention, ReferenceKind, ReferenceStatus,
+    RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness, SessionMetadata,
+};
+use crate::features::chat_session::{
+    ChatSessionShell, DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
+    TaskBarStatus, TaskOwner, TaskVisibility, reconnecting_notice,
 };
 use crate::features::desktop_agent::{
     AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
@@ -21,11 +24,8 @@ use crate::features::desktop_agent::{
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
-use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::Icon;
+use crate::ui::{appearance::ActiveAppearance, resource_drag::ResourceDrag};
 use gpui::{prelude::*, *};
-use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 /// The hosted runtime's id (`CloudAgentHistory`'s `cloud-pi`).
@@ -84,7 +84,16 @@ fn hosted_controller_state(chat: &CloudAgentState) -> AgentControllerState {
         projection: project_cloud_agent_runs_with_context(
             &chat.runs,
             chat.current_user.as_deref(),
-            chat.is_shared(),
+            chat.team_machine
+                || chat.is_shared()
+                || chat.is_teammate_task()
+                || chat.runs.iter().any(|r| {
+                    r.user_id.as_deref().is_some_and(|uid| {
+                        chat.current_user
+                            .as_deref()
+                            .is_some_and(|me| !me.is_empty() && uid != me)
+                    })
+                }),
         ),
         draft: chat.draft.clone(),
         pending_prompt: chat
@@ -124,7 +133,7 @@ fn hosted_view(view: &mut AgentChatViewModel, chat: &CloudAgentState) {
     view.queue_available = false;
     view.reference_capabilities = None;
     view.model_connections = false;
-    view.read_only = false;
+    view.read_only = chat.is_teammate_task();
     view.degraded_recovery = None;
     view.panel_error = None;
 }
@@ -223,12 +232,27 @@ fn hosted_presentation(chat: &CloudAgentState, history: &CloudHistory) -> AgentC
     }
 }
 
+/// Debounce before non-empty composer typing triggers silent Compute-Plane pre-warm.
+const TYPING_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// What the conversation asks of its tab.
 pub enum ConversationEvent {
     /// The tab's title or status changed.
     Presentation,
     /// `onOpenFile(path)`.
     OpenFile(String),
+    /// `onOpenUrl(url)`.
+    OpenUrl(String),
+    /// Start a new task on the same Cloud Computer seeded from this task.
+    ForkTask {
+        title: String,
+        owner_name: Option<String>,
+    },
+    /// Explicit compute intent (debounced typing or cold submission) asking
+    /// the shell's `IntentWakeRouter` to silently wake the Cloud sandbox.
+    ComputeIntent {
+        submit: bool,
+    },
 }
 impl EventEmitter<ConversationEvent> for CloudAgentConversation {}
 
@@ -243,6 +267,12 @@ pub struct CloudAgentConversation {
     notices: Entity<ProviderNoticesView>,
     diagnostics_open: bool,
     last_presentation: Option<AgentChatTabPresentation>,
+    draft_references: Vec<DraftReference>,
+    draft_mentions: Vec<PromptMention>,
+    next_ref_id: u64,
+    drop_notice: Option<SharedString>,
+    typing_wake_task: Option<Task<()>>,
+    typing_wake_emitted: bool,
 }
 
 impl CloudAgentConversation {
@@ -267,6 +297,7 @@ impl CloudAgentConversation {
         let transcript = cx.new(TranscriptView::new);
         cx.subscribe(&transcript, |_, _, event, cx| match event {
             TranscriptEvent::OpenFile(path) => cx.emit(ConversationEvent::OpenFile(path.clone())),
+            TranscriptEvent::OpenUrl(url) => cx.emit(ConversationEvent::OpenUrl(url.clone())),
         })
         .detach();
         // The hosted Agent has no session controls; the pickers stay closed.
@@ -289,6 +320,12 @@ impl CloudAgentConversation {
             notices: cx.new(|_| ProviderNoticesView::default()),
             diagnostics_open: false,
             last_presentation: None,
+            draft_references: Vec::new(),
+            draft_mentions: Vec::new(),
+            next_ref_id: 1,
+            drop_notice: None,
+            typing_wake_task: None,
+            typing_wake_emitted: false,
         };
         conversation.on_state_change(window, cx);
         conversation
@@ -325,7 +362,9 @@ impl CloudAgentConversation {
     /// The conversation as a chat's state and view model.
     fn read(&self) -> (CloudAgentState, AgentControllerState, AgentChatViewModel) {
         let snapshot = self.chat.snapshot();
-        let state = hosted_controller_state(&snapshot);
+        let mut state = hosted_controller_state(&snapshot);
+        state.references = self.draft_references.clone();
+        state.draft_mentions = self.draft_mentions.clone();
         let mut view = default_chat_view_model(&state, self.presented);
         hosted_view(&mut view, &snapshot);
         (snapshot, state, view)
@@ -333,8 +372,21 @@ impl CloudAgentConversation {
 
     /// The hosted chat changed.
     fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.snapshot().draft.is_empty() && !self.draft_mentions.is_empty() {
+            self.draft_references.clear();
+            self.draft_mentions.clear();
+        }
         let (snapshot, state, view) = self.read();
-        let composer = ComposerInput::of(&state, &view, |_| None);
+        let mut composer = ComposerInput::of(&state, &view, |_| None);
+        let can_choose_visibility =
+            snapshot.session_id.is_none() && snapshot.runs.is_empty() && !snapshot.submitting;
+        let is_team_context =
+            snapshot.team_machine || snapshot.is_shared() || snapshot.is_teammate_task();
+        composer.team_visibility =
+            (can_choose_visibility && is_team_context).then(|| snapshot.is_shared());
+        composer.show_runtime_badge = true;
+        composer.accepts_resource_drop = !snapshot.is_teammate_task();
+        composer.inline_only_references = true;
         self.composer
             .update(cx, |c, cx| c.set_input(composer, window, cx));
         let presentation = hosted_presentation(&snapshot, &self.chat.hub().history());
@@ -370,13 +422,93 @@ impl CloudAgentConversation {
         if !can_submit(&state, &view) || !view.routing_ready {
             return;
         }
+        self.drop_notice = None;
+        self.typing_wake_task = None;
+        if !self.chat.hub().has_workbench() {
+            cx.emit(ConversationEvent::ComputeIntent { submit: true });
+        }
         self.transcript.update(cx, |t, _| t.follow_latest());
         self.chat.submit(state.draft.clone());
         cx.notify();
     }
 
-    /// The composer's requests the hosted Agent takes: its draft, send and
-    /// stop. It has no references, attachments or commands.
+    /// Workspace entries dragged from this Cloud Machine's file browser become
+    /// atomic inline `@relative/path` mentions in the prompt; drags from other
+    /// machines or local folders are refused with a subtle status notice.
+    fn drop_resources(
+        &mut self,
+        drag: &ResourceDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (snapshot, _, view) = self.read();
+        if snapshot.is_teammate_task() || view.composer_disabled {
+            return;
+        }
+        let target_project = self.chat.hub().project();
+        match drag.cloud_project_id() {
+            Some(project_id) if project_id == target_project => {}
+            None if drag.workspace.is_none() => {
+                self.drop_notice = Some(t("agent.reference.resourceUnavailable").into());
+                cx.notify();
+                return;
+            }
+            _ => {
+                self.drop_notice = Some(t("agent.reference.workspaceMismatch").into());
+                cx.notify();
+                return;
+            }
+        }
+        let rel_paths = drag.relative_paths();
+        if rel_paths.is_empty() {
+            self.drop_notice = Some(t("agent.reference.resourceUnavailable").into());
+            cx.notify();
+            return;
+        }
+        let single_dir = rel_paths.len() == 1 && !drag.single_file;
+        let mut added = false;
+        for rel in rel_paths {
+            let already = self
+                .draft_references
+                .iter()
+                .any(|reference| reference.relative_path.as_deref() == Some(rel.as_str()));
+            if already {
+                continue;
+            }
+            let id = format!("cloud-ref-{}", self.next_ref_id);
+            self.next_ref_id += 1;
+            let display_name = rel
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&rel)
+                .to_owned();
+            self.draft_references.push(DraftReference {
+                id,
+                kind: ReferenceKind::WorkspaceEntry,
+                entry_type: Some(if single_dir {
+                    EntryType::Directory
+                } else {
+                    EntryType::File
+                }),
+                relative_path: Some(rel),
+                display_name,
+                status: ReferenceStatus::Ready,
+                ..Default::default()
+            });
+            added = true;
+        }
+        self.drop_notice = None;
+        if added {
+            self.on_state_change(window, cx);
+        } else {
+            cx.notify();
+        }
+        self.focus_composer(window, cx);
+    }
+
+    /// The composer's requests the hosted Agent takes: its draft, visibility
+    /// toggle (empty Team Cloud drafts), send, and stop.
     fn composer_event(
         &mut self,
         event: &ComposerEvent,
@@ -384,12 +516,56 @@ impl CloudAgentConversation {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ComposerEvent::DraftChanged { text, .. } => self.chat.set_draft(text.clone()),
+            ComposerEvent::DraftChanged {
+                text,
+                mentions,
+                removed,
+            } => {
+                self.draft_mentions = mentions.clone();
+                if !removed.is_empty() {
+                    self.draft_references
+                        .retain(|reference| !removed.contains(&reference.id));
+                }
+                self.drop_notice = None;
+                self.chat.set_draft(text.clone());
+                self.schedule_typing_wake(text, window, cx);
+            }
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.chat.stop(),
+            ComposerEvent::SetShared(shared) => self.chat.set_shared(*shared),
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Debounced Typing-Intent compute pre-warm (`src/app/ARCHITECTURE.md` §1):
+    /// empty focus or backspacing to empty never wakes a sleeping sandbox, while
+    /// typing real text quietly warms compute behind user typing latency.
+    fn schedule_typing_wake(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.hub().has_workbench() {
+            self.typing_wake_task = None;
+            self.typing_wake_emitted = false;
+            return;
+        }
+        if text.trim().is_empty() {
+            self.typing_wake_task = None;
+            return;
+        }
+        if self.typing_wake_emitted || self.typing_wake_task.is_some() {
+            return;
+        }
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TYPING_WAKE_DEBOUNCE).await;
+            let _ = this.update(cx, |s, cx| {
+                s.typing_wake_task = None;
+                let draft = s.chat.snapshot().draft;
+                if !draft.trim().is_empty() && !s.chat.hub().has_workbench() {
+                    s.typing_wake_emitted = true;
+                    cx.emit(ConversationEvent::ComputeIntent { submit: false });
+                }
+            });
+        });
+        self.typing_wake_task = Some(task);
     }
 
     /// `controller.approve(approval.requestId, decision === "accept")`.
@@ -404,401 +580,272 @@ impl CloudAgentConversation {
         cx.notify();
     }
 
-    /// Compact channel header bar for shared team channels and pre-send
-    /// visibility selection (Private vs Team channel).
-    fn render_channel_bar(
-        &self,
-        chat: &CloudAgentState,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let can_choose = chat.session_id.is_none() && chat.runs.is_empty() && !chat.submitting;
+    /// Maps started Team Cloud task metadata into the shared [`TaskBar`].
+    /// Empty Team Cloud drafts place their visibility toggle inside the shared
+    /// composer toolbar (matching the New Chat Launcher), so no top bar shows
+    /// until the first run begins.
+    fn build_task_bar(&self, chat: &CloudAgentState) -> Option<AnyElement> {
+        let is_empty_draft = chat.session_id.is_none() && chat.runs.is_empty() && !chat.submitting;
         let is_shared = chat.is_shared();
-        if !can_choose && !is_shared {
+        let is_team_context = chat.team_machine || is_shared || chat.is_teammate_task();
+        if !is_team_context || is_empty_draft {
             return None;
         }
-        let palette = cx.palette();
-        let a = AgentTheme::new(&palette);
-        let m = theme::ty();
-        let pill = |id: &'static str,
-                    selector: &'static str,
-                    icon_name: &'static str,
-                    label: &'static str,
-                    active: bool| {
-            let fg = if active { a.text } else { a.text_muted };
-            let bg = if active {
-                a.user_message_surface
-            } else {
-                theme::fade(palette.hover, 0.)
-            };
-            h_flex()
-                .id(id)
-                .debug_selector(move || selector.into())
-                .h(px(24.))
-                .px(px(8.))
-                .gap(px(5.))
-                .items_center()
-                .rounded(px(6.))
-                .bg(bg)
-                .text_size(px(m.left.meta))
-                .line_height(px(m.right.meta_line_height))
-                .text_color(fg)
-                .when(active, |d| d.font_weight(FontWeight::MEDIUM))
-                .child(Icon::new(icon_name).with_size(px(12.)).color(fg))
-                .child(t(label))
+        let status = match chat.task_status() {
+            CloudTaskStatus::Draft => TaskBarStatus::Draft,
+            CloudTaskStatus::Running => TaskBarStatus::Running,
+            CloudTaskStatus::WaitingApproval => TaskBarStatus::WaitingApproval,
+            CloudTaskStatus::Done => TaskBarStatus::Done,
+            CloudTaskStatus::Failed => TaskBarStatus::Failed,
         };
-        let row = if can_choose {
-            h_flex()
-                .w_full()
-                .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
-                .mx_auto()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(
-                    h_flex()
-                        .gap(px(4.))
-                        .p(px(2.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(a.border_subtle)
-                        .bg(a.control_surface)
-                        .child(
-                            pill(
-                                "hosted-channel-private",
-                                "hosted-channel-private",
-                                "lock-keyhole",
-                                "cloud.agent.channel.private",
-                                !is_shared,
-                            )
-                            .cursor(theme::clickable_cursor())
-                            .on_click(cx.listener(|s, _, _, _| s.chat.set_shared(false))),
-                        )
-                        .child(
-                            pill(
-                                "hosted-channel-team",
-                                "hosted-channel-team",
-                                "users",
-                                "cloud.agent.channel.team",
-                                is_shared,
-                            )
-                            .cursor(theme::clickable_cursor())
-                            .on_click(cx.listener(|s, _, _, _| s.chat.set_shared(true))),
-                        ),
-                )
-                .when(is_shared, |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(m.left.meta))
-                            .text_color(a.text_muted)
-                            .child(t("cloud.agent.channel.teamHint")),
-                    )
-                })
+        let visibility = if is_shared {
+            TaskVisibility::TeamVisible
         } else {
-            h_flex()
-                .w_full()
-                .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
-                .mx_auto()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    h_flex()
-                        .debug_selector(|| "hosted-team-badge".into())
-                        .h(px(22.))
-                        .px(px(8.))
-                        .gap(px(5.))
-                        .items_center()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(a.border_subtle)
-                        .bg(a.control_surface)
-                        .text_size(px(m.left.meta))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(a.text_muted)
-                        .child(Icon::new("users").with_size(px(12.)).color(a.text_muted))
-                        .child(t("cloud.agent.channel.team")),
-                )
+            TaskVisibility::Private
         };
+        let owner = chat.is_teammate_task().then(|| {
+            let display_name = chat
+                .owner_display_name()
+                .unwrap_or_else(|| t("cloud.agent.sender.teammate").to_owned());
+            let tone_key = chat
+                .owner_user_id
+                .clone()
+                .unwrap_or_else(|| display_name.clone());
+            TaskOwner {
+                display_name,
+                tone_key,
+            }
+        });
         Some(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px(px(12.))
-                .pt(px(8.))
-                .pb(px(4.))
-                .child(row)
+            TaskBar::new(status, visibility)
+                .owner(owner)
                 .into_any_element(),
         )
     }
 
-    /// Teammate-active banner above the composer allowing any project editor to
-    /// stop the running turn and take over (or stop & immediately send their
-    /// typed draft).
-    fn render_takeover_bar(
-        &self,
-        chat: &CloudAgentState,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !chat.running() {
-            return None;
-        }
-        let teammate_active = chat.active_run_is_teammate();
-        let has_draft = !chat.draft.trim().is_empty();
-        if !teammate_active && !(chat.is_shared() && has_draft) {
-            return None;
-        }
-        let palette = cx.palette();
-        let a = AgentTheme::new(&palette);
-        let m = theme::ty();
-        let taking_over = chat.resolving.as_deref() == Some("takeover")
-            || chat.runs.last().is_some_and(|r| r.stop_requested);
-        let status_text = if taking_over {
-            t("cloud.agent.channel.takingOver").to_owned()
-        } else if let Some(name) = chat.active_sender_name() {
-            tf(
-                "cloud.agent.channel.activeTeammate",
-                &[
-                    ("name", Arg::Text(bidi_isolate(&name))),
-                    ("agent", Arg::Text(bidi_isolate(LABEL))),
-                ],
-            )
-        } else {
-            tf(
-                "cloud.agent.channel.activeSomeone",
-                &[("agent", Arg::Text(bidi_isolate(LABEL)))],
-            )
-        };
-        let action_label = if has_draft {
-            t("cloud.agent.channel.stopAndSend")
-        } else {
-            t("cloud.agent.channel.stopAndTakeOver")
-        };
-        let selector = if has_draft {
-            "hosted-takeover-send"
-        } else {
-            "hosted-takeover-stop"
-        };
-        let draft_to_send = has_draft.then(|| chat.draft.clone());
-        Some(
-            h_flex()
-                .debug_selector(|| "hosted-takeover-bar".into())
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(a.border_subtle)
-                .bg(a.control_surface)
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(Icon::new("users").with_size(px(13.)).color(a.text_muted))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(m.right.caption))
-                                .text_color(a.text_muted)
-                                .child(status_text),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || selector.into())
-                        .child(
-                            agent_button(
-                                selector,
-                                action_label.into(),
-                                ButtonTone::Secondary,
-                                taking_over,
-                                &a,
-                            )
-                            .on_click(cx.listener(move |s, _, _, _| {
-                                if !taking_over {
-                                    s.chat.take_over(draft_to_send.clone());
-                                }
-                            })),
-                        ),
-                )
-                .into_any_element(),
+    /// Maps teammate read-only task actions onto the shared [`ReadOnlyTaskDock`].
+    fn build_readonly_dock(&self, chat: &CloudAgentState, cx: &mut Context<Self>) -> AnyElement {
+        let taking_over = chat.resolving.as_deref() == Some("takeover");
+        let owner_name = chat.owner_display_name();
+        let avatar_label = owner_name
+            .as_deref()
+            .unwrap_or_else(|| t("cloud.agent.sender.teammate"));
+        let tone_key = chat
+            .owner_user_id
+            .as_deref()
+            .unwrap_or(avatar_label)
+            .to_owned();
+        let task_title = self
+            .last_presentation
+            .as_ref()
+            .map(|p| p.title.clone())
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                chat.runs
+                    .first()
+                    .map(|r| r.prompt.chars().take(80).collect::<String>())
+                    .filter(|t| !t.trim().is_empty())
+            })
+            .unwrap_or_else(|| t("agent.header.newChat").to_owned());
+        let fork_owner = owner_name.clone();
+        let weak_fork = cx.weak_entity();
+        let weak_takeover = cx.weak_entity();
+
+        ReadOnlyTaskDock::new(
+            owner_name,
+            tone_key,
+            taking_over,
+            move |_, cx| {
+                let _ = weak_fork.update(cx, |_, cx| {
+                    cx.emit(ConversationEvent::ForkTask {
+                        title: task_title.clone(),
+                        owner_name: fork_owner.clone(),
+                    });
+                });
+            },
+            move |_, cx| {
+                let _ = weak_takeover.update(cx, |s, _| {
+                    s.chat.takeover_task();
+                });
+            },
         )
+        .into_any_element()
     }
 
-    /// `desktop-agent-dock-region`: the pending approval, the provider's
-    /// notices and the composer, which stays while the conversation loads.
-    fn render_dock(
+    /// Maps hosted dock banners + footer (read-only dock or shared composer)
+    /// for [`ChatSessionShell`].
+    fn build_dock(
         &self,
         chat: &CloudAgentState,
         view: &AgentChatViewModel,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let mut column = v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
-            .mx_auto()
-            .gap(px(8.));
-        if view.approval.is_some() || view.question.is_some() {
-            column = column.child(self.docks.clone());
+    ) -> (Vec<AnyElement>, AnyElement) {
+        if chat.is_teammate_task() {
+            return (Vec::new(), self.build_readonly_dock(chat, cx));
         }
-        if !self.notices.read(cx).is_empty() {
-            column = column.child(self.notices.clone());
-        }
-        if let Some(takeover) = self.render_takeover_bar(chat, cx) {
-            column = column.child(takeover);
-        }
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .pt(px(8.))
-            .px(px(8.))
-            .pb(px(10.))
-            .child(column.child(self.composer.clone()))
-    }
-
-    /// `CloudAgentStatus`.
-    fn render_status(&mut self, chat: &CloudAgentState, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let mut status = v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
-            .mx_auto()
-            .gap(px(8.));
-        if chat.reconnecting {
-            status = status.child(
+        let mut banners: Vec<AnyElement> = Vec::new();
+        if let Some(name) = chat.taken_over_notice.as_deref() {
+            let label = tf(
+                "cloud.agent.task.tookOverNotice",
+                &[("name", Arg::Text(bidi_isolate(name)))],
+            );
+            banners.push(
                 div()
-                    .text_size(px(m.right.caption))
-                    .text_color(a.text_subtle)
-                    .child(t("agent.lifecycle.reconnecting")),
+                    .debug_selector(|| "hosted-task-handoff-notice".into())
+                    .w_full()
+                    .pb(px(2.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .line_height(px(m.right.meta_line_height))
+                            .text_color(a.text_subtle)
+                            .child(label),
+                    )
+                    .into_any_element(),
             );
         }
-        if let Some(error) = chat.error.clone() {
-            let open = self.diagnostics_open;
-            let diagnostics = error_diagnostic_lines(chat, error);
-            status = status.child(
-                v_flex()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(a.blocking_border)
-                    .bg(a.blocking_surface)
+        if let Some(notice) = self.drop_notice.clone() {
+            banners.push(
+                div()
+                    .debug_selector(|| "hosted-drop-notice".into())
+                    .w_full()
+                    .pb(px(2.))
+                    .flex()
+                    .justify_center()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(a.text)
-                            .child(t(error_label_key(chat.error_status, chat.error_code))),
-                    )
-                    .child(
-                        div()
-                            .id("hosted-diagnostics")
-                            .text_size(px(m.right.caption))
+                            .text_size(px(m.left.meta))
+                            .line_height(px(m.right.meta_line_height))
                             .text_color(a.text_subtle)
-                            .cursor(theme::clickable_cursor())
-                            .child(format!(
-                                "{} {}",
-                                if open { "▾" } else { "▸" },
-                                t("agent.header.diagnostics")
-                            ))
-                            .on_click(cx.listener(|s, _, _, cx| {
+                            .child(notice),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if chat.waking_compute {
+            banners.push(
+                div()
+                    .debug_selector(|| "hosted-waking-compute-notice".into())
+                    .w_full()
+                    .pb(px(2.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .line_height(px(m.right.meta_line_height))
+                            .text_color(a.text_subtle)
+                            .child(t("cloud.loading.startingWorkspace")),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if view.approval.is_some() || view.question.is_some() {
+            banners.push(self.docks.clone().into_any_element());
+        }
+        if !self.notices.read(cx).is_empty() {
+            banners.push(self.notices.clone().into_any_element());
+        }
+        (banners, self.composer.clone().into_any_element())
+    }
+
+    /// Maps hosted reconnecting, error diagnostics, and exceptional run states
+    /// onto the shared [`StatusCard`] and [`reconnecting_notice`].
+    fn build_status_items(
+        &mut self,
+        chat: &CloudAgentState,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let palette = cx.palette();
+        let a = AgentTheme::new(&palette);
+        let mut items: Vec<AnyElement> = Vec::new();
+
+        if chat.reconnecting {
+            items.push(reconnecting_notice(cx));
+        }
+        if let Some(error) = chat.error.clone() {
+            let diagnostics = error_diagnostic_lines(chat, error);
+            let weak = cx.weak_entity();
+            let retry = agent_button(
+                "hosted-retry",
+                t("common.action.retry").into(),
+                ButtonTone::Secondary,
+                false,
+                &a,
+            )
+            .on_click(cx.listener(|s, _, _, _| s.chat.retry()));
+            items.push(
+                StatusCard::new(t(error_label_key(chat.error_status, chat.error_code)))
+                    .tone(StatusTone::Blocking)
+                    .diagnostics(Some(DiagnosticsBlock {
+                        id: "hosted-diagnostics".into(),
+                        selector: Some("hosted-diagnostics".into()),
+                        open: self.diagnostics_open,
+                        lines: diagnostics,
+                        on_toggle: Rc::new(move |_, cx| {
+                            let _ = weak.update(cx, |s, cx| {
                                 s.diagnostics_open = !s.diagnostics_open;
                                 cx.notify();
-                            })),
-                    )
-                    .when(open, |d| {
-                        d.child(v_flex().gap(px(4.)).children(diagnostics.into_iter().map(
-                            |line| {
-                                div()
-                                    .whitespace_normal()
-                                    .text_size(px(m.right.caption))
-                                    .text_color(a.text_muted)
-                                    .child(line)
-                            },
-                        )))
-                    })
-                    .child(
-                        h_flex().child(
-                            agent_button(
-                                "hosted-retry",
-                                t("common.action.retry").into(),
-                                ButtonTone::Secondary,
-                                false,
-                                &a,
-                            )
-                            .on_click(cx.listener(|s, _, _, _| s.chat.retry())),
-                        ),
-                    ),
+                            });
+                        }),
+                    }))
+                    .actions(vec![retry.into_any_element()])
+                    .into_any_element(),
             );
         }
         if let Some(state) = exceptional_state(chat) {
-            let code = chat.runs.last().and_then(|run| run.snapshot.code.clone());
-            status = status.child(
-                v_flex()
-                    .gap(px(4.))
-                    .text_size(px(m.right.caption))
-                    .text_color(a.text_muted)
-                    .child(t(&format!("cloud.agent.{state}")))
-                    .children(code.map(|code| {
-                        div()
-                            .text_color(a.text_subtle)
-                            .child(format!("{}: {code}", t("agent.header.diagnostics")))
-                    })),
-            );
+            let mut card = StatusCard::new(t(&format!("cloud.agent.{state}")))
+                .tone(StatusTone::Neutral);
+            if let Some(code) = chat.runs.last().and_then(|run| run.snapshot.code.clone()) {
+                card = card.description(format!("{}: {code}", t("agent.header.diagnostics")));
+            }
+            items.push(card.into_any_element());
         }
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .px(px(12.))
-            .pt(px(10.))
-            .child(status)
-            .into_any_element()
+        items
     }
 }
 
 impl Render for CloudAgentConversation {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.palette();
         let (snapshot, _, view) = self.read();
-        let channel_bar = self.render_channel_bar(&snapshot, cx);
-        let status = view.show_status.then(|| self.render_status(&snapshot, cx));
-        let empty = view
-            .show_ready_empty_state
-            .then(|| div().absolute().inset_0().child(self.empty_state.clone()));
-        let conversation = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(self.transcript.clone())
-            .children(empty);
-        v_flex()
-            .id("agent-chat-panel")
-            .key_context("AgentChatPanel")
-            .size_full()
-            .min_h_0()
-            .bg(t.agent())
-            .text_size(px(theme::ty().left.content))
-            .text_color(t.text)
+        let header = self.build_task_bar(&snapshot);
+        let status_items = if view.show_status {
+            self.build_status_items(&snapshot, cx)
+        } else {
+            Vec::new()
+        };
+        let empty = view.show_ready_empty_state.then(|| {
+            div()
+                .debug_selector(|| "agent-empty-state".into())
+                .absolute()
+                .inset_0()
+                .child(self.empty_state.clone())
+                .into_any_element()
+        });
+        let (dock_banners, footer) = self.build_dock(&snapshot, &view, cx);
+
+        ChatSessionShell::new(self.transcript.clone())
+            .header(header)
+            .status_items(status_items)
+            .empty_state(empty)
+            .dock_banners(dock_banners)
+            .footer(Some(footer))
+            .build(cx)
             .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
-            .children(channel_bar)
-            .children(status)
-            .child(conversation)
-            .child(self.render_dock(&snapshot, &view, cx))
+            .on_drop(cx.listener(|s, drag: &ResourceDrag, window, cx| {
+                s.drop_resources(drag, window, cx)
+            }))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::project_cloud_agent_runs;
     use super::*;
     use core::prelude::v1::test;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -1093,8 +1140,10 @@ mod tests {
             Some("user-bob".into()),
             Box::new(|| {}),
         );
+        hub.set_team_machine(true);
         let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new(hub, "empty-tab", None, wake).unwrap();
+        let chat = CloudAgentController::new_with_shared(hub, "empty-tab", None, true, wake)
+            .unwrap();
         let (conversation, cx) = cx.add_window_view(|window, cx| {
             CloudAgentConversation::new(chat, changes, window, cx)
         });
@@ -1103,15 +1152,218 @@ mod tests {
             cx.debug_bounds("hosted-channel-private").is_some()
                 && cx.debug_bounds("hosted-channel-team").is_some()
         });
-        assert!(!conversation.read_with(cx, |c, _| c.chat().snapshot().is_shared()));
+        assert!(conversation.read_with(cx, |c, _| c.chat().snapshot().is_shared()));
 
-        press(cx, "hosted-channel-team");
-        settle(cx, "team channel toggled on", &|cx| {
-            conversation.read_with(cx, |c, _| c.chat().snapshot().is_shared())
-        });
         press(cx, "hosted-channel-private");
-        settle(cx, "private toggled back on", &|cx| {
+        settle(cx, "private toggled on", &|cx| {
             !conversation.read_with(cx, |c, _| c.chat().snapshot().is_shared())
         });
+        press(cx, "hosted-channel-team");
+        settle(cx, "team visible toggled back on", &|cx| {
+            conversation.read_with(cx, |c, _| c.chat().snapshot().is_shared())
+        });
+    }
+
+    #[gpui::test]
+    fn personal_cloud_empty_chat_hides_visibility_toggle(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        crate::localization::set_current("en");
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Arc::new(Waiting::default());
+        let hub = Hub::new_with_user(
+            Client::new(cloud, "project-personal".into(), "wb-1".into()),
+            "puppyone-cloud://api/user-bob/project-personal/root/".into(),
+            dir.path().to_path_buf(),
+            Some("user-bob".into()),
+            Box::new(|| {}),
+        );
+        // Personal Cloud Computer: team_machine stays false.
+        let (wake, changes) = Wake::channel();
+        let chat = CloudAgentController::new(hub, "personal-tab", None, wake).unwrap();
+        let (_conversation, cx) = cx.add_window_view(|window, cx| {
+            CloudAgentConversation::new(chat, changes, window, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("hosted-channel-team").is_none());
+        assert!(cx.debug_bounds("hosted-channel-private").is_none());
+    }
+
+    #[derive(Default)]
+    struct TeammateTaskCloud {
+        takeover_calls: Mutex<Vec<String>>,
+        taken_over: AtomicBool,
+    }
+    impl Transport for TeammateTaskCloud {
+        fn request(&self, request: ApiRequest) -> Result<Value, Error> {
+            if request.path.ends_with("/takeover") {
+                self.takeover_calls.lock().unwrap().push(request.path);
+                self.taken_over.store(true, Ordering::SeqCst);
+                return Ok(json!({
+                    "id": "session-team-1",
+                    "agent_id": "agent-1",
+                    "title": "Q2 report",
+                    "mode": "cloud_pi",
+                    "visibility": "project",
+                    "owner_user_id": "user-bob",
+                    "owner_name": "Bob",
+                    "updated_at": "2026-12-04T01:05:00Z"
+                }));
+            }
+            if request.path.ends_with("/runs") {
+                let owner_id = if self.taken_over.load(Ordering::SeqCst) {
+                    "user-bob"
+                } else {
+                    "user-alice"
+                };
+                let owner_name = if self.taken_over.load(Ordering::SeqCst) {
+                    "Bob"
+                } else {
+                    "Alice"
+                };
+                return Ok(json!({
+                    "data": [{
+                        "id": "run-1",
+                        "project_id": "project-team",
+                        "workbench_id": "wb-1",
+                        "agent_id": "agent-1",
+                        "session_id": "session-team-1",
+                        "request_id": "req-1",
+                        "user_id": "user-alice",
+                        "sender_name": "Alice",
+                        "session_visibility": "project",
+                        "session_owner_user_id": owner_id,
+                        "session_owner_name": owner_name,
+                        "prompt": "Draft the Q2 report",
+                        "state": "completed",
+                        "sequence": 2,
+                        "snapshot": {"text": "Here is the Q2 summary."},
+                        "tools": [],
+                        "created_at": "2026-12-04T01:00:00Z",
+                        "updated_at": "2026-12-04T01:01:00Z"
+                    }]
+                }));
+            }
+            Ok(json!({}))
+        }
+        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            Ok(vec![])
+        }
+    }
+
+    #[gpui::test]
+    fn teammate_task_shows_readonly_dock_and_takeover_unlocks_composer(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        crate::localization::set_current("en");
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Arc::new(TeammateTaskCloud::default());
+        let hub = Hub::new_with_user(
+            Client::new(cloud.clone(), "project-team".into(), "wb-1".into()),
+            "puppyone-cloud://api/user-bob/project-team/root/".into(),
+            dir.path().to_path_buf(),
+            Some("user-bob".into()),
+            Box::new(|| {}),
+        );
+        hub.set_team_machine(true);
+        let session = crate::workspace::cloud::agent::Session {
+            id: "session-team-1".into(),
+            agent_id: "agent-1".into(),
+            title: Some("Q2 report".into()),
+            mode: "cloud_pi".into(),
+            visibility: Some("project".into()),
+            owner_user_id: Some("user-alice".into()),
+            owner_name: Some("Alice".into()),
+            updated_at: "2026-12-04T01:01:00Z".into(),
+        };
+        let (wake, changes) = Wake::channel();
+        let chat = CloudAgentController::new_with_shared(hub, "team-tab", Some(session), true, wake)
+            .unwrap();
+        let (conversation, cx) = cx.add_window_view(|window, cx| {
+            CloudAgentConversation::new(chat, changes, window, cx)
+        });
+        settle(cx, "teammate read-only dock ready", &|cx| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("hosted-readonly-dock").is_some()
+                && cx.debug_bounds("hosted-task-owner").is_some()
+                && cx.debug_bounds("hosted-task-fork").is_some()
+                && cx.debug_bounds("hosted-task-takeover").is_some()
+        });
+        assert!(conversation.read_with(cx, |c, _| c.chat().snapshot().is_teammate_task()));
+
+        press(cx, "hosted-task-takeover");
+        settle(cx, "takeover unlocks composer", &|cx| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            !conversation.read_with(cx, |c, _| c.chat().snapshot().is_teammate_task())
+                && cx.debug_bounds("hosted-readonly-dock").is_none()
+                && cx.debug_bounds("hosted-task-handoff-notice").is_some()
+        });
+        assert_eq!(
+            cloud.takeover_calls.lock().unwrap().as_slice(),
+            &["/agents/sessions/session-team-1/takeover"]
+        );
+    }
+
+    #[gpui::test]
+    fn cloud_session_shares_chat_shell_geometry_and_capability_composer_slots(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        crate::localization::set_current("en");
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Arc::new(Waiting::default());
+        let hub = Hub::new_with_user(
+            Client::new(cloud, "project-team".into(), "wb-1".into()),
+            "puppyone-cloud://api/user-bob/project-team/root/".into(),
+            dir.path().to_path_buf(),
+            Some("user-bob".into()),
+            Box::new(|| {}),
+        );
+        hub.set_team_machine(true);
+        let (wake, changes) = Wake::channel();
+        let chat =
+            CloudAgentController::new_with_shared(hub, "parity-tab", None, true, wake).unwrap();
+        let (_conversation, cx) = cx.add_window_view(|window, cx| {
+            CloudAgentConversation::new(chat, changes, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(640.), px(720.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let panel = cx
+            .debug_bounds("agent-chat-panel")
+            .expect("Cloud renders inside shared ChatSessionShell");
+        let dock = cx
+            .debug_bounds("agent-dock")
+            .expect("Cloud renders inside shared ChatSessionShell dock");
+        let composer = cx
+            .debug_bounds("agent-composer-input")
+            .expect("Cloud renders shared ComposerView");
+        // Narrow viewport (< 680 + 48): composer sits strictly inside the shared 24px gutter
+        // and 20px bottom dock padding (identical to Local AgentChatTabPanel).
+        assert!(
+            f32::from(composer.origin.x - dock.origin.x) >= crate::features::chat_session::CHAT_GUTTER - 1.,
+            "Cloud composer must use shared CHAT_GUTTER ({}px), got composer={composer:?} dock={dock:?}",
+            crate::features::chat_session::CHAT_GUTTER
+        );
+        assert!(
+            f32::from(panel.bottom() - composer.bottom()) >= crate::features::chat_session::DOCK_BOTTOM_PADDING,
+            "Cloud composer must use shared DOCK_BOTTOM_PADDING ({}px), got panel={panel:?} composer={composer:?}",
+            crate::features::chat_session::DOCK_BOTTOM_PADDING
+        );
+        // Capability-driven composer: no dead disabled `+` attach button,
+        // fixed-runtime badge sits beside Send, and Team Cloud draft toggle sits inside toolbar.
+        assert!(
+            cx.debug_bounds("agent-runtime-badge").is_some(),
+            "Cloud composer renders fixed-runtime badge beside Send"
+        );
+        assert!(
+            cx.debug_bounds("hosted-channel-team").is_some()
+                && cx.debug_bounds("hosted-channel-private").is_some(),
+            "Empty Team Cloud draft renders VisibilityToggle inside composer toolbar"
+        );
     }
 }

@@ -10,40 +10,28 @@
 //! `Cloud computer • / puppyone`), where clicking any ancestor folder segment
 //! widens directly to that folder.
 use super::*;
-use crate::app::cloud_members_ui::{member_faces_pill, member_presence_popover};
+use crate::app::cloud_members_ui::{member_faces_bare, member_presence_popover};
 use crate::app::user_account::{self, UserAccountState};
 use crate::features::cloud::CatalogState;
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{
-    MachineMark, MachineMarkSize, ProductIcon, Spinner, SurfaceFrame, tooltip,
+    ComputerIdentity, ComputerMark, ProductIcon, Spinner, SurfaceFrame, tooltip,
 };
-use crate::ui::livery::{LiverySurface, livery_plate, livery_rgba};
 use crate::workspace::cloud::catalog::CloudEntry;
-use crate::workspace::cloud::livery::{
-    LiverySpec, LiveryStarMember, resolve_livery_accent, resolve_machine_livery,
-};
+use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
 use crate::workspace::cloud::machines::CloudMachine;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Parts returned by [`AgentBenchLauncher::place_trigger_and_menu`] for the
-/// ADE View composer top bar / livery tray.
+/// ADE View composer top bar / tucked gray tray.
 pub(super) struct PlaceBarParts {
     pub trigger: AnyElement,
     pub menu: Option<AnyElement>,
-    pub livery: Option<TrayLivery>,
-}
-
-/// CloudMachine livery + collaborating member faces attached to the ADE View composer
-/// tray whenever a Cloud Computer project (Personal or Team CloudMachine) is active.
-pub(super) struct TrayLivery {
-    pub spec: LiverySpec,
-    pub star_members: Vec<LiveryStarMember>,
-    pub activity_buckets: Vec<f32>,
     pub members_pill: Option<AnyElement>,
     pub members_popover: Option<AnyElement>,
 }
@@ -371,6 +359,7 @@ impl AgentBenchLauncher {
         match &machine {
             MachineId::Cloud(project_id) => {
                 self.active_cloud_target = Some(project_id.clone());
+                self.ensure_cloud_chat_plane(project_id, cx);
                 self.pool.begin_connect(project_id);
             }
             _ => {
@@ -423,6 +412,7 @@ impl AgentBenchLauncher {
         let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, cloud_root, cx));
         self.page_mut(slot, cx).draft_machine = MachineId::cloud(project_id.clone());
         self.active_cloud_target = Some(project_id.clone());
+        self.ensure_cloud_chat_plane(&project_id, cx);
         self.pool.begin_connect(&project_id);
         self.sync_placeholders(cx);
         self.focus_page(slot, group, Some(tab), window, cx);
@@ -746,8 +736,25 @@ impl AgentBenchLauncher {
         cx.emit(LauncherEvent::OpenCloudProject { project_id });
     }
 
+    /// Resolves computer identities (`"local"` + every visible Cloud Computer)
+    /// from the shared `Sessions::Library`, matching the left sidebar 1:1.
+    fn resolve_computer_identities(
+        &self,
+        cloud_projects: &[CloudEntry],
+        cx: &App,
+    ) -> HashMap<String, ComputerIdentity> {
+        let cloud_ids: Vec<&str> = cloud_projects.iter().map(|e| e.id.as_str()).collect();
+        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade) {
+            return sessions
+                .read(cx)
+                .library()
+                .resolve_computer_identities(&cloud_ids);
+        }
+        crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
+    }
+
     /// Resolve the owning CloudMachine & deterministic livery for a Cloud project
-    /// (works for both Personal CloudMachine and Team Spaces).
+    /// (used only for collaborating member-pill accent color & org label).
     fn space_for_cloud_project(
         &self,
         project_id: &str,
@@ -814,13 +821,22 @@ impl AgentBenchLauncher {
             .filter(|r| *r != home.as_path());
         let local_roots = self.local_tree_roots(current_local, cx);
         let cloud_projects = self.cloud_projects(cx);
+        let identities = self.resolve_computer_identities(&cloud_projects, cx);
+        let local_identity = identities
+            .get("local")
+            .cloned()
+            .unwrap_or_else(ComputerIdentity::local_default);
+        let active_cloud_identity = active_cloud_id
+            .as_deref()
+            .and_then(|id| identities.get(id).cloned())
+            .unwrap_or_else(ComputerIdentity::local_default);
         let active_cloud_name = active_cloud_id.as_deref().and_then(|id| {
             cloud_projects
                 .iter()
                 .find(|entry| entry.id == id)
                 .map(|entry| entry.name.clone())
         });
-        let hosted_livery = hosted.then(|| {
+        let hosted_meta = hosted.then(|| {
             let pid = active_cloud_id.as_deref().unwrap_or("cloud");
             self.space_for_cloud_project(pid, &cloud_projects, cx)
         });
@@ -849,25 +865,25 @@ impl AgentBenchLauncher {
         let a = crate::features::desktop_agent::AgentTheme::new(&t);
         let ink = t.text;
         let muted = t.muted;
-        let slash = if hosted {
-            theme::mix(t.subtle, t.border, 0.5)
-        } else {
-            a.text_subtle
-        };
+        let slash = a.text_subtle;
         let hover_bg = theme::alpha(t.hover, 0.9);
         let underline_color = theme::mix(t.border_strong, t.subtle, 0.5);
-        let plate = hosted.then(|| livery_plate(t.dark));
         let local_ink = if open { t.text } else { t.muted };
         let local_hover_ink = t.text;
         let trigger_group = SharedString::from(format!("launcher-folder-{}", slot.element_key()));
 
-        let hosted_org_label = hosted_livery
+        let hosted_org_label = hosted_meta
             .as_ref()
             .map(|(_, label, _)| label.clone())
             .unwrap_or_else(|| cloud_computer_label().to_owned());
-        let cloud_machine_label = active_cloud_name
+        let local_display_name = local_identity
+            .name
             .clone()
-            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| this_machine_label().to_owned());
+        let cloud_machine_label = active_cloud_identity
+            .name
+            .clone()
+            .or_else(|| active_cloud_name.clone().filter(|n| !n.trim().is_empty()))
             .unwrap_or_else(|| hosted_org_label.clone());
 
         let tip = if hosted {
@@ -876,8 +892,6 @@ impl AgentBenchLauncher {
                     "{cloud_machine_label} · {}",
                     tr("cloud.loading.startingWorkspace")
                 )
-            } else if cloud_machine_label != hosted_org_label {
-                format!("{cloud_machine_label} · {hosted_org_label}")
             } else {
                 cloud_machine_label.clone()
             }
@@ -885,8 +899,7 @@ impl AgentBenchLauncher {
             current_local.map_or_else(
                 || {
                     format!(
-                        "{} · {}",
-                        this_machine_label(),
+                        "{local_display_name} · {}",
                         tr("puppytwo.place.noFolderDetail")
                     )
                 },
@@ -898,31 +911,24 @@ impl AgentBenchLauncher {
             .map(|cur| breadcrumb_segments(cur, &local_roots))
             .unwrap_or_default();
 
-        let leading_icon: AnyElement = if let Some((spec, _, space)) = &hosted_livery {
-            match space {
-                Some(space) => crate::features::cloud::machine_mark(space)
-                    .size(MachineMarkSize::Medium)
-                    .into_any_element(),
-                None => MachineMark::new(0, "C")
-                    .size(MachineMarkSize::Medium)
-                    .livery(*spec)
-                    .into_any_element(),
-            }
+        let leading_icon: AnyElement = if hosted {
+            ComputerMark::from_identity(&active_cloud_identity)
+                .size(16.)
+                .still(true)
+                .into_any_element()
         } else {
-            Icon::product(ProductIcon::Local)
-                .with_size(px(16.))
-                .stroke(1.7)
-                .color(local_ink)
-                .group_hover_color(trigger_group.clone(), local_hover_ink)
+            ComputerMark::from_identity(&local_identity)
+                .size(16.)
+                .still(true)
                 .into_any_element()
         };
         let computer_text = if hosted {
             cloud_machine_label.clone()
         } else {
-            this_machine_label().to_owned()
+            local_display_name.clone()
         };
         let cloud_status: Option<AnyElement> = hosted.then(|| {
-            if cloud_connecting {
+            let inner: AnyElement = if cloud_connecting {
                 Spinner::new(
                     SharedString::from(format!("launcher-cloud-connecting-{}", slot.element_key())),
                     theme::alpha(muted, 0.35),
@@ -931,7 +937,14 @@ impl AgentBenchLauncher {
                 .into_any_element()
             } else {
                 status_dot(t.success).into_any_element()
-            }
+            };
+            div()
+                .debug_selector(|| "launcher-cloud-status".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(inner)
+                .into_any_element()
         });
 
         let mut trigger = h_flex()
@@ -941,31 +954,19 @@ impl AgentBenchLauncher {
             .relative()
             .flex_shrink_0()
             .min_w_0()
-            .h(px(if hosted { 26. } else { 28. }))
-            .pl(px(if hosted { 6. } else { 8. }))
-            .pr(px(if hosted { 7. } else { 8. }))
-            .gap(px(if hosted { 6. } else { 7. }))
+            .h(px(28.))
+            .pl(px(8.))
+            .pr(px(8.))
+            .gap(px(7.))
             .items_center()
-            .rounded(px(if hosted {
-                7.
-            } else {
-                theme::metric::CONTROL_RADIUS
-            }))
-            .when_some(plate.as_ref(), |d, plate| {
-                d.bg(plate.bg)
-                    .border(px(0.5))
-                    .border_color(plate.edge)
-                    .shadow(plate.shadow.clone())
-            })
-            .when(plate.is_none() && open, |d| d.bg(hover_bg))
+            .rounded(px(theme::metric::CONTROL_RADIUS))
+            .when(open, |d| d.bg(hover_bg))
             .text_size(px(m.left.content))
             .line_height(px(m.left.line_height))
             .font_weight(FontWeight::NORMAL)
             .text_color(if hosted { ink } else { local_ink })
             .cursor(theme::clickable_cursor())
-            .when(plate.is_none(), |d| {
-                d.hover(move |s| s.bg(hover_bg).text_color(local_hover_ink))
-            })
+            .hover(move |s| s.bg(hover_bg).text_color(local_hover_ink))
             .tooltip(tooltip(tip))
             .child(leading_icon)
             .child(
@@ -1082,83 +1083,72 @@ impl AgentBenchLauncher {
             }))
             .into_any_element();
 
-        let tray_livery = hosted_livery.map(|(spec, space_label, space)| {
-            let space_id = space.map(|s| s.id);
-            let accent = livery_rgba(resolve_livery_accent(spec.family, spec.seed), 1.0);
-            let (members, star_members, activity_buckets, current_user) = if cloud_connecting {
-                Default::default()
-            } else {
-                self.cloud_presence
-                    .as_ref()
-                    .map(|p| {
-                        let p = p.read(cx);
-                        (
-                            p.members.clone(),
-                            p.star_members(),
-                            p.activity_buckets.clone(),
-                            p.current_user_id().map(str::to_owned),
-                        )
-                    })
-                    .unwrap_or_default()
-            };
-            let toggle_weak = cx.weak_entity();
-            let members_pill = member_faces_pill(
-                ("launcher-cloud-members", slot.element_key()),
-                "launcher-cloud-members",
-                &members,
-                accent,
-                &space_label,
-                members_bounds.clone(),
-                move |_, _, cx| {
-                    let _ = toggle_weak.update(cx, |s, cx| {
-                        let page = s.page_mut(slot, cx);
-                        page.place_menu_open = false;
-                        page.members_popover_open = !page.members_popover_open;
-                        cx.notify();
-                    });
-                },
-                cx,
-            );
-            let members_popover = (members_open && members_pill.is_some()).then(|| {
-                let dismiss_weak = cx.weak_entity();
-                let customize_weak = cx.weak_entity();
-                let customize_space = space_id.clone();
-                member_presence_popover(
-                    ("launcher-cloud-members-popover", slot.element_key()),
+        let (members_pill, members_popover) = hosted_meta
+            .map(|(_spec, space_label, space)| {
+                let space_id = space.map(|s| s.id);
+                let (members, current_user) = if cloud_connecting {
+                    Default::default()
+                } else {
+                    self.cloud_presence
+                        .as_ref()
+                        .map(|p| {
+                            let p = p.read(cx);
+                            (p.members.clone(), p.current_user_id().map(str::to_owned))
+                        })
+                        .unwrap_or_default()
+                };
+                let toggle_weak = cx.weak_entity();
+                let members_pill = member_faces_bare(
+                    ("launcher-cloud-members", slot.element_key()),
+                    "launcher-cloud-members",
                     &members,
-                    current_user.as_deref(),
                     &space_label,
-                    members_bounds,
-                    move |_, cx| {
-                        let _ = dismiss_weak.update(cx, |s, cx| {
-                            if let Some(page) = s.pages.get_mut(&slot) {
-                                page.members_popover_open = false;
-                            }
+                    members_bounds.clone(),
+                    move |_, _, cx| {
+                        let _ = toggle_weak.update(cx, |s, cx| {
+                            let page = s.page_mut(slot, cx);
+                            page.place_menu_open = false;
+                            page.members_popover_open = !page.members_popover_open;
                             cx.notify();
                         });
                     },
-                    Some(Rc::new(move |_, cx| {
-                        let _ = customize_weak.update(cx, |s, cx| {
-                            if let Some(page) = s.pages.get_mut(&slot) {
-                                page.members_popover_open = false;
-                            }
-                            cx.emit(LauncherEvent::OpenSpaceLivery {
-                                space_id: customize_space.clone(),
-                            });
-                            cx.notify();
-                        });
-                    })),
                     cx,
-                )
-            });
-            TrayLivery {
-                spec,
-                star_members,
-                activity_buckets,
-                members_pill,
-                members_popover,
-            }
-        });
+                );
+                let members_popover = (members_open && members_pill.is_some()).then(|| {
+                    let dismiss_weak = cx.weak_entity();
+                    let customize_weak = cx.weak_entity();
+                    let customize_space = space_id.clone();
+                    member_presence_popover(
+                        ("launcher-cloud-members-popover", slot.element_key()),
+                        &members,
+                        current_user.as_deref(),
+                        &space_label,
+                        members_bounds,
+                        move |_, cx| {
+                            let _ = dismiss_weak.update(cx, |s, cx| {
+                                if let Some(page) = s.pages.get_mut(&slot) {
+                                    page.members_popover_open = false;
+                                }
+                                cx.notify();
+                            });
+                        },
+                        Some(Rc::new(move |_, cx| {
+                            let _ = customize_weak.update(cx, |s, cx| {
+                                if let Some(page) = s.pages.get_mut(&slot) {
+                                    page.members_popover_open = false;
+                                }
+                                cx.emit(LauncherEvent::OpenSpaceLivery {
+                                    space_id: customize_space.clone(),
+                                });
+                                cx.notify();
+                            });
+                        })),
+                        cx,
+                    )
+                });
+                (members_pill, members_popover)
+            })
+            .unwrap_or((None, None));
 
         let menu = open.then(|| {
             self.render_place_menu(
@@ -1168,6 +1158,7 @@ impl AgentBenchLauncher {
                 current_local.map(Path::to_path_buf),
                 &local_roots,
                 &cloud_projects,
+                &identities,
                 active_cloud_id.as_deref(),
                 &expanded,
                 trigger_bounds,
@@ -1179,7 +1170,8 @@ impl AgentBenchLauncher {
         Some(PlaceBarParts {
             trigger,
             menu,
-            livery: tray_livery,
+            members_pill,
+            members_popover,
         })
     }
 
@@ -1192,6 +1184,7 @@ impl AgentBenchLauncher {
         current_local: Option<PathBuf>,
         local_roots: &[(PathBuf, String)],
         cloud_projects: &[CloudEntry],
+        identities: &HashMap<String, ComputerIdentity>,
         active_cloud_id: Option<&str>,
         expanded: &HashSet<PathBuf>,
         trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -1240,6 +1233,14 @@ impl AgentBenchLauncher {
         let mut row_counter: usize = 0;
 
         // -------------------------------------------------- Group 1: This Mac
+        let local_identity = identities
+            .get("local")
+            .cloned()
+            .unwrap_or_else(ComputerIdentity::local_default);
+        let local_name = local_identity
+            .name
+            .clone()
+            .unwrap_or_else(|| this_machine_label().to_owned());
         let local_machine_selected = !hosted && current_local.is_none();
         let home = crate::platform::paths::home_dir();
         let local_machine_row = h_flex()
@@ -1259,10 +1260,9 @@ impl AgentBenchLauncher {
             .hover(move |s| s.bg(if local_machine_selected { selected_bg } else { row_hover_bg }))
             .child(down_stub(0, MACHINE_ROW_HEIGHT, line_color))
             .child(icon_slot(
-                Icon::product(ProductIcon::Local)
-                    .with_size(px(16.))
-                    .stroke(1.6)
-                    .color(ink_2),
+                ComputerMark::from_identity(&local_identity)
+                    .size(16.)
+                    .still(true),
             ))
             .child(
                 div()
@@ -1270,7 +1270,7 @@ impl AgentBenchLauncher {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(this_machine_label()),
+                    .child(local_name),
             )
             .child(
                 div()
@@ -1427,22 +1427,19 @@ impl AgentBenchLauncher {
                 .debug_selector(|| "place-machine-cloud".into());
 
             for (proj_idx, entry) in cloud_projects.iter().enumerate() {
-                let (spec, _org_label, org_opt) =
-                    self.space_for_cloud_project(&entry.id, cloud_projects, cx);
+                let fallback = ComputerIdentity::local_default();
+                let identity = identities.get(&entry.id).unwrap_or(&fallback);
+                let display_name = identity
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| entry.name.clone());
                 let selected = active_cloud_id == Some(entry.id.as_str());
                 let connecting = self.pool.is_connecting(&entry.id);
                 let project_id = entry.id.clone();
                 let selector = format!("place-cloud-project:{}", entry.id);
-                let leading: AnyElement = match org_opt.as_ref() {
-                    Some(org) => crate::features::cloud::machine_mark(org)
-                        .size(MachineMarkSize::Medium)
-                        .into_any_element(),
-                    None => Icon::product(ProductIcon::Cloud)
-                        .with_size(px(16.))
-                        .stroke(1.6)
-                        .color(ink_2)
-                        .into_any_element(),
-                };
+                let leading = ComputerMark::from_identity(identity)
+                    .size(16.)
+                    .still(true);
                 let status: AnyElement = if connecting {
                     Spinner::new(
                         SharedString::from(format!(
@@ -1476,26 +1473,20 @@ impl AgentBenchLauncher {
                     .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
                     .child(icon_slot(leading))
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(entry.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .ml(px(6.))
-                            .flex_none()
+                            .items_center()
+                            .gap(px(6.))
                             .child(
-                                LiverySurface::new(spec)
-                                    .size(30., 13.)
-                                    .rounded(3.5)
-                                    .preview_mode(true)
-                                    .inner_border(true),
-                            ),
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(display_name),
+                            )
+                            .child(status),
                     )
-                    .child(div().ml(px(6.)).flex_none().child(status))
                     .child(
                         div()
                             .ml(px(6.))
@@ -1512,49 +1503,6 @@ impl AgentBenchLauncher {
                         s.select_cloud_place(slot, group, tab, project_id.clone(), window, cx);
                     }));
                 cloud_list = cloud_list.child(machine_row);
-            }
-
-            if hosted {
-                let active_org_id = active_cloud_id.and_then(|pid| {
-                    self.space_for_cloud_project(pid, cloud_projects, cx)
-                        .2
-                        .map(|m| m.id)
-                });
-                let livery_row = h_flex()
-                    .id(("place-cloud-livery", slot.element_key()))
-                    .debug_selector(|| "place-cloud-customize-livery".into())
-                    .relative()
-                    .w_full()
-                    .h(px(ROW_HEIGHT))
-                    .px(px(8.))
-                    .mt(px(2.))
-                    .items_center()
-                    .rounded(px(7.))
-                    .text_size(px(m.left.content))
-                    .line_height(px(m.left.line_height))
-                    .text_color(muted)
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(row_hover_bg))
-                    .child(icon_slot(
-                        Icon::new("sparkles")
-                            .with_size(px(14.))
-                            .stroke(1.7)
-                            .color(subtle),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(tr("cloud.presence.customizeLivery")),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.close_place_menu(slot, cx);
-                        cx.emit(LauncherEvent::OpenSpaceLivery {
-                            space_id: active_org_id.clone(),
-                        });
-                    }));
-                cloud_list = cloud_list.child(livery_row);
             }
 
             let add_cloud_row = h_flex()

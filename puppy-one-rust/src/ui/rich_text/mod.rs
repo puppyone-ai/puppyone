@@ -14,6 +14,9 @@ mod selection;
 #[cfg(test)]
 mod tests;
 
-pub use element::{RichText, RichTextPrepaintState, RichTextRequestState};
+pub use element::{
+    LinkClickHandler, RichText, RichTextChip, RichTextPill, RichTextPrepaintState,
+    RichTextRequestState, reset_text_layout_cache_stats, text_layout_cache_stats,
+};
 pub use host::DocumentSelectionHost;
 pub use selection::DocumentSelection;

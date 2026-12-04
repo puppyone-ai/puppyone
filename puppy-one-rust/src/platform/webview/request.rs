@@ -165,7 +165,9 @@ fn resource(
         if local {
             return immediate(ProtocolResponse::error(404, "Not found"));
         }
-        let super::Entry::Html(html) = &content.entry;
+        let super::Entry::Html(html) = &content.entry else {
+            return immediate(ProtocolResponse::error(404, "Not found"));
+        };
         return immediate(ProtocolResponse::bytes(
             "text/html; charset=utf-8",
             html.as_bytes(),

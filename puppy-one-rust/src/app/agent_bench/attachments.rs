@@ -95,10 +95,21 @@ fn visual_image_source(attachment: &StagedAttachment) -> Option<ImageSource> {
 }
 
 impl AgentBenchLauncher {
-    /// Handles workspace entries dragged from the left Explorer onto the
-    /// launcher page or composer card. Refuses drags from other workspaces or
-    /// non-local/Cloud projects with the same localized status notices as an
-    /// active Agent Chat tab.
+    /// Resolves the effective root path of a launcher tab (its per-tab root in
+    /// ADE View global-tabs mode, falling back to `self.shown.root`).
+    fn slot_tab_root(&self, tab: Option<Id>, cx: &App) -> Option<PathBuf> {
+        tab.and_then(|id| {
+            self.workbench
+                .upgrade()
+                .and_then(|wb| wb.read(cx).tab_root(id).cloned())
+        })
+        .or_else(|| self.shown.root.clone())
+    }
+
+    /// Handles workspace entries dragged from the Explorer or ADE right-sidebar
+    /// `Files` browser onto the launcher page or composer card. Supports both
+    /// local workspaces (inline `@path` chips + 40px image shelf) and Cloud
+    /// Machines (inline `@relative/path` chips scoped to the same Cloud project).
     pub(super) fn drop_resources(
         &mut self,
         slot: LauncherSlot,
@@ -108,33 +119,98 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_slot_cloud(slot, None) {
-            self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
+        let tab_root = self.slot_tab_root(tab, cx);
+        if let Some(cloud_project) = self.slot_cloud_project(slot, tab_root.as_deref()) {
+            match drag.cloud_project_id() {
+                Some(project_id) if project_id == cloud_project => {
+                    let rel_paths = drag.relative_paths();
+                    if rel_paths.is_empty() {
+                        self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
+                        return;
+                    }
+                    self.add_cloud_paths(slot, group, tab, rel_paths, window, cx);
+                }
+                None if drag.workspace.is_none() => {
+                    self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
+                }
+                _ => {
+                    self.set_notice(slot, tr("agent.reference.workspaceMismatch"), cx);
+                }
+            }
             return;
         }
         let Some(drag_root) = drag.workspace.as_ref().and_then(|w| w.local_root()) else {
             self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
             return;
         };
-        let Some(shown_root) = self.shown.root.clone() else {
+        let Some(shown_root) = tab_root else {
+            self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
+            return;
+        };
+        let Some(paths) = drag.local_paths().filter(|paths| !paths.is_empty()) else {
             self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
             return;
         };
         if !same_root(drag_root, &shown_root) {
             // A new chat without a folder takes the folder of the first file
-            // dropped on it; one that has a folder keeps it.
+            // dropped on it; one that has a folder keeps it unless every
+            // dropped entry already resides inside that folder.
             let adopted = tab.is_some_and(|tab| {
                 same_root(&crate::platform::paths::home_dir(), &shown_root)
                     && self.set_draft_folder(slot, group, tab, drag_root.to_path_buf(), window, cx)
             });
-            if !adopted {
+            let contained = !adopted
+                && paths
+                    .iter()
+                    .all(|path| workspace_relative_path(&shown_root, path).is_some());
+            if !adopted && !contained {
                 self.set_notice(slot, tr("agent.reference.workspaceMismatch"), cx);
                 return;
             }
         }
-        if let Some(paths) = drag.local_paths() {
-            self.add_workspace_paths(slot, group, tab, paths, window, cx);
+        self.add_workspace_paths(slot, group, tab, paths, window, cx);
+    }
+
+    /// Inserts deduplicated atomic `@relative/path` mention tokens for Cloud
+    /// workspace entries dragged onto a Cloud blank chat launcher.
+    fn add_cloud_paths(
+        &mut self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        relative_paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.ensure_page_input(slot, group, tab, window, cx);
+        self.clear_notice(slot);
+
+        let mut existing_labels: std::collections::HashSet<String> = {
+            let input = input.read(cx);
+            let text = input.current_text(cx);
+            input
+                .token_spans(cx)
+                .into_iter()
+                .filter_map(|(_, range)| text.get(range).map(str::to_owned))
+                .collect()
+        };
+        let mut token_insertions: Vec<(String, String)> = Vec::new();
+        for relative_path in relative_paths {
+            let label = format!("@{relative_path}");
+            if !existing_labels.insert(label.clone()) {
+                continue;
+            }
+            let id = self.page_mut(slot, cx).alloc_attachment_id();
+            token_insertions.push((id, label));
         }
+
+        if !token_insertions.is_empty() {
+            input.update(cx, |i, cx| {
+                i.insert_tokens(&token_insertions, window, cx);
+            });
+        }
+        input.focus_handle(cx).focus(window, cx);
+        cx.notify();
     }
 
     /// Stages workspace-scoped local paths on `slot`: raster/SVG images appear
@@ -149,10 +225,11 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_slot_cloud(slot, None) {
+        let tab_root = self.slot_tab_root(tab, cx);
+        if self.is_slot_cloud(slot, tab_root.as_deref()) {
             return;
         }
-        let Some(root) = self.shown.root.clone() else {
+        let Some(root) = tab_root else {
             self.set_notice(slot, tr("agent.reference.resourceUnavailable"), cx);
             return;
         };
@@ -227,13 +304,13 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_slot_cloud(slot, None) {
+        let root = self.slot_tab_root(tab, cx);
+        if self.is_slot_cloud(slot, root.as_deref()) {
             return;
         }
         let input = self.ensure_page_input(slot, group, tab, window, cx);
         self.clear_notice(slot);
 
-        let root = self.shown.root.clone();
         let mut workspace_paths = Vec::new();
         let mut token_insertions: Vec<(String, String)> = Vec::new();
         let mut dir_texts: Vec<String> = Vec::new();

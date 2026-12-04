@@ -16,7 +16,10 @@
 //! constant-speed middle and a smooth stop. The first rows of a project
 //! (hydration) do not animate, and nothing animates when the system asks
 //! for reduced motion.
-use crate::{model::Row, ui::motion::Timeline};
+use crate::{
+    model::Row,
+    ui::motion::{DISCLOSURE_DURATION, Timeline, disclosure_progress},
+};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -24,10 +27,9 @@ use std::{
 };
 
 /// `EXPLORER_MOTION_DURATION_MS`.
-pub(super) const DURATION: Duration = Duration::from_millis(220);
-/// `EXPLORER_MOTION_RAMP_FRACTION`: the share of the time spent accelerating
-/// (and again decelerating).
-const RAMP: f32 = 0.22;
+pub(super) const DURATION: Duration = DISCLOSURE_DURATION;
+#[cfg(test)]
+const RAMP: f32 = crate::ui::motion::DISCLOSURE_RAMP;
 /// Removed rows painted as ghosts at most (the product bounds them by its
 /// mounted-row limit; rows far outside the viewport are not painted anyway).
 const MAX_GHOSTS: usize = 256;
@@ -35,16 +37,7 @@ const MAX_GHOSTS: usize = 256;
 /// `getExplorerMotionProgress`: position along a symmetric jerk-limited
 /// trapezoidal velocity profile, both normalised to `0..=1`.
 pub(super) fn progress(time: f32) -> f32 {
-    let time = time.clamp(0., 1.);
-    let plateau = 1. / (1. - RAMP);
-    if time < RAMP {
-        let ramp = time / RAMP;
-        return RAMP * plateau * (ramp.powi(3) - 0.5 * ramp.powi(4));
-    }
-    if time > 1. - RAMP {
-        return 1. - progress(1. - time);
-    }
-    RAMP * plateau * 0.5 + (time - RAMP) * plateau
+    disclosure_progress(time)
 }
 
 /// The share of the timeline over which one row of a run is revealed.

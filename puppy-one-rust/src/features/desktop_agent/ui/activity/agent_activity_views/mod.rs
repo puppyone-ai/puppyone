@@ -9,11 +9,12 @@ use crate::agent::contract::activity_semantics::is_tool_activity;
 use crate::agent::contract::dto::{Part, RecordRef};
 use crate::features::desktop_agent::domain::agent_activity_presentation::{
     agent_activity_summary, agent_activity_tool_id, command_for_activity, command_metadata,
-    command_presentation_for_activity, file_change_totals, file_changes_for_activity,
-    format_agent_activity_label, format_agent_duration, format_agent_tool_name,
-    is_context_compaction_activity, output_for_activity, path_for_activity,
-    structured_input_for_activity, visible_command_for_activity,
+    file_change_totals, file_changes_for_activity, format_agent_activity_label,
+    format_agent_duration, format_agent_tool_name, is_context_compaction_activity,
+    output_for_activity, path_for_activity, structured_input_for_activity,
+    visible_command_for_activity,
 };
+use crate::features::desktop_agent::domain::agent_command_summary::summarize_shell_command;
 use crate::features::desktop_agent::domain::agent_tool_evidence::{
     AGENT_TOOL_EVIDENCE_LIMITS, AgentToolResultLines, collect_agent_tool_result_lines,
 };
@@ -43,12 +44,10 @@ use system::*;
 pub enum AgentToolGlyphKind {
     Command,
     Edit,
+    Explore,
     Fetch,
     Generic,
-    /// `ListTree` for `list`, `FolderSearch` for other list-like tools.
-    List {
-        tree: bool,
-    },
+    List,
     Read,
     Search,
     Write,
@@ -62,15 +61,22 @@ pub fn agent_tool_glyph_kind(tool: &str) -> AgentToolGlyphKind {
         .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
         .collect();
     match normalized.as_str() {
-        "grep" | "search" | "find" | "filesearch" => AgentToolGlyphKind::Search,
-        "read" | "readfile" | "view" | "openfile" => AgentToolGlyphKind::Read,
-        "edit" | "patch" | "applypatch" | "replace" => AgentToolGlyphKind::Edit,
-        "write" | "writefile" | "create" | "createfile" => AgentToolGlyphKind::Write,
-        "glob" | "list" | "listfiles" | "foldersearch" => AgentToolGlyphKind::List {
-            tree: text::trim(tool).to_lowercase() == "list",
-        },
-        "fetch" | "webfetch" | "browse" => AgentToolGlyphKind::Fetch,
-        "bash" | "shell" | "command" | "terminal" => AgentToolGlyphKind::Command,
+        "grep" | "rg" | "ripgrep" | "search" | "websearch" | "find" | "fd" | "findfiles"
+        | "findbyname" | "filesearch" | "grepsearch" | "codesearch" | "glob" => {
+            AgentToolGlyphKind::Search
+        }
+        "read" | "cat" | "head" | "tail" | "readfile" | "view" | "viewfile" | "openfile"
+        | "getfile" => AgentToolGlyphKind::Read,
+        "edit" | "patch" | "applypatch" | "replace" | "editfile" | "strreplace"
+        | "strreplaceeditor" | "strreplacebasededittool" | "multiedit" | "updatefile"
+        | "filechange" => AgentToolGlyphKind::Edit,
+        "write" | "writefile" | "create" | "createfile" | "savefile" => AgentToolGlyphKind::Write,
+        "list" | "ls" | "dir" | "listdir" | "listfiles" | "listdirectory" | "readdir"
+        | "foldersearch" => AgentToolGlyphKind::List,
+        "explore" => AgentToolGlyphKind::Explore,
+        "fetch" | "webfetch" | "browse" | "fetchurl" => AgentToolGlyphKind::Fetch,
+        "bash" | "shell" | "command" | "terminal" | "exec" | "runcommand" | "executecommand"
+        | "bashcommand" | "shellcommand" => AgentToolGlyphKind::Command,
         _ => AgentToolGlyphKind::Generic,
     }
 }
@@ -232,9 +238,22 @@ impl EvidenceNode {
     }
 }
 
+/// Full command, output, and execution metadata for an expanded mini-terminal
+/// card (`ShellDetail::Command`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandTerminalDetail {
+    pub command: String,
+    pub output: String,
+    pub exit_code: Option<i64>,
+    pub duration_ms: Option<f64>,
+    pub failed: bool,
+    pub running: bool,
+}
+
 /// The detail an `AgentActivityShell` discloses.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShellDetail {
+    Command(CommandTerminalDetail),
     Evidence(Vec<EvidenceNode>),
     /// Reasoning and plan text in a quiet prose branch.
     Prose {
@@ -279,6 +298,7 @@ pub struct ActivityShell {
 impl ActivityShell {
     pub fn has_detail(&self) -> bool {
         match &self.detail {
+            ShellDetail::Command(cmd) => !cmd.command.is_empty() || !cmd.output.is_empty(),
             ShellDetail::Evidence(nodes) => !nodes.is_empty(),
             ShellDetail::Prose { text, plan } => {
                 text.as_deref().is_some_and(|t| !t.is_empty()) || !plan.is_empty()
@@ -357,21 +377,31 @@ pub fn activity_view(part: &Part) -> ActivityView {
     }
 }
 
-/// `AgentToolRenderer`: the renderer registered for the tool, then for the
-/// kind, else the generic one.
+/// `AgentToolRenderer`: routes through the canonical tool ID so every
+/// provider alias (`ls`, `cat`, `find`, `rg`, `edit_file`, etc.) maps to the
+/// right dedicated step view.
 pub fn tool_view(part: &Part) -> ActivityView {
     if !is_tool_activity(part) {
         return ActivityView::Hidden;
     }
-    let tool = match part.detail.text("tool") {
-        Some(tool) => text::trim(tool).to_lowercase(),
-        None => text::trim(&part.kind).to_lowercase(),
-    };
-    let renderer = match tool.as_str() {
-        "command" | "bash" | "shell" => "command",
-        "file-change" | "write" | "edit" | "apply_patch" | "patch" => "file-change",
-        "read" | "glob" | "grep" | "search" | "list" => "file-query",
-        "tool" | "webfetch" | "websearch" => "generic",
+    let canonical = agent_activity_tool_id(part);
+    let raw_tool = part
+        .detail
+        .text("tool")
+        .map(|s| text::trim(s).to_lowercase())
+        .unwrap_or_default();
+    let renderer = match canonical.as_str() {
+        "bash" => "command",
+        "write" | "edit" => "file-change",
+        "read" | "glob" | "grep" | "list" => "file-query",
+        "search" => {
+            if raw_tool == "websearch" || raw_tool == "web_search" {
+                "generic"
+            } else {
+                "file-query"
+            }
+        }
+        "fetch" | "tool" => "generic",
         _ => match part.kind.as_str() {
             "command" => "command",
             "file-change" => "file-change",

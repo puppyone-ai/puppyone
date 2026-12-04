@@ -31,6 +31,8 @@ pub struct TranscriptMessage {
     #[serde(default, deserialize_with = "super::lenient::optional_flag")]
     pub sender_is_self: Option<bool>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub handoff_by: Option<String>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub delivery_status: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_flag")]
     pub truncated: Option<bool>,
@@ -50,6 +52,9 @@ pub struct TranscriptMessage {
     pub sequence: i64,
     #[serde(default, deserialize_with = "super::lenient::optional_integer")]
     pub updated_sequence: Option<i64>,
+    #[serde(default, deserialize_with = "super::lenient::optional_number")]
+    #[serde(serialize_with = "super::lenient::write_optional_number")]
+    pub created_at_ms: Option<f64>,
 }
 
 /// `AgentActivity`: a tool call, command, file change, plan, reasoning,
@@ -82,6 +87,9 @@ pub struct Activity {
     pub sequence: i64,
     #[serde(default, deserialize_with = "super::lenient::optional_integer")]
     pub updated_sequence: Option<i64>,
+    #[serde(default, deserialize_with = "super::lenient::optional_number")]
+    #[serde(serialize_with = "super::lenient::write_optional_number")]
+    pub created_at_ms: Option<f64>,
 }
 
 /// `AgentConnectionStatus`: the live provider transport, replaced as it
@@ -271,6 +279,9 @@ pub struct Part {
     pub sequence: i64,
     #[serde(default, deserialize_with = "super::lenient::optional_integer")]
     pub updated_sequence: Option<i64>,
+    #[serde(default, deserialize_with = "super::lenient::optional_number")]
+    #[serde(serialize_with = "super::lenient::write_optional_number")]
+    pub created_at_ms: Option<f64>,
     // user / assistant
     #[serde(deserialize_with = "super::lenient::text")]
     pub text: String,
@@ -282,6 +293,8 @@ pub struct Part {
     pub sender_name: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_flag")]
     pub sender_is_self: Option<bool>,
+    #[serde(default, deserialize_with = "super::lenient::optional_text")]
+    pub handoff_by: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub delivery_status: Option<String>,
     pub references: Option<Vec<ReferenceDisplay>>,
@@ -347,11 +360,13 @@ impl Part {
             item_id: message.item_id.clone(),
             sequence: message.sequence,
             updated_sequence: message.updated_sequence,
+            created_at_ms: message.created_at_ms,
             text: message.text.clone(),
             submission_id: message.submission_id.clone(),
             sender_id: message.sender_id.clone(),
             sender_name: message.sender_name.clone(),
             sender_is_self: message.sender_is_self,
+            handoff_by: message.handoff_by.clone(),
             delivery_status: message.delivery_status.clone(),
             references: message.references.clone(),
             prompt_mentions: message.prompt_mentions.clone(),

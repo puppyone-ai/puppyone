@@ -37,9 +37,8 @@ fn evidence(shell: &ActivityShell) -> Vec<(Option<&'static str>, Option<Evidence
         .collect()
 }
 
-/// `renders Bash activity as one step line with a bounded expandable
-/// transcript`; `presents conservative read-only shell commands as the step
-/// they perform`.
+/// `renders Bash activity as one step line with a borderless mini-terminal
+/// detail`; `bash` always stays `Ran` without reclassifying shell contents.
 #[test]
 fn a_command_is_one_step_line_with_its_command_and_output() {
     let ran = shell(
@@ -48,29 +47,33 @@ fn a_command_is_one_step_line_with_its_command_and_output() {
         "detail": {"tool": "bash", "input": {"command": "npm test"}, "metadata": {"exitCode": 0, "duration": 842}}}),
     );
     assert_eq!(ran.title, "Ran");
-    assert_eq!(ran.subject, Some(StepSubject::code("npm test", None)));
+    assert_eq!(ran.subject, Some(StepSubject::text("npm test")));
     assert!(!ran.default_expanded);
-    let nodes = evidence(&ran);
-    assert_eq!(nodes.len(), 2);
-    assert_eq!(nodes[0].0, Some("$"));
-    assert_eq!(nodes[0].2, "npm test");
-    assert!(nodes[1].2.contains("25 files passed"));
+    let ShellDetail::Command(cmd) = &ran.detail else {
+        panic!("command terminal detail");
+    };
+    assert_eq!(cmd.command, "npm test");
+    assert!(cmd.output.contains("25 files passed"));
+    assert_eq!(cmd.exit_code, Some(0));
     assert!(
         ran.metadata.is_none(),
-        "no exit code or duration on the line"
+        "no first-screen pass/fail badges on command rows"
     );
     let searched = shell(
         json!({"id": "command-search", "turnId": "turn-1", "itemId": "tool-search", "kind": "command",
         "label": "Search repository", "status": "completed", "output": "src/App.tsx:12:liangyu", "sequence": 1,
         "detail": {"tool": "bash", "command": "/bin/zsh -lc \"rg -n -i liangyu src\"", "exitCode": 0}}),
     );
-    assert_eq!(searched.title, "Searched");
+    assert_eq!(searched.title, "Ran");
     assert_eq!(
         searched.subject,
-        Some(StepSubject::code("rg -n -i liangyu src", None)),
+        Some(StepSubject::text("rg -n -i liangyu src")),
         "the login shell wrapper is provenance"
     );
-    assert!(evidence(&searched)[0].2.contains("rg -n -i liangyu src"));
+    let ShellDetail::Command(search_cmd) = &searched.detail else {
+        panic!("command terminal detail");
+    };
+    assert!(search_cmd.command.contains("rg -n -i liangyu src"));
 }
 
 /// `renders native Grep as a dedicated bounded result disclosure`; `mounts
@@ -83,13 +86,7 @@ fn a_search_names_its_pattern_place_and_results() {
         "detail": {"tool": "grep", "input": {"pattern": "liangyu", "path": "src"}}}),
     );
     assert_eq!(grep.title, "Searched");
-    assert_eq!(
-        grep.subject,
-        Some(StepSubject::Code {
-            text: "liangyu".into(),
-            context: Some("in src".into())
-        })
-    );
+    assert_eq!(grep.subject, Some(StepSubject::text("“liangyu” in src")));
     assert_eq!(grep.metadata, Some(StepMetadata::Facts("2 results".into())));
     let ShellDetail::Evidence(nodes) = &grep.detail else {
         panic!("evidence")
@@ -387,12 +384,11 @@ fn adjacent_tools_of_a_turn_group_in_order_within_a_bound() {
     );
 }
 
-/// `folds only long runs of settled, successful exploration`.
+/// `folds consecutive settled exploration steps into one Explored group`.
 #[test]
 fn only_long_settled_exploration_folds() {
-    use super::agent_tool_steps::{
-        AGENT_TOOL_EXPLORATION_FOLD_MIN, AgentToolStepSegment, agent_tool_step_segments,
-    };
+    use super::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+    use super::folding_policy::{FoldingPolicy, StepGroupKind};
     use std::sync::Arc;
     let explored: Vec<Arc<Part>> = [
         tool_part(
@@ -431,15 +427,6 @@ fn only_long_settled_exploration_folds() {
             "src",
             "src/a.ts:1:match",
         ),
-        tool_part(
-            "tool:rg",
-            "turn:fold",
-            "command",
-            5,
-            "bash",
-            "rg -n match src",
-            "src/a.ts:1:match",
-        ),
     ]
     .into_iter()
     .map(|p| Arc::new(part(p)))
@@ -453,45 +440,90 @@ fn only_long_settled_exploration_folds() {
         "src/a.ts",
         "",
     )));
-    assert_eq!(AGENT_TOOL_EXPLORATION_FOLD_MIN, 4);
+    assert_eq!(FoldingPolicy::DEFAULT.explore_fold_min, 2);
     let mut all = explored.clone();
     all.push(edit);
     let segments = agent_tool_step_segments(&all);
     assert_eq!(segments.len(), 2);
-    let AgentToolStepSegment::Explored {
+    let AgentToolStepSegment::Group {
         parts,
-        files,
-        searches,
+        kind:
+            StepGroupKind::Explored {
+                folders,
+                files,
+                searches,
+            },
         ..
     } = &segments[0]
     else {
         panic!("explored")
     };
-    assert_eq!((*files, *searches), (2, 2));
+    assert_eq!((*folders, *files, *searches), (0, 2, 1));
     assert_eq!(
         parts.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
         explored.iter().map(|p| p.id.clone()).collect::<Vec<_>>()
     );
     assert!(matches!(segments[1], AgentToolStepSegment::Step { .. }));
-    let steps = |parts: &[Arc<Part>]| {
-        agent_tool_step_segments(parts)
-            .iter()
-            .all(|s| matches!(s, AgentToolStepSegment::Step { .. }))
-    };
-    assert!(steps(&explored[..3]), "three steps stay visible");
+    let single = agent_tool_step_segments(&explored[..1]);
+    assert!(
+        matches!(single.as_slice(), [AgentToolStepSegment::Step { .. }]),
+        "single exploration step stays visible"
+    );
     let mut running = (*explored[2]).clone();
     running.status = "running".into();
-    let mut failed = (*explored[3]).clone();
-    failed.status = "failed".into();
+    let mixed = agent_tool_step_segments(&[
+        explored[0].clone(),
+        Arc::new(running),
+        explored[3].clone(),
+    ]);
     assert!(
-        steps(&[
-            explored[0].clone(),
-            explored[1].clone(),
-            Arc::new(running),
-            Arc::new(failed),
-            explored[4].clone(),
-        ]),
-        "running and failed work is never folded"
+        mixed
+            .iter()
+            .all(|s| matches!(s, AgentToolStepSegment::Step { .. })),
+        "running work is never folded"
+    );
+}
+
+/// Consecutive settled shell commands fold into one `Commands` summary group,
+/// while single or actively running commands stay on their own step line.
+#[test]
+fn settled_commands_fold_into_commands_group() {
+    use super::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+    use super::folding_policy::{FoldingPolicy, StepGroupKind};
+    use std::sync::Arc;
+    assert_eq!(FoldingPolicy::DEFAULT.command_fold_min, 2);
+    let cmds: Vec<Arc<Part>> = [
+        tool_part("cmd:1", "turn:cmd", "command", 1, "bash", "npm test", "ok"),
+        tool_part("cmd:2", "turn:cmd", "command", 2, "bash", "cargo check", "ok"),
+        tool_part("cmd:3", "turn:cmd", "command", 3, "bash", "git status", "clean"),
+    ]
+    .into_iter()
+    .map(|p| Arc::new(part(p)))
+    .collect();
+
+    let segments = agent_tool_step_segments(&cmds);
+    assert_eq!(segments.len(), 1);
+    assert!(matches!(
+        &segments[0],
+        AgentToolStepSegment::Group {
+            kind: StepGroupKind::Commands { count: 3 },
+            ..
+        }
+    ));
+
+    let single = agent_tool_step_segments(&cmds[..1]);
+    assert!(matches!(
+        single.as_slice(),
+        [AgentToolStepSegment::Step { .. }]
+    ));
+
+    let mut running = (*cmds[1]).clone();
+    running.status = "running".into();
+    let mixed = agent_tool_step_segments(&[cmds[0].clone(), Arc::new(running), cmds[2].clone()]);
+    assert!(
+        mixed
+            .iter()
+            .all(|s| matches!(s, AgentToolStepSegment::Step { .. }))
     );
 }
 

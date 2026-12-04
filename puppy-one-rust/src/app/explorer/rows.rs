@@ -167,8 +167,10 @@ impl Explorer {
         let mut row = SidebarRow::new(id)
             .dimmed(cut)
             .indent((item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.)));
+        let show_file_icons = self.preferences.read(cx).state.show_file_icons;
         // `TreeDisclosureMarker` (12px, opacity .82), turning with the
-        // disclosure, or the file glyph.
+        // disclosure for folders (arrow replaces folder glyph in Tree view),
+        // or the file glyph for files.
         row = if item.folder {
             let marker = match turn {
                 Some(turn) => Icon::product(crate::ui::components::ProductIcon::Disclosure)
@@ -185,7 +187,7 @@ impl Explorer {
             row.leading(
                 div()
                     .debug_selector(|| format!("tree-row-glyph:{}", item.path.display()))
-                    .when(self.preferences.read(cx).state.show_file_icons, |d| {
+                    .when(show_file_icons, |d| {
                         d.child(FileIcon::file(item.name.clone(), icon_theme))
                     }),
             )

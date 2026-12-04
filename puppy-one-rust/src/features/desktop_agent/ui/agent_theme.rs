@@ -2,10 +2,27 @@
 //! roles derived from the product theme. Chat lives in the right sidebar, so
 //! `--agent-canvas` is `--po-surface-auxiliary`.
 use crate::theme::{Theme, alpha, mix};
-use gpui::Rgba;
+use gpui::{Rgba, rgb};
+
+/// Colorblind-checked palette for the extensible per-turn timeline (`timeline-v2.html`).
+#[derive(Clone, Copy)]
+pub struct TurnTimelinePalette {
+    pub surface: Rgba,
+    pub lane_track: Rgba,
+    pub grid: Rgba,
+    pub think: Rgba,
+    pub explore: Rgba,
+    pub run: Rgba,
+    pub edit: Rgba,
+    pub waiting: Rgba,
+    pub output: Rgba,
+    pub critical: Rgba,
+    pub now_line: Rgba,
+}
 
 #[derive(Clone, Copy)]
 pub struct AgentTheme {
+    pub dark: bool,
     pub canvas: Rgba,
     pub text: Rgba,
     /// `--agent-text-muted` (`--desktop-sidebar-text-color`).
@@ -21,19 +38,20 @@ pub struct AgentTheme {
     pub composer_border_focus: Rgba,
     pub composer_placeholder: Rgba,
     pub user_message_surface: Rgba,
+    pub inline_code_surface: Rgba,
     pub row_hover: Rgba,
     pub tool_action: Rgba,
     pub tool_active: Rgba,
     /// One step line: the quiet glyph and the readable object.
     pub tool_glyph: Rgba,
     pub tool_subject: Rgba,
-    pub evidence_rail: Rgba,
+    /// Borderless quiet detail surface & inline step status tones.
+    pub tool_card_surface: Rgba,
+    pub tool_ok: Rgba,
+    pub tool_bad: Rgba,
     pub code_surface: Rgba,
     /// `--agent-code-header-surface`: 30% of the control surface.
     pub code_header_surface: Rgba,
-    pub table_header_surface: Rgba,
-    pub table_alternate_surface: Rgba,
-    pub markdown_disclosure_surface: Rgba,
     pub empty_brand: Rgba,
     pub diff_added_text: Rgba,
     pub diff_removed_text: Rgba,
@@ -51,6 +69,8 @@ pub struct AgentTheme {
     pub launcher_placeholder_surface: Rgba,
     pub launcher_placeholder_text: Rgba,
     pub launcher_focus_border: Rgba,
+    /// Per-turn 4-lane timeline (`timeline-v2.html`).
+    pub timeline: TurnTimelinePalette,
 }
 
 impl AgentTheme {
@@ -62,6 +82,7 @@ impl AgentTheme {
         let control_surface = mix(t.header, t.panel_raised, 0.82);
         let ade_composer_edge = alpha(text, if t.dark { 0.26 } else { 0.42 });
         Self {
+            dark: t.dark,
             canvas,
             text,
             text_muted,
@@ -88,41 +109,84 @@ impl AgentTheme {
             } else {
                 t.border_strong
             },
-            composer_placeholder: mix(text_muted, t.subtle, 0.52),
-            user_message_surface: match (t.agent_stage, t.dark) {
-                (true, true) => alpha(text, 0.10),
-                (true, false) => alpha(text, 0.09),
-                (false, true) => alpha(text, 0.04),
-                (false, false) => alpha(text, 0.045),
-            },
+            // Clearly softer than secondary controls (`This Mac`, model picker)
+            // so empty prompt placeholders recede calmly without losing legibility.
+            composer_placeholder: mix(t.subtle, canvas, 0.76),
+            // One whisper-quiet neutral tint shared by user bubbles, fenced
+            // code blocks, inline code, and selected ask-dock options. Derived
+            // from the sidebar↔canvas hue family (softer than sidebar) so blocks
+            // recede calmly instead of competing with the prose.
+            user_message_surface: Self::chat_tint(t, canvas, text),
+            inline_code_surface: Self::chat_tint(t, canvas, text),
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
-            // quiet icon, softly muted verb, and an even lighter subtle
-            // command/subject on the right (all sharpening on hover).
-            tool_action: mix(text_muted, t.subtle, 0.45),
+            // uniform muted gray icon, calm verb, quieter muted subject, and
+            // contained mini-terminal cards for expanded commands.
+            tool_action: mix(text_muted, t.subtle, 0.22),
             tool_active: mix(text, text_muted, 0.65),
-            tool_glyph: t.subtle,
-            tool_subject: t.subtle,
-            evidence_rail: t.border_strong,
-            code_surface: mix(control_surface, canvas, 0.88),
-            table_header_surface: mix(control_surface, canvas, 0.76),
-            table_alternate_surface: alpha(control_surface, 0.28),
-            markdown_disclosure_surface: alpha(control_surface, 0.36),
+            tool_glyph: mix(text_muted, t.subtle, 0.58),
+            tool_subject: mix(text_muted, t.subtle, 0.58),
+            tool_card_surface: Self::chat_tint(t, canvas, text),
+            tool_ok: mix(t.success, text, 0.78),
+            tool_bad: mix(t.danger, text, 0.78),
+            code_surface: Self::chat_tint(t, canvas, text),
             empty_brand: mix(t.subtle, canvas, 0.64),
             diff_added_text: mix(t.success, text, 0.74),
             diff_removed_text: mix(t.danger, text, 0.72),
-            blocking_surface: mix(control_surface, canvas, 0.52),
-            blocking_border: border_subtle,
+            // Asks & approvals: the one cleanly framed surface in a conversation,
+            // because it waits for the user's decision.
+            blocking_surface: t.panel_raised,
+            blocking_border: alpha(text, if t.dark { 0.16 } else { 0.13 }),
             blocking_icon_surface: alpha(t.warning, 0.1),
             blocking_icon: mix(t.warning, text_muted, 0.62),
             accent: t.accent,
-            action_disabled_text: t.text_disabled,
-            action_disabled_surface: alpha(text, if t.dark { 0.075 } else { 0.055 }),
+            action_disabled_text: mix(text_muted, t.subtle, if t.dark { 0.55 } else { 0.58 }),
+            action_disabled_surface: alpha(text, if t.dark { 0.13 } else { 0.12 }),
             primary_hover: mix(text, canvas, 0.88),
             loader: t.muted,
             launcher_placeholder_surface: alpha(control_surface, 0.64),
             launcher_placeholder_text: alpha(t.subtle, 0.82),
             launcher_focus_border: mix(t.focus_ring, border_subtle, 0.58),
+            timeline: TurnTimelinePalette {
+                surface: Self::chat_tint(t, canvas, text),
+                lane_track: alpha(text, if t.dark { 0.055 } else { 0.045 }),
+                grid: alpha(text, if t.dark { 0.065 } else { 0.065 }),
+                think: rgb(if t.dark { 0x5E5D59 } else { 0xB9B7B2 }),
+                explore: rgb(if t.dark { 0x3987E5 } else { 0x2A78D6 }),
+                run: rgb(if t.dark { 0xD95926 } else { 0xEB6834 }),
+                edit: rgb(if t.dark { 0x199E70 } else { 0x1BAF7A }),
+                waiting: rgb(if t.dark { 0xE2A538 } else { 0xD9941E }),
+                output: rgb(if t.dark { 0x9A7AE6 } else { 0x7E57C2 }),
+                critical: rgb(if t.dark { 0xE66767 } else { 0xC9473F }),
+                now_line: alpha(text, 0.50),
+            },
+        }
+    }
+
+    /// Whisper-quiet neutral tint in the sidebar's exact hue family so code
+    /// blocks, inline code, and user bubbles sit gently on the chat canvas
+    /// without jumping out.
+    fn chat_tint(t: &Theme, canvas: Rgba, text: Rgba) -> Rgba {
+        let sidebar_step = ((t.sidebar.r - canvas.r).abs()
+            + (t.sidebar.g - canvas.g).abs()
+            + (t.sidebar.b - canvas.b).abs())
+            / 3.;
+        if t.agent_stage && !t.dark && sidebar_step >= 0.016 {
+            // Light ADE sidebar is already softened by `with_agent_stage`
+            // (`#F4F4F4` on Neutral, 6/255 below `#FAFAFA`), so reusing
+            // `t.sidebar` gives one cohesive whisper-soft gray across the
+            // whole window with zero darker/muddier shades.
+            t.sidebar
+        } else if t.agent_stage && t.dark && sidebar_step >= 0.030 {
+            // Dark ADE sidebar sits ~10/255 above canvas (`#202020` on
+            // `#161616`); pull gently toward canvas (`#1D1D1D`) so chat
+            // surfaces sit slightly quieter than the sidebar.
+            mix(t.sidebar, canvas, 0.68)
+        } else {
+            // Flat themes (`github` light, `newspaper`, warm/graphite dark) and
+            // IDE side-chat (where `canvas == sidebar`): derive the same
+            // whisper-soft ~6/255 neutral step from canvas and text.
+            mix(text, canvas, if t.dark { 0.032 } else { 0.028 })
         }
     }
 }
@@ -131,6 +195,59 @@ impl AgentTheme {
 mod tests {
     use super::AgentTheme;
     use crate::theme::pack_theme;
+
+    #[test]
+    fn chat_tint_is_unified_and_matches_whisper_soft_sidebar_family() {
+        let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
+        // Light ADE Neutral reuses the softened sidebar material directly
+        // (`#F4F4F4` on `#FAFAFA`), never darker than the sidebar.
+        let light = pack_theme("default.neutral", false).with_agent_stage(true);
+        let light_a = AgentTheme::new(&light);
+        assert_eq!(light_a.user_message_surface, light_a.code_surface);
+        assert_eq!(light_a.inline_code_surface, light_a.code_surface);
+        assert_eq!(light_a.code_surface, light.sidebar);
+        let light_step = (lum(light_a.code_surface) - lum(light_a.canvas)).abs();
+        assert!(
+            light_step > 0.015 && light_step <= 0.030,
+            "light ADE chat tint must stay whisper-soft: step={light_step:.4}"
+        );
+
+        // Dark ADE Neutral sits in the sidebar family, slightly quieter than sidebar.
+        let dark = pack_theme("default.neutral", true).with_agent_stage(true);
+        let dark_a = AgentTheme::new(&dark);
+        assert_eq!(dark_a.user_message_surface, dark_a.code_surface);
+        assert_eq!(dark_a.inline_code_surface, dark_a.code_surface);
+        let dark_step = (lum(dark_a.code_surface) - lum(dark_a.canvas)).abs();
+        let dark_sidebar_step = (lum(dark.sidebar) - lum(dark.canvas)).abs();
+        assert!(
+            dark_step > 0.015 && dark_step < dark_sidebar_step,
+            "dark ADE chat tint must sit gently between canvas and sidebar: tint_step={dark_step:.4} sidebar_step={dark_sidebar_step:.4}"
+        );
+
+        // Across all built-in theme packs and both ADE/IDE views, chat tint
+        // stays unified, gently visible, and never harsh.
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                for agent_stage in [false, true] {
+                    let t = pack_theme(pack, dark).with_agent_stage(agent_stage);
+                    let a = AgentTheme::new(&t);
+                    assert_eq!(a.user_message_surface, a.code_surface);
+                    assert_eq!(a.inline_code_surface, a.code_surface);
+                    let step = (lum(a.code_surface) - lum(a.canvas)).abs();
+                    assert!(
+                        step > 0.015 && step < 0.045,
+                        "tint out of whisper-soft band ({pack}, dark={dark}, agent_stage={agent_stage}): step={step:.4}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn composer_surface_matches_chat_canvas_across_polarities_and_views() {
@@ -168,6 +285,35 @@ mod tests {
                 "light composer surface must stay light, got {:?}",
                 light_agent.composer_surface
             );
+        }
+    }
+
+    #[test]
+    fn composer_placeholder_recedes_clearly_below_muted_controls() {
+        let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                let t = pack_theme(pack, dark).with_agent_stage(true);
+                let a = AgentTheme::new(&t);
+                let canvas_lum = lum(a.composer_surface);
+                let muted_dist = (lum(a.text_muted) - canvas_lum).abs();
+                let subtle_dist = (lum(a.text_subtle) - canvas_lum).abs();
+                let placeholder_dist = (lum(a.composer_placeholder) - canvas_lum).abs();
+                assert!(
+                    placeholder_dist < subtle_dist && placeholder_dist < muted_dist * 0.65,
+                    "placeholder must sit noticeably quieter than muted controls ({pack}, dark={dark}): placeholder={placeholder_dist:.4}, subtle={subtle_dist:.4}, muted={muted_dist:.4}"
+                );
+                assert!(
+                    placeholder_dist > 0.14,
+                    "placeholder must stay legible ({pack}, dark={dark}): placeholder={placeholder_dist:.4}"
+                );
+            }
         }
     }
 }

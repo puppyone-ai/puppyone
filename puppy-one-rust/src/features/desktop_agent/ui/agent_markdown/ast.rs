@@ -9,7 +9,7 @@ pub(super) enum Inline {
     Emphasis(Vec<Inline>),
     Strike(Vec<Inline>),
     Link(String, Vec<Inline>),
-    Image(String),
+    Image { src: String, alt: String },
     /// A footnote reference: its label while parsing, then its number.
     FootnoteRef(String),
     SoftBreak,
@@ -68,9 +68,8 @@ pub(super) fn plain(inlines: &[Inline]) -> String {
     inlines
         .iter()
         .map(|i| match i {
-            Inline::Text(t) | Inline::Code(t) | Inline::Image(t) | Inline::FootnoteRef(t) => {
-                t.clone()
-            }
+            Inline::Text(t) | Inline::Code(t) | Inline::FootnoteRef(t) => t.clone(),
+            Inline::Image { alt, .. } => alt.clone(),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strike(c) | Inline::Link(_, c) => {
                 plain(c)
             }
@@ -161,9 +160,8 @@ fn plain_preserve(inlines: &[Inline]) -> String {
     inlines
         .iter()
         .map(|i| match i {
-            Inline::Text(t) | Inline::Code(t) | Inline::Image(t) | Inline::FootnoteRef(t) => {
-                t.clone()
-            }
+            Inline::Text(t) | Inline::Code(t) | Inline::FootnoteRef(t) => t.clone(),
+            Inline::Image { alt, .. } => alt.clone(),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strike(c) | Inline::Link(_, c) => {
                 plain_preserve(c)
             }

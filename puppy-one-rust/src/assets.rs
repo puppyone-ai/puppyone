@@ -76,6 +76,7 @@ embedded! {
     "icons" / "code-xml.svg",
     "icons" / "columns-2.svg",
     "icons" / "columns-3.svg",
+    "icons" / "compass.svg",
     "icons" / "context-map-canvas.svg",
     "icons" / "context-map-layered.svg",
     "icons" / "context-map-radial.svg",
@@ -181,6 +182,7 @@ embedded! {
     "icons" / "spinner-track.svg",
     "icons" / "square.svg",
     "icons" / "square-dashed.svg",
+    "icons" / "square-pen.svg",
     "icons" / "square-terminal.svg",
     "icons" / "sun.svg",
     "icons" / "table-2.svg",
@@ -260,6 +262,7 @@ embedded! {
     "home" / "folder-back.svg",
     "home" / "folder-cloud.svg",
     "home" / "folder-front.svg",
+    "home" / "folder-rim.svg",
     "integrations" / "airtable.png",
     "integrations" / "feishu.svg",
     "integrations" / "github-inverse.svg",
@@ -273,6 +276,29 @@ embedded! {
     "integrations" / "telegram.svg",
     "integrations" / "wecom.png",
     "integrations" / "wecom.svg",
+    "library/file-tiles" / "app.svg",
+    "library/file-tiles" / "archive.svg",
+    "library/file-tiles" / "audio.svg",
+    "library/file-tiles" / "binary.svg",
+    "library/file-tiles" / "code.svg",
+    "library/file-tiles" / "context-map.svg",
+    "library/file-tiles" / "database.svg",
+    "library/file-tiles" / "document.svg",
+    "library/file-tiles" / "excel.svg",
+    "library/file-tiles" / "file.svg",
+    "library/file-tiles" / "folder.svg",
+    "library/file-tiles" / "html.svg",
+    "library/file-tiles" / "image.svg",
+    "library/file-tiles" / "json.svg",
+    "library/file-tiles" / "markdown.svg",
+    "library/file-tiles" / "pdf.svg",
+    "library/file-tiles" / "presentation.svg",
+    "library/file-tiles" / "spreadsheet.svg",
+    "library/file-tiles" / "text.svg",
+    "library/file-tiles" / "video.svg",
+    "library/file-tiles" / "whiteboard.svg",
+    "library/file-tiles" / "word.svg",
+    "library/file-tiles" / "workflow.svg",
 }
 pub struct Assets;
 impl AssetSource for Assets {
@@ -282,6 +308,9 @@ impl AssetSource for Assets {
         }
         if path.starts_with("file-icons/") {
             return Ok(crate::file_kind::glyph_svg(path).map(Cow::Owned));
+        }
+        if path.starts_with("file-tiles/") {
+            return Ok(crate::ui::components::file_tile_svg(path).map(Cow::Owned));
         }
         if let Some(svg) = stroke_variant(path) {
             return Ok(Some(Cow::Owned(svg)));

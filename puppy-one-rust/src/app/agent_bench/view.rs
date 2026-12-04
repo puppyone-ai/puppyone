@@ -383,23 +383,20 @@ impl AgentBenchLauncher {
         )
     }
 
-    /// Quiet top-right pane-bar action (`>_ Switch to terminal`) for an
-    /// unstarted local ADE View launcher pane.
-    pub(super) fn render_terminal_switch(
+    /// Quiet bottom-right action (`>_ Switch to terminal`) for an unstarted
+    /// local ADE View launcher page.
+    fn render_terminal_switch(
         &self,
-        entity: Entity<Self>,
+        slot: LauncherSlot,
         group: Id,
-        tab: Id,
-        can_terminal: bool,
-        cx: &App,
+        tab: Option<Id>,
+        cloud: bool,
+        terminals: bool,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.is_slot_cloud(LauncherSlot::Tab(tab), None)
-            || !can_terminal
-            || self.history.contains_key(&tab)
-        {
+        if cloud || !terminals {
             return None;
         }
-        let slot = LauncherSlot::of(group, Some(tab));
         let key_id = slot.element_key();
         let t = cx.palette();
         let a = AgentTheme::new(&t);
@@ -412,35 +409,39 @@ impl AgentBenchLauncher {
         };
         let group_name = SharedString::from(format!("launcher-switch-terminal-{key_id}"));
         Some(
-            gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
-                .debug_selector(|| "launcher-switch-terminal".into())
-                .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
-                .group(group_name.clone())
-                .flex_shrink_0()
-                .h(px(28.))
-                .px(px(9.))
-                .gap(px(6.))
-                .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
-                .text_size(px(m.left.content))
-                .line_height(px(m.left.line_height))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(rest)
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(hover_bg).text_color(hover))
-                .on_click(move |_, window, cx| {
-                    entity.update(cx, |s, cx| {
-                        s.set_picker_open(slot, false, cx);
-                        s.launch(group, Some(tab), None, window, cx);
-                    });
-                })
+            div()
+                .absolute()
+                .right(px(14.))
+                .bottom(px(12.))
                 .child(
-                    Icon::new("terminal")
-                        .with_size(px(15.))
-                        .stroke(1.8)
-                        .color(rest)
-                        .group_hover_color(group_name, hover),
+                    gpui_kit::base::Button::new(("launcher-switch-terminal", key_id))
+                        .debug_selector(|| "launcher-switch-terminal".into())
+                        .accessibility_label(tr("puppytwo.launcher.switchToTerminal"))
+                        .group(group_name.clone())
+                        .flex_shrink_0()
+                        .h(px(28.))
+                        .px(px(9.))
+                        .gap(px(6.))
+                        .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
+                        .text_size(px(m.left.content))
+                        .line_height(px(m.left.line_height))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rest)
+                        .cursor(theme::clickable_cursor())
+                        .hover(move |s| s.bg(hover_bg).text_color(hover))
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            s.set_picker_open(slot, false, cx);
+                            s.launch(group, tab, None, window, cx);
+                        }))
+                        .child(
+                            Icon::new("terminal")
+                                .with_size(px(15.))
+                                .stroke(1.8)
+                                .color(rest)
+                                .group_hover_color(group_name, hover),
+                        )
+                        .child(tr("puppytwo.launcher.switchToTerminal")),
                 )
-                .child(tr("puppytwo.launcher.switchToTerminal"))
                 .into_any_element(),
         )
     }
@@ -464,7 +465,7 @@ impl AgentBenchLauncher {
         context: LauncherContext,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
         let LauncherContext {
             group, tab, width, ..
         } = context;
@@ -473,7 +474,8 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
         let t = cx.palette();
         let m = theme::ty();
-        let cloud = self.is_slot_cloud(slot, context.root.as_deref());
+        let cloud_project = self.slot_cloud_project(slot, context.root.as_deref());
+        let cloud = cloud_project.is_some();
         let visible = if cloud {
             vec![hosted_installation()]
         } else {
@@ -495,7 +497,7 @@ impl AgentBenchLauncher {
             &visible,
             chats,
             terminals,
-            cloud,
+            cloud_project.as_deref(),
             window,
             cx,
         );
@@ -629,74 +631,26 @@ impl AgentBenchLauncher {
             .text_color(a.text)
             .mb(px(if place_mode { 56. } else { 24. }))
             .child(heading_text);
-        // Local folders keep the quiet plain trigger directly above the composer;
-        // Cloud Computer projects wear their Space's procedural livery tray tucked
-        // 10px behind the composer's top edge with frosted decals & member faces
-        // (`collab-place-tray/v1.1.html`).
+        // The tucked gray tray above the composer: unified clean surface for
+        // both This Mac and Cloud Computers (computer logo + name + status dot,
+        // without decorative livery banners).
         let place_bar = place_parts.map(|parts| {
-            if let Some(tray) = parts.livery {
-                div()
-                    .debug_selector(|| "launcher-place".into())
-                    .relative()
-                    .w_full()
-                    .px(px(12.))
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(46.))
-                            .rounded_t(px(10.))
-                            .overflow_hidden()
-                            .border(px(0.5))
-                            .border_color(Rgba { r: 0., g: 0., b: 0., a: 0.18 })
-                            .child(
-                                div()
-                                    .debug_selector(|| "launcher-place-livery".into())
-                                    .absolute()
-                                    .inset_0()
-                                    .child(
-                                        crate::ui::livery::LiverySurface::new(tray.spec)
-                                            .rounded_top(10.)
-                                            .members(tray.star_members)
-                                            .activity_buckets(tray.activity_buckets)
-                                            .free_span_ratio(0.28, 0.72)
-                                            .twinkle(true),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .relative()
-                                    .w_full()
-                                    .h(px(36.))
-                                    .px(px(6.))
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.))
-                                    .child(parts.trigger)
-                                    .children(tray.members_pill),
-                            ),
-                    )
-                    .children(parts.menu)
-                    .children(tray.members_popover)
-                    .into_any_element()
-            } else {
-                // The tray: a band one step deeper than the ground, inset from
-                // the composer on both sides and running under its top edge, so
-                // it reads as tucked behind the card (borderless; the card
-                // keeps its edge).
-                h_flex()
-                    .debug_selector(|| "launcher-place".into())
-                    .mx(px(14.))
-                    .pt(px(5.))
-                    .pb(px(15.))
-                    .px(px(6.))
-                    .items_center()
-                    .rounded_t(px(10.))
-                    .bg(theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 }))
-                    .child(parts.trigger)
-                    .children(parts.menu)
-                    .into_any_element()
-            }
+            h_flex()
+                .debug_selector(|| "launcher-place".into())
+                .mx(px(14.))
+                .pt(px(5.))
+                .pb(px(15.))
+                .px(px(6.))
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .rounded_t(px(10.))
+                .bg(theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 }))
+                .child(parts.trigger)
+                .children(parts.members_pill)
+                .children(parts.menu)
+                .children(parts.members_popover)
+                .into_any_element()
         });
         let hero_card = if place_mode {
             div().relative().mt(px(-10.)).child(hero_card).into_any_element()
@@ -723,62 +677,71 @@ impl AgentBenchLauncher {
                 .child(message.to_owned())
         });
 
+        let terminal_switch = (context.global || context.ade_view)
+            .then(|| self.render_terminal_switch(slot, group, tab, cloud, terminals, cx))
+            .flatten();
+
         let scroll = self.page_scroll(slot, cx);
         div()
-            .id(("launcher", key_id))
-            .debug_selector(|| "launcher-page".into())
+            .relative()
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
             .bg(t.agent())
-            .text_color(t.terminal_fg)
-            .on_drop(cx.listener(move |s, drag: &ResourceDrag, w, cx| {
-                s.drop_resources(slot, group, tab, drag, w, cx);
-            }))
-            .on_drop(cx.listener(move |s, paths: &ExternalPaths, w, cx| {
-                s.add_external_paths(slot, group, tab, paths.paths().to_vec(), w, cx);
-            }))
             .child(
-                v_flex()
-                    .min_h_full()
-                    .w_full()
+                div()
+                    .id(("launcher", key_id))
+                    .debug_selector(|| "launcher-page".into())
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .text_color(t.terminal_fg)
+                    .on_drop(cx.listener(move |s, drag: &ResourceDrag, w, cx| {
+                        s.drop_resources(slot, group, tab, drag, w, cx);
+                    }))
+                    .on_drop(cx.listener(move |s, paths: &ExternalPaths, w, cx| {
+                        s.add_external_paths(slot, group, tab, paths.paths().to_vec(), w, cx);
+                    }))
                     .child(
                         v_flex()
-                            .flex_1()
+                            .min_h_full()
                             .w_full()
-                            .px(px(STAGE_GUTTER))
-                            .when(context.global || context.ade_view, |d| d.pb(px(36.)))
-                            .items_center()
-                            // The prompt sits at the page's optical centre:
-                            // two balanced halves around it. Notices and setup
-                            // hang in the lower half, so they never move it.
-                            .child(div().flex_1().min_h(px(STAGE_GUTTER)))
-                            .child(
-                                v_flex()
-                                    .debug_selector(|| "launcher-stage".into())
-                                    .relative()
-                                    .w_full()
-                                    .min_w_0()
-                                    .max_w(px(HERO_COLUMN_MAX))
-                                    .child(heading)
-                                    .children(place_bar)
-                                    .child(hero_card)
-                                    .child(availability),
-                            )
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_h(px(STAGE_GUTTER))
                                     .w_full()
-                                    .min_w_0()
-                                    .max_w(px(HERO_COLUMN_MAX))
-                                    .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
-                                    .children(error_row.map(|e| div().mt(px(10.)).child(e)))
-                                    .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
-                                    .children(recent_section)
-                                    .when_some(footer, |d, footer| {
-                                        d.child(div().flex_1().min_h(px(12.))).child(footer)
-                                    }),
+                                    .px(px(STAGE_GUTTER))
+                                    .when(context.global || context.ade_view, |d| d.pb(px(36.)))
+                                    .items_center()
+                                    // The prompt sits at the page's optical centre:
+                                    // two balanced halves around it. Notices and setup
+                                    // hang in the lower half, so they never move it.
+                                    .child(div().flex_1().min_h(px(STAGE_GUTTER)))
+                                    .child(
+                                        v_flex()
+                                            .debug_selector(|| "launcher-stage".into())
+                                            .relative()
+                                            .w_full()
+                                            .min_w_0()
+                                            .max_w(px(HERO_COLUMN_MAX))
+                                            .child(heading)
+                                            .children(place_bar)
+                                            .child(hero_card)
+                                            .child(availability),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_h(px(STAGE_GUTTER))
+                                            .w_full()
+                                            .min_w_0()
+                                            .max_w(px(HERO_COLUMN_MAX))
+                                            .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
+                                            .children(error_row.map(|e| div().mt(px(10.)).child(e)))
+                                            .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
+                                            .children(recent_section)
+                                            .when_some(footer, |d, footer| {
+                                                d.child(div().flex_1().min_h(px(12.))).child(footer)
+                                            }),
+                                    ),
                             ),
                     ),
             )
@@ -786,5 +749,6 @@ impl AgentBenchLauncher {
                 ("launcher-scrollbar", key_id),
                 &scroll,
             ))
+            .children(terminal_switch)
     }
 }

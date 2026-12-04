@@ -20,6 +20,7 @@ use super::{
     folding::{FoldState, FoldedCodeWidget, compute_fold_ranges},
     highlight::{Roles, SyntaxColors, syntax_highlighter},
     language::Language,
+    lexical::{LexLang, LexSpan, clamp_char_boundary, highlight_with_lexer},
 };
 use crate::{
     file_bench::{
@@ -44,7 +45,7 @@ use crate::{
     theme::{self, Theme},
     typography::Scale,
 };
-use gpui::Rgba;
+use gpui::{Hsla, Rgba};
 use gpui_kit::component::Rope as KitRope;
 use std::{
     cell::RefCell,
@@ -71,6 +72,9 @@ const CODE_LINE_HEIGHT: f32 = 20.;
 pub struct SetCodeLanguage(pub Language);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetCodeLexicalLanguage(pub Option<LexLang>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetSoftWrap(pub bool);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +96,7 @@ struct DerivedKey {
     revision: u64,
     len: usize,
     language: &'static str,
+    lexical_language: Option<LexLang>,
     dark: bool,
     scale: u8,
     theme_key: u64,
@@ -129,6 +134,7 @@ struct DerivedCache {
 
 pub struct CodeExtension {
     pub language: Language,
+    pub lexical_language: Option<LexLang>,
     pub soft_wrap: bool,
     pub dark: bool,
     pub scale: Scale,
@@ -144,6 +150,7 @@ impl CodeExtension {
     pub fn new(language: Language, soft_wrap: bool, dark: bool, scale: Scale) -> Self {
         Self {
             language,
+            lexical_language: None,
             soft_wrap,
             dark,
             scale,
@@ -154,6 +161,15 @@ impl CodeExtension {
             config_epoch: 0,
             cache: RefCell::new(DerivedCache::default()),
         }
+    }
+
+    pub fn with_lexical_language(mut self, lexical_language: Option<LexLang>) -> Self {
+        self.lexical_language = lexical_language;
+        self
+    }
+
+    fn has_syntax_highlighting(&self) -> bool {
+        self.language.0 != "plaintext" || self.lexical_language.is_some()
     }
 
     pub fn folded_lines(&self, doc: &Buffer) -> Vec<usize> {
@@ -218,6 +234,7 @@ impl CodeExtension {
             revision: state.revision,
             len: state.doc.len(),
             language: self.language.0,
+            lexical_language: self.lexical_language,
             dark,
             scale: self.scale as u8,
             theme_key,
@@ -231,7 +248,8 @@ impl CodeExtension {
             cache.recompute_count += 1;
         }
         let colors = SyntaxColors::resolve(dark, self.scale);
-        cache.syntax_marks = compute_syntax_marks(&state.doc, self.language, &colors);
+        cache.syntax_marks =
+            compute_syntax_marks(&state.doc, self.language, self.lexical_language, &colors);
         cache.trailing_ws = trailing_whitespace_in_buffer(&state.doc);
         cache.fold_ranges = compute_fold_ranges(&state.doc, self.language);
         cache.key = Some(want);
@@ -320,50 +338,109 @@ impl CodeExtension {
     }
 }
 
-fn compute_syntax_marks(doc: &Buffer, language: Language, colors: &SyntaxColors) -> Vec<Mark> {
+fn compute_syntax_marks(
+    doc: &Buffer,
+    language: Language,
+    lexical_language: Option<LexLang>,
+    colors: &SyntaxColors,
+) -> Vec<Mark> {
     if doc.is_empty() || doc.len() > MAX_SYNTAX_BYTES {
         return Vec::new();
     }
     if language.is_markdown() {
         return crate::file_bench::viewers::markdown::source_highlights(doc, colors);
     }
-    let Some(grammar) = language.grammar() else {
+    let text = doc.slice_cow(0..doc.len());
+    let spans: Vec<LexSpan> = if let Some(grammar) = language.grammar() {
+        let mut highlighter = syntax_highlighter(grammar);
+        highlighter.update(None, &KitRope::from(text.as_ref()), None);
+        let roles = Roles(colors.clone());
+        let keyword_hsla: Hsla = colors.keyword.into();
+        let raw = highlighter.styles(&(0..text.len()), &roles);
+        raw.into_iter()
+            .filter_map(|(range, hs)| {
+                if range.is_empty() {
+                    return None;
+                }
+                let hsla = hs.color?;
+                Some(LexSpan {
+                    range,
+                    color: hsla,
+                    bold: hsla == keyword_hsla,
+                })
+            })
+            .collect()
+    } else if let Some(lex_lang) = lexical_language {
+        highlight_with_lexer(&text, lex_lang, colors)
+    } else {
         return Vec::new();
     };
-    let text = doc.slice_cow(0..doc.len());
-    let mut highlighter = syntax_highlighter(grammar);
-    highlighter.update(None, &KitRope::from(text.as_ref()), None);
-    let roles = Roles(colors.clone());
-    let keyword_rgba = colors.keyword;
-    let raw = highlighter.styles(&(0..text.len()), &roles);
-    let mut out: Vec<Mark> = Vec::with_capacity(raw.len());
-    for (range, hs) in raw {
-        if range.is_empty() {
+    spans_to_marks(&text, &spans)
+}
+
+/// Flattens possibly nested or overlapping syntax spans into sorted,
+/// non-overlapping [`Mark`]s where narrower inner spans (such as string escape
+/// sequences or template interpolations) take precedence over enclosing spans
+/// and earlier captures win identical-range ties.
+fn spans_to_marks(source: &str, spans: &[LexSpan]) -> Vec<Mark> {
+    let len = source.len();
+    if spans.is_empty() || len == 0 {
+        return Vec::new();
+    }
+    let mut clean: Vec<(usize, usize, usize, Rgba, bool)> = Vec::with_capacity(spans.len());
+    let mut points: Vec<usize> = Vec::with_capacity(spans.len() * 2);
+    for (order, s) in spans.iter().enumerate() {
+        let start = clamp_char_boundary(source, s.range.start.min(len));
+        let end = clamp_char_boundary(source, s.range.end.min(len));
+        if end > start {
+            clean.push((start, end, order, s.rgba(), s.bold));
+            points.push(start);
+            points.push(end);
+        }
+    }
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    clean.sort_by_key(|&(start, end, order, _, _)| (start, end, order));
+    points.sort_unstable();
+    points.dedup();
+
+    let mut out: Vec<Mark> = Vec::with_capacity(clean.len());
+    let mut active: Vec<(usize, usize, usize, Rgba, bool)> = Vec::with_capacity(8);
+    let mut next_span = 0usize;
+    for win in points.windows(2) {
+        let seg_start = win[0];
+        let seg_end = win[1];
+        if seg_end <= seg_start {
             continue;
         }
-        let Some(hsla) = hs.color else {
+        active.retain(|&(_, end, _, _, _)| end > seg_start);
+        while next_span < clean.len() && clean[next_span].0 <= seg_start {
+            let candidate = clean[next_span];
+            next_span += 1;
+            if candidate.1 > seg_start {
+                active.push(candidate);
+            }
+        }
+        let Some(&(_, _, _, rgba, bold)) = active
+            .iter()
+            .min_by_key(|&&(s, e, order, _, _)| (e - s, order))
+        else {
             continue;
         };
-        let rgba: Rgba = hsla.into();
         let style = MarkStyle {
-            bold: rgba == keyword_rgba,
+            bold,
             color: Some(packed(rgba)),
             ..Default::default()
         };
         match out.last_mut() {
-            Some(last) if last.range.end == range.start && last.style == style => {
-                last.range.end = range.end;
+            Some(last) if last.range.end == seg_start && last.style == style => {
+                last.range.end = seg_end;
             }
-            Some(last) if range.start < last.range.end => {
-                let prev_end = last.range.end;
-                if range.end > prev_end {
-                    out.push(Mark {
-                        range: prev_end..range.end,
-                        style,
-                    });
-                }
-            }
-            _ => out.push(Mark { range, style }),
+            _ => out.push(Mark {
+                range: seg_start..seg_end,
+                style,
+            }),
         }
     }
     out
@@ -471,6 +548,13 @@ impl EditorExtension for CodeExtension {
                 self.config_epoch = self.config_epoch.wrapping_add(1);
                 changed = true;
             }
+            if let Some(lex) = eff.downcast_ref::<SetCodeLexicalLanguage>()
+                && self.lexical_language != lex.0
+            {
+                self.lexical_language = lex.0;
+                self.config_epoch = self.config_epoch.wrapping_add(1);
+                changed = true;
+            }
             if let Some(sw) = eff.downcast_ref::<SetSoftWrap>()
                 && self.soft_wrap != sw.0
             {
@@ -543,12 +627,13 @@ impl EditorExtension for CodeExtension {
             revision: from_rev,
             len: applied.before_doc.len(),
             language: self.language.0,
+            lexical_language: self.lexical_language,
             dark: self.dark,
             scale: self.scale as u8,
             theme_key,
         };
         let mut cache = self.cache.borrow_mut();
-        let syntax_exempt = self.language.0 == "plaintext" || state.doc.len() > MAX_SYNTAX_BYTES;
+        let syntax_exempt = !self.has_syntax_highlighting() || state.doc.len() > MAX_SYNTAX_BYTES;
         if cache.key == Some(prev_key)
             && syntax_exempt
             && self.folds.is_empty()
@@ -616,6 +701,7 @@ impl EditorExtension for CodeExtension {
         let mut h = DefaultHasher::new();
         (
             self.language.0,
+            self.lexical_language,
             self.soft_wrap,
             self.scale as u8,
             crate::file_bench::tokens::theme_key(),

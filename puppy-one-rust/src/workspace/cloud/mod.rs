@@ -203,6 +203,28 @@ fn prepare_verified(
     })
 }
 
+/// Deterministic storage identity (`puppyone-cloud://<authority>/<scheme>/<api-path>/<user>/<project>/root/`)
+/// shared by both the zero-latency Chat Control Plane (`AgentTarget::control_plane`)
+/// and an opened Cloud Compute `Workspace`. Depends strictly on `(binding, project)`
+/// with zero network round-trips so `TranscriptCache`, receipts, and `Hub` keys stay
+/// identical before and after sandbox wake.
+pub fn storage_identity(binding: &Binding, project: &str) -> Result<StorageId> {
+    let api = url::Url::parse(binding.environment.api()).map_err(|_| model::invalid())?;
+    let authority = &api[url::Position::BeforeHost..url::Position::AfterPort];
+    let mut identity =
+        url::Url::parse(&format!("puppyone-cloud://{authority}/")).map_err(|_| model::invalid())?;
+    identity
+        .path_segments_mut()
+        .map_err(|_| model::invalid())?
+        .push(api.scheme())
+        .extend(api.path().trim_matches('/').split('/'))
+        .push(&binding.user)
+        .push(project)
+        .push("root")
+        .push("");
+    StorageId::new(identity.as_str())
+}
+
 fn prepare_verified_opening(
     broker: Arc<Broker>,
     binding: Binding,
@@ -217,27 +239,14 @@ fn prepare_verified_opening(
         .map_err(VerifyError::Contract)?
         .to_owned();
     runtime.ready(&project).map_err(VerifyError::Contract)?;
-    let api = url::Url::parse(binding.environment.api())
-        .map_err(|_| VerifyError::Contract(model::invalid()))?;
-    let authority = &api[url::Position::BeforeHost..url::Position::AfterPort];
-    let mut identity = url::Url::parse(&format!("puppyone-cloud://{authority}/"))
-        .map_err(|_| VerifyError::Contract(model::invalid()))?;
-    identity
-        .path_segments_mut()
-        .map_err(|_| VerifyError::Contract(model::invalid()))?
-        .push(api.scheme())
-        .extend(api.path().trim_matches('/').split('/'))
-        .push(&binding.user)
-        .push(&project)
-        .push("root")
-        .push("");
+    let storage = storage_identity(&binding, &project).map_err(VerifyError::Contract)?;
     let writable = context
         .project
         .capabilities
         .iter()
         .any(|v| v == "content.write");
     let descriptor = Descriptor {
-        storage: StorageId::new(identity.as_str()).map_err(VerifyError::Contract)?,
+        storage,
         name: context.project.name,
         local_root: None,
         limits: Limits::CLOUD,
@@ -378,7 +387,7 @@ impl DataPort for Cloud {
             broker: self.shared.broker.clone(),
             binding: self.shared.binding.clone(),
             project: self.shared.runtime.project_id.clone(),
-            workbench: self.shared.runtime.id.clone(),
+            workbench: Some(self.shared.runtime.id.clone()),
             storage: self.shared.descriptor.storage.as_str().to_owned(),
         })
     }

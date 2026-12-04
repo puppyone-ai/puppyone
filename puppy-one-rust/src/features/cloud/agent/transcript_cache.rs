@@ -149,6 +149,8 @@ mod tests {
             sender_name: None,
             sender_avatar_url: None,
             session_visibility: None,
+            session_owner_user_id: None,
+            session_owner_name: None,
             request_id: format!("req-{id}"),
             prompt: prompt.into(),
             state: "completed".into(),

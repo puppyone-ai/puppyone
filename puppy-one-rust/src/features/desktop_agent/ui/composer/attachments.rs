@@ -4,7 +4,6 @@ use super::super::agent_theme::AgentTheme;
 use super::{ComposerEvent, ComposerView};
 use crate::agent::contract::dto::{DraftReference, ReferenceStatus};
 use crate::features::desktop_agent::application::agent_reference_preview_store::object_url_bytes;
-use crate::features::desktop_agent::domain::agent_prompt_mentions::is_agent_media_reference;
 use crate::localization::{Arg, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
@@ -76,7 +75,7 @@ impl ComposerView {
         let media: Vec<DraftReference> = state
             .references
             .iter()
-            .filter(|r| is_agent_media_reference(r))
+            .filter(|r| self.is_visual_media(r))
             .cloned()
             .collect();
         if media.is_empty() {
