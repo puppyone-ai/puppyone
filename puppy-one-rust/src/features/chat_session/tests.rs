@@ -396,3 +396,213 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
         vec![MachineKind::Local, MachineKind::RemoteHost, MachineKind::Cloud]
     );
 }
+
+#[test]
+fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_local_and_russh() {
+    use crate::agent::contract::session_port::RunEventKind;
+    use crate::features::desktop_agent::{LocalExecutionMode, LocalRunSink};
+    use crate::workspace::hosts::agent_session::{HostExecutionMode, HostRunSink};
+    use std::sync::{
+        Condvar,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct ProgressiveLocalBackend {
+        gate: Arc<(Mutex<usize>, Condvar)>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl LocalSessionBackend for ProgressiveLocalBackend {
+        fn execute_turn(&self, _: LocalTurnPayload) -> Result<String, SessionPortError> {
+            unreachable!("uses start_turn")
+        }
+
+        fn start_turn(
+            &self,
+            _run_id: &str,
+            payload: LocalTurnPayload,
+            sink: LocalRunSink,
+        ) -> Result<LocalExecutionMode, SessionPortError> {
+            let gate = self.gate.clone();
+            let stopped = self.stopped.clone();
+            std::thread::spawn(move || {
+                if payload.prompt.contains("cancel-now") {
+                    sink.emit(RunEventKind::TextDelta {
+                        delta: "Running...".into(),
+                    });
+                    while !stopped.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    return;
+                }
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "Chunk1 ".into(),
+                });
+                let (lock, cvar) = &*gate;
+                let mut g = lock.lock().unwrap();
+                while *g < 1 {
+                    g = cvar.wait(g).unwrap();
+                }
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "Chunk2".into(),
+                });
+                sink.finish(DurableRunState::Succeeded, None);
+            });
+            Ok(LocalExecutionMode::Streaming)
+        }
+
+        fn stop_run(&self, _: &str) -> Result<(), SessionPortError> {
+            self.stopped.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    struct ProgressiveHostExecutor {
+        gate: Arc<(Mutex<usize>, Condvar)>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl HostAgentExecutor for ProgressiveHostExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability {
+                id: "pi".into(),
+                display_name: "Pi".into(),
+                ..Default::default()
+            }]
+        }
+
+        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+            unreachable!("uses start_turn")
+        }
+
+        fn start_turn(
+            &self,
+            ctx: HostExecutionContext,
+            sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
+            let gate = self.gate.clone();
+            let stopped = self.stopped.clone();
+            let prompt = ctx.turn.prompt_text();
+            std::thread::spawn(move || {
+                if prompt.contains("cancel-now") {
+                    sink.emit(RunEventKind::TextDelta {
+                        delta: "Running...".into(),
+                    });
+                    while !stopped.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    return;
+                }
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "Chunk1 ".into(),
+                });
+                let (lock, cvar) = &*gate;
+                let mut g = lock.lock().unwrap();
+                while *g < 1 {
+                    g = cvar.wait(g).unwrap();
+                }
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "Chunk2".into(),
+                });
+                sink.finish(DurableRunState::Succeeded, None);
+            });
+            Ok(HostExecutionMode::Streaming)
+        }
+
+        fn stop(&self, _: &str, _: &str) -> Result<(), SessionPortError> {
+            self.stopped.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let local_gate = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let local_port: Arc<dyn AgentSessionPort> = Arc::new(LocalAgentSessionPort::new(
+        MachineCapabilities::local(vec![], true, false),
+        Arc::new(ProgressiveLocalBackend {
+            gate: local_gate.clone(),
+            stopped: Arc::new(AtomicBool::new(false)),
+        }),
+    ));
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let remote_gate = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let cloud = fake_with_agent_executor(
+        root,
+        Arc::new(ProgressiveHostExecutor {
+            gate: remote_gate.clone(),
+            stopped: Arc::new(AtomicBool::new(false)),
+        }),
+    );
+    let hosts = Hosts::new(cloud);
+    let remote_port: Arc<dyn AgentSessionPort> = Arc::new(
+        runtime()
+            .block_on(hosts.agent_session_port(FOLDER))
+            .expect("Channel 1 port over real russh"),
+    );
+
+    for (label, port, gate) in [
+        ("local", local_port, local_gate),
+        ("remote-russh", remote_port, remote_gate),
+    ] {
+        let (wake, _rx) = Wake::channel();
+        let ctrl = UnifiedSessionController::new(port, None, Some("user-me".into()), wake);
+        ctrl.submit(vec![InputPart::Text {
+            text: "Stream please".into(),
+        }])
+        .expect("submit");
+
+        // MUST observe "Chunk1 " WHILE the run is still Running (proving true streaming)!
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let snap = ctrl.snapshot();
+            if let Some(run) = snap.runs.last()
+                && run.assistant_text == "Chunk1 "
+                && run.state == DurableRunState::Running
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{label}: timed out waiting for mid-stream Chunk1: {:?}",
+                snap.runs
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Release Chunk2 -> converges cleanly to "Chunk1 Chunk2" + Succeeded.
+        {
+            let (lock, cvar) = &*gate;
+            *lock.lock().unwrap() = 1;
+            cvar.notify_all();
+        }
+        wait_for_settled(&ctrl);
+        let final_run = ctrl.snapshot().runs.pop().unwrap();
+        assert_eq!(final_run.assistant_text, "Chunk1 Chunk2", "{label}");
+        assert_eq!(final_run.state, DurableRunState::Succeeded, "{label}");
+
+        // Second turn interrupted mid-stream via `ctrl.stop()`.
+        ctrl.submit(vec![InputPart::Text {
+            text: "cancel-now".into(),
+        }])
+        .expect("submit interruptible");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let snap = ctrl.snapshot();
+            if snap
+                .runs
+                .last()
+                .is_some_and(|r| r.prompt.contains("cancel-now") && r.assistant_text == "Running...")
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{label}: waiting for Running...");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        ctrl.stop();
+        wait_for_settled(&ctrl);
+        let stopped = ctrl.snapshot().runs.pop().unwrap();
+        assert_eq!(stopped.state, DurableRunState::Stopped, "{label}");
+    }
+    drop(hosts);
+}

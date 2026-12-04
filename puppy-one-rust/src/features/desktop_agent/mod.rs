@@ -36,7 +36,8 @@ pub use application::agent_controller_state::{
 };
 #[allow(unused_imports)]
 pub use application::session_port_adapter::{
-    LocalAgentSessionPort, LocalSessionBackend, LocalTurnPayload, derive_local_machine_capabilities,
+    LocalAgentSessionPort, LocalExecutionMode, LocalRunSink, LocalSessionBackend, LocalTurnPayload,
+    derive_local_machine_capabilities,
 };
 pub use application::conversation_history_controller::ConversationHistoryState;
 pub use application::conversation_history_source::ConversationHistorySource;

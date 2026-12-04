@@ -11,30 +11,32 @@
 //!   `PermissionDenied`.
 //! - Only canonicalized granted folder roots are authorized on the host's
 //!   internal `AgentHostHandle`.
-use crate::agent::contract::dto::{AgentProjection, DraftReference, RuntimeInspection};
+use crate::agent::contract::dto::{
+    AgentProjection, DraftReference, RuntimeInspection, SessionFrame, SessionSnapshot,
+};
 use crate::agent::contract::protocol::{
-    AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, InterruptTurn,
-    ResolveApproval, ResumeSession, RuntimeQuery, SessionTarget, StageFile, StageReferences,
-    StartTurn,
+    AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, FeedAck,
+    InterruptTurn, ResolveApproval, ResumeSession, RuntimeQuery, SessionTarget, StageFile,
+    StageReferences, StartTurn,
 };
 use crate::agent::contract::session_port::{
-    DurableRunState, DurableToolCall, ProviderCapability, SessionPortError,
+    DurableRunState, IncrementalRunProjector, IncrementalStep, ProviderCapability, SessionPortError,
 };
+#[cfg(test)]
+use crate::agent::contract::session_port::DurableToolCall;
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
 use crate::workspace::hosts::agent_session::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
+    HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
 };
 use crate::workspace::hosts::remote::runtime;
 use base64::Engine as _;
+#[cfg(test)]
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
-const TURN_SETTLE_TIMEOUT: Duration = Duration::from_secs(300);
-const POLL_WAIT_STEP: Duration = Duration::from_millis(80);
 
 /// Abstract host-side runtime driver seam separating [`RuntimeHostAgentExecutor`]'s
 /// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
@@ -53,6 +55,36 @@ pub trait HostRuntimeDriver: Send + Sync {
         call_id: &str,
         allow: bool,
     ) -> Result<Option<HostExecutionOutput>, SessionPortError>;
+
+    /// Non-blocking streaming turn submission. Default implementation bridges
+    /// synchronous test mocks into `sink`.
+    fn start_turn(
+        &self,
+        root_path: &Path,
+        ctx: &HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let outcome = self.run_turn(root_path, ctx);
+        sink.complete_with_output(outcome);
+        Ok(HostExecutionMode::Completed)
+    }
+
+    /// Non-blocking streaming approval resolution. Default implementation
+    /// bridges synchronous test mocks into `sink`.
+    fn start_resolve_approval(
+        &self,
+        root_path: &Path,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        if let Some(out) = self.resolve_approval(root_path, run_id, call_id, allow)? {
+            sink.complete_with_output(Ok(out));
+        }
+        Ok(HostExecutionMode::Completed)
+    }
+
     fn stop_run(&self, root_path: &Path, run_id: &str) -> Result<(), SessionPortError>;
 }
 
@@ -72,14 +104,11 @@ impl RuntimeHostAgentExecutor {
             run_roots: Mutex::default(),
         }
     }
-}
 
-impl HostAgentExecutor for RuntimeHostAgentExecutor {
-    fn providers(&self) -> Vec<ProviderCapability> {
-        self.driver.discover_providers().unwrap_or_default()
-    }
-
-    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+    fn validate_and_record_root(
+        &self,
+        ctx: &HostExecutionContext,
+    ) -> Result<PathBuf, SessionPortError> {
         let Some(root) = ctx.folder_root.clone() else {
             return Err(SessionPortError::permission_denied(
                 "Folder is not shared or lacks folder.agent capability.",
@@ -97,7 +126,27 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
             .lock()
             .unwrap()
             .insert(ctx.run_id.clone(), canonical.clone());
+        Ok(canonical)
+    }
+}
+
+impl HostAgentExecutor for RuntimeHostAgentExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        self.driver.discover_providers().unwrap_or_default()
+    }
+
+    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        let canonical = self.validate_and_record_root(&ctx)?;
         self.driver.run_turn(&canonical, &ctx)
+    }
+
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let canonical = self.validate_and_record_root(&ctx)?;
+        self.driver.start_turn(&canonical, &ctx, sink)
     }
 
     fn resolve_approval(
@@ -115,6 +164,23 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         self.driver.resolve_approval(&root, run_id, call_id, allow)
     }
 
+    fn start_resolve_approval(
+        &self,
+        _folder_id: &str,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
+            return Err(SessionPortError::not_found(
+                "Active host run not found for approval resolution.",
+            ));
+        };
+        self.driver
+            .start_resolve_approval(&root, run_id, call_id, allow, sink)
+    }
+
     fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
         let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
             return Ok(());
@@ -123,22 +189,399 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
     }
 }
 
+/// Control callbacks used by [`SessionFrameDispatcher`] to acknowledge applied
+/// `SessionFrame::Delta` frames and perform ONE-SHOT `ResumeSession` recovery
+/// strictly when `ResyncRequired` / revision gaps / malformed frames occur.
+pub trait FeedControl: Send + Sync {
+    fn acknowledge_feed(&self, ack: FeedAck);
+    fn resync_once(
+        &self,
+        root_path: &str,
+        session_id: &str,
+    ) -> Result<Box<SessionSnapshot>, SessionPortError>;
+}
+
+struct ActiveStreamRun {
+    run_id: String,
+    projector: IncrementalRunProjector,
+    sink: HostRunSink,
+}
+
+struct AttachedSessionState {
+    root_path: String,
+    agent_session_id: String,
+    instance_id: Option<String>,
+    subscription_id: String,
+    stream_id: String,
+    revision: i64,
+    projection: AgentProjection,
+    active_run: Option<ActiveStreamRun>,
+}
+
+/// Event-driven live replica applying `po-agent` `SessionFrame::Delta` patches
+/// in-memory via [`AgentProjection::apply`] and projecting exact incremental
+/// Channel 1 events straight into [`HostRunSink`] with **zero `ResumeSession`
+/// polling** on the normal streaming path.
+#[derive(Default)]
+pub struct SessionFrameDispatcher {
+    subscriptions: Mutex<HashMap<String, AttachedSessionState>>,
+}
+
+impl SessionFrameDispatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers an attached `po-agent` subscription from its baseline
+    /// [`SessionSnapshot`] returned by `AttachSession`.
+    pub fn register_subscription(
+        &self,
+        root_path: String,
+        agent_session_id: String,
+        instance_id: Option<String>,
+        subscription_id: String,
+        snapshot: &SessionSnapshot,
+    ) -> Result<(), SessionPortError> {
+        let projection = AgentProjection::project(&snapshot.display, None).map_err(|err| {
+            SessionPortError::unavailable(format!(
+                "Host Agent session snapshot failed projection: {err}"
+            ))
+        })?;
+        let state = AttachedSessionState {
+            root_path,
+            agent_session_id,
+            instance_id: snapshot.session.instance_id.clone().or(instance_id),
+            subscription_id: subscription_id.clone(),
+            stream_id: snapshot.cursor.stream_id.clone(),
+            revision: snapshot.cursor.revision,
+            projection,
+            active_run: None,
+        };
+        self.subscriptions
+            .lock()
+            .unwrap()
+            .insert(subscription_id, state);
+        Ok(())
+    }
+
+    /// Attaches a new streaming [`HostRunSink`] to `subscription_id` BEFORE
+    /// `StartTurn` is sent so even immediate `SessionFrame::Delta` events are
+    /// captured with zero race window.
+    pub fn begin_run(
+        &self,
+        subscription_id: &str,
+        run_id: String,
+        sink: HostRunSink,
+    ) -> Result<(), SessionPortError> {
+        let mut subs = self.subscriptions.lock().unwrap();
+        let Some(state) = subs.get_mut(subscription_id) else {
+            return Err(SessionPortError::unavailable(
+                "Host Agent session feed is not attached.",
+            ));
+        };
+        let projector = IncrementalRunProjector::for_next_turn(&state.projection);
+        state.active_run = Some(ActiveStreamRun {
+            run_id,
+            projector,
+            sink,
+        });
+        Ok(())
+    }
+
+    /// Binds `StartTurn`'s returned `turn_id` to the active run and observes the
+    /// latest projection immediately in case early frames raced ahead of the receipt.
+    pub fn bind_turn_id(&self, subscription_id: &str, run_id: &str, turn_id: String) {
+        let emission = {
+            let mut subs = self.subscriptions.lock().unwrap();
+            let Some(state) = subs.get_mut(subscription_id) else {
+                return;
+            };
+            if let Some(active) = state.active_run.as_mut()
+                && active.run_id == run_id
+            {
+                active.projector.set_turn_id(turn_id);
+            }
+            observe_active_run(state)
+        };
+        if let Some((sink, step)) = emission {
+            flush_step(&sink, step);
+        }
+    }
+
+    /// Re-attaches `sink` onto the active run after `ResolveApproval` while
+    /// preserving the projector's `emitted_text_bytes` and `emitted_tools`
+    /// cursors so already-streamed content is never duplicated.
+    pub fn resume_after_approval(
+        &self,
+        subscription_id: &str,
+        run_id: &str,
+        turn_id: &str,
+        sink: HostRunSink,
+    ) {
+        let mut subs = self.subscriptions.lock().unwrap();
+        let Some(state) = subs.get_mut(subscription_id) else {
+            return;
+        };
+        if let Some(active) = state.active_run.as_mut()
+            && active.run_id == run_id
+        {
+            active.sink = sink;
+            if !turn_id.is_empty() {
+                active.projector.set_turn_id(turn_id.to_owned());
+            }
+        } else {
+            state.active_run = Some(ActiveStreamRun {
+                run_id: run_id.to_owned(),
+                projector: IncrementalRunProjector::new(
+                    (!turn_id.is_empty()).then(|| turn_id.to_owned()),
+                ),
+                sink,
+            });
+        }
+    }
+
+    /// Detaches an active run (e.g. on `Stop` or `StartTurn` failure).
+    pub fn clear_run(&self, subscription_id: &str, run_id: &str) {
+        let mut subs = self.subscriptions.lock().unwrap();
+        if let Some(state) = subs.get_mut(subscription_id)
+            && state
+                .active_run
+                .as_ref()
+                .is_some_and(|active| active.run_id == run_id)
+        {
+            state.active_run = None;
+        }
+    }
+
+    /// Handles one inbound `po-agent` [`SessionFrame`] in strict FIFO order.
+    pub fn handle_frame(&self, frame: SessionFrame, control: &dyn FeedControl) {
+        match frame {
+            SessionFrame::Delta {
+                subscription_id,
+                stream_id,
+                base_revision,
+                revision,
+                display_patch,
+                session,
+                ..
+            } => {
+                enum DeltaDecision {
+                    Ignore,
+                    Applied {
+                        ack: FeedAck,
+                        emission: Option<(HostRunSink, IncrementalStep)>,
+                    },
+                    NeedsResync {
+                        root_path: String,
+                        agent_session_id: String,
+                    },
+                }
+
+                let decision = {
+                    let mut subs = self.subscriptions.lock().unwrap();
+                    let Some(state) = subs.get_mut(&subscription_id) else {
+                        return;
+                    };
+                    if revision <= state.revision {
+                        DeltaDecision::Ignore
+                    } else if stream_id == state.stream_id
+                        && base_revision == state.revision
+                        && session.id == state.agent_session_id
+                    {
+                        match state.projection.apply(&display_patch) {
+                            Ok(next_projection) => {
+                                state.projection = next_projection;
+                                state.revision = revision;
+                                if let Some(inst) = session.instance_id.clone() {
+                                    state.instance_id = Some(inst);
+                                }
+                                let emission = observe_active_run(state);
+                                let ack = FeedAck {
+                                    root_path: state.root_path.clone(),
+                                    session_id: state.agent_session_id.clone(),
+                                    instance_id: state.instance_id.clone(),
+                                    subscription_id: state.subscription_id.clone(),
+                                    stream_id: state.stream_id.clone(),
+                                    revision: state.revision,
+                                };
+                                DeltaDecision::Applied { ack, emission }
+                            }
+                            Err(_) => DeltaDecision::NeedsResync {
+                                root_path: state.root_path.clone(),
+                                agent_session_id: state.agent_session_id.clone(),
+                            },
+                        }
+                    } else {
+                        DeltaDecision::NeedsResync {
+                            root_path: state.root_path.clone(),
+                            agent_session_id: state.agent_session_id.clone(),
+                        }
+                    }
+                };
+
+                match decision {
+                    DeltaDecision::Ignore => {}
+                    DeltaDecision::Applied { ack, emission } => {
+                        if let Some((sink, step)) = emission {
+                            flush_step(&sink, step);
+                        }
+                        control.acknowledge_feed(ack);
+                    }
+                    DeltaDecision::NeedsResync {
+                        root_path,
+                        agent_session_id,
+                    } => {
+                        self.resync_once(&subscription_id, &root_path, &agent_session_id, control);
+                    }
+                }
+            }
+            SessionFrame::ResyncRequired {
+                subscription_id, ..
+            }
+            | SessionFrame::Malformed {
+                subscription_id: Some(subscription_id),
+                ..
+            } => {
+                let target = {
+                    let subs = self.subscriptions.lock().unwrap();
+                    subs.get(&subscription_id)
+                        .map(|s| (s.root_path.clone(), s.agent_session_id.clone()))
+                };
+                if let Some((root_path, agent_session_id)) = target {
+                    self.resync_once(&subscription_id, &root_path, &agent_session_id, control);
+                }
+            }
+            SessionFrame::Malformed {
+                subscription_id: None,
+                ..
+            } => {}
+        }
+    }
+
+    fn resync_once(
+        &self,
+        subscription_id: &str,
+        root_path: &str,
+        agent_session_id: &str,
+        control: &dyn FeedControl,
+    ) {
+        let Ok(snapshot) = control.resync_once(root_path, agent_session_id) else {
+            return;
+        };
+        let Ok(next_projection) = AgentProjection::project(&snapshot.display, None) else {
+            return;
+        };
+        let (ack, emission) = {
+            let mut subs = self.subscriptions.lock().unwrap();
+            let Some(state) = subs.get_mut(subscription_id) else {
+                return;
+            };
+            state.stream_id = snapshot.cursor.stream_id.clone();
+            state.revision = snapshot.cursor.revision;
+            state.projection = next_projection;
+            if let Some(inst) = snapshot.session.instance_id.clone() {
+                state.instance_id = Some(inst);
+            }
+            let emission = observe_active_run(state);
+            let ack = FeedAck {
+                root_path: state.root_path.clone(),
+                session_id: state.agent_session_id.clone(),
+                instance_id: state.instance_id.clone(),
+                subscription_id: state.subscription_id.clone(),
+                stream_id: state.stream_id.clone(),
+                revision: state.revision,
+            };
+            (ack, emission)
+        };
+        if let Some((sink, step)) = emission {
+            flush_step(&sink, step);
+        }
+        control.acknowledge_feed(ack);
+    }
+}
+
+fn observe_active_run(state: &mut AttachedSessionState) -> Option<(HostRunSink, IncrementalStep)> {
+    let active = state.active_run.as_mut()?;
+    if active.sink.is_terminal() {
+        state.active_run = None;
+        return None;
+    }
+    let step = active.projector.observe(&state.projection);
+    let sink = active.sink.clone();
+    if step.terminal.is_some() {
+        state.active_run = None;
+    }
+    if step.events.is_empty() && step.terminal.is_none() {
+        return None;
+    }
+    Some((sink, step))
+}
+
+fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
+    for event in step.events {
+        sink.emit(event);
+    }
+    if let Some(final_state) = step.terminal {
+        let err_code = (final_state == DurableRunState::Failed).then(|| "host_runtime_failed".into());
+        sink.finish(final_state, err_code);
+    }
+}
+
 #[derive(Clone, Debug)]
 struct BoundSession {
     root_path: String,
     agent_session_id: String,
-    instance_id: Option<String>,
+    subscription_id: String,
 }
 
 #[derive(Clone, Debug)]
 struct BoundRun {
     root_path: String,
     agent_session_id: String,
+    subscription_id: String,
     turn_id: String,
 }
 
+struct HandleFeedControl {
+    handle: AgentHostHandle,
+}
+
+impl FeedControl for HandleFeedControl {
+    fn acknowledge_feed(&self, ack: FeedAck) {
+        let _ = runtime().block_on(
+            self.handle
+                .request(HOST_VIRTUAL_WINDOW_ID, AgentRequest::AcknowledgeFeed(ack)),
+        );
+    }
+
+    fn resync_once(
+        &self,
+        root_path: &str,
+        session_id: &str,
+    ) -> Result<Box<SessionSnapshot>, SessionPortError> {
+        let resp = runtime()
+            .block_on(self.handle.request(
+                HOST_VIRTUAL_WINDOW_ID,
+                AgentRequest::ResumeSession(ResumeSession {
+                    root_path: root_path.to_owned(),
+                    session_id: Some(session_id.to_owned()),
+                    ..ResumeSession::default()
+                }),
+            ))
+            .map_err(|failure| SessionPortError::unavailable(failure.message))?;
+        match resp {
+            AgentResponse::Snapshot(snapshot) => Ok(snapshot),
+            _ => Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected resync response.",
+            )),
+        }
+    }
+}
+
 /// Production [`HostRuntimeDriver`] lazily starting `po-agent`'s real
-/// [`AgentHostHandle`] inside `--puppyone-host`.
+/// [`AgentHostHandle`] inside `--puppyone-host` and streaming incremental
+/// `SessionFrame::Delta` patches directly into [`HostRunSink`] with zero
+/// `ResumeSession` polling.
 pub struct AgentHostRuntimeDriver {
     user_data_path: PathBuf,
     app_version: String,
@@ -146,7 +589,7 @@ pub struct AgentHostRuntimeDriver {
     authorized_roots: Mutex<HashSet<String>>,
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
     runs: Mutex<HashMap<String, BoundRun>>,
-    frame_signal: Arc<(Mutex<u64>, Condvar)>,
+    dispatcher: Arc<SessionFrameDispatcher>,
 }
 
 impl AgentHostRuntimeDriver {
@@ -158,7 +601,7 @@ impl AgentHostRuntimeDriver {
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             runs: Mutex::default(),
-            frame_signal: Arc::new((Mutex::new(0), Condvar::new())),
+            dispatcher: Arc::new(SessionFrameDispatcher::new()),
         }
     }
 
@@ -173,15 +616,23 @@ impl AgentHostRuntimeDriver {
                 ..AgentHostOptions::default()
             };
             let handle = AgentHostHandle::start_production(options).map_err(|e| e.to_string())?;
-            let signal = self.frame_signal.clone();
+            let (tx, rx) = mpsc::channel::<SessionFrame>();
+            let dispatcher = self.dispatcher.clone();
+            let control = HandleFeedControl {
+                handle: handle.clone(),
+            };
+            let _ = std::thread::Builder::new()
+                .name("puppyone-host-stream-dispatcher".into())
+                .spawn(move || {
+                    while let Ok(frame) = rx.recv() {
+                        dispatcher.handle_frame(frame, &control);
+                    }
+                });
             handle.open_window(
                 HOST_VIRTUAL_WINDOW_ID,
                 Box::new(move |event: AgentEvent| {
-                    let AgentEvent::SessionFrame(_) = event;
-                    let (lock, cvar) = &*signal;
-                    let mut seq = lock.lock().unwrap();
-                    *seq = seq.wrapping_add(1);
-                    cvar.notify_all();
+                    let AgentEvent::SessionFrame(frame) = event;
+                    let _ = tx.send(frame);
                 }),
             );
             Ok(handle)
@@ -228,21 +679,38 @@ impl AgentHostRuntimeDriver {
             mode: ctx.turn.mode_id.clone(),
             ..CreateSession::default()
         }))?;
-        let AgentResponse::Snapshot(snapshot) = resp else {
+        let AgentResponse::Snapshot(created_snapshot) = resp else {
             return Err(SessionPortError::unavailable(
                 "Host Agent runtime returned unexpected create-session response.",
             ));
         };
+        let agent_session_id = created_snapshot.session.id.clone();
+        let instance_id = created_snapshot.session.instance_id.clone();
+
+        let attach_resp = self.request(AgentRequest::AttachSession(SessionTarget {
+            root_path: root_str.to_owned(),
+            session_id: agent_session_id.clone(),
+            instance_id: instance_id.clone(),
+        }))?;
+        let AgentResponse::FeedReceipt(receipt) = attach_resp else {
+            return Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected attach-session response.",
+            ));
+        };
+        let baseline = receipt.snapshot.unwrap_or(created_snapshot);
+        let subscription_id = receipt.subscription_id;
+        self.dispatcher.register_subscription(
+            root_str.to_owned(),
+            agent_session_id.clone(),
+            instance_id,
+            subscription_id.clone(),
+            &baseline,
+        )?;
         let bound = BoundSession {
             root_path: root_str.to_owned(),
-            agent_session_id: snapshot.session.id.clone(),
-            instance_id: snapshot.session.instance_id.clone(),
+            agent_session_id,
+            subscription_id,
         };
-        let _ = self.request(AgentRequest::AttachSession(SessionTarget {
-            root_path: bound.root_path.clone(),
-            session_id: bound.agent_session_id.clone(),
-            instance_id: bound.instance_id.clone(),
-        }));
         self.sessions.lock().unwrap().insert(key, bound.clone());
         Ok(bound)
     }
@@ -282,39 +750,6 @@ impl AgentHostRuntimeDriver {
             _ => Ok((None, None)),
         }
     }
-
-    fn wait_for_turn_outcome(
-        &self,
-        root_str: &str,
-        agent_session_id: &str,
-        turn_id: Option<&str>,
-    ) -> Result<HostExecutionOutput, SessionPortError> {
-        let deadline = Instant::now() + TURN_SETTLE_TIMEOUT;
-        loop {
-            let resp = self.request(AgentRequest::ResumeSession(ResumeSession {
-                root_path: root_str.to_owned(),
-                session_id: Some(agent_session_id.to_owned()),
-                ..ResumeSession::default()
-            }))?;
-            if let AgentResponse::Snapshot(snapshot) = resp
-                && let Ok(projection) = AgentProjection::project(&snapshot.display, None)
-            {
-                let has_pending_approval = !projection.approvals.is_empty();
-                let still_running = projection.running_turn_id.is_some();
-                if has_pending_approval || !still_running {
-                    return Ok(project_to_host_output(&projection, turn_id));
-                }
-            }
-            if Instant::now() >= deadline {
-                return Err(SessionPortError::outcome_unknown(
-                    "Timed out waiting for host Agent turn to settle.",
-                ));
-            }
-            let (lock, cvar) = &*self.frame_signal;
-            let guard = lock.lock().unwrap();
-            let _ = cvar.wait_timeout(guard, POLL_WAIT_STEP).unwrap();
-        }
-    }
 }
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
@@ -328,9 +763,20 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
 
     fn run_turn(
         &self,
+        _root_path: &Path,
+        _ctx: &HostExecutionContext,
+    ) -> Result<HostExecutionOutput, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "AgentHostRuntimeDriver uses non-blocking start_turn streaming.",
+        ))
+    }
+
+    fn start_turn(
+        &self,
         root_path: &Path,
         ctx: &HostExecutionContext,
-    ) -> Result<HostExecutionOutput, SessionPortError> {
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let bound = self.ensure_session(&ctx.folder_id, &ctx.session_id, &root_str, ctx)?;
         let (reference_epoch, references) = self.stage_inline_images(&root_str, ctx)?;
@@ -340,7 +786,13 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         } else {
             prompt
         };
-        let resp = self.request(AgentRequest::StartTurn(StartTurn {
+
+        // Attach streaming sink BEFORE sending StartTurn so immediate deltas
+        // cannot outrace registration.
+        self.dispatcher
+            .begin_run(&bound.subscription_id, ctx.run_id.clone(), sink)?;
+
+        let resp = match self.request(AgentRequest::StartTurn(StartTurn {
             root_path: bound.root_path.clone(),
             session_id: bound.agent_session_id.clone(),
             command_id: Some(ctx.turn.request_id.clone()),
@@ -350,34 +802,61 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             reference_epoch,
             references,
             ..StartTurn::default()
-        }))?;
-        let turn_id = match resp {
-            AgentResponse::Receipt(receipt) => receipt.turn_id,
-            _ => None,
+        })) {
+            Ok(resp) => resp,
+            Err(err) => {
+                self.dispatcher.clear_run(&bound.subscription_id, &ctx.run_id);
+                return Err(err);
+            }
         };
-        if let Some(tid) = turn_id.clone() {
+
+        if let AgentResponse::Receipt(receipt) = resp
+            && let Some(tid) = receipt.turn_id
+        {
             self.runs.lock().unwrap().insert(
                 ctx.run_id.clone(),
                 BoundRun {
                     root_path: bound.root_path.clone(),
                     agent_session_id: bound.agent_session_id.clone(),
-                    turn_id: tid,
+                    subscription_id: bound.subscription_id.clone(),
+                    turn_id: tid.clone(),
                 },
             );
+            self.dispatcher
+                .bind_turn_id(&bound.subscription_id, &ctx.run_id, tid);
         }
-        self.wait_for_turn_outcome(&bound.root_path, &bound.agent_session_id, turn_id.as_deref())
+        Ok(HostExecutionMode::Streaming)
     }
 
     fn resolve_approval(
         &self,
         _root_path: &Path,
+        _run_id: &str,
+        _call_id: &str,
+        _allow: bool,
+    ) -> Result<Option<HostExecutionOutput>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "AgentHostRuntimeDriver uses non-blocking start_resolve_approval streaming.",
+        ))
+    }
+
+    fn start_resolve_approval(
+        &self,
+        _root_path: &Path,
         run_id: &str,
         call_id: &str,
         allow: bool,
-    ) -> Result<Option<HostExecutionOutput>, SessionPortError> {
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
         let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
-            return Ok(None);
+            return Ok(HostExecutionMode::Completed);
         };
+        self.dispatcher.resume_after_approval(
+            &bound.subscription_id,
+            run_id,
+            &bound.turn_id,
+            sink,
+        );
         let decision = if allow {
             ApprovalDecision::Accept
         } else {
@@ -392,18 +871,14 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             preconditions: Default::default(),
             decision,
         }))?;
-        let out = self.wait_for_turn_outcome(
-            &bound.root_path,
-            &bound.agent_session_id,
-            Some(&bound.turn_id),
-        )?;
-        Ok(Some(out))
+        Ok(HostExecutionMode::Streaming)
     }
 
     fn stop_run(&self, _root_path: &Path, run_id: &str) -> Result<(), SessionPortError> {
         let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
             return Ok(());
         };
+        self.dispatcher.clear_run(&bound.subscription_id, run_id);
         let _ = self.request(AgentRequest::InterruptTurn(InterruptTurn {
             root_path: bound.root_path,
             session_id: bound.agent_session_id,
@@ -453,6 +928,7 @@ pub fn providers_from_inspection(inspection: &RuntimeInspection) -> Vec<Provider
 
 /// Projects `po-agent`'s [`AgentProjection`] for a turn into Channel 1's
 /// [`HostExecutionOutput`], preserving tool [`ActivityMedia`] and pending approvals.
+#[cfg(test)]
 pub fn project_to_host_output(
     projection: &AgentProjection,
     turn_id: Option<&str>,
@@ -881,5 +1357,644 @@ mod tests {
         assert_eq!(out.tools[0].call_id, "call-shot");
         assert_eq!(out.tools[0].media.len(), 1);
         assert_eq!(out.tools[0].media[0].mime_type, "image/png");
+    }
+
+    fn make_display(value: Value) -> AgentDisplay {
+        AgentDisplay::from_value(&value).expect("valid test display")
+    }
+
+    fn make_snapshot(
+        session_id: &str,
+        stream_id: &str,
+        revision: i64,
+        display: AgentDisplay,
+    ) -> SessionSnapshot {
+        use crate::agent::contract::dto::{SessionControl, SessionCursor, SessionMetadata};
+        SessionSnapshot {
+            display,
+            session: SessionMetadata {
+                id: session_id.into(),
+                instance_id: Some("inst-1".into()),
+                ..Default::default()
+            },
+            runtime: None,
+            account: None,
+            providers: None,
+            models: Vec::new(),
+            modes: None,
+            commands: None,
+            capabilities: None,
+            partial: false,
+            first_available_sequence: 0,
+            last_sequence: revision,
+            cursor: SessionCursor {
+                stream_id: stream_id.into(),
+                revision,
+            },
+            control: SessionControl::default(),
+            events: Vec::new(),
+        }
+    }
+
+    struct RecordingFeedControl {
+        acks: Mutex<Vec<FeedAck>>,
+        resync_calls: Mutex<usize>,
+        resync_queue: Mutex<std::collections::VecDeque<SessionSnapshot>>,
+    }
+
+    impl RecordingFeedControl {
+        fn new(snapshots: Vec<SessionSnapshot>) -> Self {
+            Self {
+                acks: Mutex::default(),
+                resync_calls: Mutex::new(0),
+                resync_queue: Mutex::new(snapshots.into()),
+            }
+        }
+    }
+
+    impl FeedControl for RecordingFeedControl {
+        fn acknowledge_feed(&self, ack: FeedAck) {
+            self.acks.lock().unwrap().push(ack);
+        }
+
+        fn resync_once(
+            &self,
+            _root_path: &str,
+            _session_id: &str,
+        ) -> Result<Box<SessionSnapshot>, SessionPortError> {
+            *self.resync_calls.lock().unwrap() += 1;
+            self.resync_queue
+                .lock()
+                .unwrap()
+                .pop_front()
+                .map(Box::new)
+                .ok_or_else(|| SessionPortError::unavailable("no queued resync snapshot"))
+        }
+    }
+
+    struct DispatcherAttachExecutor {
+        dispatcher: Arc<SessionFrameDispatcher>,
+        subscription_id: String,
+    }
+
+    impl HostAgentExecutor for DispatcherAttachExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability {
+                id: "puppyone-agent".into(),
+                display_name: "PuppyOne Agent".into(),
+                ..Default::default()
+            }]
+        }
+
+        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+            unreachable!("uses start_turn")
+        }
+
+        fn start_turn(
+            &self,
+            ctx: HostExecutionContext,
+            sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
+            self.dispatcher
+                .begin_run(&self.subscription_id, ctx.run_id.clone(), sink)?;
+            self.dispatcher
+                .bind_turn_id(&self.subscription_id, &ctx.run_id, "turn-1".into());
+            Ok(HostExecutionMode::Streaming)
+        }
+
+        fn start_resolve_approval(
+            &self,
+            _folder_id: &str,
+            run_id: &str,
+            _call_id: &str,
+            _allow: bool,
+            sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
+            self.dispatcher
+                .resume_after_approval(&self.subscription_id, run_id, "turn-1", sink);
+            Ok(HostExecutionMode::Streaming)
+        }
+    }
+
+    #[test]
+    fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_acks_every_frame()
+    {
+        use crate::agent::contract::display_state::{
+            create_agent_display_patch, create_empty_agent_display,
+        };
+        use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
+        use crate::agent::contract::session_port::RunEventKind;
+        use crate::workspace::hosts::agent_session::protocol::{
+            AgentSessionRequest, AgentSessionResponse,
+        };
+        use crate::workspace::hosts::agent_session::HostAgentSessionService;
+
+        let dispatcher = Arc::new(SessionFrameDispatcher::new());
+        let d0 = create_empty_agent_display();
+        let baseline = make_snapshot("agent-sess-1", "stream-A", 0, d0.clone());
+        dispatcher
+            .register_subscription(
+                "/tmp/repo".into(),
+                "agent-sess-1".into(),
+                Some("inst-1".into()),
+                "sub-1".into(),
+                &baseline,
+            )
+            .expect("register baseline");
+
+        let service = HostAgentSessionService::new(Arc::new(DispatcherAttachExecutor {
+            dispatcher: dispatcher.clone(),
+            subscription_id: "sub-1".into(),
+        }));
+        let AgentSessionResponse::Run { run } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::Submit {
+                    turn: SubmitTurn {
+                        request_id: "req-delta-1".into(),
+                        provider_id: Some("puppyone-agent".into()),
+                        parts: vec![InputPart::Text {
+                            text: "Check build".into(),
+                        }],
+                        ..Default::default()
+                    },
+                },
+            )
+            .expect("non-blocking submit")
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(run.state, DurableRunState::Running);
+        assert_eq!(run.sequence, 0);
+
+        let control = RecordingFeedControl::new(Vec::new());
+        let session_meta = || {
+            Box::new(SessionMetadata {
+                id: "agent-sess-1".into(),
+                instance_id: Some("inst-1".into()),
+                ..Default::default()
+            })
+        };
+
+        // Delta 1 (rev 0 -> 1): streaming assistant prefix "Checking "
+        let d1 = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 1,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Checking ", "streaming": true, "terminalState": null,
+                "sequence": 1, "updatedSequence": 1
+            }],
+            "activities": [], "approvals": [], "questions": [],
+            "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": "turn-1", "terminalState": null, "usage": null,
+            "presentation": { "phase": "running", "terminalState": "running", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+        dispatcher.handle_frame(
+            SessionFrame::Delta {
+                subscription_id: "sub-1".into(),
+                stream_id: "stream-A".into(),
+                base_revision: 0,
+                revision: 1,
+                control: Box::new(SessionControl::default()),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d0, &d1)),
+                session: session_meta(),
+            },
+            &control,
+        );
+
+        // Delta 2 (rev 1 -> 2): tool started + screenshot ActivityMedia + pending approval
+        let d2 = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 2,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Checking layout...", "streaming": true, "terminalState": null,
+                "sequence": 1, "updatedSequence": 2
+            }],
+            "activities": [{
+                "id": "a-1", "turnId": "turn-1", "itemId": "call-shot", "kind": "tool",
+                "label": "browser_screenshot", "status": "running",
+                "detail": { "path": "shot.png" }, "output": "",
+                "media": [{ "mimeType": "image/png", "dataBase64": "iVBORw0KGgo=", "alt": "Preview" }],
+                "sequence": 2, "updatedSequence": 2
+            }],
+            "approvals": [{
+                "requestId": "call-shot", "turnId": "turn-1", "itemId": "call-shot",
+                "kind": "command", "title": "browser_screenshot", "command": null,
+                "cwd": null, "commandActions": [], "networkApprovalContext": null,
+                "grantRoot": "shot.png", "policyChangeRequested": false, "reason": null,
+                "availableDecisions": ["accept", "decline"], "sequence": 2
+            }],
+            "questions": [],
+            "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1", "a-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": "turn-1", "terminalState": null, "usage": null,
+            "presentation": { "phase": "waiting", "terminalState": "running", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+        dispatcher.handle_frame(
+            SessionFrame::Delta {
+                subscription_id: "sub-1".into(),
+                stream_id: "stream-A".into(),
+                base_revision: 1,
+                revision: 2,
+                control: Box::new(SessionControl::default()),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d1, &d2)),
+                session: session_meta(),
+            },
+            &control,
+        );
+
+        let AgentSessionResponse::Events { events: mid_events } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::PollEvents {
+                    run_id: run.id.clone(),
+                    after_seq: 0,
+                },
+            )
+            .expect("mid-stream events")
+        else {
+            panic!("expected Events");
+        };
+        assert!(mid_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "Checking ")));
+        assert!(mid_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "layout...")));
+        assert!(mid_events.iter().any(|e| matches!(
+            &e.kind,
+            RunEventKind::StateChanged {
+                state: DurableRunState::WaitingApproval,
+                ..
+            }
+        )));
+        let mid_cursor = mid_events.last().unwrap().seq;
+
+        // Approve & resume streaming (non-blocking).
+        let AgentSessionResponse::Run { run: resumed_run } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::Control {
+                    run_id: run.id.clone(),
+                    action: SessionControlAction::ResolveApproval {
+                        call_id: "call-shot".into(),
+                        decision_id: "dec-1".into(),
+                        allow: true,
+                    },
+                },
+            )
+            .expect("resolve approval")
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(resumed_run.state, DurableRunState::Running);
+
+        // Delta 3 (rev 2 -> 3): approval cleared, tool completed with media, final text + completion.
+        let d3 = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 3,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Checking layout... Done!", "streaming": false, "terminalState": "completed",
+                "sequence": 1, "updatedSequence": 3
+            }],
+            "activities": [{
+                "id": "a-1", "turnId": "turn-1", "itemId": "call-shot", "kind": "tool",
+                "label": "browser_screenshot", "status": "completed",
+                "detail": { "path": "shot.png" }, "output": "Captured",
+                "media": [{ "mimeType": "image/png", "dataBase64": "iVBORw0KGgo=", "alt": "Preview" }],
+                "sequence": 2, "updatedSequence": 3
+            }],
+            "approvals": [], "questions": [],
+            "turns": [{ "id": "turn-1", "status": "completed", "startedAtSequence": 1, "completedAtSequence": 3, "partIds": ["m-1", "a-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": null, "terminalState": "completed", "usage": null,
+            "presentation": { "phase": "ready", "terminalState": "completed", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+        dispatcher.handle_frame(
+            SessionFrame::Delta {
+                subscription_id: "sub-1".into(),
+                stream_id: "stream-A".into(),
+                base_revision: 2,
+                revision: 3,
+                control: Box::new(SessionControl::default()),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d2, &d3)),
+                session: session_meta(),
+            },
+            &control,
+        );
+
+        let AgentSessionResponse::Events {
+            events: tail_events,
+        } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::PollEvents {
+                    run_id: run.id.clone(),
+                    after_seq: mid_cursor,
+                },
+            )
+            .expect("tail events")
+        else {
+            panic!("expected Events");
+        };
+        assert!(tail_events.iter().any(|e| matches!(
+            &e.kind,
+            RunEventKind::ToolCompleted { tool } if tool.media.len() == 1 && tool.media[0].mime_type == "image/png"
+        )));
+        assert!(tail_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == " Done!")));
+        assert!(matches!(
+            tail_events.last().map(|e| &e.kind),
+            Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Succeeded && run.assistant_text == "Checking layout... Done!"
+        ));
+
+        // CRITICAL INVARIANT: ZERO ResumeSession calls on the hot path, and every Delta acknowledged!
+        assert_eq!(*control.resync_calls.lock().unwrap(), 0);
+        let ack_revs: Vec<i64> = control
+            .acks
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|a| a.revision)
+            .collect();
+        assert_eq!(ack_revs, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn session_frame_dispatcher_recovers_with_one_shot_resync_on_gap_or_resync_required() {
+        use crate::agent::contract::display_state::{
+            create_agent_display_patch, create_empty_agent_display,
+        };
+        use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
+        use crate::agent::contract::session_port::RunEventKind;
+        use crate::workspace::hosts::agent_session::protocol::{
+            AgentSessionRequest, AgentSessionResponse,
+        };
+        use crate::workspace::hosts::agent_session::HostAgentSessionService;
+
+        let dispatcher = Arc::new(SessionFrameDispatcher::new());
+        let d0 = create_empty_agent_display();
+        dispatcher
+            .register_subscription(
+                "/tmp/repo".into(),
+                "agent-sess-gap".into(),
+                Some("inst-1".into()),
+                "sub-gap".into(),
+                &make_snapshot("agent-sess-gap", "stream-1", 0, d0.clone()),
+            )
+            .expect("register baseline");
+
+        let service = HostAgentSessionService::new(Arc::new(DispatcherAttachExecutor {
+            dispatcher: dispatcher.clone(),
+            subscription_id: "sub-gap".into(),
+        }));
+        let AgentSessionResponse::Run { run } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::Submit {
+                    turn: SubmitTurn {
+                        request_id: "req-gap-1".into(),
+                        provider_id: Some("puppyone-agent".into()),
+                        parts: vec![InputPart::Text { text: "Go".into() }],
+                        ..Default::default()
+                    },
+                },
+            )
+            .expect("submit")
+        else {
+            panic!("expected Run");
+        };
+
+        let d_resync1 = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 5,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Recovered ", "streaming": true, "terminalState": null,
+                "sequence": 1, "updatedSequence": 5
+            }],
+            "activities": [], "approvals": [], "questions": [],
+            "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": "turn-1", "terminalState": null, "usage": null,
+            "presentation": { "phase": "running", "terminalState": "running", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+        let d_cont = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 6,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Recovered seamlessly", "streaming": true, "terminalState": null,
+                "sequence": 1, "updatedSequence": 6
+            }],
+            "activities": [], "approvals": [], "questions": [],
+            "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": "turn-1", "terminalState": null, "usage": null,
+            "presentation": { "phase": "running", "terminalState": "running", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+        let d_final = make_display(json!({
+            "schemaVersion": 1, "sessionState": "active", "lastSequence": 8,
+            "history": { "coverage": "complete", "reason": null },
+            "displayWindow": { "truncated": false }, "missingRanges": [],
+            "messages": [{
+                "id": "m-1", "turnId": "turn-1", "itemId": null, "role": "assistant",
+                "text": "Recovered seamlessly!", "streaming": false, "terminalState": "completed",
+                "sequence": 1, "updatedSequence": 8
+            }],
+            "activities": [], "approvals": [], "questions": [],
+            "turns": [{ "id": "turn-1", "status": "completed", "startedAtSequence": 1, "completedAtSequence": 8, "partIds": ["m-1"] }],
+            "parts": [], "rows": [], "connectionStatus": null,
+            "runningTurnId": null, "terminalState": "completed", "usage": null,
+            "presentation": { "phase": "ready", "terminalState": "completed", "pendingPrompt": null, "submitting": false, "stopping": false }
+        }));
+
+        let control = RecordingFeedControl::new(vec![
+            make_snapshot("agent-sess-gap", "stream-1", 5, d_resync1.clone()),
+            make_snapshot("agent-sess-gap", "stream-2", 8, d_final.clone()),
+        ]);
+
+        // 1. Revision gap (`base_revision: 4 != 0`) triggers ONE-SHOT resync to rev 5.
+        dispatcher.handle_frame(
+            SessionFrame::Delta {
+                subscription_id: "sub-gap".into(),
+                stream_id: "stream-1".into(),
+                base_revision: 4,
+                revision: 5,
+                control: Box::new(SessionControl::default()),
+                display_patch: DisplayPatch::from_validated_value(json!({})),
+                session: Box::new(SessionMetadata {
+                    id: "agent-sess-gap".into(),
+                    ..Default::default()
+                }),
+            },
+            &control,
+        );
+        assert_eq!(*control.resync_calls.lock().unwrap(), 1);
+
+        // 2. Subsequent contiguous Delta (rev 5 -> 6) applies in-memory with ZERO extra resync!
+        dispatcher.handle_frame(
+            SessionFrame::Delta {
+                subscription_id: "sub-gap".into(),
+                stream_id: "stream-1".into(),
+                base_revision: 5,
+                revision: 6,
+                control: Box::new(SessionControl::default()),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(
+                    &d_resync1,
+                    &d_cont,
+                )),
+                session: Box::new(SessionMetadata {
+                    id: "agent-sess-gap".into(),
+                    ..Default::default()
+                }),
+            },
+            &control,
+        );
+        assert_eq!(*control.resync_calls.lock().unwrap(), 1);
+
+        // 3. Explicit `ResyncRequired` triggers ONE-SHOT resync to rev 8 (terminal).
+        dispatcher.handle_frame(
+            SessionFrame::ResyncRequired {
+                subscription_id: "sub-gap".into(),
+                stream_id: "stream-2".into(),
+                revision: 8,
+            },
+            &control,
+        );
+        assert_eq!(*control.resync_calls.lock().unwrap(), 2);
+
+        let AgentSessionResponse::Events { events } = service
+            .handle(
+                "folder-1",
+                AgentSessionRequest::PollEvents {
+                    run_id: run.id.clone(),
+                    after_seq: 0,
+                },
+            )
+            .expect("events")
+        else {
+            panic!("expected Events");
+        };
+        let deltas: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                RunEventKind::TextDelta { delta } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, vec!["Recovered ", "seamlessly", "!"]);
+        assert!(matches!(
+            events.last().map(|e| &e.kind),
+            Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Succeeded && run.assistant_text == "Recovered seamlessly!"
+        ));
+    }
+
+    #[test]
+    fn runtime_host_agent_executor_streams_incremental_deltas_over_real_russh() {
+        use crate::agent::contract::session_port::{RunEventKind, apply_run_event};
+
+        struct StreamingDriver {
+            seen_roots: Mutex<Vec<PathBuf>>,
+        }
+
+        impl HostRuntimeDriver for StreamingDriver {
+            fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
+                Ok(vec![ProviderCapability {
+                    id: "puppyone-agent".into(),
+                    display_name: "PuppyOne Agent".into(),
+                    ..Default::default()
+                }])
+            }
+
+            fn run_turn(
+                &self,
+                _: &Path,
+                _: &HostExecutionContext,
+            ) -> Result<HostExecutionOutput, SessionPortError> {
+                unreachable!("uses start_turn")
+            }
+
+            fn resolve_approval(
+                &self,
+                _: &Path,
+                _: &str,
+                _: &str,
+                _: bool,
+            ) -> Result<Option<HostExecutionOutput>, SessionPortError> {
+                Ok(None)
+            }
+
+            fn start_turn(
+                &self,
+                root_path: &Path,
+                _ctx: &HostExecutionContext,
+                sink: HostRunSink,
+            ) -> Result<HostExecutionMode, SessionPortError> {
+                self.seen_roots.lock().unwrap().push(root_path.to_path_buf());
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    sink.emit(RunEventKind::TextDelta {
+                        delta: "Stream ".into(),
+                    });
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    sink.emit(RunEventKind::TextDelta {
+                        delta: "ready!".into(),
+                    });
+                    sink.finish(DurableRunState::Succeeded, None);
+                });
+                Ok(HostExecutionMode::Streaming)
+            }
+
+            fn stop_run(&self, _: &Path, _: &str) -> Result<(), SessionPortError> {
+                Ok(())
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let canonical = temp.path().canonicalize().unwrap();
+        let driver = Arc::new(StreamingDriver {
+            seen_roots: Mutex::default(),
+        });
+        let executor = Arc::new(RuntimeHostAgentExecutor::new(driver.clone()));
+        let cloud = fake_with_agent_executor(canonical.clone(), executor);
+        let hosts = Hosts::new(cloud);
+        let port = runtime()
+            .block_on(hosts.agent_session_port(FOLDER))
+            .expect("Channel 1 port");
+
+        let mut replica = port
+            .submit(SubmitTurn {
+                request_id: "req-stream-russh-1".into(),
+                provider_id: Some("puppyone-agent".into()),
+                parts: vec![InputPart::Text {
+                    text: "Stream test".into(),
+                }],
+                ..Default::default()
+            })
+            .expect("immediate submit");
+        assert_eq!(replica.state, DurableRunState::Running);
+        assert_eq!(replica.sequence, 0);
+
+        let mut observed_chunks = Vec::new();
+        while !replica.state.is_terminal() {
+            let batch = port
+                .poll_events(&replica.id, replica.sequence)
+                .expect("long-poll events");
+            for ev in &batch {
+                if let RunEventKind::TextDelta { delta } = &ev.kind {
+                    observed_chunks.push(delta.clone());
+                }
+                apply_run_event(&mut replica, ev);
+            }
+        }
+        assert_eq!(observed_chunks, vec!["Stream ", "ready!"]);
+        assert_eq!(replica.assistant_text, "Stream ready!");
+        assert_eq!(replica.state, DurableRunState::Succeeded);
+        assert_eq!(driver.seen_roots.lock().unwrap().as_slice(), &[canonical]);
     }
 }

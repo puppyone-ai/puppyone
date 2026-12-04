@@ -17,10 +17,12 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(60);
-const MAX_EMPTY_POLLS_AFTER_ACTIVE: usize = 300;
+/// Minimum backoff when a non-long-polling backend returns an empty poll immediately.
+/// Long-polling backends (Remote Host `russh`, Local `Condvar`, Cloud SSE) return
+/// immediately on live deltas or after their server timeout, adding zero extra delay.
+const EMPTY_POLL_BACKOFF: Duration = Duration::from_millis(25);
 
 /// Immutable UI snapshot projected from [`UnifiedSessionController`].
 #[derive(Clone, Debug)]
@@ -121,7 +123,6 @@ impl ControllerCore {
     }
 
     fn poll_until_settled(self: &Arc<Self>, run_id: &str) {
-        let mut empty_polls = 0usize;
         while !self.closed.load(Ordering::SeqCst) {
             let after_seq = self
                 .cursors
@@ -130,6 +131,7 @@ impl ControllerCore {
                 .get(run_id)
                 .copied()
                 .unwrap_or(0);
+            let started = Instant::now();
             let events = match self.port.poll_events(run_id, after_seq) {
                 Ok(events) => events,
                 Err(err) => {
@@ -148,14 +150,15 @@ impl ControllerCore {
                     .is_none_or(|r| {
                         r.state.is_terminal() || r.state == DurableRunState::WaitingApproval
                     });
-                if settled || empty_polls >= MAX_EMPTY_POLLS_AFTER_ACTIVE {
+                if settled || self.closed.load(Ordering::SeqCst) {
                     return;
                 }
-                empty_polls += 1;
-                std::thread::sleep(POLL_INTERVAL);
+                let elapsed = started.elapsed();
+                if elapsed < EMPTY_POLL_BACKOFF {
+                    std::thread::sleep(EMPTY_POLL_BACKOFF - elapsed);
+                }
                 continue;
             }
-            empty_polls = 0;
             let mut mutated = false;
             let mut max_seq = after_seq;
             let mut reached_pause_or_end = false;

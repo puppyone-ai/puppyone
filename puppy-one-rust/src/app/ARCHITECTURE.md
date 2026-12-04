@@ -88,6 +88,24 @@ to every machine exclusively across **two parallel logical channels**
      `HostService::set_agent_executor` / `process::run_with_agent_executor` at
      the composition root so Remote Host `russh` sessions drive real host-installed
      Agent runtimes strictly within host-resolved granted folder roots.
+   - **Non-blocking event-driven Channel 1 streaming** (zero whole-turn blocking
+     and zero `ResumeSession` polling on the hot path):
+     - `po-contracts`'s `IncrementalRunProjector` diffs live `AgentProjection`
+       snapshots (updated in-memory via `AgentProjection::apply(&display_patch)`)
+       into UTF-8-safe `TextDelta`, `ToolStarted`/`ToolUpdated`/`ToolCompleted`
+       (preserving `ActivityMedia`), `StateChanged`, and `Terminal` events.
+     - `features/hosts/agent_executor.rs` (`SessionFrameDispatcher` +
+       `AgentHostRuntimeDriver`) attaches via `AttachSession`, consumes
+       `SessionFrame::Delta` in strict FIFO order on a dedicated worker thread,
+       emits incremental deltas straight into `HostRunSink`, and sends
+       `AcknowledgeFeed` per frame — reserving one-shot `ResumeSession` strictly
+       for `ResyncRequired` / revision-gap recovery.
+     - `HostAgentSessionService` and `LocalAgentSessionPort` return immediately
+       from `Submit` / `ResolveApproval` in `HostExecutionMode::Streaming` /
+       `LocalExecutionMode::Streaming` and wake long-polling `PollEvents` clients
+       via lost-wakeup-free `Condvar` epochs (re-checking `Capability::Agent` and
+       connection liveness during wait), while `Control(Stop)` interrupts
+       mid-stream and ignores stale late worker writes.
 
 ### Crate & Directory Layering (Compiler-Enforced Downward Dependencies)
 
