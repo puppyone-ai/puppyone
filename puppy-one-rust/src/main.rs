@@ -80,11 +80,19 @@ fn main() {
         return;
     }
     // PuppyOne Host: no windows, its own state and lock; it keeps sharing
-    // this computer's folders after the App quits.
+    // this computer's folders after the App quits, and serves Channel 1
+    // (`puppyone-agent-session`) backed by `po-agent`'s real `AgentHostHandle`.
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
-        std::process::exit(workspace::hosts::process::run(
-            &platform::data_dir(),
-            &platform::build_identity::current().version,
+        let data_dir = platform::data_dir();
+        let version = platform::build_identity::current().version.clone();
+        let executor = features::hosts::build_runtime_host_agent_executor(
+            data_dir.clone(),
+            version.clone(),
+        );
+        std::process::exit(workspace::hosts::process::run_with_agent_executor(
+            &data_dir,
+            &version,
+            Some(executor),
         ));
     }
     let isolated = std::env::var_os("PUPPYONE_LAB").is_some()

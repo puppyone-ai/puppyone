@@ -15,6 +15,7 @@ use crate::agent::contract::session_port::{
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, LAUNCHERS};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -26,10 +27,17 @@ use tokio::sync::mpsc;
 /// snapshot for severely lagging cursors.
 const MAX_RETAINED_EVENTS_PER_RUN: usize = 512;
 
+/// Authoritative host-side resolver mapping a granted `folder_id` to its local
+/// canonical root path (never supplied by the remote peer).
+pub type RootResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
 /// Input passed to a [`HostAgentExecutor`] for one admitted turn.
 #[derive(Clone, Debug)]
 pub struct HostExecutionContext {
     pub folder_id: String,
+    /// Host-resolved local folder root when the grant is active and admits
+    /// `Capability::Agent`. Never supplied by the remote peer.
+    pub folder_root: Option<PathBuf>,
     pub run_id: String,
     pub session_id: String,
     pub turn: SubmitTurn,
@@ -192,6 +200,17 @@ impl HostAgentSessionService {
         folder_id: &str,
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
+        self.handle_with_root(folder_id, None, request)
+    }
+
+    /// Handles one typed [`AgentSessionRequest`] scoped strictly to `folder_id`
+    /// with the host's authoritative `folder_root` resolved from the active grant.
+    pub fn handle_with_root(
+        &self,
+        folder_id: &str,
+        folder_root: Option<PathBuf>,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
         match request {
             AgentSessionRequest::Capabilities => Ok(AgentSessionResponse::Capabilities {
                 capabilities: self.capabilities(),
@@ -268,7 +287,7 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Events { events })
             }
             AgentSessionRequest::Submit { turn } => {
-                let run = self.submit_turn(folder_id, turn)?;
+                let run = self.submit_turn(folder_id, folder_root, turn)?;
                 Ok(AgentSessionResponse::Run { run })
             }
             AgentSessionRequest::Control { run_id, action } => {
@@ -281,6 +300,7 @@ impl HostAgentSessionService {
     fn submit_turn(
         &self,
         folder_id: &str,
+        folder_root: Option<PathBuf>,
         turn: SubmitTurn,
     ) -> Result<DurableRun, SessionPortError> {
         let caps = self.capabilities();
@@ -352,6 +372,7 @@ impl HostAgentSessionService {
 
         let outcome = self.executor.execute(HostExecutionContext {
             folder_id: folder_id.to_owned(),
+            folder_root,
             run_id: run_id.clone(),
             session_id,
             turn,
@@ -581,6 +602,7 @@ pub async fn serve<S>(
     stream: S,
     service: Arc<HostAgentSessionService>,
     folder: String,
+    resolve_root: RootResolver,
     allow: Allow,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -625,6 +647,7 @@ pub async fn serve<S>(
 
         let service = service.clone();
         let folder = folder.clone();
+        let resolve_root = resolve_root.clone();
         let allow = allow.clone();
         let send = send.clone();
         let inflight = inflight.clone();
@@ -635,7 +658,8 @@ pub async fn serve<S>(
                         "folder.agent capability is revoked or unavailable.",
                     ));
                 }
-                service.handle(&folder, frame.request)
+                let folder_root = resolve_root(&folder);
+                service.handle_with_root(&folder, folder_root, frame.request)
             })
             .await
             .unwrap_or_else(|_| Err(SessionPortError::unavailable("Host session worker panicked.")));

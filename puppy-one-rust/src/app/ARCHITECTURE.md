@@ -78,6 +78,16 @@ to every machine exclusively across **two parallel logical channels**
      own `cloud-pi` while personal machines also expose Claude/Codex/Cursor/ACP)
      are expressed strictly as `MachineCapabilities` data — never as separate
      chat UI implementations.
+   - `features/chat_session/{controller,conversation,presentation,item}.rs`
+     implements the unified `UnifiedSessionController`, `UnifiedChatConversation`,
+     and `UnifiedChatItem` (`AgentBenchItem`) directly over `Arc<dyn AgentSessionPort>`
+     and `Option<WorkspaceMediaSource>` (verified by the 3-machine parity suite in
+     `features/chat_session/tests.rs`).
+   - `main.rs` wires `features/hosts/agent_executor.rs` (`RuntimeHostAgentExecutor`
+     backed by `po-agent`'s `AgentHostHandle`) into `po-workspace`'s
+     `HostService::set_agent_executor` / `process::run_with_agent_executor` at
+     the composition root so Remote Host `russh` sessions drive real host-installed
+     Agent runtimes strictly within host-resolved granted folder roots.
 
 ### Crate & Directory Layering (Compiler-Enforced Downward Dependencies)
 

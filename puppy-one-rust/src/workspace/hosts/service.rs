@@ -128,6 +128,7 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
+    agent_executor: Mutex<Option<Arc<dyn super::agent_session::HostAgentExecutor>>>,
     app_version: String,
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
@@ -193,10 +194,16 @@ impl HostService {
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
+            agent_executor: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
             serial: Mutex::new(()),
         })
+    }
+    /// Attaches a host-side Channel 1 [`super::agent_session::HostAgentExecutor`]
+    /// supplied by the composition root (e.g. `po-agent`'s `AgentHostHandle`).
+    pub fn set_agent_executor(&self, executor: Arc<dyn super::agent_session::HostAgentExecutor>) {
+        *self.agent_executor.lock().unwrap() = Some(executor);
     }
     pub fn set_notify(&self, notify: Notify) {
         *self.notify.lock().unwrap() = Some(notify);
@@ -356,8 +363,14 @@ impl HostService {
             .sandbox
             .clone()
             .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
+        let executor = self
+            .agent_executor
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Arc::new(super::agent_session::DefaultHostAgentExecutor));
         ssh.agent_sessions = Some(Arc::new(
-            super::agent_session::HostAgentSessionService::with_default_executor(),
+            super::agent_session::HostAgentSessionService::new(executor),
         ));
         *services.ssh.lock().unwrap() = Some(ssh.clone());
         services.connector.connect(owner, ssh);

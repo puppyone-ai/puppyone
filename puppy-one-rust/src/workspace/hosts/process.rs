@@ -33,9 +33,24 @@ pub fn keys() -> Keys {
 /// does any host while the release gate is closed (a login entry an earlier
 /// build wrote keeps starting it).
 pub fn run(app_data: &Path, app_version: &str) -> i32 {
-    run_gated(app_data, app_version, super::AVAILABLE)
+    run_with_agent_executor(app_data, app_version, None)
 }
-fn run_gated(app_data: &Path, app_version: &str, available: bool) -> i32 {
+
+/// Runs PuppyOne Host with an optional composition-root Channel 1
+/// [`super::agent_session::HostAgentExecutor`] (driving `po-agent` runtimes).
+pub fn run_with_agent_executor(
+    app_data: &Path,
+    app_version: &str,
+    executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
+) -> i32 {
+    run_gated(app_data, app_version, super::AVAILABLE, executor)
+}
+fn run_gated(
+    app_data: &Path,
+    app_version: &str,
+    available: bool,
+    executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
+) -> i32 {
     if !available {
         return 0;
     }
@@ -61,6 +76,9 @@ fn run_gated(app_data: &Path, app_version: &str, available: bool) -> i32 {
             keys(),
             Mechanism::detect(),
         );
+        if let Some(executor) = executor {
+            host.set_agent_executor(executor);
+        }
         let starting = host.clone();
         let _ = tokio::task::spawn_blocking(move || starting.start()).await;
         // `powerMonitor`: sleep drops the device connection, waking
@@ -199,7 +217,7 @@ mod tests {
     #[test]
     fn a_host_starts_only_in_the_rollout_and_only_once() {
         let temp = tempfile::tempdir().unwrap();
-        assert_eq!(run_gated(temp.path(), "0.4.0", false), 0);
+        assert_eq!(run_gated(temp.path(), "0.4.0", false, None), 0);
         assert!(!state_dir(temp.path()).exists());
         let dir = state_dir(temp.path());
         let host = HostService::new(
@@ -223,7 +241,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let token = std::fs::read_to_string(control::paths(&dir).1).unwrap();
-        assert_eq!(run_gated(temp.path(), "0.4.0", true), 0);
+        assert_eq!(run_gated(temp.path(), "0.4.0", true, None), 0);
         // The serving host kept its token: nothing replaced it.
         assert_eq!(
             std::fs::read_to_string(control::paths(&dir).1).unwrap(),

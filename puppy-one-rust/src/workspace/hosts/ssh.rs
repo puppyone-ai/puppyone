@@ -405,10 +405,20 @@ impl server::Handler for Connection {
                 let (host, folder) = (host.clone(), folder.clone());
                 Arc::new(move |capability| host.allows(&folder, Some(capability)))
             };
+            let resolve_root: super::agent_session::server::RootResolver = {
+                let folders = host.folders.clone();
+                Arc::new(move |fid| {
+                    folders
+                        .resolve(fid)
+                        .filter(|g| g.active && g.capabilities.contains(&Capability::Agent))
+                        .map(|g| g.root)
+                })
+            };
             tokio::spawn(super::agent_session::server::serve(
                 channel.into_stream(),
                 service,
                 folder,
+                resolve_root,
                 allow,
             ));
             return Ok(());

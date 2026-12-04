@@ -5,10 +5,15 @@
 //! account. Opening another computer's folder needs no device key, so it
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
+mod agent_executor;
 mod computer_access;
 mod link;
 mod recents;
 mod tools;
+#[allow(unused_imports)]
+pub use agent_executor::{
+    HostRuntimeDriver, RuntimeHostAgentExecutor, build_runtime_host_agent_executor,
+};
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]
 pub use link::HostStatus;
