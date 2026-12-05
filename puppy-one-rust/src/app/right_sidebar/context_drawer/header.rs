@@ -1,0 +1,389 @@
+//! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
+use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
+use crate::{
+    app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
+    features::settings::AdeFilesView,
+    localization::t as tr,
+    theme::{self, metric},
+    ui::{
+        appearance::ActiveAppearance,
+        components::{
+            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon, tooltip,
+        },
+    },
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{base::h_flex, component::Sizable as _};
+
+impl ContextDrawer {
+    /// Row 1 (`v3.html` Design B, streamlined):
+    /// `[ComputerMark 20px] [ComputerName] [•]   Files  Screen         ···`
+    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
+        let ty = theme::ty().left;
+        let computer = self.resolve_computer(cx);
+        let hosted = computer.hosted;
+        let git_status = if hosted {
+            GitTitlebarStatus::default()
+        } else {
+            GitTitlebarStatus::of(self.context.source_control.read(cx))
+        };
+        let changes_count = git_status.conflicts + git_status.local;
+
+        let selected_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.92)
+        } else {
+            t.selected
+        };
+        let selected_hover_bg = if t.agent_stage { t.hover } else { t.selected };
+        let unselected_hover_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.65)
+        } else {
+            t.hover
+        };
+
+        let tab_pill = |id: &'static str,
+                        selector: &'static str,
+                        selected: bool,
+                        label: String| {
+            let fg = if selected { t.text } else { t.muted };
+            let bg = if selected {
+                selected_bg
+            } else {
+                theme::fade(t.hover, 0.)
+            };
+            let hover_bg = if selected {
+                selected_hover_bg
+            } else {
+                unselected_hover_bg
+            };
+            h_flex()
+                .id(id)
+                .debug_selector(move || selector.into())
+                .h(px(theme::control_compact()))
+                .px(px(8.))
+                .gap(px(4.))
+                .items_center()
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .bg(bg)
+                .text_size(px(ty.content))
+                .line_height(px(ty.line_height))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(fg)
+                .cursor(theme::navigation_cursor())
+                .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                .child(div().max_w(px(110.)).truncate().child(label))
+        };
+
+        let files_selected = matches!(
+            self.surface,
+            Surface::Files | Surface::Preview | Surface::Browser
+        );
+        let show_screen_tab = self.screen_available(cx);
+        let screen_selected = show_screen_tab && self.surface == Surface::Screen;
+        let history_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
+        let settings_selected = self.surface == Surface::ComputerSettings;
+        let secondary_selected = history_selected || settings_selected;
+
+        let files_tab = tab_pill(
+            "inspector-tab-files",
+            "inspector-tab-files",
+            files_selected,
+            tr("puppytwo.inspector.files").to_owned(),
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
+
+        let screen_tab = show_screen_tab.then(|| {
+            tab_pill(
+                "inspector-tab-screen",
+                "inspector-tab-screen",
+                screen_selected,
+                tr("puppytwo.inspector.screen").to_owned(),
+            )
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenScreen)))
+        });
+
+        let history_badge = (!hosted && changes_count > 0).then(|| {
+            if changes_count > 99 {
+                "99+".to_owned()
+            } else {
+                changes_count.to_string()
+            }
+        });
+        let history_label = if hosted {
+            tr("puppytwo.inspector.history").to_owned()
+        } else {
+            tr("puppytwo.inspector.changes").to_owned()
+        };
+
+        let current_view = self.files_browser.read(cx).view_mode(cx);
+        let computer_chip = h_flex()
+            .id("inspector-computer-identity")
+            .debug_selector(|| "inspector-computer-identity".into())
+            .min_w(px(18.))
+            .flex_shrink(1.)
+            .overflow_hidden()
+            .h(px(theme::control_compact()))
+            .px(px(4.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .cursor(theme::navigation_cursor())
+            .hover(move |s| s.bg(unselected_hover_bg))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.files_browser.update(cx, |fb, cx| fb.go_root(cx));
+                cx.emit(ContextDrawerEvent::OpenFiles);
+            }))
+            .child(
+                div().flex_none().child(
+                    ComputerMark::from_identity(&computer.identity)
+                        .size(18.)
+                        .busy(computer.busy, format!("drawer-computer-{}", computer.key)),
+                ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .max_w(px(140.))
+                    .truncate()
+                    .text_size(px(ty.content))
+                    .line_height(px(ty.line_height))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .child(computer.label),
+            )
+            .when(computer.running, |d| {
+                d.child(
+                    div()
+                        .id("inspector-computer-running-dot")
+                        .size(px(6.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(t.success)
+                        .tooltip(tooltip(tr("puppytwo.inspector.statusRunning"))),
+                )
+            });
+
+        let more_highlighted = self.actions_menu_open || secondary_selected;
+        let actions_trigger = gpui_kit::base::Button::new("inspector-computer-more")
+            .debug_selector(|| "inspector-computer-more".into())
+            .w(px(theme::control_compact()))
+            .h(px(theme::control_compact()))
+            .flex_none()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .when(more_highlighted, |d| d.bg(selected_bg))
+            .hover(move |s| {
+                s.bg(if more_highlighted {
+                    selected_hover_bg
+                } else {
+                    unselected_hover_bg
+                })
+            })
+            .tooltip(tooltip(tr("puppytwo.inspector.computerActions")))
+            .child(
+                Icon::new("ellipsis")
+                    .with_size(px(15.))
+                    .stroke(1.7)
+                    .color(if more_highlighted { t.text } else { t.muted }),
+            );
+
+        let host = cx.weak_entity();
+        let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
+            .anchor(Anchor::TopRight)
+            .offset(px(metric::MENU_PADDING))
+            .open(self.actions_menu_open)
+            .on_open_change({
+                let host = host.clone();
+                move |opened, _, cx| {
+                    let _ = host.update(cx, |s, cx| {
+                        if s.actions_menu_open != *opened {
+                            s.actions_menu_open = *opened;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .trigger(actions_trigger)
+            .menu(move |menu, _, _| {
+                let mut menu = menu
+                    .variant(MenuVariant::SidebarAction)
+                    .min_w(px(192.))
+                    .keyboard_navigation();
+                for (mode, selector, icon_name, label_key) in [
+                    (
+                        AdeFilesView::Grid,
+                        "inspector-menu-view-grid",
+                        "layout-grid",
+                        "ade.files.view.icons",
+                    ),
+                    (
+                        AdeFilesView::List,
+                        "inspector-menu-view-list",
+                        "list",
+                        "ade.files.view.list",
+                    ),
+                    (
+                        AdeFilesView::Tree,
+                        "inspector-menu-view-tree",
+                        "list-tree",
+                        "ade.files.view.outline",
+                    ),
+                ] {
+                    let host = host.clone();
+                    menu = menu.item(
+                        MenuItem::new(tr(label_key))
+                            .selector(selector)
+                            .icon(icon_name)
+                            .checked(current_view == mode)
+                            .on_click(move |_, cx| {
+                                let _ = host.update(cx, |s, cx| {
+                                    s.actions_menu_open = false;
+                                    s.files_browser
+                                        .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
+                                    cx.emit(ContextDrawerEvent::OpenFiles);
+                                });
+                            }),
+                    );
+                }
+                menu = menu.separator();
+                let open_history = {
+                    let host = host.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = host.update(cx, |s, cx| {
+                            s.actions_menu_open = false;
+                            cx.emit(ContextDrawerEvent::OpenHistory);
+                        });
+                    }
+                };
+                let mut history_item = MenuItem::new(history_label.clone())
+                    .selector("inspector-menu-history")
+                    .icon(if hosted { "history" } else { "git-branch" })
+                    .checked(history_selected)
+                    .on_click(open_history);
+                if let Some(count) = history_badge.clone() {
+                    history_item = history_item.detail(count);
+                }
+                let open_inline_settings = {
+                    let host = host.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = host.update(cx, |s, cx| {
+                            s.actions_menu_open = false;
+                            cx.emit(ContextDrawerEvent::OpenComputerSettings);
+                        });
+                    }
+                };
+                menu = menu
+                    .item(history_item)
+                    .item(
+                        MenuItem::new(tr("puppytwo.inspector.settings"))
+                            .selector("inspector-menu-settings")
+                            .icon("settings")
+                            .checked(settings_selected)
+                            .on_click(open_inline_settings),
+                    )
+                    .separator();
+                if hosted {
+                    let open_cloud = {
+                        let host = host.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.actions_menu_open = false;
+                                cx.emit(ContextDrawerEvent::OpenCloudComputerSettings);
+                            });
+                        }
+                    };
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.inspector.cloudComputerSettings"))
+                            .icon("monitor")
+                            .on_click(open_cloud),
+                    );
+                } else {
+                    let publish = {
+                        let host = host.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.actions_menu_open = false;
+                                cx.emit(ContextDrawerEvent::BackUpToCloud);
+                            });
+                        }
+                    };
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.inspector.publishToCloud"))
+                            .product_icon(ProductIcon::Cloud)
+                            .on_click(publish),
+                    );
+                }
+                let open_project_settings = {
+                    let host = host.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = host.update(cx, |s, cx| {
+                            s.actions_menu_open = false;
+                            cx.emit(ContextDrawerEvent::OpenProjectSettings);
+                        });
+                    }
+                };
+                let collapse = {
+                    let host = host.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = host.update(cx, |s, cx| {
+                            s.actions_menu_open = false;
+                            cx.emit(ContextDrawerEvent::Collapse);
+                        });
+                    }
+                };
+                menu.item(
+                    MenuItem::new(tr("shell.navigation.projectSettings"))
+                        .icon("sliders-horizontal")
+                        .on_click(open_project_settings),
+                )
+                .separator()
+                .item(
+                    MenuItem::new(tr("puppytwo.inspector.collapse"))
+                        .icon("panel-right")
+                        .on_click(collapse),
+                )
+            });
+
+        let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
+        let spacer: AnyElement = if hidden_header {
+            title_bar::drag_area("header-drag-inspector")
+                .flex_1()
+                .min_w_0()
+                .into_any_element()
+        } else {
+            div().flex_1().min_w_0().into_any_element()
+        };
+
+        h_flex()
+            .id("inspector-drawer-header")
+            .debug_selector(|| "inspector-drawer-header".into())
+            .w_full()
+            .h(px(INSPECTOR_HEADER_HEIGHT))
+            .flex_shrink_0()
+            .pl(px(10.))
+            .pr(px(8.))
+            .items_center()
+            .gap(px(6.))
+            .border_b_1()
+            .border_color(t.divider)
+            .child(computer_chip)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml(px(4.))
+                    .items_center()
+                    .gap(px(2.))
+                    .child(files_tab)
+                    .when_some(screen_tab, |d, tab| d.child(tab)),
+            )
+            .child(spacer)
+            .child(actions_menu)
+            .into_any_element()
+    }
+
+}
