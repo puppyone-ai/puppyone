@@ -335,11 +335,7 @@ impl Client {
     }
 
     /// Start headless PKCE OAuth inside the caller's Personal Agent VM.
-    pub fn start_auth(
-        &self,
-        project_id: &str,
-        agent_id: CliAgentId,
-    ) -> Result<CloudCliAuthStart> {
+    pub fn start_auth(&self, project_id: &str, agent_id: CliAgentId) -> Result<CloudCliAuthStart> {
         let path = format!(
             "/projects/{}/workbench/personal-agent/agents/{}/auth/start",
             services::segment(project_id)?,
@@ -519,7 +515,9 @@ impl LoopbackOAuthRelay {
 const MAX_LOOPBACK_REQUEST_BYTES: usize = 8192;
 const LOOPBACK_READ_DEADLINE: Duration = Duration::from_secs(5);
 
-fn read_request_line(stream: &mut TcpStream) -> std::result::Result<Option<String>, LoopbackRelayError> {
+fn read_request_line(
+    stream: &mut TcpStream,
+) -> std::result::Result<Option<String>, LoopbackRelayError> {
     let deadline = Instant::now() + LOOPBACK_READ_DEADLINE;
     let mut accumulated = Vec::with_capacity(512);
     let mut chunk = [0u8; 1024];
@@ -578,7 +576,12 @@ fn handle_loopback_connection(
     let target = parts.next().unwrap_or_default();
 
     if method != "GET" || !target.starts_with('/') {
-        let _ = write_http_response(stream, "400 Bad Request", "text/plain; charset=utf-8", "Bad request");
+        let _ = write_http_response(
+            stream,
+            "400 Bad Request",
+            "text/plain; charset=utf-8",
+            "Bad request",
+        );
         return Err(LoopbackRelayError::MalformedRequest);
     }
 
@@ -820,12 +823,30 @@ mod tests {
         assert_eq!(reqs[0].method, Method::GET);
         assert_eq!(reqs[0].path, "/projects/proj-1/workbench/personal-agent");
         assert_eq!(reqs[1].method, Method::POST);
-        assert_eq!(reqs[1].path, "/projects/proj-1/workbench/personal-agent/open");
-        assert_eq!(reqs[2].path, "/projects/proj-1/workbench/personal-agent/agents");
-        assert_eq!(reqs[3].path, "/projects/proj-1/workbench/personal-agent/agents/claude");
-        assert_eq!(reqs[4].path, "/projects/proj-1/workbench/personal-agent/agents/pi/install");
-        assert_eq!(reqs[5].path, "/projects/proj-1/workbench/personal-agent/runs");
-        assert_eq!(reqs[6].path, "/projects/proj-1/workbench/personal-agent/runs/run-42/stop");
+        assert_eq!(
+            reqs[1].path,
+            "/projects/proj-1/workbench/personal-agent/open"
+        );
+        assert_eq!(
+            reqs[2].path,
+            "/projects/proj-1/workbench/personal-agent/agents"
+        );
+        assert_eq!(
+            reqs[3].path,
+            "/projects/proj-1/workbench/personal-agent/agents/claude"
+        );
+        assert_eq!(
+            reqs[4].path,
+            "/projects/proj-1/workbench/personal-agent/agents/pi/install"
+        );
+        assert_eq!(
+            reqs[5].path,
+            "/projects/proj-1/workbench/personal-agent/runs"
+        );
+        assert_eq!(
+            reqs[6].path,
+            "/projects/proj-1/workbench/personal-agent/runs/run-42/stop"
+        );
     }
 
     #[test]
