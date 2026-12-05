@@ -482,11 +482,14 @@ pub struct ApiRequest {
     pub idempotency_key: Option<String>,
 }
 impl ApiRequest {
-    fn project_endpoint(&self, endpoint: &str) -> bool {
+    fn project_tail(&self) -> Option<&str> {
         self.path
             .strip_prefix("/projects/")
             .and_then(|p| p.split_once('/'))
-            .is_some_and(|(project, tail)| !project.is_empty() && tail == endpoint)
+            .and_then(|(project, tail)| (!project.is_empty()).then_some(tail))
+    }
+    fn project_endpoint(&self, endpoint: &str) -> bool {
+        self.project_tail() == Some(endpoint)
     }
     /// `isSafeSessionRetry`: what may be sent once more under a newer
     /// session of the same account. Reads and the read-only context lookup;
@@ -545,6 +548,20 @@ impl ApiRequest {
     /// save into an unknown outcome, so only a dead connection (10 minutes)
     /// ends one.
     pub fn timeout(&self) -> Duration {
+        if let Some(tail) = self.project_tail() {
+            if tail == "workbench/personal-agent/runs" && self.method == reqwest::Method::POST {
+                return Duration::from_secs(1860);
+            }
+            if tail.starts_with("workbench/personal-agent/agents/")
+                && tail.ends_with("/install")
+                && self.method == reqwest::Method::POST
+            {
+                return Duration::from_secs(420);
+            }
+            if tail.starts_with("workbench/personal-agent/") {
+                return Duration::from_secs(120);
+            }
+        }
         let workbench = self.project_endpoint("workbench");
         if self.project_endpoint("workbench/file") || self.project_endpoint("workbench/files") {
             Duration::from_secs(600)
@@ -594,6 +611,30 @@ mod request_policy_tests {
     fn workbench_waits_and_file_transfers_get_their_own_budgets() {
         for (path, method, wait, seconds) in [
             ("/projects/project-a/workbench", Method::POST, false, 120),
+            (
+                "/projects/project-a/workbench/personal-agent/runs",
+                Method::POST,
+                false,
+                1860,
+            ),
+            (
+                "/projects/project-a/workbench/personal-agent/agents/claude/install",
+                Method::POST,
+                false,
+                420,
+            ),
+            (
+                "/projects/project-a/workbench/personal-agent/open",
+                Method::POST,
+                false,
+                120,
+            ),
+            (
+                "/projects/project-a/workbench/personal-agent",
+                Method::GET,
+                false,
+                15,
+            ),
             ("/projects/project-a/workbench", Method::GET, true, 65),
             ("/projects/project-a/workbench", Method::GET, false, 15),
             ("/projects/project-a/workbench/file", Method::GET, true, 600),

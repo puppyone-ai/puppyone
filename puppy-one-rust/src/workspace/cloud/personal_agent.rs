@@ -516,23 +516,63 @@ impl LoopbackOAuthRelay {
     }
 }
 
+const MAX_LOOPBACK_REQUEST_BYTES: usize = 8192;
+const LOOPBACK_READ_DEADLINE: Duration = Duration::from_secs(5);
+
+fn read_request_line(stream: &mut TcpStream) -> std::result::Result<Option<String>, LoopbackRelayError> {
+    let deadline = Instant::now() + LOOPBACK_READ_DEADLINE;
+    let mut accumulated = Vec::with_capacity(512);
+    let mut chunk = [0u8; 1024];
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LoopbackRelayError::TimedOut);
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                if accumulated.is_empty() {
+                    return Ok(None);
+                }
+                return Err(LoopbackRelayError::MalformedRequest);
+            }
+            Ok(n) => {
+                accumulated.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = accumulated.iter().position(|&b| b == b'\n') {
+                    let line = String::from_utf8_lossy(&accumulated[..pos])
+                        .trim_end_matches('\r')
+                        .to_owned();
+                    return Ok(Some(line));
+                }
+                if accumulated.len() >= MAX_LOOPBACK_REQUEST_BYTES {
+                    return Err(LoopbackRelayError::MalformedRequest);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(LoopbackRelayError::TimedOut);
+            }
+            Err(err) => return Err(LoopbackRelayError::Io(err.to_string())),
+        }
+    }
+}
+
 fn handle_loopback_connection(
     stream: &mut TcpStream,
     port: u16,
 ) -> std::result::Result<Option<String>, LoopbackRelayError> {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut buf = [0u8; 8192];
-    let n = stream
-        .read(&mut buf)
-        .map_err(|e| LoopbackRelayError::Io(e.to_string()))?;
-    if n == 0 {
+    let Some(first_line) = read_request_line(stream)? else {
         return Ok(None);
-    }
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req.lines().next().unwrap_or_default();
+    };
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
@@ -923,5 +963,36 @@ mod tests {
             .wait_for_callback(Duration::from_secs(5), &cancel)
             .unwrap_err();
         assert_eq!(err, LoopbackRelayError::Cancelled);
+    }
+
+    #[test]
+    fn loopback_relay_reassembles_fragmented_tcp_request_line() {
+        let relay = LoopbackOAuthRelay::bind(0).unwrap();
+        let port = relay.port();
+        let cancel = Cancellation::default();
+
+        let sender = thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.set_nodelay(true).unwrap();
+            stream.write_all(b"GET /callback?code=part1").unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(25));
+            stream
+                .write_all(b"_part2&state=st_split HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            stream.flush().unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        });
+
+        let captured = relay
+            .wait_for_callback(Duration::from_secs(5), &cancel)
+            .unwrap();
+        sender.join().unwrap();
+        assert_eq!(
+            captured,
+            format!("http://localhost:{port}/callback?code=part1_part2&state=st_split")
+        );
     }
 }
