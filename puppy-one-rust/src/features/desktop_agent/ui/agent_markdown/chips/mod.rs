@@ -1,8 +1,7 @@
-//! Interactive reference chips and standalone artifact preview cards inside
+//! Interactive reference chips and Claude-style minimal Artifact Cards inside
 //! Agent Markdown answers, driven by the single-source-of-truth
 //! [`crate::agent::contract::session_port::artifact_policy`].
 mod cards;
-mod structured;
 
 use super::ast::{Inline, plain};
 use super::reference::{ReferenceChip, Target, classify_inline_code_path, classify_link};
@@ -244,13 +243,11 @@ fn is_chip_separator(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::artifact_card::html_snapshot_request;
     use super::super::{RenderActions, WorkspaceMediaSource, render_with_actions};
-    use crate::render_service::html_snapshot::{self, RenderedHtml};
     use crate::ui::appearance::ActiveAppearance;
     use gpui::{
-        Bounds, Context, Modifiers, Render, RenderImage, TestAppContext, VisualTestContext, Window,
-        div, prelude::*, px, size,
+        Bounds, Context, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
+        prelude::*, px, size,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -277,7 +274,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn standalone_html_pdf_csv_links_upgrade_to_cards_while_code_stays_chip(
+    fn standalone_html_pdf_csv_links_render_minimal_claude_artifact_cards_while_code_stays_chip(
         cx: &mut TestAppContext,
     ) {
         let html_src =
@@ -312,18 +309,6 @@ mod tests {
         };
 
         let (_, cx) = cx.add_window_view(|_, _| Host { markdown, actions });
-        let palette = cx.read(|app| app.palette());
-        let req = html_snapshot_request(html_src, &palette);
-        let buf = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 128, 255, 255]));
-        let render_img = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
-        html_snapshot::seed_ready_for_tests(
-            &req,
-            RenderedHtml {
-                image: render_img,
-                width: 800.,
-                height: 500.,
-            },
-        );
 
         let draw_once = |cx: &mut VisualTestContext| {
             cx.update(|window, app| {
@@ -339,20 +324,21 @@ mod tests {
             .debug_bounds(
                 "agent-markdown-html-link-card:打开 HTML 互动演示：二次加密是怎么回事？",
             )
-            .expect("standalone .html link must upgrade to visual HTML preview card");
+            .expect("standalone .html link must render as a minimal Claude-style Artifact Card");
         assert!(
-            cx.debug_bounds("agent-markdown-html-link-preview").is_some(),
-            "seeded HTML snapshot must render live GPU preview stage inside the link card"
+            html_card.size.height < px(90.),
+            "Claude-style Artifact Card must stay compact (~56px), got {:?}",
+            html_card.size.height
         );
         assert!(
             cx.debug_bounds("agent-markdown-artifact-card:PDF:季度报告")
                 .is_some(),
-            "standalone .pdf link must upgrade to PDF structured card"
+            "standalone .pdf link must render as a minimal Artifact Card"
         );
         assert!(
             cx.debug_bounds("agent-markdown-artifact-card:CSV:销售数据")
                 .is_some(),
-            "standalone .csv link must upgrade to CSV structured card"
+            "standalone .csv link must render as a minimal Artifact Card"
         );
         assert!(
             cx.debug_bounds("agent-markdown-chip:主入口").is_some(),
