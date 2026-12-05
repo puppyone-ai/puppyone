@@ -15,6 +15,7 @@ pub mod locator;
 mod model;
 mod mutations;
 pub mod opening;
+pub mod personal_agent;
 pub mod pricing;
 pub mod publish;
 pub mod recovery;
