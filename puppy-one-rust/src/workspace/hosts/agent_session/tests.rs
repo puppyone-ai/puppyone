@@ -755,3 +755,175 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
     );
     executor.advance_stage(200);
 }
+
+#[test]
+fn workspace_fs_diff_discovers_shell_written_html_and_images_filters_code_and_deduplicates() {
+    use super::artifact_discovery::{WorkspaceArtifactSnapshot, diff_turn_artifacts};
+    use crate::agent::contract::session_port::{
+        ArtifactKind, ArtifactSource, extract_explicit_markdown_artifact_paths,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+    std::fs::write(root.join("src/existing.rs"), "fn main() {}").unwrap();
+
+    let before = WorkspaceArtifactSnapshot::capture(root);
+
+    // Simulate Codex/Claude writing files via shell (`cat > demo.html`, `python plot.py`),
+    // plus editing source code and noisy build/node_modules HTML that must be ignored.
+    std::fs::create_dir_all(root.join("charts")).unwrap();
+    std::fs::write(
+        root.join("double-encryption.html"),
+        "<!doctype html><html><head><title>二次加密互动演示</title></head><body>Demo</body></html>",
+    )
+    .unwrap();
+    std::fs::write(root.join("charts/plot.png"), b"\x89PNG\r\n\x1a\nfake").unwrap();
+    std::fs::write(root.join("src/main.rs"), "fn main() { println!(\"ok\"); }").unwrap();
+    std::fs::write(
+        root.join("node_modules/pkg/index.html"),
+        "<html><title>Noise</title></html>",
+    )
+    .unwrap();
+
+    let after = WorkspaceArtifactSnapshot::capture(root);
+    let discovered = diff_turn_artifacts(&before, &after, "run-1", &std::collections::HashSet::new());
+    assert_eq!(discovered.len(), 2, "only HTML + PNG should surface, got {discovered:?}");
+
+    let html = discovered
+        .iter()
+        .find(|a| a.kind == ArtifactKind::Html)
+        .expect("html artifact discovered");
+    assert_eq!(
+        html.source,
+        ArtifactSource::WorkspacePath {
+            relative_path: "double-encryption.html".into(),
+        }
+    );
+    assert_eq!(html.title.as_deref(), Some("二次加密互动演示"));
+    assert_eq!(html.created_by_tool.as_deref(), Some("workspace_fs_diff"));
+    assert!(html.content_revision.is_some());
+
+    let png = discovered
+        .iter()
+        .find(|a| a.kind == ArtifactKind::Image)
+        .expect("png artifact discovered");
+    assert_eq!(
+        png.source,
+        ArtifactSource::WorkspacePath {
+            relative_path: "charts/plot.png".into(),
+        }
+    );
+
+    // When the assistant explicitly linked double-encryption.html standalone in Markdown,
+    // FS-diff deduplicates it so Chat never renders a second duplicate card!
+    let excluded = extract_explicit_markdown_artifact_paths(
+        "已生成演示：\n\n[打开 HTML 互动演示](./double-encryption.html)\n",
+        Some(root),
+    );
+    let deduped = diff_turn_artifacts(&before, &after, "run-1", &excluded);
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].kind, ArtifactKind::Image);
+
+    // Turn 2 overwrites double-encryption.html with a different length -> revision changes!
+    std::fs::write(
+        root.join("double-encryption.html"),
+        "<!doctype html><html><head><title>二次加密 v2</title></head><body>Updated longer content!</body></html>",
+    )
+    .unwrap();
+    let after_turn2 = WorkspaceArtifactSnapshot::capture(root);
+    let turn2 = diff_turn_artifacts(&after, &after_turn2, "run-2", &std::collections::HashSet::new());
+    assert_eq!(turn2.len(), 1);
+    assert_eq!(turn2[0].title.as_deref(), Some("二次加密 v2"));
+    assert_ne!(turn2[0].content_revision, html.content_revision);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1() {
+    use crate::agent::contract::session_port::{ArtifactKind, ArtifactSource};
+
+    struct ShellWritingExecutor;
+    impl HostAgentExecutor for ShellWritingExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![]
+        }
+        fn execute(
+            &self,
+            ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            let root = ctx.folder_root.expect("folder_root provided");
+            // Simulate a shell command (`cat <<EOF > demo.html`) with NO structured file-change tool.
+            std::fs::write(
+                root.join("demo.html"),
+                "<!doctype html><html><head><title>Live Demo</title></head><body>Hi</body></html>",
+            )
+            .unwrap();
+            Ok(HostExecutionOutput {
+                assistant_text: "已经为你生成好了演示页面。".into(),
+                tools: vec![DurableToolCall {
+                    call_id: "shell-1".into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({"command": "cat <<'EOF' > demo.html"}),
+                    state: "completed".into(),
+                    output_text: String::new(),
+                    media: vec![],
+                    is_error: false,
+                }],
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().unwrap();
+    let folders = Arc::new(TestFolders {
+        root,
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(ShellWritingExecutor)));
+    let (_host, access) = connect_pair(folders, Some(service)).await;
+    let client = access.agent_session().await.expect("open Channel 1");
+    let port = Arc::new(RemoteAgentSessionPort::new(client));
+
+    let port_submit = port.clone();
+    let run = tokio::task::spawn_blocking(move || {
+        port_submit.submit(SubmitTurn {
+            request_id: "req-fs-1".into(),
+            parts: vec![InputPart::Text {
+                text: "Make an HTML demo".into(),
+            }],
+            ..Default::default()
+        })
+    })
+    .await
+    .unwrap()
+    .expect("submit turn");
+
+    assert_eq!(run.state, DurableRunState::Succeeded);
+    assert_eq!(run.artifacts.len(), 1);
+    assert_eq!(run.artifacts[0].kind, ArtifactKind::Html);
+    assert_eq!(run.artifacts[0].title.as_deref(), Some("Live Demo"));
+    assert_eq!(
+        run.artifacts[0].source,
+        ArtifactSource::WorkspacePath {
+            relative_path: "demo.html".into(),
+        }
+    );
+
+    let run_id = run.id.clone();
+    let events = tokio::task::spawn_blocking(move || port.poll_events(&run_id, 0))
+        .await
+        .unwrap()
+        .expect("poll events");
+    assert!(
+        events.iter().any(|ev| matches!(
+            &ev.kind,
+            RunEventKind::ArtifactPublished { artifact }
+                if artifact.kind == ArtifactKind::Html && artifact.title.as_deref() == Some("Live Demo")
+        )),
+        "Channel 1 stream must emit ArtifactPublished before Terminal: {events:?}"
+    );
+}

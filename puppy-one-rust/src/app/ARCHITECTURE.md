@@ -106,25 +106,40 @@ to every machine exclusively across **two parallel logical channels**
        via lost-wakeup-free `Condvar` epochs (re-checking `Capability::Agent` and
        connection liveness during wait), while `Control(Stop)` interrupts
        mid-stream and ignores stale late worker writes.
-   - **Chat Rich Artifacts (Images, SVG, HTML Preview Cards + Turn Artifact Strip)**:
-     - `po-contracts`'s `RunArtifact` (`ArtifactKind`, `ArtifactSource`, optional
+   - **Unified 5-Layer Chat Artifact Architecture (Policy + Turn FS-Diff + Sandboxed Preview)**:
+     - **Layer 1 — Single-Source-of-Truth Policy (`po-contracts::agent::contract::session_port::artifact_policy`)**:
+       `ArtifactPolicy` (`ArtifactCategory`, `ChatBlockPresentation`, `ClickTargetSurface`,
+       `auto_surface_from_fs_diff`) defines canonical icons, badges, standalone-vs-inline Chat
+       presentation, noisy-path filtering, Markdown explicit-link deduplication, and Right Sidebar
+       click routing across all 11 file/artifact categories (`Image`, `Html`, `InlineDiagram`,
+       `Document`, `TableData`, `Media`, `Whiteboard`, `Code`, `WebUrl`, `Directory`, `Binary`).
+       `RunArtifact` (`ArtifactKind`, `ArtifactSource`, `content_revision`, optional
        `preview_png_base64` for 0-compute-wake sleeping Cloud history) and
-       `RunEventKind::ArtifactPublished` carry visual/document artifact metadata
-       across Channel 1 while full file bytes stay on Channel 2 (`Workspace` /
-       `WorkspaceMediaSource`).
-     - `render_service/html_snapshot.rs` runs untrusted HTML offscreen in a
-       dedicated two-layer sandboxed hidden `WebHost` (`<iframe sandbox="allow-scripts">`
-       with opaque null origin and strict zero-network `INNER_SANDBOX_CSP`, leaving
-       Mermaid/KaTeX's `POLICY` untouched) and caches crisp GPU `RenderImage`
-       snapshots for smooth 120fps GPUI transcript scrolling.
-     - `agent_markdown/{artifact_card,inline_images}.rs` renders closed ```` ```html ```` /
-       ```` ```svg ```` blocks as interactive preview cards (`[Preview | View source]`,
-       Copy, and one-click interactive Open) plus mixed text+image and multi-image
-       paragraphs.
-     - `desktop_agent/ui/activity/viewed_images.rs` surfaces images, `.html`
-       files (including tool `changes` lists), inline HTML artifacts, and clickable
-       inline `ActivityMedia` screenshots right inside each turn (even when folded),
-       opening files in Right Sidebar `Surface::Preview` (`HtmlViewer` / `ImageViewer`).
+       `RunEventKind::ArtifactPublished` carry lightweight metadata across Channel 1 while full
+       bytes stay on Channel 2 (`Workspace` / `WorkspaceMediaSource`).
+     - **Layer 2 — Provider-Agnostic Turn FS-Diff Discovery (`po-workspace::hosts::agent_session::artifact_discovery` + `po-agent`)**:
+       Both `HostAgentSessionService` (Remote Host) and `AgentSessionRuntime` (Local Codex /
+       Claude / Cursor / ACP / Built-in) capture bounded pre/post-turn `WorkspaceArtifactSnapshot`s
+       (ignoring `.git`, `node_modules`, `target`, `dist`, symlinks, and source code) so newly
+       created or modified visual/document/data files written via shell commands (`cat > demo.html`,
+       `python plot.py`, `tee`, etc.) surface reliably — while deduplicating against files already
+       reported by structured tools or explicitly linked in the assistant's Markdown reply.
+     - **Layer 3 — Sandboxed Offscreen Preview Engine (`render_service/html_snapshot.rs`)**:
+       Runs untrusted HTML offscreen in a dedicated two-layer sandboxed hidden `WebHost`
+       (`<iframe sandbox="allow-scripts">` with opaque null origin and strict zero-network
+       `INNER_SANDBOX_CSP`, leaving Mermaid/KaTeX's `POLICY` untouched) and caches crisp GPU
+       `RenderImage` snapshots for smooth 120fps GPUI transcript scrolling.
+     - **Layer 4 — Thin GPUI Chat Presentation (`agent_markdown/{chips,artifact_card,inline_images}.rs` + `activity/viewed_images.rs`)**:
+       Standalone Markdown links to workspace `.html`, image, `.pdf`/`.md`/Office, `.csv`/DB,
+       media, and whiteboard files upgrade in-place into visual or structured preview cards via
+       `ArtifactPolicy` (while code files and multi-link rows stay compact chips); fenced
+       ```` ```html ```` / ```` ```svg ```` blocks render `[Preview | View source]` cards; folded
+       tool groups surface unlinked turn outputs in the Turn Artifact Strip.
+     - **Layer 5 — Interactive Right Sidebar Viewers (`right_sidebar` + `file_bench/viewers`)**:
+       Clicking any Chat card or chip routes via `OpenAgentFile` / `OpenAgentUrl` into the
+       appropriate Right Sidebar surface (`Surface::Preview` for interactive `HtmlViewer` /
+       `ImageViewer` / `PdfViewer` / `MarkdownViewer` / `CsvViewer` / `MediaViewer` / `CodeViewer`,
+       `Surface::Browser` for URLs, `Surface::Files` for directories).
 
 ### Crate & Directory Layering (Compiler-Enforced Downward Dependencies)
 

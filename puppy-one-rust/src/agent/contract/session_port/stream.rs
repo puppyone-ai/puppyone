@@ -5,8 +5,10 @@
 //! Shared by BOTH Local (`LocalAgentSessionPort`) and Remote Host
 //! (`RuntimeHostAgentExecutor`) so neither polls `ResumeSession` during normal
 //! streaming.
-use super::types::{DurableRunState, DurableToolCall, RunEventKind};
-use crate::agent::contract::dto::AgentProjection;
+use super::types::{
+    ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, RunArtifact, RunEventKind,
+};
+use crate::agent::contract::dto::{Activity, AgentProjection};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -23,13 +25,14 @@ pub struct IncrementalStep {
 
 /// Stateful per-run incremental projector emitting exact `TextDelta`,
 /// `ToolStarted` / `ToolUpdated` / `ToolCompleted` (preserving `ActivityMedia`),
-/// and `StateChanged` transitions from live `SessionFrame::Delta` updates.
+/// `ArtifactPublished`, and `StateChanged` transitions from live `SessionFrame::Delta` updates.
 #[derive(Clone, Debug)]
 pub struct IncrementalRunProjector {
     turn_id: Option<String>,
     prior_turn_ids: HashSet<String>,
     emitted_text_bytes: usize,
     emitted_tools: HashMap<String, DurableToolCall>,
+    emitted_artifacts: HashMap<String, RunArtifact>,
     last_state: DurableRunState,
     saw_running: bool,
 }
@@ -41,6 +44,7 @@ impl IncrementalRunProjector {
             prior_turn_ids: HashSet::new(),
             emitted_text_bytes: 0,
             emitted_tools: HashMap::new(),
+            emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
             saw_running: false,
         }
@@ -62,6 +66,7 @@ impl IncrementalRunProjector {
             prior_turn_ids,
             emitted_text_bytes: 0,
             emitted_tools: HashMap::new(),
+            emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
             saw_running: false,
         }
@@ -143,6 +148,13 @@ impl IncrementalRunProjector {
                 is_error: activity.status == "failed",
             };
             self.emit_tool_if_changed(next_tool, &mut step.events);
+            if activity.status != "running"
+                && activity.status != "failed"
+                && activity.status != "cancelled"
+                && let Some(artifact) = extract_activity_artifact(activity)
+            {
+                self.emit_artifact_if_changed(artifact, &mut step.events);
+            }
         }
 
         // 3. Emit standalone pending approvals that do not yet have a matching activity row.
@@ -275,6 +287,81 @@ impl IncrementalRunProjector {
             Some(_) => {}
         }
     }
+    fn emit_artifact_if_changed(&mut self, next: RunArtifact, out: &mut Vec<RunEventKind>) {
+        match self.emitted_artifacts.get(&next.id) {
+            Some(prev) if prev == &next => {}
+            _ => {
+                self.emitted_artifacts.insert(next.id.clone(), next.clone());
+                out.push(RunEventKind::ArtifactPublished { artifact: next });
+            }
+        }
+    }
+}
+
+fn extract_activity_artifact(activity: &Activity) -> Option<RunArtifact> {
+    let kind_str = activity.detail.text("artifactKind");
+    let inline_html = activity
+        .detail
+        .text("inlineHtml")
+        .filter(|s| !s.trim().is_empty());
+    if kind_str.is_none() && inline_html.is_none() {
+        return None;
+    }
+    let kind = kind_str
+        .and_then(ArtifactKind::from_wire)
+        .unwrap_or(ArtifactKind::Html);
+    let source = if let Some(html) = inline_html {
+        ArtifactSource::InlineHtml {
+            html: html.to_owned(),
+        }
+    } else if let Some(path) = activity
+        .detail
+        .text("path")
+        .filter(|s| !s.trim().is_empty())
+    {
+        ArtifactSource::WorkspacePath {
+            relative_path: path.to_owned(),
+        }
+    } else if let Some(url) = activity.detail.text("url").filter(|s| !s.trim().is_empty()) {
+        ArtifactSource::ExternalUrl {
+            url: url.to_owned(),
+        }
+    } else {
+        return None;
+    };
+    let id = activity
+        .detail
+        .text("artifactId")
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| activity.item_id.clone())
+        .unwrap_or_else(|| activity.id.clone());
+    let title = activity
+        .detail
+        .text("artifactTitle")
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| (!activity.label.trim().is_empty()).then(|| activity.label.clone()));
+    let created_by_tool = activity
+        .detail
+        .text("discoveredBy")
+        .or_else(|| activity.detail.text("toolName"))
+        .map(str::to_owned);
+    let content_revision = activity.detail.text("artifactRevision").map(str::to_owned);
+    let preview_png_base64 = activity
+        .media
+        .iter()
+        .find(|m| !m.data_base64.trim().is_empty())
+        .map(|m| m.data_base64.clone());
+    Some(RunArtifact {
+        id,
+        kind,
+        title,
+        source,
+        preview_png_base64,
+        created_by_tool,
+        content_revision,
+    })
 }
 
 fn map_terminal_str(raw: &str) -> Option<DurableRunState> {

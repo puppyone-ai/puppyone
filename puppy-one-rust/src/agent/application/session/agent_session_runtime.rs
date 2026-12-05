@@ -16,7 +16,13 @@ use super::super::runtime_resolution::runtime_resolution_coordinator::{
 use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
 use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::contract::session_port::{
+    ArtifactSource, extract_explicit_markdown_artifact_paths, normalize_artifact_rel_path,
+};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use po_workspace::workspace::hosts::agent_session::{
+    WorkspaceArtifactSnapshot, diff_turn_artifacts,
+};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
@@ -466,6 +472,14 @@ impl AgentSessionRuntime {
                 }
             }
             EventPayload::TurnStarted(_) => {
+                let workspace_root = session.workspace_root();
+                if !workspace_root.is_empty() {
+                    let root = std::path::Path::new(&workspace_root);
+                    if root.is_dir() {
+                        session.state_mut().active_turn_artifact_snapshot =
+                            Some(WorkspaceArtifactSnapshot::capture(root));
+                    }
+                }
                 let pending_prompt = session.pending_prompt();
                 // A conversation still on its default title is named by the
                 // prompt that starts its turn.
@@ -498,6 +512,7 @@ impl AgentSessionRuntime {
             EventPayload::TurnCompleted(_)
             | EventPayload::TurnFailed(_)
             | EventPayload::TurnInterrupted(_) => {
+                let is_completed = matches!(event.payload, EventPayload::TurnCompleted(_));
                 let control = session.actor.typed_control();
                 let turn = event
                     .turn_id
@@ -518,6 +533,13 @@ impl AgentSessionRuntime {
                 self.fail_pending_for_turn(session, "approvals", turn.as_deref(), "turn-ended");
                 self.fail_pending_for_turn(session, "questions", turn.as_deref(), "turn-ended");
                 if active_turn_ended {
+                    let pre_snapshot = session.state_mut().active_turn_artifact_snapshot.take();
+                    if is_completed
+                        && let Some(before) = pre_snapshot
+                        && let Some(turn_id) = turn.as_deref()
+                    {
+                        self.emit_turn_fs_diff_artifacts(session, turn_id, &before);
+                    }
                     self.clear_interrupt_fallback(session);
                     session.state_mut().private_reference_paths.clear();
                     spawn_local(revoke_active_agent_references(
@@ -576,6 +598,76 @@ impl AgentSessionRuntime {
 
     fn emit_typed(&self, session: &SessionRef, event: NormalizedAdapterEvent) {
         self.0.journal.emit_typed(session, event);
+    }
+
+    /// Provider-agnostic Turn FS-Diff discovery: diffs the workspace artifact
+    /// snapshot captured at `turn.started` against the post-turn filesystem so
+    /// visual/document outputs created via shell commands (`cat > demo.html`,
+    /// `python plot.py`, `tee`, etc.) surface reliably without duplicating
+    /// files already reported by structured tools or explicitly linked in the
+    /// assistant's Markdown reply.
+    fn emit_turn_fs_diff_artifacts(
+        &self,
+        session: &SessionRef,
+        turn_id: &str,
+        before: &WorkspaceArtifactSnapshot,
+    ) {
+        let after = WorkspaceArtifactSnapshot::capture(before.root());
+        let projection = session.actor.typed_projection();
+        let mut excluded = std::collections::HashSet::new();
+        for msg in &projection.messages {
+            if msg.role == "assistant" && msg.turn_id.as_deref() == Some(turn_id) {
+                excluded.extend(extract_explicit_markdown_artifact_paths(
+                    &msg.text,
+                    Some(before.root()),
+                ));
+            }
+        }
+        for act in &projection.activities {
+            if act.turn_id.as_deref() != Some(turn_id)
+                || !matches!(act.kind.as_str(), "tool" | "file-change")
+            {
+                continue;
+            }
+            if let Some(p) = act.detail.text("path")
+                && let Some(rel) = normalize_artifact_rel_path(p, Some(before.root()))
+            {
+                excluded.insert(rel);
+            }
+            for change in act.detail.records("changes") {
+                if let Some(p) = change.text("path")
+                    && let Some(rel) = normalize_artifact_rel_path(p, Some(before.root()))
+                {
+                    excluded.insert(rel);
+                }
+            }
+        }
+        let discovered = diff_turn_artifacts(before, &after, turn_id, &excluded);
+        for artifact in discovered {
+            let ArtifactSource::WorkspacePath { relative_path } = artifact.source else {
+                continue;
+            };
+            self.emit(
+                session,
+                json!({
+                    "type": "file.change.updated",
+                    "providerSessionId": session.provider_session_id(),
+                    "turnId": turn_id,
+                    "itemId": artifact.id,
+                    "payload": {
+                        "status": "completed",
+                        "path": relative_path,
+                        "title": artifact.title,
+                        "artifactId": artifact.id,
+                        "artifactKind": artifact.kind.as_str(),
+                        "artifactTitle": artifact.title,
+                        "artifactRevision": artifact.content_revision,
+                        "discoveredBy": "workspace_fs_diff",
+                        "changes": [{ "path": relative_path, "kind": "update" }],
+                    },
+                }),
+            );
+        }
     }
 
     fn handle_adapter_exit(

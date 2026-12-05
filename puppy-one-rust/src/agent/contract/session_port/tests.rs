@@ -478,6 +478,7 @@ fn run_artifacts_roundtrip_apply_idempotently_and_project_into_display() {
         },
         preview_png_base64: Some("iVBORw0KGgo=".into()),
         created_by_tool: Some("write".into()),
+        content_revision: Some("1024:1700000000".into()),
     };
     let inline_artifact = RunArtifact {
         id: "art-inline-1".into(),
@@ -488,6 +489,7 @@ fn run_artifacts_roundtrip_apply_idempotently_and_project_into_display() {
         },
         preview_png_base64: None,
         created_by_tool: Some("preview_html".into()),
+        content_revision: None,
     };
 
     let ev1 = RunEvent {
@@ -540,10 +542,200 @@ fn run_artifacts_roundtrip_apply_idempotently_and_project_into_display() {
     assert_eq!(proj.activities[0].label, "KPI Dashboard v2");
     assert_eq!(proj.activities[0].detail.text("path"), Some("reports/kpi.html"));
     assert_eq!(proj.activities[0].detail.text("artifactKind"), Some("html"));
+    assert_eq!(
+        proj.activities[0].detail.text("artifactRevision"),
+        Some("1024:1700000000")
+    );
     assert_eq!(proj.activities[0].media.len(), 1);
     assert_eq!(proj.activities[0].media[0].mime_type, "image/png");
     assert_eq!(
         proj.activities[1].detail.text("inlineHtml"),
         Some("<div><h1>Revenue +42%</h1></div>")
     );
+}
+
+#[test]
+fn artifact_policy_matrix_covers_all_file_categories_and_routing() {
+    let cases = [
+        (
+            "charts/plot.png",
+            ArtifactCategory::Image,
+            "image",
+            ChatBlockPresentation::InlineImage,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "icons/diagram.svg",
+            ArtifactCategory::Image,
+            "image",
+            ChatBlockPresentation::InlineImage,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "demos/double-encryption.html",
+            ArtifactCategory::Html,
+            "globe-2",
+            ChatBlockPresentation::HtmlPreviewCard,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "reports/q4.pdf",
+            ArtifactCategory::Document,
+            "file-text",
+            ChatBlockPresentation::DocumentPreviewCard,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "docs/architecture.md",
+            ArtifactCategory::Document,
+            "file-text",
+            ChatBlockPresentation::DocumentPreviewCard,
+            ClickTargetSurface::Preview,
+            false,
+        ),
+        (
+            "data/sales.csv",
+            ArtifactCategory::TableData,
+            "table-2",
+            ChatBlockPresentation::TablePreviewCard,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "data/app.sqlite",
+            ArtifactCategory::TableData,
+            "database",
+            ChatBlockPresentation::TablePreviewCard,
+            ClickTargetSurface::Preview,
+            false,
+        ),
+        (
+            "recordings/demo.mp4",
+            ArtifactCategory::Media,
+            "play",
+            ChatBlockPresentation::MediaPreviewCard,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "design/flow.excalidraw",
+            ArtifactCategory::Whiteboard,
+            "layers",
+            ChatBlockPresentation::WhiteboardPreviewCard,
+            ClickTargetSurface::Preview,
+            true,
+        ),
+        (
+            "src/app/mod.rs:42",
+            ArtifactCategory::Code,
+            "code-xml",
+            ChatBlockPresentation::CompactChip,
+            ClickTargetSurface::Preview,
+            false,
+        ),
+        (
+            "src/features/",
+            ArtifactCategory::Directory,
+            "folder",
+            ChatBlockPresentation::CompactChip,
+            ClickTargetSurface::Files,
+            false,
+        ),
+        (
+            "bundle/archive.zip",
+            ArtifactCategory::Binary,
+            "archive",
+            ChatBlockPresentation::CompactChip,
+            ClickTargetSurface::External,
+            false,
+        ),
+    ];
+
+    for (path, category, icon, block_mode, click_target, auto_fs) in cases {
+        let p = policy_for_path(path);
+        assert_eq!(p.category, category, "category mismatch for {path}");
+        assert_eq!(p.icon_name, icon, "icon mismatch for {path}");
+        assert_eq!(p.block_mode, block_mode, "block_mode mismatch for {path}");
+        assert_eq!(
+            p.click_target, click_target,
+            "click_target mismatch for {path}"
+        );
+        assert_eq!(
+            p.auto_surface_from_fs_diff, auto_fs,
+            "auto_fs mismatch for {path}"
+        );
+    }
+
+    let local_url = policy_for_url("http://localhost:3000/preview");
+    assert_eq!(local_url.category, ArtifactCategory::WebUrl);
+    assert_eq!(local_url.icon_name, "globe-2");
+    assert_eq!(local_url.badge_label, "LOCAL");
+    assert_eq!(local_url.click_target, ClickTargetSurface::Browser);
+
+    let ext_url = policy_for_url("https://puppyone.ai/docs");
+    assert_eq!(ext_url.badge_label, "WEB");
+    assert_eq!(ext_url.click_target, ClickTargetSurface::Browser);
+}
+
+#[test]
+fn artifact_policy_filters_noisy_paths_and_deduplicates_markdown_blocks() {
+    assert!(is_ignored_workspace_artifact_path("node_modules/pkg/index.html"));
+    assert!(is_ignored_workspace_artifact_path("target/doc/index.html"));
+    assert!(is_ignored_workspace_artifact_path(".git/objects/ab/cd"));
+    assert!(is_ignored_workspace_artifact_path("dist/bundle.html"));
+    assert!(is_ignored_workspace_artifact_path("reports/.draft.html"));
+    assert!(is_ignored_workspace_artifact_path("reports/temp.html.tmp"));
+    assert!(!is_ignored_workspace_artifact_path("demos/double-encryption.html"));
+    assert!(!is_ignored_workspace_artifact_path("charts/output.png"));
+
+    let md = "\
+我会做一个可以在浏览器打开的 HTML 演示。
+
+[打开 HTML 互动演示：二次加密是怎么回事？](./demos/double-encryption.html)
+
+这里按把同一条消息连续加密两次来讲解，也可以参考 [inline link](notes/ignored-inline.html) 了解背景。
+
+![图表](charts/plot.png)
+
+```html
+[not a link](fake/inside-fence.html)
+```
+
+`src/main.rs`
+";
+    let explicit = extract_explicit_markdown_artifact_paths(md, None);
+    assert!(explicit.contains("demos/double-encryption.html"));
+    assert!(explicit.contains("charts/plot.png"));
+    assert!(!explicit.contains("notes/ignored-inline.html"));
+    assert!(!explicit.contains("fake/inside-fence.html"));
+    assert!(!explicit.contains("src/main.rs"));
+}
+
+#[test]
+fn artifact_policy_preview_extractors_handle_html_markdown_and_csv() {
+    assert_eq!(
+        extract_html_title_fast("<!doctype html><html><head><title>二次加密 &amp; RSA</title></head></html>"),
+        Some("二次加密 & RSA".into())
+    );
+    let md = "---\ntitle: Spec\n---\n\n# Architecture Plan\n\nUnified 5-layer pipeline.\nSecond line.\nThird line.\nFourth line.\n";
+    let excerpt = extract_markdown_excerpt(md, 3, 60);
+    assert_eq!(
+        excerpt,
+        vec![
+            "Architecture Plan",
+            "Unified 5-layer pipeline.",
+            "Second line."
+        ]
+    );
+    let csv = "name,score,status\n\"Alice, A\",98,ok\nBob,84,ok\nCara,91,ok\nDan,77,warn\n";
+    let table = extract_csv_preview(csv, ',', 2, 3).expect("csv summary");
+    assert_eq!(table.headers, vec!["name", "score", "status"]);
+    assert_eq!(table.total_rows, 4);
+    assert_eq!(table.total_cols, 3);
+    assert_eq!(table.rows.len(), 2);
+    assert_eq!(table.rows[0], vec!["Alice, A", "98", "ok"]);
 }

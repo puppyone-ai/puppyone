@@ -1768,3 +1768,125 @@ fn resume_replaces_stale_cached_turns_when_native_history_has_newer_external_tur
         harness.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn local_turn_fs_diff_surfaces_shell_written_html_and_deduplicates_markdown_links() {
+    run(async {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().to_string_lossy().into_owned();
+        let harness = create_service_harness(HarnessOptions::default());
+        let (owner, _) = create_sender(91);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), &workspace)
+            .await
+            .unwrap();
+        let id = created["session"]["id"].clone();
+
+        // Turn 1: Codex writes demo.html via shell command without a structured file-change tool
+        // AND does not put a standalone link in its answer -> FS-diff emits a canonical artifact!
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({"sessionId": id, "prompt": "Make an HTML demo"}),
+                Some(&workspace),
+            )
+            .await
+            .unwrap();
+        let adapter = harness.adapter(0);
+        adapter.emit(json!({
+            "type": "tool.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "shell-1",
+            "payload": {"kind": "command", "label": "Ran cat", "command": "cat <<'EOF' > demo.html", "status": "completed"},
+        }));
+        std::fs::write(
+            temp.path().join("demo.html"),
+            "<!doctype html><html><head><title>二次加密演示</title></head><body>Hi</body></html>",
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("helper.rs"), "fn helper() {}").unwrap();
+        adapter.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "msg-1",
+            "payload": {"text": "已经把 HTML 演示写到工作区里了。"},
+        }));
+        adapter.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "payload": {"status": "completed"},
+        }));
+
+        let replay = harness
+            .service
+            .replay(&owner, &json!({"sessionId": id, "afterSequence": 0}), Some(&workspace))
+            .unwrap();
+        let events = replay["events"].as_array().unwrap();
+        let fs_artifacts: Vec<&Value> = events
+            .iter()
+            .filter(|e| {
+                e["type"] == "file.change.updated"
+                    && e["payload"]["discoveredBy"] == "workspace_fs_diff"
+            })
+            .collect();
+        assert_eq!(fs_artifacts.len(), 1, "expected 1 HTML FS-diff artifact, got {fs_artifacts:?}");
+        assert_eq!(fs_artifacts[0]["payload"]["path"], "demo.html");
+        assert_eq!(fs_artifacts[0]["payload"]["artifactKind"], "html");
+        assert_eq!(fs_artifacts[0]["payload"]["artifactTitle"], "二次加密演示");
+
+        // Turn 2: Codex creates linked.html AND places a standalone link in Markdown ->
+        // deduplicated so Chat upgrades the Markdown link in place with zero duplicate strip card!
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({"sessionId": id, "prompt": "Make another HTML demo"}),
+                Some(&workspace),
+            )
+            .await
+            .unwrap();
+        std::fs::write(
+            temp.path().join("linked.html"),
+            "<!doctype html><html><head><title>Linked Demo</title></head><body>Ok</body></html>",
+        )
+        .unwrap();
+        adapter.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-2",
+            "itemId": "msg-2",
+            "payload": {"text": "请看：\n\n[打开 HTML 互动演示](./linked.html)\n"},
+        }));
+        adapter.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-2",
+            "payload": {"status": "completed"},
+        }));
+
+        let replay2 = harness
+            .service
+            .replay(&owner, &json!({"sessionId": id, "afterSequence": 0}), Some(&workspace))
+            .unwrap();
+        let turn2_fs_artifacts: Vec<&Value> = replay2["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e["turnId"] == "turn-2"
+                    && e["type"] == "file.change.updated"
+                    && e["payload"]["discoveredBy"] == "workspace_fs_diff"
+            })
+            .collect();
+        assert!(
+            turn2_fs_artifacts.is_empty(),
+            "linked.html must be deduplicated against standalone Markdown link: {turn2_fs_artifacts:?}"
+        );
+        harness.service.close_all().await.unwrap();
+    });
+}

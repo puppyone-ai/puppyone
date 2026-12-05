@@ -4,18 +4,19 @@
 //! Enforces `Capability::Agent` on every request, isolates durable session/run
 //! state strictly per `folder_id`, deduplicates retries by `request_id`, and
 //! serves cursor-ordered (`after_seq`) events across reconnects.
+use super::artifact_discovery::{WorkspaceArtifactSnapshot, diff_turn_artifacts};
 use super::protocol::{
     AgentSessionRequest, AgentSessionResponse, MAX_AGENT_SESSION_LINE_BYTES,
     MAX_SESSION_REQUESTS_IN_FLIGHT, WireRequest, WireResponse,
 };
 use crate::agent::contract::session_port::{
-    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, ProviderCapability,
-    RunArtifact, RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
-    SubmitTurn,
+    ArtifactSource, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities,
+    ProviderCapability, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
+    SessionPortError, SessionSummary, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, LAUNCHERS};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -156,18 +157,59 @@ impl HostRunSink {
         if !state.is_terminal() {
             return self.emit(RunEventKind::StateChanged { state, error_code });
         }
+        // Perform any Turn FS-Diff workspace scan OFF-LOCK so long-pollers and
+        // other folders never stall on filesystem traversal.
+        let pending_scan = {
+            let mut folders = self.folders.lock().unwrap();
+            let Some(store) = folders.get_mut(&self.folder_id) else {
+                return false;
+            };
+            let before = store.artifact_snapshots_by_run.remove(&self.run_id);
+            if state != DurableRunState::Succeeded {
+                None
+            } else if let (Some(before), Some(run)) = (before, store.runs_by_id.get(&self.run_id)) {
+                if run.state.is_terminal() {
+                    None
+                } else {
+                    let excluded = collect_excluded_artifact_paths(
+                        &run.artifacts,
+                        &run.assistant_text,
+                        Some(before.root()),
+                    );
+                    Some((before, excluded))
+                }
+            } else {
+                None
+            }
+        };
+        let discovered = pending_scan
+            .map(|(before, excluded)| {
+                let after = WorkspaceArtifactSnapshot::capture(before.root());
+                diff_turn_artifacts(&before, &after, &self.run_id, &excluded)
+            })
+            .unwrap_or_default();
+
         let now = now_rfc3339();
         let finished = {
             let mut folders = self.folders.lock().unwrap();
             let Some(store) = folders.get_mut(&self.folder_id) else {
                 return false;
             };
-            let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+            let Some(run) = store.runs_by_id.get(&self.run_id) else {
                 return false;
             };
             if run.state.is_terminal() {
                 return false;
             }
+            for artifact in discovered {
+                if let Some(run) = store.runs_by_id.get_mut(&self.run_id) {
+                    upsert_durable_artifact(&mut run.artifacts, artifact.clone());
+                }
+                store.append_event(&self.run_id, RunEventKind::ArtifactPublished { artifact });
+            }
+            let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+                return false;
+            };
             run.state = state;
             if error_code.is_some() {
                 run.error_code = error_code;
@@ -197,10 +239,49 @@ impl HostRunSink {
     /// Applies a complete synchronous [`HostExecutionOutput`] (or error) atomically
     /// and wakes waiters.
     pub fn complete_with_output(&self, outcome: Result<HostExecutionOutput, SessionPortError>) {
+        let is_succeeded = matches!(
+            &outcome,
+            Ok(out) if out.state == DurableRunState::Succeeded
+        );
+        let is_terminal = matches!(&outcome, Err(_))
+            || matches!(&outcome, Ok(out) if out.state.is_terminal());
+        let pending_scan = if is_terminal {
+            let mut folders = self.folders.lock().unwrap();
+            let before = folders
+                .get_mut(&self.folder_id)
+                .and_then(|s| s.artifact_snapshots_by_run.remove(&self.run_id));
+            if is_succeeded
+                && let (Some(before), Ok(out)) = (before, &outcome)
+                && let Some(run) = folders
+                    .get(&self.folder_id)
+                    .and_then(|s| s.runs_by_id.get(&self.run_id))
+                && !run.state.is_terminal()
+            {
+                let mut combined_text = run.assistant_text.clone();
+                combined_text.push_str(&out.assistant_text);
+                let excluded = collect_excluded_artifact_paths(
+                    &run.artifacts,
+                    &combined_text,
+                    Some(before.root()),
+                );
+                Some((before, excluded))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let discovered = pending_scan
+            .map(|(before, excluded)| {
+                let after = WorkspaceArtifactSnapshot::capture(before.root());
+                diff_turn_artifacts(&before, &after, &self.run_id, &excluded)
+            })
+            .unwrap_or_default();
+
         let updated = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(self.folder_id.clone()).or_default();
-            apply_outcome_to_store(store, &self.run_id, outcome)
+            apply_outcome_to_store(store, &self.run_id, outcome, discovered)
         };
         if updated {
             notify_signal(&self.signal);
@@ -337,6 +418,7 @@ struct FolderStore {
     runs_by_id: HashMap<String, DurableRun>,
     runs_by_request: HashMap<String, String>,
     events_by_run: HashMap<String, Vec<RunEvent>>,
+    artifact_snapshots_by_run: HashMap<String, WorkspaceArtifactSnapshot>,
     next_id: u64,
 }
 
@@ -396,10 +478,25 @@ fn upsert_durable_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) 
     }
 }
 
+fn collect_excluded_artifact_paths(
+    existing_artifacts: &[RunArtifact],
+    assistant_text: &str,
+    workspace_root: Option<&std::path::Path>,
+) -> HashSet<String> {
+    let mut excluded = extract_explicit_markdown_artifact_paths(assistant_text, workspace_root);
+    for art in existing_artifacts {
+        if let ArtifactSource::WorkspacePath { relative_path } = &art.source {
+            excluded.insert(relative_path.clone());
+        }
+    }
+    excluded
+}
+
 fn apply_outcome_to_store(
     store: &mut FolderStore,
     run_id: &str,
     outcome: Result<HostExecutionOutput, SessionPortError>,
+    discovered_artifacts: Vec<RunArtifact>,
 ) -> bool {
     let Some(existing) = store.runs_by_id.get(run_id) else {
         return false;
@@ -431,6 +528,12 @@ fn apply_outcome_to_store(
                         delta: out.assistant_text,
                     },
                 );
+            }
+            for artifact in discovered_artifacts {
+                if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                    upsert_durable_artifact(&mut run.artifacts, artifact.clone());
+                }
+                store.append_event(run_id, RunEventKind::ArtifactPublished { artifact });
             }
             if let Some(run) = store.runs_by_id.get_mut(run_id) {
                 run.state = out.state;
@@ -761,6 +864,19 @@ impl HostAgentSessionService {
             (run_id, session_id)
         };
 
+        let pre_snapshot = folder_root
+            .as_deref()
+            .filter(|root| root.is_dir())
+            .map(WorkspaceArtifactSnapshot::capture);
+        if let Some(snapshot) = pre_snapshot {
+            let mut folders = self.folders.lock().unwrap();
+            if let Some(store) = folders.get_mut(folder_id) {
+                store
+                    .artifact_snapshots_by_run
+                    .insert(run_id.clone(), snapshot);
+            }
+        }
+
         let sink = self.sink_for(folder_id, &run_id);
         let ctx = HostExecutionContext {
             folder_id: folder_id.to_owned(),
@@ -795,6 +911,7 @@ impl HostAgentSessionService {
                     let store = folders
                         .get_mut(folder_id)
                         .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    store.artifact_snapshots_by_run.remove(run_id);
                     let run = store
                         .runs_by_id
                         .get_mut(run_id)

@@ -108,13 +108,7 @@ fn upsert_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
 }
 
 fn artifact_kind_str(kind: ArtifactKind) -> &'static str {
-    match kind {
-        ArtifactKind::Image => "image",
-        ArtifactKind::Html => "html",
-        ArtifactKind::Svg => "svg",
-        ArtifactKind::Document => "document",
-        ArtifactKind::WebUrl => "web_url",
-    }
+    kind.as_str()
 }
 
 fn terminal_state(state: DurableRunState) -> Option<&'static str> {
@@ -284,6 +278,9 @@ pub fn project_durable_runs(
             );
             if let Some(tool) = artifact.created_by_tool.as_deref() {
                 detail.insert("toolName".into(), json!(tool));
+            }
+            if let Some(rev) = artifact.content_revision.as_deref() {
+                detail.insert("artifactRevision".into(), json!(rev));
             }
             let mut media = Vec::new();
             match &artifact.source {

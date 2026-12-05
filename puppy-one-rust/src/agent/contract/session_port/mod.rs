@@ -6,6 +6,7 @@
 //! `workspace/cloud`), `po-agent`, and `po-app` (`features/chat_session`,
 //! `features/desktop_agent`, `features/cloud`, `app/agent_bench`) speak one
 //! typed vocabulary with zero reverse dependencies.
+pub mod artifact_policy;
 mod capabilities;
 mod port;
 mod stream;
@@ -13,6 +14,13 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use artifact_policy::{
+    ArtifactCategory, ArtifactPolicy, ChatBlockPresentation, ChatInlinePresentation,
+    ClickTargetSurface, CsvPreviewSummary, extract_csv_preview,
+    extract_explicit_markdown_artifact_paths, extract_html_title_fast, extract_markdown_excerpt,
+    is_ignored_directory_segment, is_ignored_workspace_artifact_path, normalize_artifact_rel_path,
+    policy_for_artifact_kind, policy_for_path, policy_for_url,
+};
 pub use capabilities::{
     AttachmentCapabilities, CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES,
     DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind, ProviderCapability,

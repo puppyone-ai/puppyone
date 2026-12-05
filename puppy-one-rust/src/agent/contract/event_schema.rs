@@ -39,6 +39,11 @@ const ACTIVITY_PAYLOAD_KEYS: &[&str] = &[
     "diff",
     "patch",
     "outputPaths",
+    "artifactId",
+    "artifactKind",
+    "artifactTitle",
+    "artifactRevision",
+    "discoveredBy",
     "truncated",
 ];
 const BLOCKER_PAYLOAD_KEYS: &[&str] = &["requestId", "kind", "title", "command", "cwd", "reason"];

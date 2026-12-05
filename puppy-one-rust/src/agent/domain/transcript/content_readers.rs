@@ -143,6 +143,11 @@ const SAFE_DETAIL_KEYS: &[&str] = &[
     "diff",
     "patch",
     "outputPaths",
+    "artifactId",
+    "artifactKind",
+    "artifactTitle",
+    "artifactRevision",
+    "discoveredBy",
 ];
 
 /// `pickSafeActivityDetail(payload)`.

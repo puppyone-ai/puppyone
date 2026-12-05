@@ -333,7 +333,39 @@ pub enum ArtifactKind {
     Html,
     Svg,
     Document,
+    TableData,
+    Media,
+    Whiteboard,
     WebUrl,
+}
+
+impl ArtifactKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Html => "html",
+            Self::Svg => "svg",
+            Self::Document => "document",
+            Self::TableData => "table_data",
+            Self::Media => "media",
+            Self::Whiteboard => "whiteboard",
+            Self::WebUrl => "web_url",
+        }
+    }
+
+    pub fn from_wire(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "image" => Some(Self::Image),
+            "html" | "htm" => Some(Self::Html),
+            "svg" => Some(Self::Svg),
+            "document" | "pdf" | "markdown" | "md" => Some(Self::Document),
+            "table_data" | "table" | "csv" | "sheet" | "database" => Some(Self::TableData),
+            "media" | "video" | "audio" => Some(Self::Media),
+            "whiteboard" | "canvas" => Some(Self::Whiteboard),
+            "web_url" | "url" => Some(Self::WebUrl),
+            _ => None,
+        }
+    }
 }
 
 /// Authoritative location or inline payload backing a [`RunArtifact`].
@@ -371,6 +403,10 @@ pub struct RunArtifact {
     pub preview_png_base64: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by_tool: Option<String>,
+    /// Monotonic revision stamp (e.g. `"{len}:{modified_ms}"`) used to refresh
+    /// cached previews when a later turn overwrites the same workspace file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_revision: Option<String>,
 }
 
 /// Unified durable run snapshot returned by `get_runs`, `submit`, `receipt`,

@@ -72,6 +72,10 @@ pub struct SessionState {
     pub bootstrap_events: Option<Vec<AdapterEventMessage>>,
     pub bootstrap_error: Option<AgentError>,
     pub close_promise: Option<SharedTask<AgentResult<()>>>,
+    /// Pre-turn bounded snapshot of workspace visual/document artifacts used for
+    /// provider-agnostic Turn FS-Diff artifact discovery on turn completion.
+    pub active_turn_artifact_snapshot:
+        Option<po_workspace::workspace::hosts::agent_session::WorkspaceArtifactSnapshot>,
 }
 
 /// `session`: shared by every coordinator; identity is the allocation
@@ -186,6 +190,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             bootstrap_events: None,
             bootstrap_error: None,
             close_promise: None,
+            active_turn_artifact_snapshot: None,
         }),
     }))
 }
