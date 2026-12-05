@@ -626,3 +626,125 @@ fn ade_files_browser_grid_plan_a_fixed_pitch_and_reflow_glide(cx: &mut TestAppCo
         b4_rm.origin.y - b0_rm.origin.y
     );
 }
+
+#[gpui::test]
+fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("notes")).unwrap();
+    std::fs::create_dir_all(dir.path().join("media")).unwrap();
+    std::fs::write(dir.path().join("notes/guide.md"), "# Guide\n\nHello preview").unwrap();
+    let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([220, 60, 40, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(dir.path().join("media/sample.png"), png.into_inner()).unwrap();
+
+    view.update_in(cx, |s, w, cx| {
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+        });
+        s.receive(w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| !s.explorer.session.read(cx).tree().roots.is_empty()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "folder failed to list");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+
+    // 1. Open `notes/guide.md` in Right Sidebar Preview and return.
+    let notes_tile = cx.debug_bounds("ade-files-item:notes").unwrap().center();
+    cx.simulate_click(notes_tile, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("ade-files-item:notes/guide.md").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "notes subfolder did not list");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let md_tile = cx
+        .debug_bounds("ade-files-item:notes/guide.md")
+        .unwrap()
+        .center();
+    cx.simulate_click(md_tile, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("context-preview-bar").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "markdown preview did not open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+
+    let back = cx.debug_bounds("context-preview-back").unwrap().center();
+    cx.simulate_click(back, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("ade-files-item:notes/guide.md").is_some());
+
+    // 2. Return to root, drill into `media/`, open `sample.png`, and return.
+    let root_crumb = cx.debug_bounds("ade-files-crumb:root").unwrap().center();
+    cx.simulate_click(root_crumb, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let media_tile = cx.debug_bounds("ade-files-item:media").unwrap().center();
+    cx.simulate_click(media_tile, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("ade-files-item:media/sample.png").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "media subfolder did not list");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let png_tile = cx
+        .debug_bounds("ade-files-item:media/sample.png")
+        .unwrap()
+        .center();
+    cx.simulate_click(png_tile, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("context-preview-bar").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "image preview did not open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+}

@@ -178,3 +178,24 @@ pub fn decode_svg_for_viewer(
         }],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_rasterization_outputs_straight_alpha_bgra_and_blocks_external_refs() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+            <rect width="16" height="16" fill="rgb(200,40,20)" fill-opacity="0.5"/>
+            <image href="file:///etc/passwd" width="16" height="16"/>
+        </svg>"#;
+        let raster = rasterize_svg(svg, 1.0).unwrap();
+        assert_eq!((raster.pixel_width, raster.pixel_height), (16, 16));
+        let px = &raster.bgra[..4];
+        // Straight BGRA: R~200 (not premultiplied ~100), G~40, B~20, A~128.
+        assert!(px[2] >= 190 && px[2] <= 210, "expected straight R~200, got {px:?}");
+        assert!(px[1] >= 32 && px[1] <= 48, "expected straight G~40, got {px:?}");
+        assert!(px[0] >= 12 && px[0] <= 28, "expected straight B~20, got {px:?}");
+        assert!(px[3] >= 122 && px[3] <= 134, "expected A~128, got {px:?}");
+    }
+}

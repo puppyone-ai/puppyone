@@ -311,3 +311,32 @@ fn image_retry_click_reacquires_input_and_loads_new_authorized_bytes(cx: &mut Te
         bitmap(v);
     });
 }
+
+#[gpui::test]
+fn static_gif_and_unmeasured_viewport_open_cleanly_without_panic(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut raw = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut raw);
+        let frame = image::Frame::from_parts(
+            image::RgbaImage::from_pixel(24, 16, image::Rgba([200, 60, 30, 255])),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(100, 1),
+        );
+        encoder.encode_frame(frame).unwrap();
+    }
+    let resource = snapshot("single.gif", &raw);
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let mut v = preview(resource.clone(), cx);
+        v.load(Some(resource), cx);
+        v
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.natural_size, (24, 16));
+        assert_eq!(v.zoom, ZoomMode::Fit);
+        bitmap(v);
+    });
+}

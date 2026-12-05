@@ -68,3 +68,65 @@ pub(crate) fn decode_svg_bitmap(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32, 
         decoded_bytes,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use std::io::Cursor;
+
+    fn make_png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([210, 50, 30, 128]));
+        let mut out = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn make_gif(w: u32, h: u32) -> Vec<u8> {
+        let mut raw = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut raw);
+            let f0 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(w, h, image::Rgba([220, 40, 20, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            );
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(w, h, image::Rgba([20, 40, 220, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            );
+            enc.encode_frames([f0, f1]).unwrap();
+        }
+        raw
+    }
+
+    #[test]
+    fn decode_bitmap_handles_png_gif_svg_and_rejects_corrupt_bytes() {
+        let svg_renderer = gpui::SvgRenderer::new(Arc::new(()));
+
+        let (png_img, pw, ph, pbytes) =
+            decode_bitmap(make_png(20, 12), &svg_renderer).expect("png decodes");
+        assert_eq!((pw, ph), (20., 12.));
+        assert!(pbytes >= 20 * 12 * 4);
+        assert_eq!(png_img.frame_count(), 1);
+
+        let (gif_img, gw, gh, gbytes) =
+            decode_bitmap(make_gif(16, 10), &svg_renderer).expect("gif decodes");
+        assert_eq!((gw, gh), (16., 10.));
+        assert!(gbytes >= 16 * 10 * 4);
+        assert!(gif_img.frame_count() >= 1);
+
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="18"><rect width="24" height="18" fill="red"/></svg>"#;
+        let (_svg_img, sw, sh, sbytes) =
+            decode_bitmap(svg.to_vec(), &svg_renderer).expect("svg decodes");
+        assert_eq!((sw, sh), (24., 18.));
+        assert!(sbytes > 0);
+
+        assert!(decode_bitmap(b"not an image".to_vec(), &svg_renderer).is_none());
+    }
+}

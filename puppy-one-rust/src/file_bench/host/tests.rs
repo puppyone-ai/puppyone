@@ -1984,3 +1984,37 @@ fn html_pane_handle_wakes_over_webview_reports_cutout_and_switches_to_source(
         );
     }
 }
+
+#[gpui::test]
+fn image_surface_survives_host_gate_toggles_without_faulting(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([40, 120, 210, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(dir.path().join("logo.png"), png.into_inner()).unwrap();
+    let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+    let resource = ws.resource(std::path::Path::new("logo.png")).unwrap();
+
+    let (view, _messages, cx) = setup_with(cx, "doc-init", Some(ws.clone()), "init.txt", "");
+    let open_img = HostMessage::OpenResource {
+        id: "img-gate".into(),
+        name: "logo.png".into(),
+        path: resource,
+    };
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&open_img, w, cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |v, w, cx| {
+        assert_eq!(v.session.as_ref().unwrap().viewer.id, "image-preview");
+        v.gate(true, false, w, cx);
+        assert!(!v.is_faulted());
+        v.gate(false, true, w, cx);
+        assert!(!v.is_faulted());
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    view.read_with(cx, |v, _| assert!(!v.is_faulted()));
+}
