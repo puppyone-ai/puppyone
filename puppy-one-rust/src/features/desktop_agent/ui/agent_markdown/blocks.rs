@@ -1,10 +1,12 @@
 //! CSS margin collapsing (`transcript.css`) and block-level GPUI rendering.
 use super::{
     Context,
+    artifact_card::{is_visual_html_fence, is_visual_svg_fence, render_inline_artifact_card},
     ast::*,
-    chips::{try_render_chip_row, try_render_inline_image},
+    chips::try_render_chip_row,
     code::code_block,
     inline::*,
+    inline_images::{try_render_inline_image, try_render_paragraph_with_images},
     mermaid::mermaid,
     reference::FILE_TARGET_PREFIX,
     table::table,
@@ -242,6 +244,10 @@ fn render_block(
         Block::Paragraph { inlines, tight } => {
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
+            } else if let Some(mixed) =
+                try_render_paragraph_with_images(inlines, *tight, size, line, cx, path)
+            {
+                mixed
             } else if let Some(chips) = try_render_chip_row(inlines, size, cx, path) {
                 chips
             } else {
@@ -292,6 +298,12 @@ fn render_block(
             if language == "mermaid" && !(is_trailing_root && cx.streaming_open_fence) =>
         {
             mermaid(text, cx, path)
+        }
+        Block::Code { language, text }
+            if (is_visual_html_fence(language, text) || is_visual_svg_fence(language, text))
+                && !(is_trailing_root && cx.streaming_open_fence) =>
+        {
+            render_inline_artifact_card(language, text, cx, path)
         }
         Block::Code { language, text } => code_block(language, text, cx, path),
         Block::Table { head, rows, align } => table(head, rows, align, cx, path),

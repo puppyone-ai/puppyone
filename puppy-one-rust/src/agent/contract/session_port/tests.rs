@@ -456,3 +456,94 @@ fn incremental_projector_emits_token_deltas_tools_media_approvals_and_terminal_f
         RunEventKind::TextDelta { delta } if delta == "!"
     )));
 }
+
+#[test]
+fn run_artifacts_roundtrip_apply_idempotently_and_project_into_display() {
+    let mut run = DurableRun {
+        id: "run-art-1".into(),
+        session_id: "sess-art-1".into(),
+        request_id: "req-art-1".into(),
+        prompt: "Build KPI dashboard".into(),
+        state: DurableRunState::Running,
+        sequence: 0,
+        ..DurableRun::default()
+    };
+
+    let html_artifact = RunArtifact {
+        id: "art-html-1".into(),
+        kind: ArtifactKind::Html,
+        title: Some("KPI Dashboard".into()),
+        source: ArtifactSource::WorkspacePath {
+            relative_path: "reports/kpi.html".into(),
+        },
+        preview_png_base64: Some("iVBORw0KGgo=".into()),
+        created_by_tool: Some("write".into()),
+    };
+    let inline_artifact = RunArtifact {
+        id: "art-inline-1".into(),
+        kind: ArtifactKind::Html,
+        title: Some("Inline Preview".into()),
+        source: ArtifactSource::InlineHtml {
+            html: "<div><h1>Revenue +42%</h1></div>".into(),
+        },
+        preview_png_base64: None,
+        created_by_tool: Some("preview_html".into()),
+    };
+
+    let ev1 = RunEvent {
+        run_id: "run-art-1".into(),
+        seq: 1,
+        kind: RunEventKind::ArtifactPublished {
+            artifact: html_artifact.clone(),
+        },
+    };
+    let ev2 = RunEvent {
+        run_id: "run-art-1".into(),
+        seq: 2,
+        kind: RunEventKind::ArtifactPublished {
+            artifact: inline_artifact.clone(),
+        },
+    };
+    // JSON round-trip check.
+    let wire = serde_json::to_string(&ev1).expect("serialize artifact event");
+    let decoded: RunEvent = serde_json::from_str(&wire).expect("deserialize artifact event");
+    assert_eq!(decoded, ev1);
+
+    assert!(apply_run_event(&mut run, &ev1));
+    assert!(!apply_run_event(&mut run, &ev1)); // duplicate seq ignored
+    assert!(apply_run_event(&mut run, &ev2));
+    assert_eq!(run.artifacts.len(), 2);
+
+    // Updating the same artifact id replaces in place rather than duplicating.
+    let updated = RunEvent {
+        run_id: "run-art-1".into(),
+        seq: 3,
+        kind: RunEventKind::ArtifactPublished {
+            artifact: RunArtifact {
+                title: Some("KPI Dashboard v2".into()),
+                ..html_artifact
+            },
+        },
+    };
+    assert!(apply_run_event(&mut run, &updated));
+    assert_eq!(run.artifacts.len(), 2);
+    assert_eq!(
+        run.artifacts[0].title.as_deref(),
+        Some("KPI Dashboard v2")
+    );
+
+    // Projection surfaces both workspace HTML artifact (with offline preview media)
+    // and inline HTML artifact directly into `AgentProjection.activities`.
+    run.state = DurableRunState::Succeeded;
+    let proj = project_durable_runs(&[run], None);
+    assert_eq!(proj.activities.len(), 2);
+    assert_eq!(proj.activities[0].label, "KPI Dashboard v2");
+    assert_eq!(proj.activities[0].detail.text("path"), Some("reports/kpi.html"));
+    assert_eq!(proj.activities[0].detail.text("artifactKind"), Some("html"));
+    assert_eq!(proj.activities[0].media.len(), 1);
+    assert_eq!(proj.activities[0].media[0].mime_type, "image/png");
+    assert_eq!(
+        proj.activities[1].detail.text("inlineHtml"),
+        Some("<div><h1>Revenue +42%</h1></div>")
+    );
+}

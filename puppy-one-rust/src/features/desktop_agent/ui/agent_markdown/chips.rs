@@ -1,16 +1,10 @@
 //! Codex-style interactive reference chips (`[🖼️ 完整 SVG] · [🖼️ 透明 PNG]`)
-//! and rounded local inline image preview cards inside Agent Markdown answers.
+//! inside Agent Markdown answers.
 use super::ast::{Inline, plain};
-use super::media::{MediaLoadState, get_workspace_image, normalize_workspace_media_path};
-use super::reference::{
-    ReferenceChip, Target, classify_inline_code_path, classify_link, resolve_local_image,
-};
+use super::reference::{ReferenceChip, Target, classify_inline_code_path, classify_link};
 use super::*;
 use crate::ui::components::tooltip;
 use gpui_kit::base::h_flex;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::SystemTime;
 
 enum RowToken {
     Chip(ReferenceChip),
@@ -30,10 +24,9 @@ pub(super) fn format_chip_tooltip(full_target: &str, is_web: bool) -> String {
 
 /// When a paragraph consists purely of file/web reference links (optionally
 /// separated by quiet punctuation such as `·`, `,`, `、`, `|`, or spaces),
-/// renders them as real interactive GPUI icon+label chip buttons (Option B
-/// link-forward spirit harmonized with our calm palette) with full-path
-/// tooltips — clicking opens files in Right Sidebar `Surface::Preview` and URLs
-/// in Right Sidebar `Surface::Browser`.
+/// renders them as real interactive GPUI icon+label chip buttons with
+/// full-path tooltips — clicking opens files in Right Sidebar
+/// `Surface::Preview` and URLs in Right Sidebar `Surface::Browser`.
 pub(super) fn try_render_chip_row(
     inlines: &[Inline],
     size: f32,
@@ -122,123 +115,6 @@ pub(super) fn try_render_chip_row(
     Some(row.into_any_element())
 }
 
-/// When a paragraph is a standalone workspace image (`![alt](assets/img.png)` or
-/// `![alt](/workspace/repo/img.svg)`), renders a clean rounded image card
-/// loaded through Channel 2 (`WorkspaceMediaSource`) across Local, Remote Host,
-/// and Cloud workspaces; falls back to local disk resolution when no abstract
-/// media source was injected. Clicking opens the full-size image in Right
-/// Sidebar `Surface::Preview`.
-pub(super) fn try_render_inline_image(
-    inlines: &[Inline],
-    cx: &mut Context<'_>,
-    path: &str,
-) -> Option<AnyElement> {
-    let (src, alt) = extract_standalone_image(inlines)?;
-    let t = cx.t;
-    let a = super::super::agent_theme::AgentTheme::new(&t);
-    let max_w = cx.width.clamp(120., 460.);
-
-    // Prefer unified Channel 2 (`WorkspaceMediaSource`) whenever available so
-    // Local, Remote Host (`russh`), and Cloud render identically off-thread.
-    if let Some(media_source) = cx.media_source.as_ref()
-        && let Some(rel_path) =
-            normalize_workspace_media_path(&src, cx.workspace_root.as_deref())
-    {
-        match get_workspace_image(media_source, &rel_path, cx.app) {
-            MediaLoadState::Pending => {
-                let id = SharedString::from(format!("{}:{path}:image-pending", cx.key));
-                return Some(
-                    div()
-                        .id(id)
-                        .debug_selector(|| "agent-markdown-image-pending".into())
-                        .w(px(160.))
-                        .h(px(96.))
-                        .rounded(px(10.))
-                        .bg(a.code_surface)
-                        .into_any_element(),
-                );
-            }
-            MediaLoadState::Ready(source) => {
-                return Some(render_inline_image_card(
-                    source,
-                    rel_path,
-                    alt,
-                    max_w,
-                    &a,
-                    cx,
-                    path,
-                ));
-            }
-            MediaLoadState::Missing => {
-                // Fall through to absolute local fallback if applicable.
-            }
-        }
-    }
-
-    let abs_path = resolve_local_image(&src, cx.workspace_root.as_deref())?;
-    let source = load_cached_image(&abs_path, cx, path)?;
-    let display_path = abs_path.to_string_lossy().into_owned();
-    Some(render_inline_image_card(
-        source,
-        display_path,
-        alt,
-        max_w,
-        &a,
-        cx,
-        path,
-    ))
-}
-
-fn render_inline_image_card(
-    source: ImageSource,
-    display_path: String,
-    alt: String,
-    max_w: f32,
-    a: &super::super::agent_theme::AgentTheme,
-    cx: &Context<'_>,
-    path: &str,
-) -> AnyElement {
-    let click_path = display_path.clone();
-    let open_file = cx.on_open_file.clone();
-    let id = SharedString::from(format!("{}:{path}:image", cx.key));
-    let selector = format!(
-        "agent-markdown-image:{}",
-        if alt.is_empty() {
-            display_path
-                .rsplit('/')
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("image")
-                .to_owned()
-        } else {
-            alt
-        }
-    );
-    let tip = format_chip_tooltip(&display_path, false);
-    div()
-        .id(id)
-        .debug_selector(move || selector)
-        .max_w(px(max_w))
-        .rounded(px(10.))
-        .overflow_hidden()
-        .bg(a.code_surface)
-        .cursor(CursorStyle::PointingHand)
-        .hover(|s| s.opacity(0.92))
-        .tooltip(tooltip(tip))
-        .on_click(move |_, window, app| {
-            if let Some(open) = &open_file {
-                open(click_path.clone(), window, app);
-            }
-        })
-        .child(
-            img(source)
-                .max_w_full()
-                .max_h(px(300.))
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
-}
-
 pub(super) fn dispatch_target(
     target: &Target,
     open_file: &Option<OpenFileCallback>,
@@ -279,7 +155,6 @@ fn extract_chip_row(inlines: &[Inline]) -> Option<Vec<RowToken>> {
                 tokens.push(RowToken::Chip(chip));
             }
             Inline::Strong(children) | Inline::Emphasis(children) => {
-                // Allow bold/italic wrapper around a single chip link.
                 let nested = extract_chip_row(children)?;
                 for tok in nested {
                     if matches!(tok, RowToken::Chip(_)) {
@@ -306,7 +181,6 @@ fn extract_chip_row(inlines: &[Inline]) -> Option<Vec<RowToken>> {
     if chip_count == 0 {
         return None;
     }
-    // Trim leading/trailing stray separators so rows stay visually crisp.
     while matches!(tokens.first(), Some(RowToken::Separator(_))) {
         tokens.remove(0);
     }
@@ -324,79 +198,4 @@ fn is_chip_separator(s: &str) -> bool {
                 '·' | '•' | '・' | ',' | '、' | '|' | '/' | ';' | '—' | '-' | ' '
             )
         })
-}
-
-fn extract_standalone_image(inlines: &[Inline]) -> Option<(String, String)> {
-    let mut found: Option<(String, String)> = None;
-    for inline in inlines {
-        match inline {
-            Inline::Image { src, alt } => {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some((src.clone(), alt.clone()));
-            }
-            Inline::Link(_, children) => {
-                let nested = extract_standalone_image(children)?;
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(nested);
-            }
-            Inline::Text(t) if t.trim().is_empty() => {}
-            Inline::SoftBreak => {}
-            _ => return None,
-        }
-    }
-    found
-}
-
-struct CachedImage {
-    path: PathBuf,
-    stamp: Option<SystemTime>,
-    source: Option<ImageSource>,
-}
-
-fn load_cached_image(path: &Path, cx: &mut Context<'_>, node_path: &str) -> Option<ImageSource> {
-    let stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
-    let key = SharedString::from(format!("{}:{node_path}:img-cache", cx.key));
-    let slot = cx.window.use_keyed_state(key, cx.app, |_, _| CachedImage {
-        path: PathBuf::new(),
-        stamp: None,
-        source: None,
-    });
-    let needs_load = {
-        let cur = slot.read(cx.app);
-        cur.path != path || cur.stamp != stamp
-    };
-    if needs_load {
-        let source = build_image_source(path);
-        slot.update(cx.app, |cur, _| {
-            cur.path = path.to_path_buf();
-            cur.stamp = stamp;
-            cur.source = source;
-        });
-    }
-    slot.read(cx.app).source.clone()
-}
-
-fn build_image_source(path: &Path) -> Option<ImageSource> {
-    let is_svg = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-    if is_svg {
-        let bytes = std::fs::read(path).ok()?;
-        let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-        let buf = image::RgbaImage::from_raw(
-            raster.pixel_width,
-            raster.pixel_height,
-            raster.bgra,
-        )?;
-        Some(ImageSource::Render(Arc::new(RenderImage::new(vec![
-            image::Frame::new(buf),
-        ]))))
-    } else {
-        Some(ImageSource::from(path.to_path_buf()))
-    }
 }

@@ -2,8 +2,9 @@
 //! application and `DurableRun -> AgentProjection` projection helpers.
 use super::capabilities::MachineCapabilities;
 use super::types::{
-    DurableRun, DurableRunState, DurableToolCall, RunEvent, RunEventKind, SessionControlAction,
-    SessionPortError, SessionSummary, SessionVisibility, SubmitTurn,
+    ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
+    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
+    SessionVisibility, SubmitTurn,
 };
 use crate::agent::contract::display_types::AgentDisplay;
 use crate::agent::contract::dto::AgentProjection;
@@ -74,6 +75,9 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::ArtifactPublished { artifact } => {
+                    upsert_artifact(&mut run.artifacts, artifact.clone());
+                }
                 RunEventKind::StateChanged { state, error_code } => {
                     run.state = *state;
                     if error_code.is_some() {
@@ -92,6 +96,24 @@ fn upsert_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
         *existing = next;
     } else {
         tools.push(next);
+    }
+}
+
+fn upsert_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
+    if let Some(existing) = artifacts.iter_mut().find(|a| a.id == next.id) {
+        *existing = next;
+    } else {
+        artifacts.push(next);
+    }
+}
+
+fn artifact_kind_str(kind: ArtifactKind) -> &'static str {
+    match kind {
+        ArtifactKind::Image => "image",
+        ArtifactKind::Html => "html",
+        ArtifactKind::Svg => "svg",
+        ArtifactKind::Document => "document",
+        ArtifactKind::WebUrl => "web_url",
     }
 }
 
@@ -248,6 +270,80 @@ pub fn project_durable_runs(
                     "sequence": at,
                 }));
             }
+        }
+
+        // 2b. First-class visual/rich artifacts (HTML, SVG, images, documents).
+        for (art_index, artifact) in run.artifacts.iter().enumerate() {
+            let at = base_seq + 500 + art_index as u64;
+            let part_id = format!("{}:artifact:{}", run.id, artifact.id);
+            let mut detail = serde_json::Map::new();
+            detail.insert("artifactId".into(), json!(artifact.id));
+            detail.insert(
+                "artifactKind".into(),
+                json!(artifact_kind_str(artifact.kind)),
+            );
+            if let Some(tool) = artifact.created_by_tool.as_deref() {
+                detail.insert("toolName".into(), json!(tool));
+            }
+            let mut media = Vec::new();
+            match &artifact.source {
+                ArtifactSource::WorkspacePath { relative_path } => {
+                    detail.insert("path".into(), json!(relative_path));
+                }
+                ArtifactSource::InlineHtml { html } => {
+                    detail.insert("inlineHtml".into(), json!(html));
+                }
+                ArtifactSource::InlineBlob {
+                    mime_type,
+                    data_base64,
+                } => {
+                    media.push(json!({
+                        "mimeType": mime_type,
+                        "dataBase64": data_base64,
+                        "alt": artifact.title.clone(),
+                    }));
+                }
+                ArtifactSource::ExternalUrl { url } => {
+                    detail.insert("url".into(), json!(url));
+                }
+            }
+            if media.is_empty()
+                && let Some(preview_b64) = artifact.preview_png_base64.as_deref()
+                && !preview_b64.trim().is_empty()
+            {
+                media.push(json!({
+                    "mimeType": "image/png",
+                    "dataBase64": preview_b64,
+                    "alt": artifact.title.clone(),
+                }));
+            }
+            let label = artifact
+                .title
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| match &artifact.source {
+                    ArtifactSource::WorkspacePath { relative_path } => relative_path.clone(),
+                    ArtifactSource::InlineHtml { .. } => "HTML Preview".into(),
+                    ArtifactSource::InlineBlob { .. } => "Artifact".into(),
+                    ArtifactSource::ExternalUrl { url } => url.clone(),
+                });
+            let mut act = json!({
+                "id": part_id,
+                "turnId": run.id,
+                "itemId": artifact.id,
+                "kind": "tool",
+                "label": label,
+                "status": "completed",
+                "detail": Value::Object(detail),
+                "output": "",
+                "sequence": at,
+                "updatedSequence": at,
+            });
+            if !media.is_empty() {
+                act["media"] = Value::Array(media);
+            }
+            part_ids.push(part_id);
+            activities.push(act);
         }
 
         // 3. Assistant reply.

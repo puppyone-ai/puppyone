@@ -324,6 +324,55 @@ pub struct DurableToolCall {
     pub is_error: bool,
 }
 
+/// Visual or rich-document artifact kind emitted by an Agent turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+    #[default]
+    Image,
+    Html,
+    Svg,
+    Document,
+    WebUrl,
+}
+
+/// Authoritative location or inline payload backing a [`RunArtifact`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ArtifactSource {
+    /// Relative path inside the session's workspace, lazily fetched via Channel 2.
+    WorkspacePath { relative_path: String },
+    /// Self-contained inline HTML document (not yet saved to disk).
+    InlineHtml { html: String },
+    /// Inline base64-encoded binary blob (e.g. tool screenshot or plot).
+    InlineBlob {
+        mime_type: String,
+        data_base64: String,
+    },
+    /// External HTTP(S) preview URL.
+    ExternalUrl { url: String },
+}
+
+/// First-class visual or rich artifact produced during a [`DurableRun`].
+///
+/// Channel 1 transmits lightweight metadata (plus an optional small
+/// `preview_png_base64` thumbnail so sleeping Cloud Sandboxes still render
+/// instant previews without waking compute); full bytes remain on Channel 2
+/// (`Workspace`) whenever backed by [`ArtifactSource::WorkspacePath`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunArtifact {
+    pub id: String,
+    pub kind: ArtifactKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub source: ArtifactSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_png_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by_tool: Option<String>,
+}
+
 /// Unified durable run snapshot returned by `get_runs`, `submit`, `receipt`,
 /// and `Reset` / `Terminal` events across all three machines.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -347,6 +396,8 @@ pub struct DurableRun {
     pub error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<RunArtifact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,6 +425,10 @@ pub enum RunEventKind {
     },
     ToolCompleted {
         tool: DurableToolCall,
+    },
+    /// Publishes or updates a first-class visual/rich artifact produced during the run.
+    ArtifactPublished {
+        artifact: RunArtifact,
     },
     StateChanged {
         state: DurableRunState,

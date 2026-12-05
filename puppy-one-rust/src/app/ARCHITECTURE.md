@@ -106,6 +106,25 @@ to every machine exclusively across **two parallel logical channels**
        via lost-wakeup-free `Condvar` epochs (re-checking `Capability::Agent` and
        connection liveness during wait), while `Control(Stop)` interrupts
        mid-stream and ignores stale late worker writes.
+   - **Chat Rich Artifacts (Images, SVG, HTML Preview Cards + Turn Artifact Strip)**:
+     - `po-contracts`'s `RunArtifact` (`ArtifactKind`, `ArtifactSource`, optional
+       `preview_png_base64` for 0-compute-wake sleeping Cloud history) and
+       `RunEventKind::ArtifactPublished` carry visual/document artifact metadata
+       across Channel 1 while full file bytes stay on Channel 2 (`Workspace` /
+       `WorkspaceMediaSource`).
+     - `render_service/html_snapshot.rs` runs untrusted HTML offscreen in a
+       dedicated two-layer sandboxed hidden `WebHost` (`<iframe sandbox="allow-scripts">`
+       with opaque null origin and strict zero-network `INNER_SANDBOX_CSP`, leaving
+       Mermaid/KaTeX's `POLICY` untouched) and caches crisp GPU `RenderImage`
+       snapshots for smooth 120fps GPUI transcript scrolling.
+     - `agent_markdown/{artifact_card,inline_images}.rs` renders closed ```` ```html ```` /
+       ```` ```svg ```` blocks as interactive preview cards (`[Preview | View source]`,
+       Copy, and one-click interactive Open) plus mixed text+image and multi-image
+       paragraphs.
+     - `desktop_agent/ui/activity/viewed_images.rs` surfaces images, `.html`
+       files (including tool `changes` lists), inline HTML artifacts, and clickable
+       inline `ActivityMedia` screenshots right inside each turn (even when folded),
+       opening files in Right Sidebar `Surface::Preview` (`HtmlViewer` / `ImageViewer`).
 
 ### Crate & Directory Layering (Compiler-Enforced Downward Dependencies)
 

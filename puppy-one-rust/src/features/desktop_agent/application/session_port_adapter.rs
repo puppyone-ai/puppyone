@@ -5,8 +5,8 @@
 use super::agent_controller_state::AgentControllerState;
 use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRun, DurableRunState, DurableToolCall, InlineAttachment, InputPart,
-    MachineCapabilities, ProviderCapability, RunEvent, RunEventKind, SessionControlAction,
-    SessionPortError, SessionSummary, SubmitTurn,
+    MachineCapabilities, ProviderCapability, RunArtifact, RunEvent, RunEventKind,
+    SessionControlAction, SessionPortError, SessionSummary, SubmitTurn,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -144,6 +144,9 @@ impl LocalRunSink {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_local_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::ArtifactPublished { artifact } => {
+                    upsert_local_artifact(&mut run.artifacts, artifact.clone());
+                }
                 RunEventKind::StateChanged { state, error_code } => {
                     run.state = *state;
                     if error_code.is_some() {
@@ -215,6 +218,14 @@ fn upsert_local_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
         *existing = next;
     } else {
         tools.push(next);
+    }
+}
+
+fn upsert_local_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
+    if let Some(existing) = artifacts.iter_mut().find(|a| a.id == next.id) {
+        *existing = next;
+    } else {
+        artifacts.push(next);
     }
 }
 

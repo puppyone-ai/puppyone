@@ -845,3 +845,207 @@ fn pi_tool_results_stay_expandable_after_a_model_failure() {
         }
     }
 }
+
+#[test]
+fn extract_viewed_images_html_and_inline_artifacts_covers_changes_and_dedups() {
+    use super::viewed_images::{
+        extract_html_artifact_paths, extract_inline_html_artifacts, extract_inline_media,
+        extract_viewed_image_paths,
+    };
+    use crate::agent::contract::dto::{ActivityMedia, Part, Record};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let part_with = |id: &str, kind: &str, status: &str, label: &str, val: Value| {
+        let detail: Record = serde_json::from_value(val).expect("record");
+        Arc::new(Part {
+            id: id.into(),
+            kind: kind.into(),
+            status: status.into(),
+            label: label.into(),
+            detail,
+            ..Part::default()
+        })
+    };
+
+    let root = PathBuf::from("/Users/dev/repo");
+    let mut html_with_offline = part_with(
+        "p-html-offline",
+        "tool",
+        "completed",
+        "Quarterly Report",
+        json!({ "path": "reports/q4.html", "artifactKind": "html" }),
+    );
+    Arc::make_mut(&mut html_with_offline).media.push(ActivityMedia {
+        mime_type: "image/png".into(),
+        data_base64: "iVBORw0KGgo=".into(),
+        alt: Some("Quarterly Report".into()),
+    });
+
+    let inline_html = part_with(
+        "p-inline-html",
+        "tool",
+        "completed",
+        "Inline KPI",
+        json!({ "inlineHtml": "<div><h1>Revenue</h1></div>", "artifactKind": "html" }),
+    );
+
+    let mut shot = part_with("p-shot", "tool", "completed", "screenshot", json!({}));
+    Arc::make_mut(&mut shot).media.push(ActivityMedia {
+        mime_type: "image/png".into(),
+        data_base64: "iVBORw0KGgo=".into(),
+        alt: Some("Browser screenshot".into()),
+    });
+
+    let parts = vec![
+        part_with("p1", "tool", "completed", "read", json!({ "path": "assets/hero.png" })),
+        part_with(
+            "p2",
+            "file-change",
+            "completed",
+            "edit",
+            json!({
+                "changes": [
+                    { "path": "/Users/dev/repo/assets/hero.png" },
+                    { "path": "/workspace/repo/out/diagram.svg" },
+                    { "path": "pages/index.html" }
+                ]
+            }),
+        ),
+        part_with("p3", "tool", "running", "write", json!({ "path": "pages/draft.html" })),
+        part_with("p4", "tool", "failed", "write", json!({ "path": "assets/broken.png" })),
+        part_with("p5", "tool", "completed", "read", json!({ "path": "src/main.rs" })),
+        html_with_offline,
+        inline_html,
+        shot,
+    ];
+
+    let images = extract_viewed_image_paths(&parts, Some(&root));
+    assert_eq!(images, vec!["assets/hero.png", "out/diagram.svg"]);
+
+    let htmls = extract_html_artifact_paths(&parts, Some(&root));
+    assert_eq!(htmls.len(), 2);
+    assert_eq!(htmls[0].rel_path, "pages/index.html");
+    assert_eq!(htmls[1].rel_path, "reports/q4.html");
+    assert_eq!(htmls[1].title.as_deref(), Some("Quarterly Report"));
+    assert!(htmls[1].offline_preview.is_some());
+
+    let inlines = extract_inline_html_artifacts(&parts);
+    assert_eq!(inlines.len(), 1);
+    assert_eq!(inlines[0].title, "Inline KPI");
+
+    // Standalone inline media MUST NOT duplicate the offline preview already bound to `p-html-offline`.
+    let standalone_media = extract_inline_media(&parts);
+    assert_eq!(standalone_media.len(), 1);
+    assert_eq!(standalone_media[0].0, "p-shot:media:0");
+}
+
+#[gpui::test]
+fn turn_artifact_strip_renders_workspace_html_and_inline_html_cards_and_opens_on_click(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::agent_markdown::WorkspaceMediaSource;
+    use super::super::agent_theme::AgentTheme;
+    use super::super::elements::OpenFile;
+    use super::viewed_images::render_viewed_images_strip;
+    use crate::agent::contract::dto::{Part, Record};
+    use crate::ui::appearance::ActiveAppearance as _;
+    use gpui::{Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, Window, div};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    struct StripHost {
+        parts: Vec<Arc<Part>>,
+        media_source: WorkspaceMediaSource,
+        open_file: OpenFile,
+    }
+
+    impl Render for StripHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = cx.palette();
+            let a = AgentTheme::new(&palette);
+            let strip = render_viewed_images_strip(
+                "test-strip",
+                &self.parts,
+                None,
+                Some(&self.media_source),
+                Some(self.open_file.clone()),
+                palette,
+                &a,
+                window,
+                cx,
+            );
+            div().size_full().children(strip)
+        }
+    }
+
+    let ws_detail: Record =
+        serde_json::from_value(json!({ "path": "reports/dashboard.html" })).unwrap();
+    let inline_detail: Record = serde_json::from_value(json!({
+        "inlineHtml": "<!doctype html><html><body><h1>Live KPI</h1></body></html>",
+        "artifactKind": "html"
+    }))
+    .unwrap();
+    let parts = vec![
+        Arc::new(Part {
+            id: "ws-html-1".into(),
+            kind: "file-change".into(),
+            status: "completed".into(),
+            label: "write".into(),
+            detail: ws_detail,
+            ..Part::default()
+        }),
+        Arc::new(Part {
+            id: "inline-html-1".into(),
+            kind: "tool".into(),
+            status: "completed".into(),
+            label: "Inline KPI".into(),
+            detail: inline_detail,
+            ..Part::default()
+        }),
+    ];
+
+    let media_source = WorkspaceMediaSource::from_loader("test-strip:html", |rel| {
+        (rel == "reports/dashboard.html")
+            .then(|| b"<html><head><title>Ops Dashboard</title></head><body>OK</body></html>".to_vec())
+    });
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_cb = opened.clone();
+    let open_file: OpenFile = Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p));
+
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| StripHost {
+        parts,
+        media_source,
+        open_file,
+    });
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+
+    let ws_bounds = cx
+        .debug_bounds("agent-viewed-html:reports/dashboard.html")
+        .expect("workspace HTML artifact card rendered");
+    let inline_bounds = cx
+        .debug_bounds("agent-artifact-html:Inline KPI")
+        .expect("inline HTML artifact card rendered");
+
+    cx.simulate_click(ws_bounds.center(), Modifiers::none());
+    cx.simulate_click(inline_bounds.center(), Modifiers::none());
+    let clicked = opened.borrow();
+    assert_eq!(clicked.len(), 2);
+    assert_eq!(clicked[0], "reports/dashboard.html");
+    let materialized = std::path::PathBuf::from(&clicked[1]);
+    assert_eq!(
+        materialized.extension().and_then(|e| e.to_str()),
+        Some("html")
+    );
+    assert!(materialized.is_file());
+}

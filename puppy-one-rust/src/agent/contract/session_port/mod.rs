@@ -20,7 +20,7 @@ pub use capabilities::{
 pub use port::{AgentSessionPort, apply_run_event, project_durable_runs};
 pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
-    AttachmentKind, DurableRun, DurableRunState, DurableToolCall, InlineAttachment, InputPart,
-    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionPortErrorCode,
-    SessionSummary, SessionVisibility, SubmitTurn,
+    ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
+    InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
+    SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
 };

@@ -197,6 +197,7 @@ pub(crate) fn map_run(run: CloudRun) -> DurableRun {
             .into_iter()
             .map(map_tool)
             .collect(),
+        artifacts: Vec::new(),
         sender_id: run.user_id,
         sender_name: run.sender_name,
         visibility: SessionVisibility::from_wire(run.session_visibility.as_deref()),

@@ -14,12 +14,15 @@ use base64::Engine as _;
 use gpui::{App, Image, ImageFormat, ImageSource, RenderImage};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Maximum single image byte budget fetched across Channel 2 (10 MiB).
 pub const MAX_CHAT_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+/// Maximum HTML artifact source fetched across Channel 2 for Chat snapshot cards (256 KiB).
+pub const MAX_CHAT_HTML_BYTES: usize = 256 * 1024;
 const MAX_WORKSPACE_CACHE_ENTRIES: usize = 128;
+const MAX_WORKSPACE_TEXT_CACHE_ENTRIES: usize = 64;
 const MAX_INLINE_CACHE_ENTRIES: usize = 64;
 
 type AssetLoader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -141,6 +144,14 @@ pub enum MediaLoadState {
     Missing,
 }
 
+/// Non-blocking UTF-8 text load state returned for Channel 2 HTML/SVG artifacts.
+#[derive(Clone)]
+pub enum TextLoadState {
+    Pending,
+    Ready(Arc<str>),
+    Missing,
+}
+
 /// Normalizes an image reference (`src` in Markdown or tool `path`) into a
 /// clean workspace-relative forward-slash path suitable for Channel 2
 /// (`Workspace::markdown_asset_bytes`).
@@ -156,6 +167,20 @@ pub enum MediaLoadState {
 /// - path traversal (`..`), NUL bytes, or paths outside the workspace
 /// - non-image extensions
 pub fn normalize_workspace_media_path(raw: &str, workspace_root: Option<&Path>) -> Option<String> {
+    normalize_workspace_path_matching(raw, workspace_root, is_renderable_image_ext)
+}
+
+/// Normalizes an HTML artifact path (`.html` / `.htm`) into a clean
+/// workspace-relative forward-slash path suitable for Channel 2 reads.
+pub fn normalize_workspace_html_path(raw: &str, workspace_root: Option<&Path>) -> Option<String> {
+    normalize_workspace_path_matching(raw, workspace_root, is_renderable_html_ext)
+}
+
+fn normalize_workspace_path_matching(
+    raw: &str,
+    workspace_root: Option<&Path>,
+    allow_ext: fn(&str) -> bool,
+) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.contains('\0')
@@ -175,7 +200,7 @@ pub fn normalize_workspace_media_path(raw: &str, workspace_root: Option<&Path>) 
     let rel = extract_relative_candidate(cleaned, workspace_root)?;
     let normalized = sanitize_relative_segments(&rel)?;
     let ext = extension_lower(&normalized)?;
-    if !is_renderable_image_ext(&ext) {
+    if !allow_ext(&ext) {
         return None;
     }
     Some(normalized)
@@ -242,6 +267,10 @@ pub(crate) fn is_renderable_image_ext(ext: &str) -> bool {
         ext,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
     )
+}
+
+pub(crate) fn is_renderable_html_ext(ext: &str) -> bool {
+    matches!(ext, "html" | "htm")
 }
 
 /// Decodes raw image bytes into a GPUI [`ImageSource`], handling both raster
@@ -368,6 +397,130 @@ fn strip_data_uri_prefix(raw: &str) -> &str {
     trimmed
 }
 
+/// Decodes raw inline SVG markup into a 2x Retina cached GPUI [`ImageSource`].
+pub fn decode_inline_svg(svg_source: &str) -> Option<ImageSource> {
+    let trimmed = svg_source.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_CHAT_HTML_BYTES {
+        return None;
+    }
+    let hash = blake3::hash(trimmed.as_bytes());
+    let key = format!("inline-svg:{}", hash.to_hex());
+
+    let cache = inline_media_cache();
+    if let Ok(mut guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit.map(|img| img.to_image_source());
+    }
+
+    let decoded = decode_cached_image("image/svg+xml", trimmed.as_bytes());
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, decoded.clone());
+    }
+    decoded.map(|img| img.to_image_source())
+}
+
+/// Decodes an [`ActivityMedia`] payload into raw bytes + canonical extension
+/// for interactive full-size preview materialization.
+pub fn decode_activity_media_bytes(media: &ActivityMedia) -> Option<(&'static str, Vec<u8>)> {
+    let raw = strip_data_uri_prefix(&media.data_base64);
+    if raw.is_empty() {
+        return None;
+    }
+    let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES {
+        return None;
+    }
+    let ext = match detect_image_format(&media.mime_type, &bytes)? {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Webp => "webp",
+        ImageFormat::Bmp => "bmp",
+        ImageFormat::Ico => "ico",
+        ImageFormat::Svg => "svg",
+        ImageFormat::Tiff => "tiff",
+        _ => return None,
+    };
+    Some((ext, bytes))
+}
+
+/// Materializes an unsaved inline artifact (`html`, `svg`, or inline image
+/// bytes) into a deterministic content-hashed temporary file so clicking
+/// "Open" launches our full interactive `HtmlViewer` / `ImageViewer` without
+/// polluting the user's git working tree.
+pub fn materialize_inline_preview_file(extension: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let ext = extension.trim().trim_start_matches('.').to_ascii_lowercase();
+    if !matches!(
+        ext.as_str(),
+        "html" | "htm" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tiff"
+    ) || bytes.is_empty()
+        || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES
+    {
+        return None;
+    }
+    let dir = std::env::temp_dir().join("puppyone-chat-previews");
+    std::fs::create_dir_all(&dir).ok()?;
+    let hash = blake3::hash(bytes);
+    let path = dir.join(format!("artifact-{}.{ext}", &hash.to_hex()[..16]));
+    if !path.is_file() {
+        std::fs::write(&path, bytes).ok()?;
+    }
+    Some(path)
+}
+
+/// Non-blocking bounded LRU lookup for a workspace-relative UTF-8 text/HTML
+/// artifact across Channel 2 (`Workspace::markdown_asset_bytes`).
+pub fn get_workspace_text(
+    source: &WorkspaceMediaSource,
+    rel_path: &str,
+    cx: &App,
+) -> TextLoadState {
+    let cache_key = format!("{}\0text\0{rel_path}", source.cache_key());
+    let cache = workspace_text_cache();
+    {
+        let Ok(mut guard) = cache.lock() else {
+            return TextLoadState::Missing;
+        };
+        if let Some(state) = guard.get(&cache_key) {
+            return state;
+        }
+        guard.insert(cache_key.clone(), TextLoadState::Pending);
+    }
+
+    let loader = source.loader.clone();
+    let rel_owned = rel_path.to_owned();
+    let key_for_task = cache_key;
+    cx.spawn(async move |cx| {
+        let loaded = cx
+            .background_executor()
+            .spawn(async move {
+                let bytes = (loader)(&rel_owned)?;
+                if bytes.is_empty() || bytes.len() > MAX_CHAT_HTML_BYTES {
+                    return None;
+                }
+                let text = String::from_utf8(bytes).ok()?;
+                Some(Arc::<str>::from(text))
+            })
+            .await;
+
+        let next_state = match loaded {
+            Some(text) => TextLoadState::Ready(text),
+            None => TextLoadState::Missing,
+        };
+        if let Ok(mut guard) = workspace_text_cache().lock() {
+            guard.insert(key_for_task, next_state);
+        }
+        let _ = cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+
+    TextLoadState::Pending
+}
+
 /// Non-blocking bounded LRU lookup for a workspace-relative image across
 /// Channel 2. Never blocks the UI thread: returns [`MediaLoadState::Pending`]
 /// on cache miss while reading and decoding on `cx.background_executor()`,
@@ -470,6 +623,11 @@ impl<V: Clone> BoundedLru<V> {
 fn workspace_media_cache() -> &'static Mutex<BoundedLru<CachedLoadState>> {
     static CACHE: OnceLock<Mutex<BoundedLru<CachedLoadState>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BoundedLru::new(MAX_WORKSPACE_CACHE_ENTRIES)))
+}
+
+fn workspace_text_cache() -> &'static Mutex<BoundedLru<TextLoadState>> {
+    static CACHE: OnceLock<Mutex<BoundedLru<TextLoadState>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BoundedLru::new(MAX_WORKSPACE_TEXT_CACHE_ENTRIES)))
 }
 
 fn inline_media_cache() -> &'static Mutex<BoundedLru<Option<CachedImage>>> {

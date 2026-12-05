@@ -41,7 +41,8 @@ impl TranscriptModel {
         in_group: bool,
         nested: bool,
         weak: &WeakEntity<TranscriptView>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
@@ -69,9 +70,9 @@ impl TranscriptModel {
                 )
                 .child(div().min_w_0().whitespace_normal().child(label))
                 .into_any_element(),
-            ActivityView::Shell(shell) => {
-                self.render_shell(row_index, row_id, part, &shell, in_group, nested, weak, cx)
-            }
+            ActivityView::Shell(shell) => self.render_shell(
+                row_index, row_id, part, &shell, in_group, nested, weak, window, cx,
+            ),
         }
     }
 
@@ -86,7 +87,8 @@ impl TranscriptModel {
         in_group: bool,
         nested: bool,
         weak: &WeakEntity<TranscriptView>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
@@ -164,7 +166,9 @@ impl TranscriptModel {
                 self.input.workspace_root.as_deref(),
                 self.input.media_source.as_ref(),
                 Some(open_file.clone()),
+                palette,
                 &a,
+                window,
                 cx,
             )
         }).flatten();
@@ -284,13 +288,15 @@ impl TranscriptModel {
 
     /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
     /// exploration steps or shell commands fold into one summary row.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tool_group(
         &mut self,
         row_index: usize,
         row_id: &str,
         parts: &[Arc<Part>],
         weak: &WeakEntity<TranscriptView>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
@@ -307,7 +313,7 @@ impl TranscriptModel {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {
                     group = group.child(self.render_activity(
-                        row_index, row_id, &part, true, false, weak, cx,
+                        row_index, row_id, &part, true, false, weak, window, cx,
                     ));
                 }
                 AgentToolStepSegment::Group {
@@ -394,7 +400,9 @@ impl TranscriptModel {
                         self.input.workspace_root.as_deref(),
                         self.input.media_source.as_ref(),
                         Some(fold_open_file),
+                        palette,
                         &a,
+                        window,
                         cx,
                     );
                     let mut fold = v_flex().min_w_0().child(line).children(fold_viewed_strip);
@@ -406,7 +414,7 @@ impl TranscriptModel {
                             .mb(px(6.));
                         for part in &folded {
                             body = body.child(self.render_activity(
-                                row_index, row_id, part, true, true, weak, cx,
+                                row_index, row_id, part, true, true, weak, window, cx,
                             ));
                         }
                         fold = fold.child(disclosure_reveal(

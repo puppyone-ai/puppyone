@@ -1,6 +1,7 @@
 //! Port of `AgentMarkdownDocument` (`react-markdown` + `remark-gfm`) with the
 //! `.desktop-agent-markdown` rules of `styles/transcript.css`:
 //! `source -> cache/streaming -> parse (+ autolink) -> ast -> blocks/inline/code/table/mermaid -> RichText`.
+pub(crate) mod artifact_card;
 mod ast;
 mod autolink;
 mod blocks;
@@ -9,6 +10,7 @@ mod chips;
 mod code;
 pub(crate) mod highlight;
 mod inline;
+mod inline_images;
 pub(crate) mod media;
 mod mermaid;
 mod parse;

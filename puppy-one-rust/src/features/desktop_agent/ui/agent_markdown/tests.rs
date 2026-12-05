@@ -622,3 +622,148 @@ fn inline_image_loads_through_channel2_media_source_without_local_disk(
     cx.simulate_click(bounds.center(), Modifiers::none());
     assert_eq!(*opened.borrow(), vec!["charts/kpi.png".to_owned()]);
 }
+
+#[gpui::test]
+fn mixed_text_and_multi_image_paragraph_renders_both_prose_and_images(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::WorkspaceMediaSource;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([0x33, 0xAA, 0x66, 0xFF]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode png");
+
+    let source = WorkspaceMediaSource::from_loader("test-mixed:imgs", move |rel| {
+        matches!(rel, "charts/a.png" | "charts/b.png").then(|| png.clone())
+    });
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_cb = opened.clone();
+    let actions = RenderActions {
+        workspace_root: None,
+        media_source: Some(source),
+        on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
+        on_open_url: None,
+    };
+
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {
+        markdown: "Here are both charts:\n![Chart A](charts/a.png) ![Chart B](charts/b.png)".into(),
+        actions,
+    });
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    let bounds_a = cx
+        .debug_bounds("agent-markdown-image:Chart A")
+        .expect("Chart A rendered in mixed text+image paragraph");
+    let bounds_b = cx
+        .debug_bounds("agent-markdown-image:Chart B")
+        .expect("Chart B rendered alongside Chart A");
+    cx.simulate_click(bounds_a.center(), Modifiers::none());
+    cx.simulate_click(bounds_b.center(), Modifiers::none());
+    assert_eq!(
+        *opened.borrow(),
+        vec!["charts/a.png".to_owned(), "charts/b.png".to_owned()]
+    );
+}
+
+#[gpui::test]
+fn fenced_svg_and_html_render_visual_artifact_cards_toggle_source_and_open_preview(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::artifact_card::html_snapshot_request;
+    use crate::render_service::html_snapshot::{RenderedHtml, seed_ready_for_tests};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let html_src = "<!doctype html><html><head><title>Metrics Card</title></head><body><h1>42ms</h1></body></html>";
+    let svg_src = r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12" fill="teal"/></svg>"#;
+
+    cx.update(gpui_kit::init);
+    // Seed a deterministic snapshot image matching the window's active palette so
+    // the test exercises the full `Ready(RenderImage)` visual preview branch.
+    let buf = image::RgbaImage::from_pixel(40, 25, image::Rgba([0x10, 0x80, 0xE0, 0xFF]));
+    let render_img = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
+    let palette = cx.read(|cx| {
+        use crate::ui::appearance::ActiveAppearance as _;
+        cx.palette()
+    });
+    let req = html_snapshot_request(html_src, &palette);
+    seed_ready_for_tests(
+        &req,
+        RenderedHtml {
+            image: render_img,
+            width: 800.,
+            height: 500.,
+        },
+    );
+
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_cb = opened.clone();
+    let actions = RenderActions {
+        workspace_root: None,
+        media_source: None,
+        on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
+        on_open_url: None,
+    };
+
+    let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {
+        markdown: format!("```html\n{html_src}\n```\n\n```svg\n{svg_src}\n```"),
+        actions,
+    });
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+
+    assert!(
+        cx.debug_bounds("agent-markdown-html-card").is_some(),
+        "HTML artifact card renders"
+    );
+    assert!(
+        cx.debug_bounds("agent-markdown-html-preview").is_some(),
+        "HTML GPU snapshot stage renders when snapshot is ready"
+    );
+    assert!(
+        cx.debug_bounds("agent-markdown-svg-card").is_some(),
+        "SVG artifact card renders"
+    );
+    assert!(
+        cx.debug_bounds("agent-markdown-svg-preview").is_some(),
+        "SVG 2x native preview renders"
+    );
+
+    // Clicking the HTML preview opens a materialized `.html` file via `on_open_file`.
+    let html_preview = cx.debug_bounds("agent-markdown-html-preview").unwrap();
+    cx.simulate_click(html_preview.center(), Modifiers::none());
+    assert_eq!(opened.borrow().len(), 1);
+    let materialized = std::path::PathBuf::from(&opened.borrow()[0]);
+    assert_eq!(
+        materialized.extension().and_then(|e| e.to_str()),
+        Some("html")
+    );
+    assert!(materialized.is_file());
+
+    // Clicking `[View source]` switches the HTML card from Preview to Code view.
+    let toggle = cx
+        .debug_bounds("agent-artifact-toggle-source:html")
+        .expect("HTML toggle source button");
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("agent-markdown-html-preview").is_none(),
+        "HTML preview hides when toggled to source mode"
+    );
+}

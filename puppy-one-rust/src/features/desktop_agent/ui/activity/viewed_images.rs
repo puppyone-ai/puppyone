@@ -1,14 +1,20 @@
-//! Calm thumbnail strip for images read/viewed/produced during Agent tool
-//! steps — visible even when a tool group is folded (`Explored 3 files`), and
-//! powered by Channel 2 (`WorkspaceMediaSource`) plus inline [`ActivityMedia`].
+//! Calm visual artifact strip for images, HTML pages, and inline media
+//! read/viewed/produced during Agent tool steps — visible even when a tool
+//! group is folded (`Explored 3 files` / `Edited 2 files`), powered by
+//! Channel 2 (`WorkspaceMediaSource`), sandboxed offscreen HTML snapshots
+//! ([`crate::render_service::html_snapshot`]), and inline [`ActivityMedia`].
 use super::super::agent_markdown::media::{
-    MediaLoadState, WorkspaceMediaSource, decode_activity_media, get_workspace_image,
+    MediaLoadState, WorkspaceMediaSource, decode_activity_media, decode_activity_media_bytes,
+    get_workspace_image, materialize_inline_preview_file, normalize_workspace_html_path,
     normalize_workspace_media_path,
 };
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::OpenFile;
+use super::html_artifacts::{render_inline_html_card, render_workspace_html_card};
 use crate::agent::contract::dto::{ActivityMedia, Part};
 use crate::features::desktop_agent::domain::agent_activity_presentation::path_for_activity;
+use crate::render_service::html_snapshot::extract_html_title;
+use crate::theme::Theme;
 use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
@@ -24,7 +30,7 @@ const THUMB_RADIUS: f32 = 8.;
 const MAX_STRIP_ITEMS: usize = 8;
 
 /// Returns whether a tool/activity part is settled (not actively running,
-/// failed, or cancelled) so we only surface completed image views/outputs.
+/// failed, or cancelled) so we only surface completed views and outputs.
 fn is_settled_part(part: &Part) -> bool {
     !matches!(
         part.status.as_str(),
@@ -32,8 +38,29 @@ fn is_settled_part(part: &Part) -> bool {
     )
 }
 
+fn collect_part_paths(part: &Part) -> Vec<String> {
+    let mut raw_paths = Vec::new();
+    let primary = path_for_activity(part);
+    if !primary.is_empty() {
+        raw_paths.push(primary);
+    }
+    if let Some(p) = part.detail.text("path")
+        && !p.trim().is_empty()
+    {
+        raw_paths.push(p.to_owned());
+    }
+    for change in part.detail.records("changes") {
+        if let Some(p) = change.text("path")
+            && !p.trim().is_empty()
+        {
+            raw_paths.push(p.to_owned());
+        }
+    }
+    raw_paths
+}
+
 /// Extracts deduplicated, workspace-normalized image paths from settled tool or
-/// file-change steps (`read`, `view`, `write`, `edit`, etc.) in order.
+/// file-change steps (`read`, `view`, `write`, `edit`, `changes`, etc.).
 pub fn extract_viewed_image_paths(
     parts: &[Arc<Part>],
     workspace_root: Option<&Path>,
@@ -44,28 +71,122 @@ pub fn extract_viewed_image_paths(
         if !matches!(part.kind.as_str(), "tool" | "file-change") || !is_settled_part(part) {
             continue;
         }
-        let raw_path = path_for_activity(part.as_ref());
-        if raw_path.is_empty() {
-            continue;
-        }
-        if let Some(rel) = normalize_workspace_media_path(&raw_path, workspace_root)
-            && seen.insert(rel.clone())
-        {
-            out.push(rel);
-            if out.len() >= MAX_STRIP_ITEMS {
-                break;
+        for raw_path in collect_part_paths(part.as_ref()) {
+            if let Some(rel) = normalize_workspace_media_path(&raw_path, workspace_root)
+                && seen.insert(rel.clone())
+            {
+                out.push(rel);
+                if out.len() >= MAX_STRIP_ITEMS {
+                    return out;
+                }
             }
         }
     }
     out
 }
 
-/// Collects inline base64 [`ActivityMedia`] blocks attached to settled activity
-/// parts (e.g. screenshots or image outputs returned by sandboxed tools).
+/// Workspace-backed `.html` / `.htm` artifact extracted from settled tool steps
+/// or projected [`crate::agent::contract::session_port::RunArtifact`] rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceHtmlArtifact {
+    pub rel_path: String,
+    pub title: Option<String>,
+    pub offline_preview: Option<ActivityMedia>,
+}
+
+/// Extracts deduplicated workspace `.html` / `.htm` artifacts from settled tool
+/// or file-change steps.
+pub fn extract_html_artifact_paths(
+    parts: &[Arc<Part>],
+    workspace_root: Option<&Path>,
+) -> Vec<WorkspaceHtmlArtifact> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for part in parts {
+        if !matches!(part.kind.as_str(), "tool" | "file-change") || !is_settled_part(part) {
+            continue;
+        }
+        let offline_preview = part
+            .media
+            .iter()
+            .find(|m| !m.data_base64.trim().is_empty())
+            .cloned();
+        let explicit_title = (!part.label.trim().is_empty()
+            && part.detail.text("artifactKind") == Some("html"))
+        .then(|| part.label.clone());
+        for raw_path in collect_part_paths(part.as_ref()) {
+            if let Some(rel) = normalize_workspace_html_path(&raw_path, workspace_root)
+                && seen.insert(rel.clone())
+            {
+                out.push(WorkspaceHtmlArtifact {
+                    rel_path: rel,
+                    title: explicit_title.clone(),
+                    offline_preview: offline_preview.clone(),
+                });
+                if out.len() >= MAX_STRIP_ITEMS {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Inline HTML artifact carried directly on a settled activity part (e.g.
+/// `ArtifactSource::InlineHtml` projected from a `RunArtifact`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineHtmlArtifact {
+    pub key: String,
+    pub title: String,
+    pub html: String,
+    pub offline_preview: Option<ActivityMedia>,
+}
+
+/// Extracts inline HTML artifacts from settled activity parts.
+pub fn extract_inline_html_artifacts(parts: &[Arc<Part>]) -> Vec<InlineHtmlArtifact> {
+    let mut out = Vec::new();
+    for part in parts {
+        if !is_settled_part(part) {
+            continue;
+        }
+        let Some(html) = part.detail.text("inlineHtml").filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let title = if !part.label.trim().is_empty() {
+            part.label.clone()
+        } else {
+            extract_html_title(html).unwrap_or_else(|| "HTML Preview".into())
+        };
+        let offline_preview = part
+            .media
+            .iter()
+            .find(|m| !m.data_base64.trim().is_empty())
+            .cloned();
+        out.push(InlineHtmlArtifact {
+            key: format!("{}:inline-html", part.id),
+            title,
+            html: html.to_owned(),
+            offline_preview,
+        });
+        if out.len() >= MAX_STRIP_ITEMS {
+            break;
+        }
+    }
+    out
+}
+
+/// Collects standalone inline base64 [`ActivityMedia`] blocks attached to
+/// settled activity parts (excluding thumbnails already bound to an HTML
+/// artifact so they never render twice).
 pub fn extract_inline_media(parts: &[Arc<Part>]) -> Vec<(String, ActivityMedia)> {
     let mut out = Vec::new();
     for part in parts {
         if !is_settled_part(part) || part.media.is_empty() {
+            continue;
+        }
+        if part.detail.text("artifactKind") == Some("html")
+            || part.detail.text("inlineHtml").is_some()
+        {
             continue;
         }
         for (idx, media) in part.media.iter().enumerate() {
@@ -81,8 +202,8 @@ pub fn extract_inline_media(parts: &[Arc<Part>]) -> Vec<(String, ActivityMedia)>
     out
 }
 
-/// Renders a calm, borderless, horizontally wrapping thumbnail strip for any
-/// images viewed or returned by `parts`. Returns `None` when no images exist.
+/// Renders a calm, horizontally wrapping visual artifact strip for any images,
+/// HTML pages, or inline media viewed/produced by `parts`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_viewed_images_strip(
     scope_key: &str,
@@ -90,31 +211,39 @@ pub fn render_viewed_images_strip(
     workspace_root: Option<&Path>,
     media_source: Option<&WorkspaceMediaSource>,
     open_file: Option<OpenFile>,
+    palette: Theme,
     a: &AgentTheme,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Option<AnyElement> {
-    let workspace_paths = if media_source.is_some() {
+    let workspace_images = if media_source.is_some() {
         extract_viewed_image_paths(parts, workspace_root)
     } else {
         Vec::new()
     };
+    let workspace_htmls = extract_html_artifact_paths(parts, workspace_root);
+    let inline_htmls = extract_inline_html_artifacts(parts);
     let inline_media = extract_inline_media(parts);
-    if workspace_paths.is_empty() && inline_media.is_empty() {
+    if workspace_images.is_empty()
+        && workspace_htmls.is_empty()
+        && inline_htmls.is_empty()
+        && inline_media.is_empty()
+    {
         return None;
     }
 
     let mut cards: Vec<AnyElement> = Vec::new();
 
     if let Some(source) = media_source {
-        for (idx, rel_path) in workspace_paths.into_iter().enumerate() {
-            let state = get_workspace_image(source, &rel_path, cx);
-            match state {
+        for (idx, rel_path) in workspace_images.into_iter().enumerate() {
+            match get_workspace_image(source, &rel_path, cx) {
                 MediaLoadState::Missing => continue,
                 MediaLoadState::Pending => {
-                    let id = SharedString::from(format!("{scope_key}:viewed-pending:{idx}"));
                     cards.push(
                         div()
-                            .id(id)
+                            .id(SharedString::from(format!(
+                                "{scope_key}:viewed-pending:{idx}"
+                            )))
                             .w(px(THUMB_PLACEHOLDER_WIDTH))
                             .h(px(THUMB_PLACEHOLDER_HEIGHT))
                             .rounded(px(THUMB_RADIUS))
@@ -123,40 +252,44 @@ pub fn render_viewed_images_strip(
                     );
                 }
                 MediaLoadState::Ready(image_source) => {
-                    let id = SharedString::from(format!("{scope_key}:viewed-img:{idx}"));
-                    let selector = format!("agent-viewed-image:{rel_path}");
-                    let click_path = rel_path.clone();
-                    let tip = format!(
-                        "{rel_path}\n{}",
-                        crate::localization::t("agent.chip.openInPreview")
-                    );
-                    let open = open_file.clone();
-                    cards.push(
-                        div()
-                            .id(id)
-                            .debug_selector(move || selector)
-                            .rounded(px(THUMB_RADIUS))
-                            .overflow_hidden()
-                            .bg(a.code_surface)
-                            .cursor(CursorStyle::PointingHand)
-                            .hover(|s| s.opacity(0.92))
-                            .tooltip(tooltip(tip))
-                            .on_click(move |_, window, app| {
-                                if let Some(cb) = &open {
-                                    cb(click_path.clone(), window, app);
-                                }
-                            })
-                            .child(
-                                img(image_source)
-                                    .max_w(px(THUMB_MAX_WIDTH))
-                                    .max_h(px(THUMB_MAX_HEIGHT))
-                                    .object_fit(ObjectFit::Contain),
-                            )
-                            .into_any_element(),
-                    );
+                    cards.push(render_workspace_image_card(
+                        scope_key,
+                        idx,
+                        rel_path,
+                        image_source,
+                        open_file.clone(),
+                        a,
+                    ));
                 }
             }
         }
+    }
+
+    for (idx, artifact) in workspace_htmls.into_iter().enumerate() {
+        cards.push(render_workspace_html_card(
+            scope_key,
+            idx,
+            artifact,
+            media_source,
+            open_file.clone(),
+            palette,
+            a,
+            window,
+            cx,
+        ));
+    }
+
+    for (idx, artifact) in inline_htmls.into_iter().enumerate() {
+        cards.push(render_inline_html_card(
+            scope_key,
+            idx,
+            artifact,
+            open_file.clone(),
+            palette,
+            a,
+            window,
+            cx,
+        ));
     }
 
     for (idx, (media_key, media)) in inline_media.into_iter().enumerate() {
@@ -166,23 +299,39 @@ pub fn render_viewed_images_strip(
         let id = SharedString::from(format!("{scope_key}:inline-media:{idx}:{media_key}"));
         let alt = media.alt.clone().unwrap_or_else(|| "image".into());
         let selector = format!("agent-activity-media:{alt}");
-        let mut card = div()
-            .id(id)
-            .debug_selector(move || selector)
-            .rounded(px(THUMB_RADIUS))
-            .overflow_hidden()
-            .bg(a.code_surface);
-        if let Some(tip) = media.alt.filter(|s| !s.trim().is_empty()) {
-            card = card.tooltip(tooltip(tip));
-        }
+        let open = open_file.clone();
+        let click_media = media.clone();
+        let tip = match media.alt.filter(|s| !s.trim().is_empty()) {
+            Some(label) => {
+                format!("{label}\n{}", crate::localization::t("agent.chip.openInPreview"))
+            }
+            None => crate::localization::t("agent.chip.openInPreview").to_owned(),
+        };
         cards.push(
-            card.child(
-                img(image_source)
-                    .max_w(px(THUMB_MAX_WIDTH))
-                    .max_h(px(THUMB_MAX_HEIGHT))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
+            div()
+                .id(id)
+                .debug_selector(move || selector)
+                .rounded(px(THUMB_RADIUS))
+                .overflow_hidden()
+                .bg(a.code_surface)
+                .cursor(CursorStyle::PointingHand)
+                .hover(|s| s.opacity(0.92))
+                .tooltip(tooltip(tip))
+                .on_click(move |_, window, app| {
+                    if let Some(cb) = &open
+                        && let Some((ext, bytes)) = decode_activity_media_bytes(&click_media)
+                        && let Some(temp) = materialize_inline_preview_file(ext, &bytes)
+                    {
+                        cb(temp.to_string_lossy().into_owned(), window, app);
+                    }
+                })
+                .child(
+                    img(image_source)
+                        .max_w(px(THUMB_MAX_WIDTH))
+                        .max_h(px(THUMB_MAX_HEIGHT))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
         );
     }
 
@@ -197,7 +346,7 @@ pub fn render_viewed_images_strip(
             .min_w_0()
             .flex_wrap()
             .items_start()
-            .gap(px(6.))
+            .gap(px(8.))
             .pl(px(20.))
             .pt(px(4.))
             .pb(px(4.))
@@ -206,69 +355,40 @@ pub fn render_viewed_images_strip(
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::agent::contract::dto::Record;
-    use core::prelude::v1::test;
-    use std::path::PathBuf;
-
-    fn tool_part(id: &str, status: &str, path: &str) -> Arc<Part> {
-        let detail: Record =
-            serde_json::from_value(serde_json::json!({ "path": path })).expect("record");
-        Arc::new(Part {
-            id: id.into(),
-            kind: "tool".into(),
-            status: status.into(),
-            detail,
-            ..Part::default()
+fn render_workspace_image_card(
+    scope_key: &str,
+    idx: usize,
+    rel_path: String,
+    image_source: ImageSource,
+    open_file: Option<OpenFile>,
+    a: &AgentTheme,
+) -> AnyElement {
+    let id = SharedString::from(format!("{scope_key}:viewed-img:{idx}"));
+    let selector = format!("agent-viewed-image:{rel_path}");
+    let click_path = rel_path.clone();
+    let tip = format!(
+        "{rel_path}\n{}",
+        crate::localization::t("agent.chip.openInPreview")
+    );
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .rounded(px(THUMB_RADIUS))
+        .overflow_hidden()
+        .bg(a.code_surface)
+        .cursor(CursorStyle::PointingHand)
+        .hover(|s| s.opacity(0.92))
+        .tooltip(tooltip(tip))
+        .on_click(move |_, window, app| {
+            if let Some(cb) = &open_file {
+                cb(click_path.clone(), window, app);
+            }
         })
-    }
-
-    #[test]
-    fn extract_viewed_image_paths_dedups_normalizes_and_skips_running_or_non_images() {
-        let root = PathBuf::from("/Users/dev/repo");
-        let parts = vec![
-            tool_part("p1", "completed", "assets/hero.png"),
-            tool_part("p2", "completed", "/Users/dev/repo/assets/hero.png"),
-            tool_part("p3", "running", "assets/in_progress.png"),
-            tool_part("p4", "failed", "assets/broken.png"),
-            tool_part("p5", "completed", "src/main.rs"),
-            tool_part("p6", "completed", "/workspace/repo/out/diagram.svg"),
-        ];
-
-        let paths = extract_viewed_image_paths(&parts, Some(&root));
-        assert_eq!(paths, vec!["assets/hero.png", "out/diagram.svg"]);
-    }
-
-    #[test]
-    fn extract_inline_media_collects_settled_parts_only() {
-        let settled = Arc::new(Part {
-            id: "a1".into(),
-            kind: "tool".into(),
-            status: "completed".into(),
-            media: vec![ActivityMedia {
-                mime_type: "image/png".into(),
-                data_base64: "iVBORw0KGgo=".into(),
-                alt: Some("Browser screenshot".into()),
-            }],
-            ..Part::default()
-        });
-        let running = Arc::new(Part {
-            id: "a2".into(),
-            kind: "tool".into(),
-            status: "running".into(),
-            media: vec![ActivityMedia {
-                mime_type: "image/png".into(),
-                data_base64: "AAAA".into(),
-                alt: None,
-            }],
-            ..Part::default()
-        });
-
-        let media = extract_inline_media(&[settled, running]);
-        assert_eq!(media.len(), 1);
-        assert_eq!(media[0].0, "a1:media:0");
-        assert_eq!(media[0].1.mime_type, "image/png");
-    }
+        .child(
+            img(image_source)
+                .max_w(px(THUMB_MAX_WIDTH))
+                .max_h(px(THUMB_MAX_HEIGHT))
+                .object_fit(ObjectFit::Contain),
+        )
+        .into_any_element()
 }

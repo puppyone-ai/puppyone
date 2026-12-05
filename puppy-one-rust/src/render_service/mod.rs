@@ -11,6 +11,8 @@
 //! when an image arrives. Identical in-flight keys share one queued job,
 //! superseded slot requests are cancelled before drawing, and `Unavailable`
 //! is never permanently cached so subsequent retries succeed (`TA-50`).
+pub mod html_snapshot;
+
 use crate::platform::webview::{Content, Entry, Ipc};
 use crate::web_host::WebHost;
 use gpui::{App, ImageFormat, RenderImage, SharedString, Window, WindowId};

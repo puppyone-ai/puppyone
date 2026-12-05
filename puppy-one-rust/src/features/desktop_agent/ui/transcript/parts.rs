@@ -68,7 +68,7 @@ impl TranscriptModel {
                     match parts.first() {
                         None => div().into_any_element(),
                         Some(_) if row.tool_group => {
-                            self.render_tool_group(index, &row.row.id, &parts, weak, cx)
+                            self.render_tool_group(index, &row.row.id, &parts, weak, window, cx)
                         }
                         Some(part) => self.render_part(
                             index,
@@ -204,7 +204,7 @@ impl TranscriptModel {
             ]
             .contains(&kind) =>
             {
-                self.render_activity(row_index, row_id, part, false, false, weak, cx)
+                self.render_activity(row_index, row_id, part, false, false, weak, window, cx)
             }
             _ => self.render_unregistered(part, &a),
         }

@@ -10,7 +10,8 @@ use super::protocol::{
 };
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, ProviderCapability,
-    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary, SubmitTurn,
+    RunArtifact, RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
+    SubmitTurn,
 };
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, LAUNCHERS};
@@ -127,6 +128,9 @@ impl HostRunSink {
                 | RunEventKind::ToolUpdated { tool }
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_durable_tool(&mut run.tools, tool.clone());
+                }
+                RunEventKind::ArtifactPublished { artifact } => {
+                    upsert_durable_artifact(&mut run.artifacts, artifact.clone());
                 }
                 RunEventKind::StateChanged { state, error_code } => {
                     run.state = *state;
@@ -381,6 +385,14 @@ fn upsert_durable_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) 
         *existing = next;
     } else {
         tools.push(next);
+    }
+}
+
+fn upsert_durable_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
+    if let Some(existing) = artifacts.iter_mut().find(|a| a.id == next.id) {
+        *existing = next;
+    } else {
+        artifacts.push(next);
     }
 }
 
