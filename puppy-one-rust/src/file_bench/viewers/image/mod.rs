@@ -66,6 +66,11 @@ pub fn open(request: &SurfaceRequest, window: &mut Window, cx: &mut App) -> Box<
     let scale_factor = window.scale_factor();
     let view = cx.new(|cx| {
         let mut preview = ImagePreview::new(name, scale_factor, cx);
+        preview.sync_window_state(window.is_window_active(), cx);
+        cx.observe_window_activation(window, |view, window, cx| {
+            view.sync_window_state(window.is_window_active(), cx);
+        })
+        .detach();
         preview.load(resource, cx);
         preview
     });
@@ -223,6 +228,23 @@ impl ViewerSurface for ImageSurface {
         self.view
             .update(cx, |v, cx| v.run_pane_item(item.as_wire(), cx));
     }
+
+    fn set_visible(&self, visible: bool, cx: &mut App) {
+        self.view.update(cx, |v, cx| v.set_visible(visible, cx));
+    }
+
+    #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
+    fn as_test_probe(&self) -> Option<&dyn crate::file_bench::registry::SurfaceTestProbe> {
+        Some(self)
+    }
+}
+
+#[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
+impl crate::file_bench::registry::SurfaceTestProbe for ImageSurface {
+    #[cfg(test)]
+    fn image_preview(&self) -> Option<Entity<ImagePreview>> {
+        Some(self.view.clone())
+    }
 }
 
 struct Pending(Arc<AtomicBool>);
@@ -354,10 +376,27 @@ impl ImagePreview {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.playback
             .set_visible(visible, cx, |v: &mut Self| &mut v.playback);
+    }
+
+    fn sync_window_state(&mut self, window_active: bool, cx: &mut Context<Self>) {
+        self.playback.sync_render_state(
+            window_active,
+            cx.reduce_motion(),
+            cx,
+            |v: &mut Self| &mut v.playback,
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn playback_state_for_tests(&self) -> (bool, bool, u64) {
+        (
+            self.playback.is_streaming(),
+            self.playback.is_playing(),
+            self.playback.frame_ticks(),
+        )
     }
 
     fn release_media(&mut self, cx: &mut App) {
@@ -884,12 +923,6 @@ fn v_flex_centered() -> Div {
 
 impl Render for ImagePreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.playback.sync_render_state(
-            window.is_window_active(),
-            cx.reduce_motion(),
-            cx,
-            |v: &mut Self| &mut v.playback,
-        );
         let p = cx.palette();
         let data = theme::ty().editor.data;
         let weak = cx.entity().downgrade();

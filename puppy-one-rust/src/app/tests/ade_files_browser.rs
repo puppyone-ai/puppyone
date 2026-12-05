@@ -705,18 +705,43 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+    // Unified Row 2 breadcrumb path bar format: `<` `>` + `root › notes › guide.md`.
+    assert!(cx.debug_bounds("ade-preview-nav-forward").is_some());
+    assert!(cx.debug_bounds("ade-preview-crumbs").is_some());
+    assert!(cx.debug_bounds("ade-preview-crumb:root").is_some());
+    assert!(cx.debug_bounds("ade-preview-crumb:notes").is_some());
+    assert!(cx.debug_bounds("ade-preview-crumb-file").is_some());
 
+    // `<` returns to `Files` in `notes/` AND arms `>` Forward to re-open `guide.md`.
     let back = cx.debug_bounds("context-preview-back").unwrap().center();
     cx.simulate_click(back, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-files-item:notes/guide.md").is_some());
 
-    // 2. Return to root, drill into `media/`, open `sample.png`, and return.
-    let root_crumb = cx.debug_bounds("ade-files-crumb:root").unwrap().center();
+    // Clicking `>` Forward in `Files` re-opens `notes/guide.md` in Preview.
+    let fwd = cx.debug_bounds("ade-files-nav-forward").unwrap().center();
+    cx.simulate_click(fwd, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("context-preview-bar").is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "forward did not reopen markdown preview");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+
+    // 2. Clicking the root breadcrumb directly inside Preview exits to root in `Files`,
+    //    then drill into `media/` and open `sample.png`.
+    let root_crumb = cx.debug_bounds("ade-preview-crumb:root").unwrap().center();
     cx.simulate_click(root_crumb, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
+    assert!(cx.debug_bounds("ade-files-item:media").is_some());
     let media_tile = cx.debug_bounds("ade-files-item:media").unwrap().center();
     cx.simulate_click(media_tile, Modifiers::none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

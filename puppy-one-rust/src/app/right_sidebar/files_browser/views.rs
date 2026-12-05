@@ -26,8 +26,8 @@ use crate::{
     ui::{
         appearance::ActiveAppearance as _,
         components::{
-            ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, TilePose,
-            spin_period_secs, tooltip,
+            ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
+            TilePose, spin_period_secs, tooltip,
         },
         loading::{LoaderSize, LoadingMark, Tone},
         resource_drag::ResourceDrag,
@@ -135,7 +135,7 @@ impl FilesBrowser {
         let disabled_fg = theme::mix(t.subtle, t.border, 0.5);
 
         let can_back = !tree_mode && self.nav.can_back();
-        let can_fwd = !tree_mode && self.nav.can_forward();
+        let can_fwd = !tree_mode && (self.nav.can_forward() || self.forward_file.is_some());
 
         let back_btn = div()
             .id("ade-files-nav-back")
@@ -310,7 +310,7 @@ impl FilesBrowser {
                         menu = menu.item(
                             MenuItem::new(label.clone())
                                 .selector(selector)
-                                .icon("folder")
+                                .product_icon(ProductIcon::Folder)
                                 .on_click(move |_, cx| {
                                     let _ = host.update(cx, |s, cx| {
                                         s.crumbs_menu_open = false;
