@@ -28,10 +28,13 @@ const MAX_ENTRIES: usize = 48;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EDGE: f32 = 2048.;
 
-/// Outer hidden page CSP: only our bundled harness script runs; zero network.
-pub const OUTER_POLICY: &str = "default-src 'none'; script-src puppyone-preview:; \
-     style-src 'unsafe-inline'; frame-src 'self' data: blob:; img-src data:; \
-     connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+/// Outer hidden page CSP: allows only our bundled harness script and the
+/// inherited `about:srcdoc` sandboxed iframe directives (inline script/style,
+/// data/blob images & fonts) while blocking every network & local-file escape.
+pub const OUTER_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' puppyone-preview:; \
+     style-src 'unsafe-inline' data:; frame-src 'self' data: blob: about:; img-src data: blob:; \
+     font-src data:; media-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; \
+     form-action 'none'";
 
 /// Inner `<iframe sandbox="allow-scripts">` CSP injected into every `srcdoc`:
 /// permits inline CSS/SVG/Canvas/data-URI images while forbidding every
@@ -56,28 +59,31 @@ const HARNESS_SCRIPT: &[u8] = br#"(() => {
       frame.style.height = h + "px";
 
       let settled = false;
-      const done = () => {
+      const finishLoaded = () => {
         if (settled || token !== activeToken) return;
         settled = true;
         // Hidden pages get no rAF ticks; wait briefly so inline DOMContentLoaded /
-        // Canvas scripts finish painting before native snapshot capture.
+        // Canvas scripts and iframe compositor layers commit before snapshot capture.
         setTimeout(() => {
           if (token !== activeToken) return;
           void frame.getBoundingClientRect();
           reply({ id: job.id, ok: true, width: w, height: h });
-        }, 90);
+        }, 150);
       };
-
-      frame.onload = done;
-      frame.onerror = () => {
+      const failLoad = (message) => {
         if (settled || token !== activeToken) return;
         settled = true;
-        reply({ id: job.id, ok: false, error: "Unable to load HTML preview." });
+        reply({ id: job.id, ok: false, error: message });
       };
+
+      frame.onload = null;
+      frame.onerror = null;
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
+      frame.onload = finishLoaded;
+      frame.onerror = () => failLoad("Unable to load HTML preview.");
       frame.srcdoc = job.srcdoc;
-      setTimeout(done, 1800);
+      setTimeout(() => failLoad("HTML preview timed out."), 4000);
     } catch (err) {
       reply({
         id: job.id,
@@ -253,6 +259,8 @@ struct Job {
     id: u64,
     key: u64,
     payload: String,
+    viewport_width: f32,
+    viewport_height: f32,
     scale: f32,
 }
 
@@ -438,6 +446,8 @@ pub fn get(request: &HtmlSnapshotRequest, window: &mut Window, cx: &mut App) -> 
                     id,
                     key,
                     payload: job_payload(id, request),
+                    viewport_width: request.viewport_width.clamp(120., MAX_EDGE),
+                    viewport_height: request.viewport_height.clamp(80., MAX_EDGE),
                     scale: request.scale.clamp(0.5, 2.0),
                 });
             }
@@ -508,6 +518,11 @@ fn pump(window_id: WindowId, cx: &mut App) {
                 break candidate;
             }
         };
+        // Resize the hidden WebView to the requested virtual viewport BEFORE
+        // loading `srcdoc` so responsive CSS (`100vw`, media queries) and Canvas
+        // scripts measure and paint against the real viewport dimensions.
+        host.view
+            .resize_hidden(job.viewport_width, job.viewport_height);
         host.view.evaluate(&format!(
             "window.__puppyoneHtmlSnapshot&&window.__puppyoneHtmlSnapshot({})",
             job.payload
@@ -712,6 +727,13 @@ mod tests {
         }
         assert!(OUTER_POLICY.contains("connect-src 'none'"));
         assert!(INNER_SANDBOX_CSP.contains("connect-src 'none'"));
+        // WebKit inherits parent CSP onto `about:srcdoc` iframes; outer policy must
+        // allow inherited inline scripts, data fonts, blob images, and `about:` frames
+        // while keeping zero network access.
+        assert!(OUTER_POLICY.contains("script-src 'unsafe-inline' puppyone-preview:"));
+        assert!(OUTER_POLICY.contains("frame-src 'self' data: blob: about:"));
+        assert!(OUTER_POLICY.contains("img-src data: blob:"));
+        assert!(OUTER_POLICY.contains("font-src data:"));
     }
 
     #[test]
