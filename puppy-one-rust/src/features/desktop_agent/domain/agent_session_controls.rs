@@ -23,6 +23,8 @@ pub struct AgentSessionControlOption {
     pub provider: Option<String>,
     /// A model option's reasoning efforts (its `variants`); empty otherwise.
     pub efforts: Vec<String>,
+    /// The model's default reasoning effort, when it supports reasoning.
+    pub default_effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +105,20 @@ pub fn derive_agent_session_controls(
                             provider.as_deref().unwrap_or_default(),
                         )),
                         provider,
+                        default_effort: model
+                            .default_variant
+                            .clone()
+                            .filter(|v| {
+                                model
+                                    .variants
+                                    .as_deref()
+                                    .unwrap_or(&[])
+                                    .iter()
+                                    .any(|o| o == v)
+                            })
+                            .or_else(|| {
+                                model.variants.as_deref().and_then(|v| v.first().cloned())
+                            }),
                         efforts: model.variants.clone().unwrap_or_default(),
                     }
                 })
@@ -144,6 +160,7 @@ pub fn derive_agent_session_controls(
                     keywords: Some(format!("{} {}", mode.id, mode.display_name)),
                     provider: None,
                     efforts: Vec::new(),
+                    default_effort: None,
                 })
                 .collect(),
         });

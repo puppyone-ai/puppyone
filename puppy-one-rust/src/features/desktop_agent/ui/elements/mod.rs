@@ -116,11 +116,13 @@ pub fn mention_chip(a: &AgentTheme, label: String, resolving: bool) -> Div {
 /// `agent.effort.*` label for a reasoning effort id.
 pub fn effort_label(id: &str) -> String {
     let key = match id {
-        "low" | "minimal" => "agent.effort.low",
-        "medium" => "agent.effort.medium",
-        "high" => "agent.effort.high",
-        "xhigh" => "agent.effort.xhigh",
-        "max" => "agent.effort.max",
+        "none" => "puppytwo.picker.effortNone",
+        "minimal" => "puppytwo.picker.effortMinimal",
+        "low" => "puppytwo.picker.effortLow",
+        "medium" => "puppytwo.picker.effortMedium",
+        "high" => "puppytwo.picker.effortHigh",
+        "xhigh" => "puppytwo.picker.effortXhigh",
+        "max" => "puppytwo.picker.effortMax",
         _ => return id.to_owned(),
     };
     t(key).to_owned()

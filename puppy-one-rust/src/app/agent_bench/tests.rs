@@ -1946,28 +1946,28 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     draw(cx);
 
     // 1. No dangling controls below the composer; the session menu lists
-    // the models, the mode last, and no standing reasoning column.
+    // flat models with the Reasoning slider in the footer and no Mode row.
     assert!(cx.debug_bounds("launcher-controls").is_none());
     click(cx, "launcher-agent-picker");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     assert!(cx.debug_bounds("launcher-model-0").is_some());
     assert!(cx.debug_bounds("launcher-model-1").is_some());
-    assert!(cx.debug_bounds("launcher-effort-0").is_none());
-    assert!(cx.debug_bounds("launcher-mode").is_some());
+    assert!(cx.debug_bounds("launcher-reasoning-footer").is_some());
+    assert!(cx.debug_bounds("launcher-effort-0").is_some());
+    assert!(cx.debug_bounds("launcher-mode").is_none());
 
-    // 2. o3 (index 1) opens its efforts beside it; Extra high (index 2 of
-    // medium, high, xhigh) chooses o3 with it and closes the menu. The mode
-    // row opens Plan (index 1) the same way. Both persist under
-    // routes["codex"].
+    // 2. Clicking o3 (index 1) selects o3 while keeping the popover open so
+    // its Reasoning slider updates in place below the model list. Clicking
+    // Extra high (index 2 of medium, high, xhigh) persists under
+    // routes["codex"] and exposes the reset button.
     click(cx, "launcher-model-1");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     let model = cx.debug_bounds("launcher-model-1").expect("o3's row");
-    let effort = cx.debug_bounds("launcher-effort-2").expect("o3's efforts");
-    assert!(effort.origin.x >= model.right() - px(8.), "beside the row");
+    let effort = cx.debug_bounds("launcher-effort-2").expect("o3's xhigh tick");
+    assert!(effort.origin.y >= model.bottom(), "reasoning slider below the model list");
     click(cx, "launcher-effort-2");
-    assert!(cx.debug_bounds("launcher-agent-popover").is_none());
-    click(cx, "launcher-agent-picker");
-    click(cx, "launcher-mode");
-    click(cx, "launcher-mode-1");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_some());
+    assert!(cx.debug_bounds("launcher-reasoning-reset").is_some());
 
     let codex_route = prefs.read_with(cx, |p, _| {
         p.state
@@ -1979,19 +1979,17 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     });
     assert_eq!(codex_route.model_id.as_deref(), Some("o3"));
     assert_eq!(codex_route.effort.as_deref(), Some("xhigh"));
-    assert_eq!(codex_route.mode.as_deref(), Some("plan"));
 
     // 3. Switching provider live to Cursor (the rail keeps the menu open)
-    // shows Cursor's models, chosen by their rows (no invented efforts).
-    click(cx, "launcher-agent-picker");
+    // shows Cursor's models; selecting Composer keeps the menu open and shows
+    // the empty reasoning footer (no slider ticks).
     open_agent_list(cx);
     click(cx, "launcher-agent-cursor");
     assert!(cx.debug_bounds("launcher-model-0").is_some());
     click(cx, "launcher-model-1");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_some());
+    assert!(cx.debug_bounds("launcher-reasoning-footer").is_some());
     assert!(cx.debug_bounds("launcher-effort-0").is_none());
-    click(cx, "launcher-agent-picker");
-    click(cx, "launcher-mode");
-    click(cx, "launcher-mode-1");
     let cursor_route = prefs.read_with(cx, |p, _| {
         p.state
             .agent_routing
@@ -2001,10 +1999,8 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
             .expect("cursor route persisted")
     });
     assert_eq!(cursor_route.model_id.as_deref(), Some("composer"));
-    assert_eq!(cursor_route.mode.as_deref(), Some("ask"));
 
-    // 4. Switching back live to Codex restores Codex's saved o3 / Extra high / Plan intact.
-    click(cx, "launcher-agent-picker");
+    // 4. Switching back live to Codex restores Codex's saved o3 / Extra high intact.
     click(cx, "launcher-agent-codex");
     let controls = launcher.read_with(cx, |l, cx| l.active_controls(cx));
     assert_eq!(
@@ -2020,13 +2016,6 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
             .find(|c| c.id == AgentSessionControlId::Effort)
             .and_then(|c| c.value.as_deref()),
         Some("xhigh")
-    );
-    assert_eq!(
-        controls
-            .iter()
-            .find(|c| c.id == AgentSessionControlId::Mode)
-            .and_then(|c| c.value.as_deref()),
-        Some("plan")
     );
 }
 

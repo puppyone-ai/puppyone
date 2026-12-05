@@ -200,6 +200,7 @@ fn the_composer_offers_only_the_sessions_model_and_works_without_one(cx: &mut Te
             keywords: None,
             provider: None,
             efforts: Vec::new(),
+            default_effort: None,
         }],
     };
     composer.update_in(cx, |c, window, cx| {
@@ -500,6 +501,7 @@ fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut T
             keywords: None,
             provider: None,
             efforts: Vec::new(),
+            default_effort: None,
         }],
     };
     composer.update_in(cx, |c, window, cx| {

@@ -76,6 +76,7 @@ impl SessionPickers {
                     controls,
                     loading: false,
                     query: Some(query),
+                    show_mode: true,
                     on_control: Rc::new(move |id, value, _, cx| {
                         let _ = host.update(cx, |_, cx| cx.emit(PickerEvent::Select { id, value }));
                     }),

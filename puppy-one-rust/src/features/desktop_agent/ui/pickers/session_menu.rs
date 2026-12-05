@@ -1,15 +1,17 @@
 //! The session menu: the composer's one trigger and the popover it opens,
 //! shared by the launcher's hero composer and an open conversation's
-//! composer. On the first screen the Agents (providers) stand as a rail of
-//! their marks before the chosen Agent's models; most people only switch
-//! the Agent, so it is the first thing in reach. A conversation keeps its
-//! Agent to the end, so its menu is the models alone under the Agent's
-//! name; an Agent whose models come from several providers lists them
-//! provider by provider. Reasoning effort is no standing column: hovering a model (or
-//! ArrowRight on it) opens its efforts beside it, and choosing one chooses
-//! the model with it. The mode is the last row, opened the same way.
+//! composer (`ade-empty-chat-picker/v2.2.html`).
+//!
+//! On the first screen the Agents stand as a 48px rail of their brand marks on the left
+//! beside the chosen Agent's flat model list and bottom Reasoning slider. A
+//! conversation keeps its Agent to the end, so its menu shows the models and
+//! Reasoning slider under the Agent's name (plus a compact inline Mode toggle
+//! when the runtime offers more than one mode). Choosing a model keeps the
+//! popover open so reasoning effort can be adjusted immediately; clicking
+//! outside or pressing Escape closes it.
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::effort_label;
+use super::reasoning_slider::ReasoningFooter;
 use crate::features::desktop_agent::domain::agent_session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
@@ -24,10 +26,11 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
-/// The model list: room for a model name, its effort and the submenu mark.
-const MODELS_WIDTH: f32 = 236.;
-/// An effort or mode submenu: room for the longest name and its check.
-const SUBMENU_WIDTH: f32 = 140.;
+/// Right column width: model list + reasoning slider (`356px` total with the
+/// `48px` agent rail, `308px` standalone in an open conversation).
+const MODELS_WIDTH: f32 = 308.;
+/// Left agent rail width (`8px` padding + `32px` icon button + `8px` padding).
+const RAIL_WIDTH: f32 = 48.;
 /// Above this many models the list offers a filter.
 pub const SEARCH_THRESHOLD: usize = 6;
 const MENU_MAX_HEIGHT: f32 = 420.;
@@ -50,7 +53,7 @@ pub struct AgentChoice {
 }
 
 /// What the session menu shows. `prefix` names its rows for tests
-/// (`{prefix}-model-{index}`, `{prefix}-agent-{id}`, …).
+/// (`{prefix}-model-{index}`, `{prefix}-agent-{id}`, `{prefix}-effort-{index}`, …).
 pub struct SessionMenu {
     pub prefix: &'static str,
     /// Agents to switch between, as the rail; none in a conversation.
@@ -65,6 +68,10 @@ pub struct SessionMenu {
     pub loading: bool,
     /// Filters the models when there are more than [`SEARCH_THRESHOLD`].
     pub query: Option<Entity<TextInput>>,
+    /// Whether to show an inline Mode toggle in the footer when the runtime
+    /// offers multiple modes (shown in active conversations, omitted on the
+    /// empty-chat launcher).
+    pub show_mode: bool,
     pub on_control: ChooseControl,
     pub disabled: bool,
 }
@@ -148,8 +155,8 @@ fn trigger_button(
 }
 
 /// The composer's session trigger: `[mark] Model  Effort ⌄` in the prompt's
-/// type size and one ink, which lifts to the text colour on hover or while
-/// its menu is open.
+/// type size with its 14px brand mark; lifts to the text colour on
+/// hover or while its menu is open.
 pub fn session_trigger(
     id: impl Into<ElementId>,
     selector: impl Into<SharedString>,
@@ -164,16 +171,19 @@ pub fn session_trigger(
     let (button, ink) = trigger_button(id, selector.into(), a11y, open, disabled, cx);
     button
         .when_some(icon_key, |b, key| {
-            b.child(launcher_icon(
-                LauncherIdentity::brand(key),
-                true,
-                t.dark,
-                ink,
-            ))
+            b.child(
+                launcher_icon(LauncherIdentity::brand(key), true, t.dark, ink)
+                    .when(open, |d| d.opacity(1.)),
+            )
         })
         .child(div().min_w_0().truncate().child(label))
         .when_some(effort, |b, effort| {
-            b.child(div().flex_shrink_0().child(effort))
+            b.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(if open { t.muted } else { t.subtle })
+                    .child(effort),
+            )
         })
         .child(
             Icon::new("chevron-down")
@@ -295,16 +305,15 @@ impl SessionMenu {
             .find(|c| c.id == id && !c.options.is_empty())
     }
 
-    /// Fills `menu` (already wired to its popover's dismissal): the Agent
-    /// rail as its leading column, the Agent's name (and a filter) as its
-    /// header, the models as its rows, each with its efforts in a submenu,
-    /// and the mode as its last row.
+    /// Fills `menu` (already wired to its popover's dismissal): the Agent rail as its leading column, the Agent's name (and optional search
+    /// filter) as its header, the flat model list as its rows, and the
+    /// discrete Reasoning slider (plus optional active-chat Mode strip) as its
+    /// footer.
     pub fn build(self, menu: Menu, cx: &mut App) -> Menu {
         let pal = cx.palette();
         let prefix = self.prefix;
         let rail = (!self.agents.is_empty()).then(|| self.provider_rail(cx));
-        let rail_width = theme::control() + 2. * metric::MENU_PADDING + 1.;
-        let width = MODELS_WIDTH + if rail.is_some() { rail_width } else { 0. };
+        let width = MODELS_WIDTH + if rail.is_some() { RAIL_WIDTH } else { 0. };
         let mut menu = menu
             .w(px(width))
             .max_h(px(MENU_MAX_HEIGHT))
@@ -351,15 +360,14 @@ impl SessionMenu {
             menu = menu.header(
                 v_flex()
                     .pt(px(metric::MENU_PADDING))
-                    .children(agent_name.map(|name| caption(name, inset, cx)))
+                    .children(agent_name.clone().map(|name| caption(name, inset, cx)))
                     .children(search),
             );
         }
 
-        // Models: a check on the current one; its effort after its name.
-        let effort = self
-            .control(AgentSessionControlId::Effort)
-            .and_then(|c| c.value.clone());
+        // Flat list of models: no sub-group headers, no hover submenus, inline
+        // provider tag only for multi-provider harnesses, check on the active
+        // row. Clicking stays open so reasoning can be tuned right below.
         match models {
             Some(control) => {
                 let matched: Vec<_> = control
@@ -369,6 +377,10 @@ impl SessionMenu {
                         query.is_empty()
                             || option.label.to_lowercase().contains(&query)
                             || option.value.to_lowercase().contains(&query)
+                            || option
+                                .provider
+                                .as_deref()
+                                .is_some_and(|p| p.to_lowercase().contains(&query))
                             || option
                                 .keywords
                                 .as_deref()
@@ -382,29 +394,9 @@ impl SessionMenu {
                             .color(pal.subtle),
                     );
                 }
-                let mut provider: Option<&str> = None;
                 for (index, option) in matched.into_iter().enumerate() {
-                    // Each provider's models under its name.
-                    if let Some(name) = option.provider.as_deref()
-                        && provider != Some(name)
-                    {
-                        provider = Some(name);
-                        menu = menu.child_element(div().when(index > 0, |d| d.mt(px(4.))).child(
-                            caption(
-                                SharedString::from(name.to_owned()),
-                                metric::MENU_ITEM_PADDING_INLINE,
-                                cx,
-                            ),
-                        ));
-                    }
                     let chosen = control.value.as_deref() == Some(option.value.as_str());
-                    menu = menu.item(self.model_row(
-                        index,
-                        option,
-                        chosen,
-                        chosen.then(|| effort.clone()).flatten(),
-                        cx,
-                    ));
+                    menu = menu.item(self.model_row(index, option, chosen, cx));
                 }
             }
             None if self.loading => {
@@ -425,55 +417,86 @@ impl SessionMenu {
             }
         }
 
-        // The mode, the last row; its choices beside it.
-        if let Some(mode) = self.control(AgentSessionControlId::Mode).cloned() {
-            let current = mode
-                .options
-                .iter()
-                .find(|o| mode.value.as_deref() == Some(o.value.as_str()))
-                .map(|o| o.label.clone());
-            let on_control = self.on_control.clone();
-            let disabled = self.disabled;
-            let mut row = MenuItem::new(t("puppytwo.picker.mode"))
-                .id(SharedString::from(format!("{prefix}-mode")))
-                .selector(format!("{prefix}-mode"))
-                .disabled(disabled)
-                .submenu(move |_, cx| {
-                    let choices = mode.options.iter().enumerate().map(|(row, option)| {
-                        let value = option.value.clone();
-                        let on_control = on_control.clone();
-                        choice(
-                            format!("{prefix}-mode-{row}"),
-                            option.label.clone(),
-                            mode.value.as_deref() == Some(option.value.as_str()),
-                            disabled,
-                            cx,
-                        )
-                        .on_click(move |window, cx| {
-                            on_control(AgentSessionControlId::Mode, value.clone(), window, cx)
-                        })
-                    });
-                    Menu::new(SharedString::from(format!("{prefix}-modes")))
-                        .w(px(SUBMENU_WIDTH))
-                        .items(choices)
-                });
-            if let Some(current) = current {
-                row = row.detail(current);
+        // Bottom Reasoning slider (for the chosen model) + optional compact
+        // inline Mode toggle in active conversations.
+        let effort_control = self.control(AgentSessionControlId::Effort);
+        let reasoning_footer = (!self.loading).then(|| {
+            let active_model = models.and_then(|c| {
+                c.options
+                    .iter()
+                    .find(|o| c.value.as_deref() == Some(o.value.as_str()))
+                    .or_else(|| c.options.first())
+            });
+            if active_model.is_none() && effort_control.is_none() {
+                return None;
             }
-            menu = menu.separator().item(row);
+            let model_label = active_model
+                .and_then(|o| {
+                    if o.value.eq_ignore_ascii_case("default") {
+                        agent_name.as_ref().map(|n| n.to_string())
+                    } else {
+                        Some(clean_model_label(&o.label))
+                    }
+                })
+                .or_else(|| agent_name.as_ref().map(|n| n.to_string()))
+                .unwrap_or_else(|| t("puppytwo.picker.defaultModel").to_owned());
+            let efforts = active_model
+                .map(|o| o.efforts.clone())
+                .filter(|e| !e.is_empty())
+                .or_else(|| {
+                    effort_control.map(|c| c.options.iter().map(|o| o.value.clone()).collect())
+                })
+                .unwrap_or_default();
+            let default_effort = active_model
+                .and_then(|o| o.default_effort.clone())
+                .or_else(|| efforts.first().cloned());
+            let current = effort_control
+                .and_then(|c| c.value.clone())
+                .filter(|v| efforts.iter().any(|e| e == v))
+                .or_else(|| default_effort.clone());
+            let on_control = self.on_control.clone();
+            Some(ReasoningFooter {
+                prefix,
+                model_label,
+                efforts,
+                current,
+                default_effort,
+                fallback_track_width: MODELS_WIDTH - 32.,
+                disabled: self.disabled,
+                on_select: Rc::new(move |value, window, cx| {
+                    on_control(AgentSessionControlId::Effort, value, window, cx)
+                }),
+            })
+        })
+        .flatten();
+
+        let mode_footer = self
+            .show_mode
+            .then(|| self.control(AgentSessionControlId::Mode))
+            .flatten()
+            .filter(|mode| mode.options.len() > 1)
+            .map(|mode| self.mode_strip(mode, cx));
+
+        if reasoning_footer.is_some() || mode_footer.is_some() {
+            menu = menu.footer(
+                v_flex()
+                    .w_full()
+                    .children(reasoning_footer)
+                    .children(mode_footer),
+            );
         }
+
         menu
     }
 
-    /// One model's row. A model with reasoning efforts opens them beside it
-    /// (hover, click or ArrowRight); choosing one chooses this model with it.
-    /// A model without efforts is chosen by its row.
+    /// One flat model row: name, optional subtle provider tag for multi-provider
+    /// harnesses, trailing check when chosen. Clicking selects the model while
+    /// keeping the popover open so reasoning effort can be adjusted in place.
     fn model_row(
         &self,
         index: usize,
         option: &AgentSessionControlOption,
         chosen: bool,
-        effort: Option<String>,
         cx: &App,
     ) -> MenuItem {
         let prefix = self.prefix;
@@ -484,62 +507,95 @@ impl SessionMenu {
             .id(SharedString::from(format!("{prefix}-model-{index}")))
             .selector(format!("{prefix}-model-{index}"))
             .radio(chosen)
-            .disabled(disabled);
+            .disabled(disabled)
+            .stay_open();
+        if let Some(provider) = option.provider.as_deref().filter(|p| !p.is_empty()) {
+            row = row.detail(provider.to_owned());
+        }
         if chosen {
-            row = row.color(cx.palette().text);
+            row = row.color(cx.palette().text).trailing(check(cx));
         }
-        if option.efforts.is_empty() {
-            if chosen {
-                row = row.trailing(check(cx));
-            }
-            return row.on_click(move |window, cx| {
-                on_control(AgentSessionControlId::Model, model.clone(), window, cx)
-            });
-        }
-        if let Some(effort) = effort.as_deref().filter(|e| !e.is_empty()) {
-            row = row.detail(effort_label(effort));
-        }
-        // Captures show the chosen model's efforts open (`PUPPYONE_LAB_SUBMENU`).
-        #[cfg(feature = "dev-capture")]
-        let row = row.open_submenu(chosen && std::env::var_os("PUPPYONE_LAB_SUBMENU").is_some());
-        let efforts = option.efforts.clone();
-        row.submenu(move |_, cx| {
-            let choices = efforts.iter().enumerate().map(|(row, value)| {
-                let on_control = on_control.clone();
-                let (model, value) = (model.clone(), value.clone());
-                choice(
-                    format!("{prefix}-effort-{row}"),
-                    effort_label(&value),
-                    chosen && effort.as_deref() == Some(value.as_str()),
-                    disabled,
-                    cx,
-                )
-                .on_click(move |window, cx| {
-                    if !chosen {
-                        on_control(AgentSessionControlId::Model, model.clone(), window, cx);
-                    }
-                    on_control(AgentSessionControlId::Effort, value.clone(), window, cx);
-                })
-            });
-            Menu::new(SharedString::from(format!("{prefix}-efforts-{index}")))
-                .w(px(SUBMENU_WIDTH))
-                .items(choices)
+        row.on_click(move |window, cx| {
+            on_control(AgentSessionControlId::Model, model.clone(), window, cx)
         })
     }
 
-    /// The Agents as a column of their marks, the chosen one filled, set
-    /// off from the models by a hairline.
+    /// Compact inline segmented Mode strip for active conversations (never a
+    /// hover fly-out submenu).
+    fn mode_strip(&self, mode: &AgentSessionControl, cx: &App) -> AnyElement {
+        let pal = cx.palette();
+        let m = theme::ty();
+        let prefix = self.prefix;
+        let disabled = self.disabled;
+        let container_selector = format!("{prefix}-mode");
+        let mut pills = h_flex().items_center().gap(px(4.));
+        for (row, option) in mode.options.iter().enumerate() {
+            let chosen = mode.value.as_deref() == Some(option.value.as_str());
+            let value = option.value.clone();
+            let on_control = self.on_control.clone();
+            let selector = format!("{prefix}-mode-{row}");
+            let hover_bg = pal.hover;
+            let text_col = pal.text;
+            pills = pills.child(
+                gpui_kit::base::Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .accessibility_label(option.label.clone())
+                    .selected(chosen)
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .text_size(px(m.ui.caption))
+                    .line_height(px(m.right.caption_line_height))
+                    .text_color(if chosen { pal.text } else { pal.muted })
+                    .when(chosen, |b| b.bg(pal.hover))
+                    .disabled(disabled)
+                    .when(disabled, |b| b.opacity(0.45))
+                    .when(!disabled && !chosen, |b| {
+                        b.cursor(theme::clickable_cursor())
+                            .hover(move |s| s.bg(hover_bg).text_color(text_col))
+                    })
+                    .on_click(move |_, window, cx| {
+                        on_control(AgentSessionControlId::Mode, value.clone(), window, cx);
+                    })
+                    .child(option.label.clone()),
+            );
+        }
+        h_flex()
+            .id(SharedString::from(container_selector.clone()))
+            .debug_selector(move || container_selector.clone())
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(pal.divider)
+            .px(px(16.))
+            .py(px(10.))
+            .child(
+                div()
+                    .text_size(px(m.ui.caption))
+                    .line_height(px(m.right.caption_line_height))
+                    .text_color(pal.subtle)
+                    .child(t("puppytwo.picker.mode")),
+            )
+            .child(pills)
+            .into_any_element()
+    }
+
+    /// The Agents as a 48px column of their 18px coloured brand marks, the
+    /// chosen one tinted at full opacity, set off from the models by a hairline.
     fn provider_rail(&self, cx: &mut App) -> AnyElement {
         let pal = cx.palette();
         let prefix = self.prefix;
-        let size = theme::control();
         let rail_selector = format!("{prefix}-agents");
         let mut rail = v_flex()
             .id(SharedString::from(rail_selector.clone()))
             .debug_selector(move || rail_selector.clone())
+            .w(px(RAIL_WIDTH))
             .flex_shrink_0()
-            .p(px(metric::MENU_PADDING))
-            .gap(px(2.))
+            .p(px(8.))
+            .gap(px(4.))
             .border_r_1()
             .border_color(pal.divider);
         for agent in &self.agents {
@@ -554,9 +610,9 @@ impl SessionMenu {
                     .accessibility_label(agent.label.clone())
                     .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
                     .selected(chosen)
-                    .size(px(size))
+                    .size(px(32.))
                     .flex_shrink_0()
-                    .rounded(px(metric::CONTROL_RADIUS))
+                    .rounded(px(8.))
                     .when(chosen, |b| b.bg(pal.hover))
                     .disabled(!agent.available || self.on_agent.is_none())
                     .when(!agent.available, |b| b.opacity(0.4))
@@ -570,12 +626,15 @@ impl SessionMenu {
                             choose(id.clone(), window, cx);
                         }
                     })
-                    .child(launcher_icon(
-                        LauncherIdentity::brand(&agent.icon_key),
-                        false,
-                        pal.dark,
-                        if chosen { pal.text } else { pal.muted },
-                    )),
+                    .child(
+                        launcher_icon(
+                            LauncherIdentity::brand(&agent.icon_key),
+                            false,
+                            pal.dark,
+                            if chosen { pal.text } else { pal.muted },
+                        )
+                        .when(chosen, |d| d.opacity(1.)),
+                    ),
             );
         }
         rail.into_any_element()
@@ -586,7 +645,7 @@ impl SessionMenu {
 fn caption(text: SharedString, inset: f32, cx: &App) -> Div {
     let m = theme::ty();
     div()
-        .h(px(24.))
+        .h(px(28.))
         .flex()
         .items_center()
         .px(px(inset))
@@ -595,19 +654,6 @@ fn caption(text: SharedString, inset: f32, cx: &App) -> Div {
         .text_color(cx.palette().subtle)
         .truncate()
         .child(text)
-}
-
-/// One choice in an effort or mode submenu: a check on the current one.
-fn choice(selector: String, label: String, chosen: bool, disabled: bool, cx: &App) -> MenuItem {
-    let mut row = MenuItem::new(label)
-        .id(SharedString::from(selector.clone()))
-        .selector(selector)
-        .radio(chosen)
-        .disabled(disabled);
-    if chosen {
-        row = row.color(cx.palette().text).trailing(check(cx));
-    }
-    row
 }
 
 fn check(cx: &App) -> AnyElement {

@@ -1765,7 +1765,7 @@ fn start_turn_errors_instead_of_silently_dropping_prompt_when_query_closes_mid_r
 }
 
 #[test]
-fn models_a_relay_serves_from_another_provider_are_that_providers() {
+fn claude_models_stay_under_claude_without_fabricating_relay_providers() {
     use super::claude_native_values::{normalize_models, normalize_providers};
     let models = normalize_models(Some(&json!([
         { "value": "default", "displayName": "Default" },
@@ -1787,8 +1787,8 @@ fn models_a_relay_serves_from_another_provider_are_that_providers() {
         [
             ("anthropic", "Default"),
             ("anthropic", "Claude Opus 5.5"),
-            ("antigravity", "Claude Opus 5.5 High"),
-            ("antigravity", "Claude Sonnet 5.5"),
+            ("anthropic", "AGY-Claude-Opus-5.5-High"),
+            ("anthropic", "AGY-Claude-Sonnet-5.5"),
         ]
     );
     assert_eq!(models[2]["model"], "AGY-Claude-Opus-5.5-High");
@@ -1801,7 +1801,7 @@ fn models_a_relay_serves_from_another_provider_are_that_providers() {
                 p["modelCount"].as_u64().unwrap()
             ))
             .collect::<Vec<_>>(),
-        [("Anthropic", 2), ("Antigravity", 2)]
+        [("Anthropic", 4)]
     );
 }
 

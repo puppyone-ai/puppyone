@@ -60,14 +60,12 @@ pub fn normalize_models(value: Option<&Value>) -> Vec<Value> {
                 variants.first().cloned()
             };
             let id = bounded(model.get("value"), 512);
-            let provider = model_provider(&id);
             json!({
                 "id": id,
                 "model": id,
-                "providerId": provider.id,
+                "providerId": "anthropic",
                 "displayName": non_empty(bounded(model.get("displayName"), 300))
-                    .filter(|name| *name != id)
-                    .unwrap_or_else(|| provider.model_name(&bounded(model.get("value"), 300))),
+                    .unwrap_or_else(|| bounded(model.get("value"), 300)),
                 "description": bounded(model.get("description"), 2_000),
                 "isDefault": index == 0,
                 "variants": variants,
@@ -78,72 +76,20 @@ pub fn normalize_models(value: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
-/// Who serves a Claude Code model. Claude Code lists Anthropic's models
-/// and whatever its settings add (`modelPicker.options`); a relay names the
-/// models it serves from elsewhere with that source's prefix
-/// (`AGY-Claude-Opus-5.5` is Antigravity's Claude Opus). The same model
-/// from another provider is another choice, never one of Anthropic's.
-struct ModelProvider {
-    id: String,
-    display_name: String,
-    prefix: Option<usize>,
-}
-
-impl ModelProvider {
-    /// The model's name without its provider's prefix, words spaced.
-    fn model_name(&self, id: &str) -> String {
-        match self.prefix {
-            Some(len) => id[len..].replace(['-', '_'], " "),
-            None => id.to_string(),
-        }
-    }
-}
-
-/// Prefixes relays give the models they serve, and the provider behind each.
-const RELAY_PREFIXES: &[(&str, &str, &str)] = &[("AGY", "antigravity", "Antigravity")];
-
-fn model_provider(id: &str) -> ModelProvider {
-    let head = id.split_once('-').map(|(head, _)| head).unwrap_or_default();
-    if (2..=6).contains(&head.len()) && head.chars().all(|c| c.is_ascii_uppercase()) {
-        let (id, display_name) = RELAY_PREFIXES
-            .iter()
-            .find(|(prefix, ..)| *prefix == head)
-            .map_or_else(
-                || (head.to_ascii_lowercase(), head.to_string()),
-                |(_, id, name)| ((*id).to_string(), (*name).to_string()),
-            );
-        return ModelProvider {
-            id,
-            display_name,
-            prefix: Some(head.len() + 1),
-        };
-    }
-    ModelProvider {
-        id: "anthropic".into(),
-        display_name: "Anthropic".into(),
-        prefix: None,
-    }
-}
-
-/// The providers behind `models` (normalized), in the order they first
-/// come.
+/// Claude Code is a single-provider runtime (`anthropic`): all models reported
+/// by Claude Code (including any custom `modelPicker.options` configured by the
+/// user) belong directly to Claude Code rather than fabricating nested
+/// third-party providers inside it.
 pub fn normalize_providers(models: &[Value]) -> Vec<Value> {
-    let mut providers: Vec<Value> = Vec::new();
-    for model in models {
-        let id = model["providerId"].as_str().unwrap_or_default();
-        match providers.iter_mut().find(|p| p["id"] == id) {
-            Some(provider) => {
-                provider["modelCount"] = json!(provider["modelCount"].as_u64().unwrap_or(0) + 1);
-            }
-            None => providers.push(json!({
-                "id": id,
-                "displayName": model_provider(model["model"].as_str().unwrap_or_default()).display_name,
-                "defaultModel": model["model"],
-                "modelCount": 1,
-            })),
-        }
-    }
-    providers
+    let Some(first) = models.first() else {
+        return Vec::new();
+    };
+    vec![json!({
+        "id": "anthropic",
+        "displayName": "Anthropic",
+        "defaultModel": first["model"],
+        "modelCount": models.len(),
+    })]
 }
 
 /// `compatibleClaudeEffort(model, requested)`.

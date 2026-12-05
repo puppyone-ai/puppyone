@@ -1,6 +1,7 @@
 //! `AgentSessionControlPicker`: the model, effort and mode pickers of the
 //! composer toolbar and of `BuiltInAgentCompute`. One picker is open at a
 //! time; a choice leaves as [`PickerEvent::Select`].
+mod reasoning_slider;
 pub mod session_menu;
 mod unified;
 use super::agent_theme::AgentTheme;

@@ -36,6 +36,7 @@ fn option(value: &str, label: &str) -> AgentSessionControlOption {
         keywords: Some(value.into()),
         provider: None,
         efforts: Vec::new(),
+            default_effort: None,
     }
 }
 

@@ -307,6 +307,7 @@ impl AgentChatTabPanel {
                                 // The compute summary above names the source.
                                 provider: None,
                                 efforts: Vec::new(),
+            default_effort: None,
                             }
                         })
                         .collect(),
