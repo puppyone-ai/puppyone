@@ -159,7 +159,7 @@ fn fallback_checks_the_source_budget_for_both_file_and_bytes() {
         );
         let decoded = decode_with_image_crate(input, bytes.len() as u64, 64).unwrap();
         assert_eq!((decoded.natural_width, decoded.natural_height), (64, 32));
-        assert_eq!(decoded.frames[0].bgra[..4], [10, 20, 110, 128]);
+        assert_eq!(decoded.frames[0].bgra[..4], [20, 40, 220, 128]);
     }
 }
 
@@ -189,7 +189,7 @@ fn fallback_preserves_natural_dimensions_and_resizes_without_upscaling() {
             frame
                 .bgra
                 .chunks_exact(4)
-                .all(|pixel| pixel == [10, 20, 110, 128])
+                .all(|pixel| pixel == [20, 40, 220, 128])
         );
     }
 }
