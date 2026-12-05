@@ -1,7 +1,7 @@
 //! Native `ExperimentalSettingsView`: the workspace view (IDE or ADE) first,
 //! then the groups, switches and choice segments backed by native consumers.
 use super::super::{
-    preference_types::{HomeSpaceLayout, Preferences, WorkspaceView},
+    preference_types::{HomeSpaceLayout, LeftSidebarCardMark, Preferences, WorkspaceView},
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
 use super::Page;
@@ -22,7 +22,6 @@ type Set = fn(&mut Preferences, bool);
 struct Setting {
     key: &'static str,
     title_key: Option<&'static str>,
-    detail_key: Option<&'static str>,
     get: Get,
     set: Set,
     /// `(false label, true label)` for segment rows.
@@ -30,10 +29,10 @@ struct Setting {
 }
 macro_rules! setting {
     ($key:literal, $($field:ident).+) => {
-        Setting { key: $key, title_key: None, detail_key: None, get: |p| p.$($field).+, set: |p, v| p.$($field).+ = v, choices: None }
+        Setting { key: $key, title_key: None, get: |p| p.$($field).+, set: |p, v| p.$($field).+ = v, choices: None }
     };
     ($key:literal, $($field:ident).+, $off:literal, $on:literal) => {
-        Setting { key: $key, title_key: None, detail_key: None, get: |p| p.$($field).+, set: |p, v| p.$($field).+ = v, choices: Some(($off, $on)) }
+        Setting { key: $key, title_key: None, get: |p| p.$($field).+, set: |p, v| p.$($field).+ = v, choices: Some(($off, $on)) }
     };
 }
 /// Supported experimental groups. `hostDevices` shows only while Other
@@ -85,7 +84,6 @@ fn groups(
                 Setting {
                     key: "showHeader",
                     title_key: Some("native.experimental.showHeader.title"),
-                    detail_key: Some("native.experimental.showHeader.detail"),
                     get: |p| !p.experimental.hidden_header,
                     set: |p, v| p.experimental.hidden_header = !v,
                     choices: None,
@@ -247,10 +245,43 @@ impl SettingsWorkspaceSurface {
             )
     }
 
+    /// Dedicated experimental section for ADE View's left sidebar features.
+    fn left_sidebar(&self, state: &Preferences) -> SettingsSubsection {
+        let current = state.experimental.left_sidebar_card_mark;
+        let segments = [
+            (LeftSidebarCardMark::Minimap, "minimap"),
+            (LeftSidebarCardMark::Badge, "badge"),
+        ]
+        .into_iter()
+        .map(|(choice, key)| {
+            let prefs = self.preferences.clone();
+            Segment::new(tr(&format!(
+                "settings.experimental.leftSidebarCardMark.{key}"
+            )))
+            .selector(format!("experimental-left-sidebar-card-mark-{key}"))
+            .selected(current == choice)
+            .on_select(move |_, cx| {
+                prefs.update(cx, |p, cx| {
+                    p.change(|p| p.experimental.left_sidebar_card_mark = choice, cx)
+                })
+            })
+        });
+        let control = SegmentedControl::new("leftSidebarCardMark")
+            .segments(segments)
+            .into_any_element();
+        SettingsSubsection::new()
+            .title(tr("settings.experimental.groups.leftSidebar"))
+            .child(
+                SettingRow::new(tr("settings.experimental.leftSidebarCardMark.title"))
+                    .control(control),
+            )
+    }
+
     pub(super) fn experimental(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let state = self.preferences.read(cx).state.clone();
         let mut content = SettingsSection::new(tr(Page::Experimental.title()))
-            .child(self.workspace_view(&state, t, cx));
+            .child(self.workspace_view(&state, t, cx))
+            .child(self.left_sidebar(&state));
         let account = crate::features::flags::account_available(cx);
         let hosts = crate::features::flags::host_devices_available(cx);
         for (group, settings) in groups(account, hosts) {
@@ -275,7 +306,6 @@ impl SettingsWorkspaceSurface {
                 });
                 let control = SegmentedControl::new("homeSpaceLayout")
                     .segments(segments)
-                    .tooltip(tr("settings.experimental.homeSpaceLayout.detail"))
                     .into_any_element();
                 rows.push(
                     SettingRow::new(tr("settings.experimental.homeSpaceLayout.title"))
@@ -288,7 +318,6 @@ impl SettingsWorkspaceSurface {
                     SettingRow::new(show_label).control(
                         Switch::new("showHomeViewControls", show_label)
                             .checked(show_view)
-                            .tooltip(tr("native.experimental.showHomeViewControls.detail"))
                             .on_change(move |on, _, cx| {
                                 prefs.update(cx, |p, cx| {
                                     p.change(|p| p.experimental.hide_home_view_controls = !on, cx)
@@ -302,10 +331,6 @@ impl SettingsWorkspaceSurface {
                 let label = match setting.title_key {
                     Some(k) => tr(k),
                     None => tr(&format!("settings.experimental.{}.title", setting.key)),
-                };
-                let detail: SharedString = match setting.detail_key {
-                    Some(k) => tr(k).into(),
-                    None => tr(&format!("settings.experimental.{}.detail", setting.key)).into(),
                 };
                 let value = (setting.get)(&state);
                 let control: AnyElement = match setting.choices {
@@ -325,7 +350,6 @@ impl SettingsWorkspaceSurface {
                             });
                         SegmentedControl::new(setting.key)
                             .segments(segments)
-                            .tooltip(detail)
                             .into_any_element()
                     }
                     None => {
@@ -337,7 +361,6 @@ impl SettingsWorkspaceSurface {
                             .child(
                                 Switch::new(SharedString::from(key), label)
                                     .checked(value)
-                                    .tooltip(detail)
                                     .on_change(move |on, _, cx| {
                                         prefs.update(cx, |p, cx| p.change(|p| set(p, on), cx))
                                     }),
@@ -405,6 +428,26 @@ mod tests {
                 (super::WorkspaceView::Files, "IDE View"),
                 (super::WorkspaceView::Agent, "ADE View"),
             ]
+        );
+        assert_eq!(
+            prefs.experimental.left_sidebar_card_mark,
+            super::LeftSidebarCardMark::Minimap
+        );
+        let serialized = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(
+            serialized["experimental"]["left_sidebar_card_mark"],
+            "minimap"
+        );
+        let mut badge_json = serialized.clone();
+        badge_json["experimental"]["left_sidebar_card_mark"] = serde_json::json!("badge");
+        let parsed: super::Preferences = serde_json::from_value(badge_json).unwrap();
+        assert_eq!(
+            parsed.experimental.left_sidebar_card_mark,
+            super::LeftSidebarCardMark::Badge
+        );
+        assert_eq!(
+            crate::localization::t("settings.experimental.groups.leftSidebar"),
+            "Left Sidebar Features"
         );
         assert_eq!(keys_in("markdown", true, true), ["markdownBlockDrag"]);
         assert_eq!(

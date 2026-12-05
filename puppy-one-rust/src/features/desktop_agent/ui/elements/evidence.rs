@@ -250,12 +250,7 @@ fn diff_block(
 }
 
 /// Clickable file path header inside an Edit / Write detail block.
-fn file_path_row(
-    id: &str,
-    path: &str,
-    open_file: Option<OpenFile>,
-    a: &AgentTheme,
-) -> AnyElement {
+fn file_path_row(id: &str, path: &str, open_file: Option<OpenFile>, a: &AgentTheme) -> AnyElement {
     let row = div()
         .id(SharedString::from(format!("{id}-path")))
         .min_w_0()
@@ -386,10 +381,7 @@ fn search_results(
 /// Borderless quiet surface for prose disclosures (reasoning, plan) in unified
 /// 12px typography — zero left border rail.
 pub fn prose_branch(content: AnyElement, a: &AgentTheme) -> Div {
-    tool_detail_surface(a)
-        .px(px(12.))
-        .py(px(9.))
-        .child(content)
+    tool_detail_surface(a).px(px(12.)).py(px(9.)).child(content)
 }
 
 /// `AgentPlanItem`: unified 12px typography inside the borderless surface.

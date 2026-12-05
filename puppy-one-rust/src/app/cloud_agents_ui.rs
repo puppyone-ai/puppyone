@@ -734,8 +734,8 @@ impl WindowCloud {
                 .when(agents.manageable, |d| {
                     let invite = on_invite.clone();
                     d.child(
-                        div()
-                            .id("project-menu-agents-invite")
+                        gpui_kit::base::Button::new("project-menu-agents-invite")
+                            .accessibility_label(tr("native.agentInvite.title"))
                             .debug_selector(|| "project-menu-agents-invite".into())
                             .size(px(MARK_SIZE))
                             .flex_none()
@@ -753,7 +753,6 @@ impl WindowCloud {
                                     .bg(t.hover)
                                     .text_color(t.text)
                             })
-                            .tooltip(tooltip(tr("native.agentInvite.title")))
                             .child(Icon::new("plus").with_size(px(11.)).stroke(2.2))
                             .on_click(move |_, window, cx| invite(window, cx)),
                     )
@@ -1363,27 +1362,26 @@ impl WindowCloud {
                 .opacity(0.)
                 .group_hover(group.clone(), |d| d.opacity(1.))
                 .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "cloud-agents-panel-remove:{id}"
-                        )))
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("cloud-agents-panel-remove:{id}")
-                        })
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .text_color(t.subtle)
-                        .hover(|d| d.bg(theme::alpha(t.danger, 0.12)).text_color(t.danger))
-                        .cursor(theme::clickable_cursor())
-                        .tooltip(tooltip(label))
-                        .child(Icon::new("x").with_size(px(12.)).stroke(2.))
-                        .on_click(move |_, _, cx| {
-                            confirm.update(cx, |a, cx| a.confirm_remove(Some(target.clone()), cx))
-                        }),
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "cloud-agents-panel-remove:{id}"
+                    )))
+                    .accessibility_label(label)
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("cloud-agents-panel-remove:{id}")
+                    })
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_color(t.subtle)
+                    .hover(|d| d.bg(theme::alpha(t.danger, 0.12)).text_color(t.danger))
+                    .cursor(theme::clickable_cursor())
+                    .child(Icon::new("x").with_size(px(12.)).stroke(2.))
+                    .on_click(move |_, _, cx| {
+                        confirm.update(cx, |a, cx| a.confirm_remove(Some(target.clone()), cx))
+                    }),
                 )
         });
         let trailing = h_flex()

@@ -12,6 +12,7 @@
 //!   code duplication.
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
+mod empty_state;
 mod reflow;
 mod state;
 mod views;
@@ -74,13 +75,13 @@ pub(super) struct FilesBrowser {
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
     panes: Entity<PaneLayout>,
+    host: Entity<super::ActiveDrawerHost>,
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
     /// Recently backed-out file preview so clicking `>` Forward in `Files`
     /// jumps straight back into that opened document.
     forward_file: Option<PathBuf>,
-    hosted_project: Option<String>,
     dir_cache: DirectoryCache,
     search_cache: SearchCache,
     grid_scroll: UniformListScrollHandle,
@@ -110,11 +111,13 @@ impl FilesBrowser {
         explorer: Entity<Explorer>,
         preferences: Entity<PreferencesStore>,
         panes: Entity<PaneLayout>,
+        host: Entity<super::ActiveDrawerHost>,
         cx: &mut Context<Self>,
     ) -> Self {
         let session = explorer.read(cx).session().clone();
         let mut nav = BrowserNav::default();
         nav.sync_tree(session.read(cx).tree());
+        cx.observe(&host, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |s, session, cx| {
             let tree = session.read(cx).tree();
             if s.nav.sync_tree(tree) {
@@ -148,11 +151,11 @@ impl FilesBrowser {
             session,
             preferences,
             panes,
+            host,
             sessions: None,
             cloud_catalog: None,
             nav,
             forward_file: None,
-            hosted_project: None,
             dir_cache: DirectoryCache::default(),
             search_cache: SearchCache::default(),
             grid_scroll: UniformListScrollHandle::new(),
@@ -195,13 +198,6 @@ impl FilesBrowser {
             .borrow()
             .base_handle
             .set_offset(point(px(0.), px(0.)));
-    }
-
-    pub fn set_hosted_project(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
-        if self.hosted_project != hosted_project {
-            self.hosted_project = hosted_project;
-            cx.notify();
-        }
     }
 
     /// Connects the ADE `Sessions` store and `CloudCatalog` so loading labels
@@ -286,10 +282,6 @@ impl FilesBrowser {
             .map(|ws| ws.name().to_owned())
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
-    }
-
-    pub fn go_root(&mut self, cx: &mut Context<Self>) {
-        self.navigate_to(PathBuf::new(), cx);
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
@@ -545,11 +537,16 @@ impl Render for FilesBrowser {
             }
         } else if tree_mode {
             self.grid_reflow.reset();
+            let content = if self.explorer.read(cx).is_empty_root(cx) {
+                self.render_empty_state(PathBuf::new(), cx)
+            } else {
+                self.explorer.clone().cached(fill()).into_any_element()
+            };
             div()
                 .id("ade-files-tree")
                 .debug_selector(|| "ade-files-tree".into())
                 .size_full()
-                .child(self.explorer.clone().cached(fill()))
+                .child(content)
                 .into_any_element()
         } else {
             {

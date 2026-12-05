@@ -450,7 +450,7 @@ impl RenderOnce for UpdateButton {
         let hover = theme::mix(accent, t.hover, 0.18);
         let on_click = self.on_click.filter(|_| interactive);
         gpui_kit::base::Button::new("titlebar-update")
-            .accessibility_label(self.label.clone())
+            .accessibility_label(self.label)
             .disabled(!interactive)
             .flex_none()
             .h(px(theme::control()))
@@ -475,7 +475,6 @@ impl RenderOnce for UpdateButton {
                 d.cursor(theme::clickable_cursor())
                     .on_click(move |e, w, cx| handler(e, w, cx))
             })
-            .tooltip(crate::ui::components::tooltip(self.label))
     }
 }
 

@@ -4,7 +4,7 @@
 use super::*;
 use crate::localization::{t as tr, tf};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, SurfaceFrame, tooltip};
+use crate::ui::components::{Icon, SurfaceFrame};
 use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;
 
@@ -106,8 +106,8 @@ impl AgentBench {
             )
             .child(
                 // `DesktopDialogCloseButton`: 24px, its cross drawn in a 12px box.
-                div()
-                    .id("workbench-close-dialog-dismiss")
+                gpui_kit::base::Button::new("workbench-close-dialog-dismiss")
+                    .accessibility_label(tr("common.action.close"))
                     .size(px(24.))
                     .flex_shrink_0()
                     .flex()
@@ -116,7 +116,6 @@ impl AgentBench {
                     .rounded(px(6.))
                     .text_color(t.subtle)
                     .hover(|s| s.bg(t.active).text_color(t.muted))
-                    .tooltip(tooltip(tr("common.action.close")))
                     .on_click(cx.listener(|s, _, _, cx| s.dismiss_close(cx)))
                     .child(
                         svg()

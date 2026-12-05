@@ -13,7 +13,6 @@
 //!   `Decorations::Client` (avoids double title bars under SSD) and wired with
 //!   explicit click handlers.
 use crate::{
-    localization::t as tr,
     platform::conventions::Conventions,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, components::Icon},
@@ -83,8 +82,7 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
     let caption_button = |id: &'static str,
                           icon: &'static str,
                           area: WindowControlArea,
-                          action: CaptionAction,
-                          label: &'static str| {
+                          action: CaptionAction| {
         let is_close = matches!(action, CaptionAction::Close);
         let hover_bg = if is_close {
             close_hover_bg
@@ -111,12 +109,8 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
             .text_color(rest_fg)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             .active(move |s| s.bg(active_bg).text_color(hover_fg))
-            // On Windows, `HTMAXBUTTON` triggers the OS Snap Layouts flyout on
-            // hover; keep custom tooltips on Linux CSD only so we never collide
-            // with native Windows caption chrome.
             .when(!native_nc, |d| {
-                d.tooltip(crate::ui::components::tooltip(label))
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                d.on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
@@ -153,7 +147,6 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
             "window-minimize",
             WindowControlArea::Min,
             CaptionAction::Minimize,
-            tr("native.window.minimize"),
         ));
     }
     if supported.maximize {
@@ -166,11 +159,6 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
             },
             WindowControlArea::Max,
             CaptionAction::MaximizeOrRestore,
-            tr(if maximized {
-                "native.window.restore"
-            } else {
-                "native.window.maximize"
-            }),
         ));
     }
     row = row.child(caption_button(
@@ -178,7 +166,6 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
         "window-close",
         WindowControlArea::Close,
         CaptionAction::Close,
-        tr("native.window.close"),
     ));
 
     Some(row.into_any_element())

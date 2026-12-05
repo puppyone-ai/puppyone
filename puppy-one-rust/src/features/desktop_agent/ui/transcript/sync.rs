@@ -201,7 +201,11 @@ impl TranscriptModel {
             if self.full_answers.contains(id) {
                 hasher.update(b"full");
             }
-            if self.copied_part.as_ref().is_some_and(|(copied, _)| copied == id) {
+            if self
+                .copied_part
+                .as_ref()
+                .is_some_and(|(copied, _)| copied == id)
+            {
                 hasher.update(b"copied");
             }
         }
@@ -277,10 +281,7 @@ fn hash_part(hasher: &mut blake3::Hasher, part: &Part) {
     hasher.update(&[0]);
     hasher.update(&part.sequence.to_le_bytes());
     hasher.update(&part.updated_sequence.unwrap_or(-1).to_le_bytes());
-    hasher.update(&[
-        u8::from(part.streaming),
-        part.truncated.map_or(2, u8::from),
-    ]);
+    hasher.update(&[u8::from(part.streaming), part.truncated.map_or(2, u8::from)]);
     hasher.update(part.status.as_bytes());
     hasher.update(&[0]);
     hasher.update(part.text.as_bytes());

@@ -135,6 +135,7 @@ fn create_error(error: &crate::workspace::cloud::services::Error) -> String {
     use crate::workspace::cloud::services::Error;
     match error {
         Error::Status(401) => tr("cloud.auth.signInRequired").into(),
+        Error::ProjectLimitReached => tr("cloud.catalog.projectLimitReached").into(),
         Error::Status(403) => tr("cloud.initialize.permissionDenied").into(),
         Error::Unavailable => tr("cloud.message.connection-unreachable").into(),
         _ => tr("cloud.catalog.createFailed").into(),
@@ -463,10 +464,11 @@ impl Homepage {
             cx.notify();
         }
     }
-    /// A new Cloud project may choose its Cloud Computer while the screen
-    /// experiment is on.
-    fn cloud_computer_offered(&self, cx: &App) -> bool {
-        crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+    /// Every Cloud Computer now ships with the unified desktop-ready image and
+    /// lazy-start screen, so project creation no longer offers a separate
+    /// desktop-profile toggle.
+    fn cloud_computer_offered(&self, _cx: &App) -> bool {
+        false
     }
     /// The team the dialog would create in, when it is one of the teams.
     fn create_team(&self, cx: &App) -> Option<(String, String)> {

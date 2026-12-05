@@ -3,9 +3,7 @@
 //! `Generic`, `Reasoning`, `Plan`) so typography, spacing, and quiet surface
 //! treatment stay 100% uniform with zero borders or connector rails.
 use super::super::agent_theme::AgentTheme;
-use super::{
-    CARD_RADIUS, ROW_PADDING, ROW_RADIUS, TOOL_DETAIL_FONT_SIZE, TOOL_DETAIL_LINE_HEIGHT,
-};
+use super::{CARD_RADIUS, ROW_PADDING, ROW_RADIUS, TOOL_DETAIL_FONT_SIZE, TOOL_DETAIL_LINE_HEIGHT};
 use crate::features::desktop_agent::domain::agent_tool_evidence::{
     AGENT_TOOL_EVIDENCE_LIMITS, create_agent_tool_evidence_preview,
 };
@@ -60,12 +58,12 @@ pub fn detail_copy_button(
     text_to_copy: String,
     tooltip_key: &'static str,
     a: &AgentTheme,
-) -> Stateful<Div> {
+) -> gpui_kit::base::Button {
     let a = *a;
     let id: SharedString = id.into();
     let group = SharedString::from(format!("{id}-group"));
-    div()
-        .id(id)
+    gpui_kit::base::Button::new(id)
+        .accessibility_label(t(tooltip_key))
         .group(group.clone())
         .size(px(22.))
         .rounded(px(ROW_RADIUS))
@@ -75,7 +73,6 @@ pub fn detail_copy_button(
         .justify_center()
         .cursor(theme::clickable_cursor())
         .hover(move |s| s.bg(a.row_hover))
-        .tooltip(crate::ui::components::tooltip(t(tooltip_key)))
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text_to_copy.clone()));
         })
@@ -209,7 +206,7 @@ pub fn clipped_mono_block(
         .min_w_0()
         .when(clipped, |d| {
             d.max_h(px(
-                TOOL_DETAIL_LINE_HEIGHT * MAX_COLLAPSED_DETAIL_LINES as f32,
+                TOOL_DETAIL_LINE_HEIGHT * MAX_COLLAPSED_DETAIL_LINES as f32
             ))
             .overflow_hidden()
         })

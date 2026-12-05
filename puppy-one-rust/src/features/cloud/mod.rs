@@ -13,6 +13,7 @@ mod chat_apps;
 mod clients;
 mod home_details_cache;
 mod machines;
+mod personal_agent;
 mod publish;
 mod repository;
 mod screen;
@@ -38,6 +39,14 @@ pub use home_details_cache::{
     CachedFilePreview, CachedProjectAgent, DETAILS_CONCURRENCY, HomeDetailsCache,
     global_home_details, now_millis as home_details_now_millis, read_home_details,
 };
+pub use machines::{
+    CloudMachines, Status as MachinesStatus, global as global_machines, mark as machine_mark,
+    name as machine_name, read as global_machines_read,
+};
+pub use personal_agent::{
+    PersonalAgentSelection, cloud_active_installation,
+    cloud_session_menu, cloud_trigger_summary, cloud_visible_installations, global_personal_agent,
+};
 #[cfg(test)]
 pub use publish::install_factory;
 #[cfg(test)]
@@ -45,10 +54,6 @@ pub(crate) use publish::states as publish_states;
 pub use publish::{CloudPublish, HeaderStatus, Organizations, format_transfer};
 pub use repository::RepositoryCloud;
 pub use screen::{CloudScreen, CloudScreenEvent, ScreenLayout, ScreenState};
-pub use machines::{
-    CloudMachines, Status as MachinesStatus, global as global_machines, mark as machine_mark,
-    name as machine_name, read as global_machines_read,
-};
 #[cfg(test)]
 pub use workspace_agents::Invite;
 #[cfg(feature = "dev-capture")]

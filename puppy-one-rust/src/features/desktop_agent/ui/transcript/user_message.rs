@@ -166,9 +166,7 @@ impl TranscriptModel {
             } else {
                 a.user_message_surface
             })
-            .when(is_teammate, |d| {
-                d.border_1().border_color(a.border_subtle)
-            })
+            .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
             .when(!media.is_empty(), |d| {
                 d.child(
                     h_flex()

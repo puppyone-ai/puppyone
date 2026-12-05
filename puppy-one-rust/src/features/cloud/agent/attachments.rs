@@ -4,9 +4,7 @@
 //! [`MachineCapabilities::cloud_hosted()`] from `po-contracts` before staging
 //! them onto the shared 40px composer thumbnail shelf.
 use crate::agent::contract::dto::{DraftReference, ReferenceKind, ReferenceStatus};
-use crate::agent::contract::session_port::{
-    AttachmentKind, InlineAttachment, MachineCapabilities,
-};
+use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
 use crate::ui::form_input::PastedFiles;
 use crate::workspace::cloud::agent::CloudAttachment;
 use base64::Engine as _;

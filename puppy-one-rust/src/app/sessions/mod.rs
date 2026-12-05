@@ -17,6 +17,7 @@ mod library;
 mod persistence;
 mod state;
 
+pub(in crate::app) use arrangement::Arrangement;
 pub(in crate::app) use library::{
     CARD_SESSIONS, Card, CardPlacement, Library, Machine, Place, Session, Space,
 };
@@ -1395,6 +1396,20 @@ impl Sessions {
             }
         }
         self.persist();
+        cx.notify();
+    }
+
+    /// Removes all sidebar spaces, cards, open tabs, and saved appearance
+    /// identity for a deleted Cloud Computer.
+    pub fn remove_cloud_machine(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let removed = self.library.remove_cloud_machine(project_id);
+        for session in removed.iter().flat_map(|c| &c.sessions) {
+            if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
+                self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+            }
+        }
+        self.persist();
+        self.launcher.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 

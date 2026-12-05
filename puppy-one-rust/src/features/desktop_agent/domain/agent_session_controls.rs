@@ -116,9 +116,7 @@ pub fn derive_agent_session_controls(
                                     .iter()
                                     .any(|o| o == v)
                             })
-                            .or_else(|| {
-                                model.variants.as_deref().and_then(|v| v.first().cloned())
-                            }),
+                            .or_else(|| model.variants.as_deref().and_then(|v| v.first().cloned())),
                         efforts: model.variants.clone().unwrap_or_default(),
                     }
                 })

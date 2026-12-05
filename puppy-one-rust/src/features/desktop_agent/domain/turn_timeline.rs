@@ -260,7 +260,8 @@ pub fn build_turn_timeline(input: TurnTimelineInput<'_>) -> TurnTimelineModel {
             .filter(|v| v.is_finite() && *v > 0.)
     };
 
-    let raw_spans = extract_activity_spans(&activity_parts, turn_start_ms, input.now_ms, input.live);
+    let raw_spans =
+        extract_activity_spans(&activity_parts, turn_start_ms, input.now_ms, input.live);
     let timed_waits = extract_wait_segments(
         &blocker_parts,
         turn_start_ms,
@@ -326,7 +327,8 @@ pub fn build_turn_timeline(input: TurnTimelineInput<'_>) -> TurnTimelineModel {
     // Place every non-Think tool activity onto `[0, total_ms]`, then carve out
     // any overlapping Waiting intervals so paused tools waiting on user approval
     // never double-count wait time as execution time.
-    let raw_tool_segments = place_activity_segments(&raw_spans, total_ms, !output_segments.is_empty());
+    let raw_tool_segments =
+        place_activity_segments(&raw_spans, total_ms, !output_segments.is_empty());
     let wait_intervals: Vec<(f64, f64)> = wait_segments
         .iter()
         .map(|s| (s.start_ms, s.end_ms))
@@ -335,9 +337,8 @@ pub fn build_turn_timeline(input: TurnTimelineInput<'_>) -> TurnTimelineModel {
 
     // Combine explicit segments (Tools + Waiting + Output) and fill remaining
     // gaps as Thinking (or trailing Output for historical/non-streaming turns).
-    let mut explicit_segments = Vec::with_capacity(
-        tool_segments.len() + wait_segments.len() + output_segments.len(),
-    );
+    let mut explicit_segments =
+        Vec::with_capacity(tool_segments.len() + wait_segments.len() + output_segments.len());
     explicit_segments.extend(tool_segments);
     explicit_segments.extend(wait_segments);
     explicit_segments.extend(output_segments.iter().cloned());
@@ -1002,16 +1003,7 @@ fn build_ribbon(segments: &[TimelineSegment]) -> Vec<RibbonRun> {
 fn compute_axis(total_ms: f64) -> (f64, Vec<f64>) {
     let span_ms = total_ms.max(1000.);
     const STEPS_MS: &[f64] = &[
-        500.,
-        1_000.,
-        2_000.,
-        5_000.,
-        10_000.,
-        15_000.,
-        30_000.,
-        60_000.,
-        120_000.,
-        300_000.,
+        500., 1_000., 2_000., 5_000., 10_000., 15_000., 30_000., 60_000., 120_000., 300_000.,
         600_000.,
     ];
     let step = STEPS_MS
@@ -1121,11 +1113,31 @@ mod tests {
             model.ticks_ms,
             vec![0., 2000., 4000., 6000., 8000., 10000., 12000.]
         );
-        let think = model.lanes.iter().find(|l| l.lane == TimelineLane::Think).unwrap();
-        let explore = model.lanes.iter().find(|l| l.lane == TimelineLane::Explore).unwrap();
-        let run = model.lanes.iter().find(|l| l.lane == TimelineLane::Run).unwrap();
-        let edit = model.lanes.iter().find(|l| l.lane == TimelineLane::Edit).unwrap();
-        let output = model.lanes.iter().find(|l| l.lane == TimelineLane::Output).unwrap();
+        let think = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Think)
+            .unwrap();
+        let explore = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Explore)
+            .unwrap();
+        let run = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Run)
+            .unwrap();
+        let edit = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Edit)
+            .unwrap();
+        let output = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Output)
+            .unwrap();
         assert_eq!(explore.step_count, 1);
         assert!((explore.total_ms - 800.).abs() < 1.);
         assert_eq!(edit.step_count, 1);
@@ -1185,9 +1197,21 @@ mod tests {
             now_ms: None,
             parts: &parts,
         });
-        let think = model.lanes.iter().find(|l| l.lane == TimelineLane::Think).unwrap();
-        let run = model.lanes.iter().find(|l| l.lane == TimelineLane::Run).unwrap();
-        let output = model.lanes.iter().find(|l| l.lane == TimelineLane::Output).unwrap();
+        let think = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Think)
+            .unwrap();
+        let run = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Run)
+            .unwrap();
+        let output = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Output)
+            .unwrap();
         assert!((think.total_ms - 8_000.).abs() < 1.);
         assert!((run.total_ms - 11_500.).abs() < 1.);
         assert!((output.total_ms - 4_500.).abs() < 1.);
@@ -1221,7 +1245,10 @@ mod tests {
                 turn_id: Some("turn-wait".into()),
                 sequence: 2,
                 state: Some("resolved".into()),
-                detail: serde_json::from_value(json!({"startedAtMs": 12_000, "completedAtMs": 19_000})).unwrap(),
+                detail: serde_json::from_value(
+                    json!({"startedAtMs": 12_000, "completedAtMs": 19_000}),
+                )
+                .unwrap(),
                 ..Part::default()
             }),
             Arc::new(Part {
@@ -1230,7 +1257,10 @@ mod tests {
                 turn_id: Some("turn-wait".into()),
                 sequence: 3,
                 text: "Removed build directory.".into(),
-                detail: serde_json::from_value(json!({"startedAtMs": 24_000, "completedAtMs": 26_500})).unwrap(),
+                detail: serde_json::from_value(
+                    json!({"startedAtMs": 24_000, "completedAtMs": 26_500}),
+                )
+                .unwrap(),
                 ..Part::default()
             }),
         ];
@@ -1253,10 +1283,26 @@ mod tests {
                 TimelineLane::Output,
             ]
         );
-        let think = model.lanes.iter().find(|l| l.lane == TimelineLane::Think).unwrap();
-        let run = model.lanes.iter().find(|l| l.lane == TimelineLane::Run).unwrap();
-        let waiting = model.lanes.iter().find(|l| l.lane == TimelineLane::Waiting).unwrap();
-        let output = model.lanes.iter().find(|l| l.lane == TimelineLane::Output).unwrap();
+        let think = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Think)
+            .unwrap();
+        let run = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Run)
+            .unwrap();
+        let waiting = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Waiting)
+            .unwrap();
+        let output = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Output)
+            .unwrap();
         assert!((think.total_ms - 4_000.).abs() < 1.); // 0..2s + 12..14s
         assert!((waiting.total_ms - 7_000.).abs() < 1.); // 2..9s
         assert!((run.total_ms - 3_000.).abs() < 1.); // 9..12s (wait carved out!)
@@ -1317,7 +1363,11 @@ mod tests {
         });
         let active: Vec<TimelineLane> = model.lanes.iter().map(|l| l.lane).collect();
         assert_eq!(active, vec![TimelineLane::Think, TimelineLane::Waiting]);
-        let waiting = model.lanes.iter().find(|l| l.lane == TimelineLane::Waiting).unwrap();
+        let waiting = model
+            .lanes
+            .iter()
+            .find(|l| l.lane == TimelineLane::Waiting)
+            .unwrap();
         assert!((waiting.total_ms - 5_000.).abs() < 1.);
         assert!(waiting.segments[0].running);
     }

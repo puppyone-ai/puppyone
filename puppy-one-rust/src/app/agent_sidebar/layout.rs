@@ -159,6 +159,7 @@ pub(super) struct SidebarLayout {
     pub row_keys: Vec<(String, u32)>,
     pub total_height: f32,
     pub row_stride: f32,
+    pub heading_height: f32,
 }
 
 impl SidebarLayout {
@@ -180,7 +181,7 @@ impl SidebarLayout {
         }
         for block in &self.blocks {
             if block.open && scroll_y > block.heading_top + 0.5 && block.bottom > scroll_y {
-                let room = block.bottom - scroll_y - HEADING_HEIGHT;
+                let room = block.bottom - scroll_y - self.heading_height;
                 return Some((block.machine_idx, room.min(0.)));
             }
         }
@@ -230,16 +231,18 @@ pub(super) struct LayoutBuilder {
     blocks: Vec<MachineBlockSpan>,
     cursor_y: f32,
     row_stride: f32,
+    heading_height: f32,
 }
 
 impl LayoutBuilder {
-    pub(super) fn new(row_stride: f32) -> Self {
+    pub(super) fn new(row_stride: f32, heading_height: f32) -> Self {
         Self {
             rows: Vec::new(),
             machines: Vec::new(),
             blocks: Vec::new(),
             cursor_y: 0.,
             row_stride,
+            heading_height,
         }
     }
 
@@ -319,6 +322,7 @@ impl LayoutBuilder {
             row_keys,
             total_height: self.cursor_y,
             row_stride: self.row_stride,
+            heading_height: self.heading_height,
         }
     }
 }
@@ -338,7 +342,8 @@ mod tests {
     use core::prelude::v1::test;
 
     fn sample_layout() -> SidebarLayout {
-        let mut b = LayoutBuilder::new(30.);
+        const TEST_HEADING_HEIGHT: f32 = 28.;
+        let mut b = LayoutBuilder::new(30., TEST_HEADING_HEIGHT);
         let m0 = b.push_machine(MachineMeta::Local {
             identity: ComputerIdentity::local_default(),
             folded: None,
@@ -351,7 +356,7 @@ mod tests {
         // First machine: top_pad = 8, heading = 28 -> heading_top = 8, body 36..156
         b.push_row(
             "m:local".into(),
-            TOP_PAD + HEADING_HEIGHT,
+            TOP_PAD + TEST_HEADING_HEIGHT,
             SidebarRowKind::MachineHeading {
                 machine_idx: m0,
                 top_pad: TOP_PAD,
@@ -389,7 +394,7 @@ mod tests {
         let m1_heading_top = b.cursor_y() + MACHINE_GAP;
         b.push_row(
             "m:cloud".into(),
-            MACHINE_GAP + HEADING_HEIGHT,
+            MACHINE_GAP + TEST_HEADING_HEIGHT,
             SidebarRowKind::MachineHeading {
                 machine_idx: m1,
                 top_pad: MACHINE_GAP,

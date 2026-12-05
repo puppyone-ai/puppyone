@@ -95,7 +95,7 @@ impl SourceControl {
                     .child(
                         IconButton::new("git-backup-dismiss", Icon::new("x").with_size(px(13.)))
                             .label(tr("source-control.backup.dismissAriaLabel"))
-                            .tooltip(tr("source-control.action.dismiss"))
+                            .no_tooltip()
                             .with_size(px(24.))
                             .color(t.text_disabled)
                             .rounded(px(metric::TOOLBAR_ACTION_RADIUS))

@@ -39,3 +39,15 @@ pub fn agents_client(cx: &App) -> Option<crate::workspace::cloud::agents::Client
         },
     )))
 }
+
+/// The signed-in account's Personal BYO Agent VM requests (`/workbench/personal-agent/*`).
+pub fn personal_agent_client(cx: &App) -> Option<crate::workspace::cloud::personal_agent::Client> {
+    let (broker, binding) = account::broker_and_binding(cx)?;
+    Some(crate::workspace::cloud::personal_agent::Client::new(
+        Arc::new(services::BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+        }),
+    ))
+}

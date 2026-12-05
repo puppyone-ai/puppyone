@@ -142,6 +142,9 @@ impl DocumentSession {
         self.files
             .prewarm_cloud(broker, binding, project, &self.wake);
     }
+    pub fn evict_cloud_project(&mut self, project_id: &str) {
+        self.files.evict_cloud_project(project_id);
+    }
     pub fn clear_cloud_pool(&mut self) {
         self.files.clear_cloud_pool();
     }

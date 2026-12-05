@@ -344,7 +344,9 @@ impl Homepage {
             .rounded(px(metric::CONTROL_RADIUS))
             .text_size(px(theme::ty().ui.caption))
             .text_color(t.muted)
-            .tooltip(crate::ui::components::tooltip(hint))
+            .when(compact, |d| {
+                d.tooltip(crate::ui::components::tooltip(hint))
+            })
             .debug_selector(move || format!("cloud-link:{label}"))
             .when(!busy, |d| {
                 d.cursor(theme::clickable_cursor())
@@ -401,7 +403,7 @@ impl Homepage {
                         Icon::new("ellipsis-vertical").small(),
                     )
                     .label(label)
-                    .tooltip(tr("shell.workspaceSwitcher.projectActions"))
+                    .no_tooltip()
                     .with_size(px(22.))
                     .when_some(focus, |b, focus| b.track_focus(&focus))
                     .when(open, |b| b.color(t.text))

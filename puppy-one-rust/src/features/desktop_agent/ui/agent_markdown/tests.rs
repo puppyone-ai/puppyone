@@ -75,8 +75,15 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
     assert!(code.1.background_color.is_none());
     assert_eq!(out.code_pills, vec![code.0]);
     assert_eq!(out.links.len(), 1, "only the https link is navigable");
-    assert_eq!(out.chips.len(), 1, "the https link is decorated as an inline chip");
-    assert_eq!(out.runs.iter().map(|r| r.len).sum::<usize>(), out.text.len());
+    assert_eq!(
+        out.chips.len(),
+        1,
+        "the https link is decorated as an inline chip"
+    );
+    assert_eq!(
+        out.runs.iter().map(|r| r.len).sum::<usize>(),
+        out.text.len()
+    );
 }
 
 /// `Agent Markdown renderer`: GFM tables, task lists, nested lists,
@@ -350,7 +357,9 @@ fn an_answer_names_its_language_and_its_table_viewport_takes_the_keyboard(
     let narrow = "| Col | N |\n| --- | --- |\n| Foo | 9 |";
     let (_, narrow_cx) = cx.add_window_view(|_, _| Answer(narrow));
     draw(narrow_cx);
-    let narrow_vp = narrow_cx.debug_bounds("agent-markdown-table-scroll").unwrap();
+    let narrow_vp = narrow_cx
+        .debug_bounds("agent-markdown-table-scroll")
+        .unwrap();
     let narrow_grid = narrow_cx.debug_bounds("agent-markdown-table-grid").unwrap();
     assert!(
         narrow_grid.size.width <= narrow_vp.size.width + px(0.5),
@@ -558,7 +567,11 @@ fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
         &mut out,
         (FontWeight::NORMAL, false, false, None),
     );
-    assert_eq!(out.chips.len(), 2, "file path + web URL become inline chips");
+    assert_eq!(
+        out.chips.len(),
+        2,
+        "file path + web URL become inline chips"
+    );
     assert_eq!(out.chips[0].icon_name, "code-xml");
     assert_eq!(
         out.chips[0].tooltip,

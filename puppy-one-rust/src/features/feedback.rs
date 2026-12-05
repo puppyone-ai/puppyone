@@ -610,8 +610,8 @@ impl Feedback {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locked = self.locked();
-        div()
-            .id("feedback-screenshot")
+        gpui_kit::base::Button::new("feedback-screenshot")
+            .accessibility_label(tr("shell.feedback.removeScreenshot"))
             .group("feedback-screenshot")
             .relative()
             .flex_shrink_0()
@@ -621,7 +621,6 @@ impl Feedback {
             .border_color(t.border)
             .rounded(px(7.))
             .bg(t.canvas)
-            .tooltip(tooltip(tr("shell.feedback.removeScreenshot")))
             .when(locked, |d| d.opacity(0.7))
             .when(!locked, |d| {
                 d.cursor(theme::clickable_cursor())

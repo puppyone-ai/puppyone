@@ -6,7 +6,9 @@ use super::super::agent_panel_presentation::present_runtime_readiness;
 use super::super::agent_theme::AgentTheme;
 use super::super::elements::{ButtonTone, agent_button};
 use super::AgentChatTabPanel;
-use crate::features::chat_session::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};
+use crate::features::chat_session::{
+    DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice,
+};
 use crate::features::desktop_agent::application::agent_controller_state::{
     AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy,
     AgentDisplayRecoveryStage,

@@ -74,8 +74,8 @@ pub fn agent_activity_tool_id<A: ActivityFields + ?Sized>(activity: &A) -> Strin
         | "update_file"
         | "updatefile" => "edit",
         "glob" | "find" | "fd" | "find_files" | "findfiles" | "find_by_name" => "glob",
-        "grep" | "rg" | "ripgrep" | "grep_search" | "grepsearch" | "file_search"
-        | "filesearch" | "code_search" | "codesearch" => "grep",
+        "grep" | "rg" | "ripgrep" | "grep_search" | "grepsearch" | "file_search" | "filesearch"
+        | "code_search" | "codesearch" => "grep",
         "search" | "websearch" | "web_search" => "search",
         "list" | "ls" | "dir" | "list_dir" | "listdir" | "list_files" | "listfiles"
         | "list_directory" | "listdirectory" | "readdir" | "read_dir" => "list",

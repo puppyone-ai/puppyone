@@ -34,18 +34,17 @@ pub use workbench::{AgentChats, OpenFailure};
 pub use application::agent_controller_state::{
     AgentControllerPhase, AgentControllerState, ReplicaStatus,
 };
+pub use application::conversation_history_controller::ConversationHistoryState;
+pub use application::conversation_history_source::ConversationHistorySource;
 #[allow(unused_imports)]
 pub use application::session_port_adapter::{
     LocalAgentSessionPort, LocalExecutionMode, LocalRunSink, LocalSessionBackend, LocalTurnPayload,
     derive_local_machine_capabilities,
 };
-pub use application::conversation_history_controller::ConversationHistoryState;
-pub use application::conversation_history_source::ConversationHistorySource;
 pub use domain::agent_session_controls::{
-    AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection,
-    derive_agent_session_controls,
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
+    AgentSessionControlSelection, derive_agent_session_controls,
 };
-pub use ui::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 pub use ui::agent_chat_view_model::AgentChatViewModel;
 pub use ui::agent_theme::AgentTheme;
 pub use ui::composer::{ComposerEvent, ComposerInput, ComposerView, can_submit, mime_for};
@@ -60,4 +59,5 @@ pub use ui::pickers::session_menu;
 pub use ui::pickers::{PickerEvent, SessionPickers};
 pub use ui::provider_notices::ProviderNoticesView;
 pub use ui::transcript::{TranscriptEvent, TranscriptInput, TranscriptView};
+pub use ui::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 pub use workbench::{agent_chat_close_copy, present_agent_chat_workbench_item};

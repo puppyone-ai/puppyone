@@ -65,7 +65,10 @@ mod cache {
                 .as_array()?
                 .iter()
                 .filter_map(|s| {
-                    if !matches!(s["kind"].as_str()?, "space" | "personal" | "team" | "machine") {
+                    if !matches!(
+                        s["kind"].as_str()?,
+                        "space" | "personal" | "team" | "machine"
+                    ) {
                         return None;
                     }
                     Some(CloudMachine {
@@ -82,9 +85,7 @@ mod cache {
                         livery_seed: s["liverySeed"]
                             .as_u64()
                             .and_then(|v| u32::try_from(v).ok())
-                            .and_then(|v| {
-                                crate::workspace::cloud::livery::normalize_seed(Some(v))
-                            }),
+                            .and_then(|v| crate::workspace::cloud::livery::normalize_seed(Some(v))),
                     })
                 })
                 .collect(),

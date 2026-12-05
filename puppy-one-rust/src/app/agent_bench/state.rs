@@ -4,13 +4,13 @@
 //! per-tab UI state.
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::{Model, RuntimeInspection};
+use crate::features::agent_bench::Id;
 use crate::features::desktop_agent::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection, SessionPickers,
     derive_agent_session_controls,
 };
 use crate::features::local_agents::{agent_chat_runtime_id, local_agent_id_for_agent_chat_runtime};
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences};
-use crate::features::agent_bench::Id;
 use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
 use gpui::{Bounds, Entity, FocusHandle, ImageFormat, Pixels, ScrollHandle, SharedString};
@@ -411,6 +411,13 @@ pub(super) struct LauncherPageState {
     pub members_popover_open: bool,
     /// Measured screen bounds of the tray's collaborating-members pill.
     pub members_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Last rendered online Cloud members for this tab, kept briefly so
+    /// switching back to `This Mac` fades the right-side user avatar out smoothly.
+    pub last_members: Vec<crate::workspace::cloud::presence::WorkbenchMemberPresence>,
+    /// Generation bumped each time the right-side avatar group begins fading out.
+    pub members_exit_gen: u64,
+    /// Start instant of the active fade-out ghost (cleared once elapsed).
+    pub members_exit_started: Option<std::time::Instant>,
 }
 
 impl LauncherPageState {
@@ -435,6 +442,9 @@ impl LauncherPageState {
             place_expanded: HashSet::new(),
             members_popover_open: false,
             members_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+            last_members: Vec::new(),
+            members_exit_gen: 0,
+            members_exit_started: None,
         }
     }
 

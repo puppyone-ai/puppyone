@@ -19,6 +19,7 @@ mod model;
 mod mutations;
 pub mod open_link;
 pub mod opening;
+pub mod personal_agent;
 pub mod presence;
 pub mod pricing;
 pub mod publish;

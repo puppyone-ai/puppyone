@@ -118,15 +118,12 @@ impl RenderOnce for ReasoningFooter {
                 .px(px(16.))
                 .pb(px(16.))
                 .child(
-                    h_flex()
-                        .h(px(20.))
-                        .items_center()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(pal.subtle)
-                                .child(t("puppytwo.picker.reasoning")),
-                        ),
+                    h_flex().h(px(20.)).items_center().child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(pal.subtle)
+                            .child(t("puppytwo.picker.reasoning")),
+                    ),
                 )
                 .child(
                     div()

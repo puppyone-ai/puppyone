@@ -53,15 +53,17 @@ pub fn command_card(
                 .min_w_0()
                 .pl(px(28.))
                 .pr(px(12.))
-                .pb(px(if detail.exit_code.is_some()
-                    || detail.failed
-                    || detail.duration_ms.is_some()
-                    || needs_clip
-                {
-                    2.
-                } else {
-                    8.
-                }))
+                .pb(px(
+                    if detail.exit_code.is_some()
+                        || detail.failed
+                        || detail.duration_ms.is_some()
+                        || needs_clip
+                    {
+                        2.
+                    } else {
+                        8.
+                    },
+                ))
                 .child(output),
         );
     }

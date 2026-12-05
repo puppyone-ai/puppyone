@@ -9,7 +9,7 @@ use crate::features::desktop_agent::session_menu::{COMPOSER_ACTION, composer_act
 use crate::theme::{self, metric};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, tooltip};
+use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;
@@ -87,7 +87,6 @@ pub fn composer_primary_button(
             b.cursor(theme::clickable_cursor())
                 .hover(|s| s.opacity(0.86))
         })
-        .tooltip(tooltip(state.label.clone()))
 }
 
 /// Quiet non-interactive runtime badge (`[mark] Runtime`) shown beside the Send

@@ -213,8 +213,8 @@ pub fn project_cloud_agent_runs_with_context(
             prev_sender = run_uid;
         }
         let user_created_at_ms = crate::clock::date_parse(&run.created_at);
-        let assistant_created_at_ms = crate::clock::date_parse(&run.updated_at)
-            .or(user_created_at_ms);
+        let assistant_created_at_ms =
+            crate::clock::date_parse(&run.updated_at).or(user_created_at_ms);
         messages.push(json!({
             "turnId": run.id, "itemId": null, "updatedSequence": updated,
             "id": format!("{}:user", run.id), "role": "user", "submissionId": run.request_id,
@@ -361,7 +361,8 @@ mod tests {
         }))
         .unwrap();
 
-        let projection = project_cloud_agent_runs_with_context(&[alice.clone(), bob], Some("user-bob"), true);
+        let projection =
+            project_cloud_agent_runs_with_context(&[alice.clone(), bob], Some("user-bob"), true);
         let user_msgs: Vec<_> = projection
             .messages
             .iter()
@@ -382,7 +383,8 @@ mod tests {
         // Private single-user session omits sender badges completely.
         let mut private = alice;
         private.session_visibility = Some("private".into());
-        let private_proj = project_cloud_agent_runs_with_context(&[private], Some("user-alice"), false);
+        let private_proj =
+            project_cloud_agent_runs_with_context(&[private], Some("user-alice"), false);
         assert_eq!(private_proj.messages[0].sender_name, None);
         assert_eq!(private_proj.messages[0].sender_is_self, None);
         assert_eq!(private_proj.messages[0].handoff_by, None);

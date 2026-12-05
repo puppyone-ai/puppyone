@@ -35,7 +35,10 @@ mod switch;
 pub use agent_presence::{FilePresence, PresenceVariant};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use checkbox::{native_checkbox, tinted_checkbox};
-pub use computer_mark::{COMPUTER_COLORS, ComputerIdentity, ComputerMark, ComputerShape};
+pub use computer_mark::{
+    BANNER_COLOR_NONE, COMPUTER_COLORS, ComputerBanner, ComputerIdentity, ComputerMark,
+    ComputerShape, computer_color_label_key,
+};
 pub use dialog::Dialog;
 pub(crate) use file_tile_icon::file_tile_svg;
 pub use file_tile_icon::{FileTileIcon, TileBadgeStyle, TileMotionMap, TilePose, spin_period_secs};

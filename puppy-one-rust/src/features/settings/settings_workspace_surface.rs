@@ -39,6 +39,11 @@ pub enum SettingsEvent {
         project: String,
         sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
     },
+    /// `CloudComputerSettings`: updated the composer banner for a Cloud Computer.
+    CloudComputerBannerChanged {
+        project: String,
+        banner: crate::ui::components::ComputerBanner,
+    },
     /// The scope switcher's "Create space": the window's dialog makes it,
     /// and Settings opens on its Members.
     CreateSpace,
@@ -122,10 +127,27 @@ impl SettingsWorkspaceSurface {
     pub fn set_cloud_project(&mut self, cloud_project: Option<String>, cx: &mut Context<Self>) {
         if self.cloud_project != cloud_project {
             self.cloud_project = cloud_project;
+            if self.cloud_project.is_none() {
+                self.computer_page.label = None;
+                self.computer_page.identity = None;
+            }
             if self.page == Page::CloudComputer {
                 self.load_cloud_computer(cx);
             }
             self.follow_space(cx);
+        }
+    }
+    /// Keep Settings › Cloud Computer's banner color preview aligned with the active computer.
+    pub fn set_cloud_computer_identity(
+        &mut self,
+        label: Option<String>,
+        identity: Option<crate::ui::components::ComputerIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.computer_page.label != label || self.computer_page.identity != identity {
+            self.computer_page.label = label;
+            self.computer_page.identity = identity;
+            cx.notify();
         }
     }
     /// The scope switcher chose `space`: Settings manages it now, on the
@@ -612,6 +634,7 @@ impl Render for SettingsWorkspaceSurface {
                         // its own 16-unit cross drawn at 14px.
                         IconButton::new("settings-close", Icon::new("dialog-close").small())
                             .label(tr("common.action.close"))
+                            .no_tooltip()
                             .color(t.muted)
                             .w(px(theme::control()))
                             .rounded(px(metric::TOOLBAR_ACTION_RADIUS))

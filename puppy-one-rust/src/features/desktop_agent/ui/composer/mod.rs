@@ -139,6 +139,9 @@ pub enum ComposerEvent {
 }
 impl EventEmitter<ComposerEvent> for ComposerView {}
 
+/// Optional custom trailing session picker renderer for the composer toolbar.
+pub type CustomSessionPicker = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 pub struct ComposerView {
     input: Entity<TextInput>,
     pickers: Entity<SessionPickers>,
@@ -150,6 +153,9 @@ pub struct ComposerView {
     /// Mentions removed by their Retry: their reference is acquired again,
     /// not released (`retryMentionRemoval`).
     retried: Vec<String>,
+    /// Optional custom trailing session picker (used by Cloud conversations
+    /// for Hosted + Personal BYO Agent switching and OAuth sign-in).
+    custom_picker: Option<CustomSessionPicker>,
 }
 
 /// `.desktop-agent-prompt-mention`: the chip a mention token renders as,
@@ -358,7 +364,18 @@ impl ComposerView {
             shown_draft: Default::default(),
             references,
             retried: Vec::new(),
+            custom_picker: None,
         }
+    }
+    /// Sets an optional custom session picker rendered in place of the default
+    /// `SessionPickers` / fixed runtime badge in the composer toolbar.
+    pub fn set_custom_picker(
+        &mut self,
+        picker: Option<CustomSessionPicker>,
+        cx: &mut Context<Self>,
+    ) {
+        self.custom_picker = picker;
+        cx.notify();
     }
     /// The conversation changed: the draft shows in the editor, and new
     /// path references become mentions.
@@ -525,7 +542,7 @@ impl ComposerView {
         let a = AgentTheme::new(&t_);
         let leading = self.render_leading(&view, &a, cx);
         let primary = self.render_primary_action(&view, &a, cx);
-        let unified_control = self.render_unified_control(&view, cx);
+        let unified_control = self.render_unified_control(&view, window, cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let visual = self.render_visual_attachments(cx);
         let has_visual = visual.is_some();

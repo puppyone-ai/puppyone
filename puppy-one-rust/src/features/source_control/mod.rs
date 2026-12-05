@@ -1247,7 +1247,6 @@ impl SourceControl {
                             self.busy || sync.pull_disabled,
                         )
                         .debug_selector(|| "git-pull".into())
-                        .tooltip(sync.pull_title.clone())
                         // `handlePullGit` runs without a confirmation.
                         .on_click(cx.listener(|s, _, _, cx| s.operation(Operation::Pull, cx))),
                     ),
@@ -1343,11 +1342,6 @@ impl SourceControl {
                     self.busy || disabled || (kind == CommittedAction::Push && sync.push_disabled),
                 )
                 .debug_selector(move || id.into())
-                .tooltip(if blocked && !(snapshot.ahead > 0 && snapshot.behind > 0) {
-                    tr("source-control.sync.resolveBeforeSync").to_owned()
-                } else {
-                    sync.push_title.clone()
-                })
                 // `handlePushGit` / `handlePublishGitBranch` run without a
                 // confirmation.
                 .on_click(cx.listener(move |s, _, _, cx| s.operation(kind.operation(), cx)))
@@ -1396,7 +1390,6 @@ impl SourceControl {
                 // `canCommit`: never over conflicts or an operation.
                 self.busy || blocked,
             )
-            .tooltip(tr("source-control.sync.commitStaged"))
             .on_click(cx.listener(|s, _, _, cx| s.operation(Operation::Commit(String::new()), cx)));
             let header = self.section_header(
                 Panel::Staged,
@@ -1428,7 +1421,6 @@ impl SourceControl {
                 primary == Some(PrimarySlot::StageAndCommit),
                 self.busy || blocked,
             )
-            .tooltip(tr("source-control.action.stageCommitTitle"))
             .on_click(cx.listener(|s, _, _, cx| s.operation(Operation::StageAndCommit, cx)));
             let header = self.section_header(
                 Panel::Unstaged,
@@ -1579,6 +1571,7 @@ impl SourceControl {
                     tr("source-control.action.dismiss"),
                     t,
                 )
+                .no_tooltip()
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.error = None;
                     cx.notify();
@@ -1857,6 +1850,7 @@ impl Render for SourceControl {
                     tr("shared-ui.navigation.back"),
                     t,
                 )
+                .no_tooltip()
                 .debug_selector(|| "git-diff-back".into())
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.close_detail();
@@ -1874,6 +1868,7 @@ impl Render for SourceControl {
                     tr("shared-ui.navigation.back"),
                     t,
                 )
+                .no_tooltip()
                 .debug_selector(|| "git-diff-back".into())
                 .on_click(cx.listener(|s, _, _, cx| {
                     if s.detail.is_none() {

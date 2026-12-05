@@ -127,6 +127,7 @@ impl WindowChrome {
         rail.child(
             IconButton::new("rail-plus", "plus")
                 .label(crate::localization::t("shell.workspaceSwitcher.addProject"))
+                .no_tooltip()
                 .size(px(theme::control()))
                 .on_click(self.listener(|s, _, _, cx| s.command(Command::CreateNew, cx))),
         )

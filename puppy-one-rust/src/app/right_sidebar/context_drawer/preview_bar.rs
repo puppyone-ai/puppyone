@@ -8,7 +8,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            Button, ButtonVariant, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon, tooltip,
+            Button, ButtonVariant, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
         },
     },
 };
@@ -17,9 +17,9 @@ use gpui_kit::{base::{h_flex, v_flex}, component::Sizable as _};
 use std::path::PathBuf;
 
 impl ContextDrawer {
-    /// Unified 38px Row 2 breadcrumb path bar for `Surface::Preview`, matching
-    /// `FilesBrowser`'s `<` `>` `[… ›] root › dir › file.md` layout without
-    /// switching into a separate "Back to parent" chrome format.
+    /// Unified Row 2 nav bar (`h(38.)`, `<` `>` + `›` breadcrumb path) matching
+    /// `FilesBrowser::render_toolbar` pixel-for-pixel so opening an MD, image, or
+    /// any file never morphs the header path format into a separate back bar.
     pub(super) fn render_preview_path(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let hover_bg = if t.agent_stage {
@@ -30,11 +30,7 @@ impl ContextDrawer {
         let sep_color = theme::mix(t.subtle, t.border, 0.45);
         let disabled_fg = theme::mix(t.subtle, t.border, 0.5);
 
-        let root_name = self.files_browser.read(cx).root_display_name(cx);
-        let crumbs = path_breadcrumbs(&relative);
-        let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
         let back_target = relative.clone();
-
         let back_btn = div()
             .id("context-preview-back")
             .debug_selector(|| "context-preview-back".into())
@@ -47,7 +43,6 @@ impl ContextDrawer {
             .justify_center()
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(hover_bg))
-            .tooltip(tooltip(tr("ade.files.back")))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.preview_crumbs_menu_open = false;
                 let file = back_target.clone();
@@ -63,8 +58,8 @@ impl ContextDrawer {
             );
 
         let fwd_btn = div()
-            .id("ade-preview-nav-forward")
-            .debug_selector(|| "ade-preview-nav-forward".into())
+            .id("context-preview-forward")
+            .debug_selector(|| "context-preview-forward".into())
             .w(px(26.))
             .h(px(26.))
             .flex_none()
@@ -79,9 +74,13 @@ impl ContextDrawer {
                     .color(disabled_fg),
             );
 
+        let root_name = self.files_browser.read(cx).root_display_name(cx);
+        let crumbs = path_breadcrumbs(&relative);
+        let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
+
         let mut trail = h_flex()
-            .id("ade-preview-crumbs")
-            .debug_selector(|| "ade-preview-crumbs".into())
+            .id("context-preview-crumbs")
+            .debug_selector(|| "context-preview-crumbs".into())
             .flex_1()
             .min_w_0()
             .ml(px(4.))
@@ -92,8 +91,8 @@ impl ContextDrawer {
         if !collapsed.hidden.is_empty() {
             let hidden_ancestors = collapsed.hidden;
             let host = cx.weak_entity();
-            let ellipsis_trigger = gpui_kit::base::Button::new("ade-preview-crumb-ellipsis")
-                .debug_selector(|| "ade-preview-crumb-ellipsis".into())
+            let ellipsis_trigger = gpui_kit::base::Button::new("context-preview-crumb-ellipsis")
+                .debug_selector(|| "context-preview-crumb-ellipsis".into())
                 .h(px(22.))
                 .px(px(5.))
                 .flex_none()
@@ -109,7 +108,7 @@ impl ContextDrawer {
                 })
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
                 .child("…");
-            let ellipsis_menu = PopoverMenu::new("ade-preview-crumb-ellipsis-menu")
+            let ellipsis_menu = PopoverMenu::new("context-preview-crumb-ellipsis-menu")
                 .anchor(Anchor::TopLeft)
                 .offset(px(metric::MENU_PADDING))
                 .open(self.preview_crumbs_menu_open)
@@ -134,9 +133,9 @@ impl ContextDrawer {
                         let host = host.clone();
                         let path = path.clone();
                         let selector = if path.as_os_str().is_empty() {
-                            "ade-preview-crumb-menu:root".to_owned()
+                            "ade-files-crumb-menu:root".to_owned()
                         } else {
-                            format!("ade-preview-crumb-menu:{}", path.to_string_lossy())
+                            format!("ade-files-crumb-menu:{}", path.to_string_lossy())
                         };
                         menu = menu.item(
                             MenuItem::new(label.clone())
@@ -155,15 +154,13 @@ impl ContextDrawer {
                     }
                     menu
                 });
-            trail = trail
-                .child(ellipsis_menu)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(13.))
-                        .text_color(sep_color)
-                        .child("›"),
-                );
+            trail = trail.child(ellipsis_menu).child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(13.))
+                    .text_color(sep_color)
+                    .child("›"),
+            );
         }
 
         let last_idx = collapsed.visible.len().saturating_sub(1);
@@ -177,53 +174,48 @@ impl ContextDrawer {
                         .child("›"),
                 );
             }
-            let is_file = idx == last_idx;
+            let is_here = idx == last_idx;
             let is_root = path.as_os_str().is_empty();
-            let selector = if is_file {
-                "ade-preview-crumb-file".to_owned()
-            } else if is_root {
-                "ade-preview-crumb:root".to_owned()
+            let selector = if is_root {
+                "ade-files-crumb:root".to_owned()
             } else {
-                format!("ade-preview-crumb:{}", path.to_string_lossy())
+                format!("ade-files-crumb:{}", path.to_string_lossy())
             };
-            let id = if is_file {
-                ElementId::Name("ade-preview-crumb-file".into())
-            } else if is_root {
-                ElementId::Name("ade-preview-crumb-root".into())
+            let id = if is_root {
+                ElementId::Name("context-preview-crumb-root".into())
             } else {
-                ElementId::NamedInteger("ade-preview-crumb".into(), idx as u64)
+                ElementId::NamedInteger("context-preview-crumb".into(), idx as u64)
             };
-            trail = trail.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || selector.clone())
-                    .min_w(px(22.))
-                    .when(is_file, |d| d.flex_shrink_0().max_w(px(180.)))
-                    .when(!is_file, |d| d.flex_shrink(1.).max_w(px(140.)))
-                    .truncate()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(5.))
-                    .text_size(px(13.))
-                    .font_weight(if is_file {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_file { t.text } else { t.muted })
-                    .when(!is_file, |d| {
-                        d.cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.preview_crumbs_menu_open = false;
-                                s.files_browser.update(cx, |fb, cx| {
-                                    fb.navigate_to_folder(path.clone(), cx);
-                                });
-                                cx.emit(ContextDrawerEvent::OpenFiles);
-                            }))
-                    })
-                    .child(label),
-            );
+            let mut seg = div()
+                .id(id)
+                .debug_selector(move || selector.clone())
+                .min_w(px(22.))
+                .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
+                .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
+                .truncate()
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(px(5.))
+                .text_size(px(13.))
+                .font_weight(if is_here {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if is_here { t.text } else { t.muted });
+            if !is_here {
+                seg = seg
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.preview_crumbs_menu_open = false;
+                        s.files_browser.update(cx, |fb, cx| {
+                            fb.navigate_to_folder(path.clone(), cx);
+                        });
+                        cx.emit(ContextDrawerEvent::OpenFiles);
+                    }));
+            }
+            trail = trail.child(seg.child(label));
         }
 
         h_flex()
@@ -236,13 +228,13 @@ impl ContextDrawer {
             .gap(px(2.))
             .items_center()
             .bg(t.canvas)
-            .border_b_1()
-            .border_color(t.divider)
             .child(back_btn)
             .child(fwd_btn)
             .child(trail)
             .into_any_element()
     }
+
+    /// Inline `Settings` tab (`v3.html` Design B): calm utility-first overview of
 
 
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -7,7 +7,7 @@ use crate::{
     localization::{Arg, t, tf},
     theme::{self, Theme},
     ui::{
-        components::{Icon, tooltip},
+        components::Icon,
         form_input::{InputEvent, TextInput},
     },
 };
@@ -128,8 +128,8 @@ impl Render for FindBar {
         let button = |id: &'static str, icon: &'static str, label: &'static str, enabled: bool| {
             let fg = if enabled { t_.muted } else { t_.text_disabled };
             let (hover_bg, hover_fg) = (t_.control_hover, t_.text);
-            div()
-                .id(id)
+            gpui_kit::base::Button::new(id)
+                .accessibility_label(t(label))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -137,7 +137,6 @@ impl Render for FindBar {
                 .h(px(control_tight))
                 .flex_shrink_0()
                 .rounded(px(4.))
-                .tooltip(tooltip(t(label)))
                 .child(Icon::new(icon).color(fg))
                 .when(enabled, |d| {
                     d.cursor(theme::clickable_cursor())

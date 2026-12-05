@@ -4,9 +4,9 @@
 //! tab topology and Agent Chat content.
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::features::agent_bench::LabTabs;
 use crate::features::desktop_agent::{AgentChatItem, HistoryBrowserEvent, lab_history_browser};
 use crate::features::terminal::TerminalView;
-use crate::features::agent_bench::LabTabs;
 
 impl AgentBenchLauncher {
     pub(crate) fn lab_fixture(
@@ -136,8 +136,7 @@ impl AgentBenchLauncher {
         let Some((group, tab)) = workbench.read(cx).active_blank_launcher() else {
             return false;
         };
-        let item: Rc<dyn AgentBenchItem> =
-            Rc::new(AgentChatItem::visual_fixture(true, window, cx));
+        let item: Rc<dyn AgentBenchItem> = Rc::new(AgentChatItem::visual_fixture(true, window, cx));
         workbench
             .update(cx, |w, cx| w.place(group, Some(tab), item, cx))
             .is_some()

@@ -28,7 +28,11 @@ impl MemoryCache {
     }
 
     fn put(&mut self, key: String, runs: Vec<Run>) -> bool {
-        if self.entries.get(&key).is_some_and(|existing| *existing == runs) {
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|existing| *existing == runs)
+        {
             self.touch(&key);
             return false;
         }

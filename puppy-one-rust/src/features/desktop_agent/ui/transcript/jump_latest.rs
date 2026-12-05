@@ -97,8 +97,8 @@ impl Render for JumpLatestOverlay {
             ];
             let on_jump = self.on_jump.clone();
             let group = SharedString::from("agent-jump-latest-group");
-            let button = div()
-                .id("agent-jump-latest")
+            let button = gpui_kit::base::Button::new("agent-jump-latest")
+                .accessibility_label(label)
                 .group(group.clone())
                 .debug_selector(|| "agent-jump-latest".into())
                 .h(px(32.))
@@ -114,7 +114,6 @@ impl Render for JumpLatestOverlay {
                 .justify_center()
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_surface).border_color(hover_border))
-                .tooltip(crate::ui::components::tooltip(label))
                 .on_click(cx.listener(move |_, _, window, cx| {
                     on_jump(window, cx);
                     cx.notify();

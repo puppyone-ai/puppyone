@@ -570,12 +570,17 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     let header = px(crate::theme::HEADER);
     let expected_right = px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END);
 
-    // Default headerless mode: right sidebar starts closed, with a top-right
-    // local computer toggle pinned flush with the trailing titlebar inset.
+    // Default headerless mode: right sidebar starts closed, with the active
+    // computer's logo trigger pinned flush with the trailing titlebar inset.
     assert!(!right_open(cx));
     assert!(
         cx.debug_bounds("toggle-right-sidebar-local").is_some(),
         "local workspace uses the local computer emblem on the top-right toggle"
+    );
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-mark").is_some()
+            && cx.debug_bounds("toggle-right-sidebar-expand-icon").is_none(),
+        "collapsed top-right trigger renders the computer logo mark at rest"
     );
     let closed_toggle = cx
         .debug_bounds("toggle-right-sidebar")
@@ -590,6 +595,23 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         closed_toggle.right()
     );
 
+    // Hovering the collapsed computer logo morphs it into `«` (chevrons-left)
+    // to suggest expanding, and moving away restores the computer logo.
+    cx.simulate_mouse_move(closed_toggle.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-expand-icon").is_some()
+            && cx.debug_bounds("toggle-right-sidebar-mark").is_none(),
+        "hovering the collapsed top-right computer logo morphs it into the double-left expand chevrons"
+    );
+    cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-mark").is_some()
+            && cx.debug_bounds("toggle-right-sidebar-expand-icon").is_none(),
+        "unhovering the collapsed top-right trigger restores the computer logo"
+    );
+
     // Clicking near the right edge of the button must expand the right sidebar
     // rather than being intercepted by the collapsed edge resize lane.
     let near_right_edge = point(closed_toggle.right() - px(2.), closed_toggle.center().y);
@@ -598,19 +620,29 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert!(right_open(cx), "clicking toggle-right-sidebar expands right sidebar");
     assert!(cx.debug_bounds("inspector-drawer-header").is_some());
 
-    // Open in headerless mode: the quiet `panel-right` drawer toggle stays in
-    // the top-right corner of the main chat column (outside the right drawer)
-    // so the right drawer header stays focused solely on Computer + Files/Screen.
+    // Open in headerless mode: no collapse button sits outside the right drawer;
+    // instead, the leading computer identity chip inside the drawer shows the
+    // computer logo at rest, morphs its logo into the collapse button on hover,
+    // and collapses the drawer on click.
     let open_header = cx
         .debug_bounds("inspector-drawer-header")
         .expect("open right sidebar renders inspector header");
-    let open_toggle = cx
-        .debug_bounds("toggle-right-sidebar")
-        .expect("open right sidebar keeps drawer toggle in main chat top-right");
     assert!(
-        open_toggle.right() <= open_header.origin.x + px(1.0)
-            && (open_toggle.origin.y - closed_toggle.origin.y).abs() <= px(1.0),
-        "toggle lives at the main chat top-right edge outside the drawer: toggle={open_toggle:?}, drawer_header={open_header:?}"
+        cx.debug_bounds("toggle-right-sidebar").is_none(),
+        "open right sidebar hides the external toggle outside the right drawer"
+    );
+    let computer_chip = cx
+        .debug_bounds("inspector-computer-identity")
+        .expect("open right sidebar renders computer identity chip");
+    assert!(
+        computer_chip.origin.x >= open_header.origin.x
+            && computer_chip.right() <= open_header.right(),
+        "computer collapse chip lives inside the right drawer header: chip={computer_chip:?}, header={open_header:?}"
+    );
+    assert!(
+        cx.debug_bounds("inspector-computer-mark").is_some()
+            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
+        "resting computer chip displays the computer logo before hover"
     );
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
@@ -629,7 +661,8 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         "right inspector header controls stay one size smaller than left sidebar rows"
     );
     for (name, bounds) in [
-        ("toggle-right-sidebar", open_toggle),
+        ("toggle-right-sidebar", closed_toggle),
+        ("inspector-computer-identity", computer_chip),
         ("inspector-tab-files", files_tab_bounds),
         ("inspector-computer-more", more_btn_bounds),
     ] {
@@ -640,17 +673,44 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         );
     }
 
-    cx.simulate_click(open_toggle.center(), Modifiers::none());
+    // Hovering over the computer name/chip morphs its logo into the collapse button.
+    cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("inspector-computer-collapse-icon").is_some()
+            && cx.debug_bounds("inspector-computer-mark").is_none(),
+        "hovering the computer chip morphs its logo into the collapse button"
+    );
+
+    // Moving away restores the computer logo.
+    cx.simulate_mouse_move(files_tab_bounds.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("inspector-computer-mark").is_some()
+            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
+        "unhovering the computer chip restores the computer logo"
+    );
+
+    // Hovering and clicking the computer chip collapses the right sidebar and
+    // restores the collapsed computer-logo trigger.
+    cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
+    draw(cx);
+    cx.simulate_click(computer_chip.center(), Modifiers::none());
     draw(cx);
     assert!(
         !right_open(cx),
-        "clicking toggle-right-sidebar while open collapses right sidebar"
+        "clicking inspector-computer-identity collapses right sidebar"
     );
     assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar").is_some()
+            && cx.debug_bounds("toggle-right-sidebar-mark").is_some(),
+        "collapsing restores the top-right computer logo trigger"
+    );
 
-    // Normal Header mode (`hidden_header == false`): the Header itself holds
-    // the top-right toggle (mirroring the left panel-left button) and toggles
-    // cleanly without duplicating a second toggle inside the drawer header.
+    // Normal Header mode (`hidden_header == false`): collapsed shows the
+    // computer logo trigger in the Header; once open, the Header hides it and
+    // collapsing happens via the drawer's computer identity chip.
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |store, cx| {
             store.change(|p| p.experimental.hidden_header = false, cx)
@@ -659,7 +719,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     draw(cx);
     let header_toggle = cx
         .debug_bounds("toggle-right-sidebar")
-        .expect("normal Header mode renders top-right toggle");
+        .expect("normal Header mode renders top-right computer logo trigger while collapsed");
     assert!(header_toggle.bottom() <= header);
     assert!((header_toggle.right() - expected_right).abs() <= px(1.0));
 
@@ -673,17 +733,92 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         drawer_header.origin.y >= header,
         "inspector header sits below the full-width Header: {drawer_header:?}"
     );
-    let header_toggle_open = cx
-        .debug_bounds("toggle-right-sidebar")
-        .expect("Header keeps the single top-right toggle while open");
     assert!(
-        header_toggle_open.bottom() <= header,
-        "toggle stays in the Header without duplicating in the drawer header: {header_toggle_open:?}"
+        cx.debug_bounds("toggle-right-sidebar").is_none(),
+        "Header hides the external toggle while the right drawer is open"
+    );
+    assert!(
+        cx.debug_bounds("inspector-computer-mark").is_some()
+            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
+        "reopening clears any prior hover state on the computer chip"
     );
 
-    cx.simulate_click(header_toggle_open.center(), Modifiers::none());
+    let header_mode_chip = cx
+        .debug_bounds("inspector-computer-identity")
+        .expect("drawer computer chip present in normal Header mode");
+    cx.simulate_click(header_mode_chip.center(), Modifiers::none());
     draw(cx);
     assert!(!right_open(cx));
+
+    // Motion-enabled (`reduce_motion == false`) transition hygiene:
+    // 1. Expanding from collapsed hides `toggle-right-sidebar` on Frame 0 while
+    //    `PanePhase::Opening` starts (zero 1-frame logo flash).
+    // 2. Collapsing by clicking the computer chip locks `»` for the entire
+    //    `PanePhase::Closing` slide-out even after moving the pointer away,
+    //    and keeps `toggle-right-sidebar` hidden until `PanePhase::Closed`.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.experimental.hidden_header = true, cx)
+        });
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    draw(cx);
+    let animated_toggle = cx
+        .debug_bounds("toggle-right-sidebar")
+        .expect("collapsed trigger ready for animated expand");
+    cx.simulate_mouse_move(animated_toggle.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("toggle-right-sidebar-expand-icon").is_some());
+    cx.simulate_click(animated_toggle.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.panes.read(cx).right_phase().is_committed_open(),
+            "clicking collapsed trigger immediately enters Opening/Open"
+        );
+    });
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar").is_none(),
+        "collapsed trigger disappears on Frame 0 of Opening with zero logo flash"
+    );
+
+    // Settle open, then trigger an animated collapse from the computer chip.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    draw(cx);
+    let animated_chip = cx
+        .debug_bounds("inspector-computer-identity")
+        .expect("open computer chip ready for animated collapse");
+    cx.simulate_mouse_move(animated_chip.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-computer-collapse-icon").is_some());
+    cx.simulate_click(animated_chip.center(), Modifiers::none());
+    // Immediately move pointer away while the drawer is mid-`Closing` slide-out.
+    cx.simulate_mouse_move(point(px(200.), px(200.)), None, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.panes.read(cx).right_phase().is_closing(),
+            "Frame 0 of animated collapse stays in PanePhase::Closing"
+        );
+    });
+    assert!(
+        cx.debug_bounds("inspector-computer-collapse-icon").is_some()
+            && cx.debug_bounds("inspector-computer-mark").is_none(),
+        "collapsing via computer chip keeps `»` locked during Closing without flashing back to the computer logo"
+    );
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar").is_none(),
+        "collapsed top-right trigger waits until Closing settles to Closed"
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar").is_some()
+            && cx.debug_bounds("toggle-right-sidebar-mark").is_some(),
+        "settling to Closed cleanly restores the collapsed computer logo trigger"
+    );
 
     // A fresh ADE View window starts on Files even when preferences store
     // Changes from IDE View.
@@ -857,9 +992,8 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
 /// panes rearrange on any edge (beside or above and below one another), and
 /// a pane closed gets a card of its own again (its chat keeps running,
 /// unseen).
-/// A computer is the list's outer group, set as a heading over its cards:
-/// shorter than a card, above them, and clicking it folds them away and
-/// brings them back.
+/// A computer is the list's outer group, matching a chat card's height, above
+/// its cards, and clicking its chevron folds them away and brings them back.
 #[gpui::test]
 fn a_computer_is_a_heading_over_its_cards(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
@@ -880,18 +1014,23 @@ fn a_computer_is_a_heading_over_its_cards(cx: &mut TestAppContext) {
         "the computer heads its cards"
     );
     assert!(
-        heading.size.height < card.size.height,
-        "a heading, not a row: {heading:?} vs {card:?}"
+        (heading.size.height - card.size.height).abs() < px(1.),
+        "machine element height matches chat row height: {heading:?} vs {card:?}"
     );
 
-    cx.simulate_click(heading.center(), Modifiers::none());
+    let chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .expect("This Mac's disclosure chevron");
+    cx.simulate_click(chevron.center(), Modifiers::none());
     draw(cx);
     assert!(
         cx.debug_bounds("agent-sidebar-row-0").is_none(),
         "folded, its cards go"
     );
-    let heading = cx.debug_bounds("agent-sidebar-machine").unwrap();
-    cx.simulate_click(heading.center(), Modifiers::none());
+    let chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .unwrap();
+    cx.simulate_click(chevron.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
 }
@@ -1969,16 +2108,19 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("ADE sidebar lists signed-in Cloud Project alongside This Mac");
 
-    // Clicking the Cloud Machine heading only toggles expand/collapse and does
-    // NOT switch the main canvas or hosted workspace; hovering reveals the
-    // expand/collapse chevron and `+` button, and only clicking `+` opens a
-    // blank new chat on that Cloud Machine.
-    cx.simulate_click(cloud_row.center(), Modifiers::none());
+    // Clicking the Cloud Machine's disclosure chevron ONLY toggles
+    // expand/collapse and does NOT switch the main canvas or hosted workspace;
+    // hovering reveals the `+` button, and clicking `+` opens a blank new chat
+    // on that Cloud Machine.
+    let cloud_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-project-a")
+        .expect("Cloud Machine heading displays its expand/collapse chevron beside the name");
+    cx.simulate_click(cloud_chevron.center(), Modifiers::none());
     draw(cx);
     view.read_with(cx, |s, cx| {
         assert!(
             !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none(),
-            "clicking a Cloud Machine heading must only expand/collapse, not switch pages"
+            "clicking a Cloud Machine chevron must only expand/collapse, not switch pages"
         );
     });
     cx.simulate_mouse_move(cloud_row.center(), None, Modifiers::none());
@@ -2009,18 +2151,21 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
         assert_eq!(s.hosted_project(cx).as_deref(), Some("project-a"));
     });
 
-    // Clicking This Mac heading only toggles expand/collapse; hovering reveals
-    // its chevron + `+` button, and clicking `+` opens a blank new chat on This Mac.
+    // Clicking This Mac's disclosure chevron only toggles expand/collapse;
+    // hovering reveals its `+` button, and clicking `+` opens a blank new chat on This Mac.
     let this_mac = cx
         .debug_bounds("agent-sidebar-machine")
         .expect("This Mac machine header");
-    cx.simulate_click(this_mac.center(), Modifiers::none());
+    let local_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .expect("This Mac heading displays its expand/collapse chevron beside the name");
+    cx.simulate_click(local_chevron.center(), Modifiers::none());
     draw(cx);
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.hosted_project(cx).as_deref(),
             Some("project-a"),
-            "clicking This Mac heading must only fold/unfold, not switch away from Cloud"
+            "clicking This Mac chevron must only fold/unfold, not switch away from Cloud"
         );
     });
     cx.simulate_mouse_move(this_mac.center(), None, Modifiers::none());
@@ -2123,8 +2268,8 @@ fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
         "Cloud Machine status indicator renders beside the computer name on the click frame"
     );
     assert!(
-        cx.debug_bounds("launcher-place-livery").is_none(),
-        "Cloud Machine tray uses the clean unified gray surface without a decorative livery banner"
+        cx.debug_bounds("launcher-place-livery").is_some(),
+        "Cloud Machine tray wears its per-computer livery banner on the click frame"
     );
     view.read_with(cx, |s, cx| {
         assert_eq!(
@@ -2215,7 +2360,10 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
     // Immediately on click frame (while connecting silently): ZERO tab/TextInput rebuild!
     assert!(cx.debug_bounds("project-preparation").is_none());
     assert!(cx.debug_bounds("launcher-cloud-status").is_some());
-    assert!(cx.debug_bounds("launcher-place-livery").is_none());
+    assert!(cx.debug_bounds("launcher-place-livery").is_some());
+    let members_while_connecting = cx
+        .debug_bounds("launcher-cloud-members")
+        .expect("right-side user logo renders on Frame 0 while connecting (no pop-in after load)");
     view.read_with(cx, |s, cx| {
         let (_, tab) = s
             .agent
@@ -2239,6 +2387,15 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
             && s.hosted_project(cx).as_deref() == Some("project-a")
     });
     draw(cx);
+    let members_when_live = cx
+        .debug_bounds("launcher-cloud-members")
+        .expect("right-side user logo stays mounted once Cloud Machine is live");
+    assert!(
+        (members_while_connecting.origin.y - members_when_live.origin.y).abs() < px(0.5)
+            && (members_while_connecting.size.height - members_when_live.size.height).abs()
+                < px(0.5),
+        "right-side user logo keeps steady geometry from connecting through live: connecting={members_while_connecting:?} live={members_when_live:?}"
+    );
     view.read_with(cx, |s, cx| {
         let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
         let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
@@ -2269,6 +2426,10 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
         !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
     });
     draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-cloud-members").is_none(),
+        "returning to This Mac clears the right-side Cloud user logo"
+    );
     assert!(
         cx.debug_bounds("toggle-right-sidebar-local").is_some(),
         "returning to This Mac restores the local computer emblem on the top-right toggle"
@@ -2898,10 +3059,13 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
         "nested Space guide sits indented inside its computer's guide"
     );
 
-    // 2. Folding This Mac starts a smooth closing disclosure while removing
-    //    live selectors immediately (retracting rows are inert ghosts).
+    // 2. Folding This Mac via its chevron starts a smooth closing disclosure
+    //    while removing live selectors immediately (retracting rows are inert ghosts).
+    let local_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .expect("This Mac disclosure chevron");
     let started = std::time::Instant::now();
-    cx.simulate_click(heading.center(), Modifiers::none());
+    cx.simulate_click(local_chevron.center(), Modifiers::none());
     draw(cx);
     assert!(
         cx.debug_bounds("agent-sidebar-row-0").is_none(),
@@ -2937,10 +3101,12 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
         });
     }
 
-    // 3. Expanding This Mac animates back open and restores the vertical guide.
+    // 3. Expanding This Mac via its chevron animates back open and restores the vertical guide.
     let started = std::time::Instant::now();
-    let heading = cx.debug_bounds("agent-sidebar-machine").unwrap();
-    cx.simulate_click(heading.center(), Modifiers::none());
+    let local_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .unwrap();
+    cx.simulate_click(local_chevron.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
@@ -2975,8 +3141,10 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
 
     // 5. Reduced motion lands immediately without running a timeline.
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let heading = cx.debug_bounds("agent-sidebar-machine").unwrap();
-    cx.simulate_click(heading.center(), Modifiers::none());
+    let local_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-local")
+        .unwrap();
+    cx.simulate_click(local_chevron.center(), Modifiers::none());
     draw(cx);
     sidebar.read_with(cx, |s, _| {
         assert_eq!(s.motion().disclosure("machine:local"), None);
@@ -3110,6 +3278,1218 @@ fn new_chat_row_lives_at_top_of_sidebar_and_targets_selected_machine(cx: &mut Te
             s.active_machine(),
             Machine::cloud("project-a"),
             "New chat opens on the selected card's Cloud machine"
+        );
+    });
+}
+
+/// Multi-session left-sidebar cards default to Scheme D (color-coded split
+/// minimap, `ade-card-marks/v1.html`) and switch live to Scheme A (active
+/// Agent glyph + corner split badge) via Settings → Experimental Features →
+/// Left Sidebar Features, reflecting horizontal and vertical split layouts accurately.
+#[gpui::test]
+fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::agent_bench::{AgentBenchEvent, Edge};
+    use crate::features::settings::{LeftSidebarCardMark, Page};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let (solo, team, partner) = sessions.update(cx, |s, cx| {
+        let solo = s.add_saved_session_for_test("Solo thread", None);
+        let partner = s.add_saved_session_for_test("Partner thread", None);
+        let team = s.add_saved_session_for_test("Team thread", None);
+        cx.notify();
+        (solo, team, partner)
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&team, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+
+    // Combine `partner` onto the right edge of `team` -> Horizontal split.
+    let team_tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&team))[0];
+    workbench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::CardDropped {
+            card: partner.clone(),
+            target: team_tab,
+            edge: Edge::Right,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let session_ids: Vec<String> = sessions.read_with(cx, |s, _| {
+        s.library()
+            .card(&team)
+            .unwrap()
+            .sessions
+            .iter()
+            .map(|c| c.id.clone())
+            .collect()
+    });
+    assert_eq!(session_ids.len(), 2);
+
+    // 1. Default flag is Scheme D (Minimap): solo card untouched, team card
+    //    renders split minimap with left/right panes laid out side by side.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_card_mark,
+            LeftSidebarCardMark::Minimap
+        );
+    });
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-card-mark-minimap-{solo}")))
+            .is_none(),
+        "single-session card stays unchanged"
+    );
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-card-mark-badge-{solo}")))
+            .is_none()
+    );
+    let minimap_bounds = cx
+        .debug_bounds(leak(format!("agent-sidebar-card-mark-minimap-{team}")))
+        .expect("Scheme D split minimap rendered by default");
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-card-mark-badge-{team}")))
+            .is_none()
+    );
+    let left_pane = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-minimap-pane-{}",
+            session_ids[0]
+        )))
+        .expect("left pane cell painted in Scheme D minimap");
+    let right_pane = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-minimap-pane-{}",
+            session_ids[1]
+        )))
+        .expect("right pane cell painted in Scheme D minimap");
+    assert!(
+        left_pane.size.width > px(2.)
+            && right_pane.size.width > px(2.)
+            && left_pane.size.height > px(6.)
+            && left_pane.right() < right_pane.left(),
+        "Horizontal split renders two side-by-side minimap cells: {left_pane:?} vs {right_pane:?} in {minimap_bounds:?}"
+    );
+
+    // 2. Rearrange into a Vertical split -> minimap cells flip to top/bottom.
+    let tabs = sessions.read_with(cx, |s, _| s.tabs_for_test(&team));
+    workbench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::PaneDropped {
+            tab: tabs[1],
+            target: tabs[0],
+            edge: Edge::Bottom,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let top_pane = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-minimap-pane-{}",
+            session_ids[0]
+        )))
+        .expect("top minimap cell painted");
+    let bottom_pane = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-minimap-pane-{}",
+            session_ids[1]
+        )))
+        .expect("bottom minimap cell painted");
+    assert!(
+        top_pane.size.width > px(8.)
+            && top_pane.size.height > px(2.)
+            && bottom_pane.size.height > px(2.)
+            && top_pane.bottom() < bottom_pane.top(),
+        "Vertical split renders two stacked minimap cells: {top_pane:?} vs {bottom_pane:?}"
+    );
+
+    // 3. Switch via Settings → Experimental Features → Left Sidebar Features to Scheme A (Badge).
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let badge_seg = cx
+        .debug_bounds("experimental-left-sidebar-card-mark-badge")
+        .expect("Badge option painted under Left Sidebar Features");
+    cx.simulate_click(badge_seg.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_card_mark,
+            LeftSidebarCardMark::Badge
+        );
+    });
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-card-mark-minimap-{team}")))
+            .is_none(),
+        "Scheme D minimap hidden when Badge flag is active"
+    );
+    let badge_bounds = cx
+        .debug_bounds(leak(format!("agent-sidebar-card-mark-badge-{team}")))
+        .expect("Scheme A corner split badge rendered");
+    let badge_top = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-badge-pane-{}",
+            session_ids[0]
+        )))
+        .expect("top badge pane painted");
+    let badge_bottom = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-card-mark-badge-pane-{}",
+            session_ids[1]
+        )))
+        .expect("bottom badge pane painted");
+    assert!(
+        badge_top.size.width > px(8.)
+            && badge_top.size.height > px(2.)
+            && badge_bottom.size.height > px(2.)
+            && badge_top.bottom() < badge_bottom.top(),
+        "Scheme A badge reflects vertical split: {badge_top:?} vs {badge_bottom:?} in {badge_bounds:?}"
+    );
+    assert!(
+        session_ids.iter().any(|sid| {
+            cx.debug_bounds(leak(format!("agent-sidebar-card-mark-badge-on-{sid}")))
+                .is_some()
+        }),
+        "focused pane in Scheme A badge is highlighted"
+    );
+
+    // 4. Switch back to Scheme D (Minimap) via Settings → Experimental Features.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let minimap_seg = cx
+        .debug_bounds("experimental-left-sidebar-card-mark-minimap")
+        .expect("Split minimap (Default) option painted under Left Sidebar Features");
+    cx.simulate_click(minimap_seg.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_card_mark,
+            LeftSidebarCardMark::Minimap
+        );
+    });
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-card-mark-minimap-{team}")))
+            .is_some(),
+        "Scheme D split minimap restored live"
+    );
+}
+
+/// ADE View's "New cloud machine…" opens its own dedicated computer-claiming
+/// sheet (`ade-new-machine/v1.html`, completely separate from IDE's
+/// `CreateProject`): auto-picks the next unused Hall-of-Fame computer, updates
+/// the hero/name on shape click, shows team livery & member avatars when "For"
+/// switches to a team, supports "With a screen" (`desktop: true`), boots via
+/// the 3-step live progress card, saves `ComputerIdentity`, and connects live.
+#[gpui::test]
+fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_ide_create_project(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{CatalogState, account};
+    use crate::ui::components::ComputerShape;
+    use std::sync::{Arc, Mutex};
+
+    let created_req: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+    let sandbox_req: Arc<Mutex<Option<(String, serde_json::Value)>>> = Arc::new(Mutex::new(None));
+    let visibility_req: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let added_members: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let created_req_r = created_req.clone();
+    let sandbox_req_r = sandbox_req.clone();
+    let visibility_req_r = visibility_req.clone();
+    let added_members_r = added_members.clone();
+
+    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+        let path = request.path.as_str();
+        let method = request.method.as_str();
+        if path.ends_with("/organizations/") || path.ends_with("/organizations") {
+            return Ok(serde_json::json!({
+                "code": 0,
+                "data": [
+                    {
+                        "id": "org-personal",
+                        "name": "Personal",
+                        "is_default": true,
+                        "can_create_projects": true,
+                        "can_manage_space": true
+                    },
+                    {
+                        "id": "org-acme",
+                        "name": "Acme Studio",
+                        "is_default": false,
+                        "can_create_projects": true,
+                        "can_manage_space": true,
+                        "livery_family": "camo",
+                        "livery_seed": 445
+                    }
+                ]
+            }));
+        }
+        if path.ends_with("/organizations/org-acme/members") {
+            return Ok(serde_json::json!({
+                "code": 0,
+                "data": [
+                    {"user_id": "u-1", "display_name": "Lin", "role": "owner"},
+                    {"user_id": "u-2", "display_name": "Tom", "role": "member"}
+                ]
+            }));
+        }
+        if method == "POST" && (path.ends_with("/projects/") || path.ends_with("/projects")) {
+            let body = request.body.clone().unwrap_or_default();
+            let name = body["name"].as_str().unwrap_or("Lamp").to_owned();
+            let org = body["org_id"].as_str().unwrap_or("").to_owned();
+            *created_req_r.lock().unwrap() = Some((name.clone(), org));
+            return Ok(serde_json::json!({
+                "code": 0,
+                "data": {"id": "project-lamp", "name": name}
+            }));
+        }
+        if method == "PUT" && path.ends_with("/projects/project-lamp") {
+            let body = request.body.clone().unwrap_or_default();
+            if let Some(vis) = body["visibility"].as_str() {
+                *visibility_req_r.lock().unwrap() = Some(vis.to_owned());
+            }
+            return Ok(serde_json::json!({
+                "code": 0,
+                "data": {"id": "project-lamp", "name": "Lamp", "visibility": "private"}
+            }));
+        }
+        if method == "POST" && path.ends_with("/projects/project-lamp/members") {
+            let body = request.body.clone().unwrap_or_default();
+            if let (Some(uid), Some(role)) = (body["user_id"].as_str(), body["role"].as_str()) {
+                added_members_r
+                    .lock()
+                    .unwrap()
+                    .push((uid.to_owned(), role.to_owned()));
+            }
+            return Ok(serde_json::json!({"code": 0, "data": null}));
+        }
+        if method == "PUT" && path.ends_with("/projects/project-lamp/workbench/sandbox") {
+            let body = request.body.clone().unwrap_or_default();
+            *sandbox_req_r.lock().unwrap() = Some(("project-lamp".into(), body.clone()));
+            return Ok(serde_json::json!({
+                "code": 0,
+                "data": {"desktop": true}
+            }));
+        }
+        if method == "GET" && (path.ends_with("/projects/") || path.ends_with("/projects")) {
+            let mut list = vec![
+                serde_json::json!({"id": "project-bondi", "name": "Bondi", "org_id": "org-personal", "updated_at": "2026-10-02T00:00:00Z"}),
+                serde_json::json!({"id": "project-cube", "name": "Cube", "org_id": "org-personal", "updated_at": "2026-10-01T00:00:00Z"}),
+            ];
+            if let Some((name, org)) = created_req_r.lock().unwrap().clone() {
+                list.insert(
+                    0,
+                    serde_json::json!({"id": "project-lamp", "name": name, "org_id": org, "updated_at": "2026-10-03T00:00:00Z"}),
+                );
+            }
+            return Ok(serde_json::json!({"code": 0, "data": list}));
+        }
+        if path.ends_with("/repository-context") {
+            let pid = if path.contains("project-lamp") {
+                "project-lamp"
+            } else {
+                "project-bondi"
+            };
+            return Ok(serde_json::json!({"code": 0, "data": {
+                "target": {"kind": "project_root", "project_id": pid},
+                "project": {"id": pid, "name": "Lamp", "capabilities": ["content.read", "content.write"]},
+                "scope_path": null
+            }}));
+        }
+        if path.ends_with("/workbench/files") {
+            return Ok(serde_json::json!({"entries": []}));
+        }
+        if path.ends_with("/workbench") {
+            let pid = if path.contains("project-lamp") {
+                "project-lamp"
+            } else {
+                "project-bondi"
+            };
+            return Ok(serde_json::json!({"workspace": {
+                "id": "workspace-lamp",
+                "project_id": pid,
+                "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                "state": "running",
+                "target_ref": "refs/heads/main"
+            }}));
+        }
+        Ok(serde_json::json!({}))
+    });
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog and spaces ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if entries.len() == 2
+            )
+            && crate::features::cloud::global_machines_read(cx)
+                .is_some_and(|m| m.machines().len() == 2)
+    });
+    draw(cx);
+
+    // 1. Click "New cloud machine…" in the ADE place menu.
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let add_cloud = cx
+        .debug_bounds("place-cloud-add-folder")
+        .expect("New cloud machine… item in ADE place menu");
+    cx.simulate_click(add_cloud.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    // Opens ADE's own NewCloudMachine dialog, NEVER IDE's CreateProject.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
+        assert!(
+            s.home.read(cx).create.is_none(),
+            "ADE new machine must not touch IDE Home CreateProject"
+        );
+    });
+    assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
+    assert!(
+        cx.debug_bounds("ade-new-machine-hero-livery").is_none(),
+        "New cloud machine dialog never shows a banner/livery strip"
+    );
+    assert!(
+        cx.debug_bounds("ade-new-machine-appearance-panel").is_none(),
+        "appearance picker stays tucked away behind the pencil badge by default"
+    );
+
+    // 1b. Clicking the computer name edits in place with zero layout/position shift.
+    let name_before = cx
+        .debug_bounds("ade-new-machine-name")
+        .expect("inline editable computer name");
+    let model_before = cx
+        .debug_bounds("ade-new-machine-real-model")
+        .expect("real model subtitle");
+    cx.simulate_click(name_before.center(), Modifiers::none());
+    draw(cx);
+    let name_editing = cx
+        .debug_bounds("ade-new-machine-name")
+        .expect("same inline name element stays mounted while editing");
+    let model_editing = cx
+        .debug_bounds("ade-new-machine-real-model")
+        .expect("real model subtitle while editing");
+    assert!(
+        (name_before.origin.x - name_editing.origin.x).abs() < px(0.5)
+            && (name_before.origin.y - name_editing.origin.y).abs() < px(0.5)
+            && (name_before.size.width - name_editing.size.width).abs() < px(0.5)
+            && (name_before.size.height - name_editing.size.height).abs() < px(0.5)
+            && (model_before.origin.y - model_editing.origin.y).abs() < px(0.5),
+        "clicking computer name must not shift layout ({name_before:?} vs {name_editing:?}, model {model_before:?} vs {model_editing:?})"
+    );
+    let caret = view.read_with(cx, |s, cx| {
+        s.agent
+            .new_machine
+            .read(cx)
+            .name_cursor_bounds(cx)
+            .expect("focused inline name caret bounds")
+    });
+    assert!(
+        (caret.center().x - name_editing.center().x).abs() < px(36.),
+        "inline computer name text and caret must stay centered inside the field (caret={caret:?}, field={name_editing:?})"
+    );
+    // Clicking the subtitle finishes editing cleanly without shifting layout.
+    cx.simulate_click(model_editing.center(), Modifiers::none());
+    draw(cx);
+    let name_after = cx.debug_bounds("ade-new-machine-name").unwrap();
+    assert!(
+        (name_before.origin.y - name_after.origin.y).abs() < px(0.5)
+            && (name_before.size.height - name_after.size.height).abs() < px(0.5),
+        "blurring inline rename keeps identical geometry"
+    );
+
+    // 2. Click the small bottom-right pencil badge on the computer logo to open
+    //    the appearance picker (all 11 shapes + 8 colors, no banner).
+    let customize_badge = cx
+        .debug_bounds("ade-new-machine-customize")
+        .expect("bottom-right pencil badge on hero logo");
+    cx.simulate_click(customize_badge.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-shape-imacg3").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-shape-imacg4").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-shape-apple2").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-shape-alto").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-color-2").is_some());
+    // Clicking Apple II swaps the computer and updates the name.
+    let apple2 = cx.debug_bounds("ade-new-machine-shape-apple2").unwrap();
+    cx.simulate_click(apple2.center(), Modifiers::none());
+    draw(cx);
+    // Switch to Lamp (iMac G4) and collapse the appearance picker cleanly.
+    let imacg4 = cx.debug_bounds("ade-new-machine-shape-imacg4").unwrap();
+    cx.simulate_click(imacg4.center(), Modifiers::none());
+    draw(cx);
+    let customize_badge = cx.debug_bounds("ade-new-machine-customize").unwrap();
+    cx.simulate_click(customize_badge.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_none());
+
+    // 3. Switch "For" to Acme Studio -> still no banner/livery strip on this dialog.
+    let team_opt = cx
+        .debug_bounds("ade-new-machine-owner-team")
+        .expect("team ownership option rendered");
+    cx.simulate_click(team_opt.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ade-new-machine-hero-livery").is_none(),
+        "selecting a team keeps the dialog clean with no banner strip"
+    );
+
+    // 4. Unified Cloud Computers omit the legacy "With a screen" switch, and
+    //    selecting Team computer reveals the per-computer collaborator picker.
+    assert!(
+        cx.debug_bounds("ade-new-machine-screen-switch").is_none(),
+        "unified Cloud Computers omit the legacy With a screen switch"
+    );
+    assert!(
+        cx.debug_bounds("ade-new-machine-collaborators").is_some(),
+        "Team computer reveals the per-computer collaborator picker"
+    );
+    let first_member = cx
+        .debug_bounds("ade-new-machine-member-0")
+        .expect("teammate pill visible in collaborator picker");
+    cx.simulate_click(first_member.center(), Modifiers::none());
+    draw(cx);
+
+    // 5. Click "Turn on Lamp": creates project in org-acme as private, invites
+    //    only the selected collaborator, persists ComputerIdentity, connects
+    //    to Live, and auto-closes cleanly.
+    let submit = cx
+        .debug_bounds("ade-new-machine-submit")
+        .expect("Turn on button");
+    cx.simulate_click(submit.center(), Modifiers::none());
+    settle_cloud(&view, cx, "new cloud machine created and connected live", &|s, cx| {
+        s.agent.launcher.read(cx).is_cloud_live("project-lamp")
+            && s.top_dialog(cx).is_none()
+    });
+    draw(cx);
+
+    assert_eq!(
+        created_req.lock().unwrap().as_ref().map(|(_, org)| org.as_str()),
+        Some("org-acme"),
+        "project created inside the chosen team space"
+    );
+    assert_eq!(
+        visibility_req.lock().unwrap().as_deref(),
+        Some("private"),
+        "Team computer sets visibility=private instead of exposing to the whole org"
+    );
+    assert_eq!(
+        added_members.lock().unwrap().as_slice(),
+        &[("u-1".to_owned(), "editor".to_owned())],
+        "only the selected teammate was invited to the new computer"
+    );
+    assert!(
+        sandbox_req.lock().unwrap().is_none(),
+        "unified Cloud Computer creation needs no separate desktop=true patch"
+    );
+    view.read_with(cx, |s, cx| {
+        let identities = s
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .resolve_computer_identities(&["project-lamp"]);
+        let lamp = identities.get("project-lamp").expect("identity stored");
+        assert_eq!(lamp.shape, ComputerShape::IMacG4);
+        assert!(lamp.name.as_deref().is_some_and(|n| !n.is_empty()));
+        assert_eq!(
+            s.agent.launcher.read(cx).effective_cloud_project().as_deref(),
+            Some("project-lamp"),
+            "composer place tray switched to the new cloud machine"
+        );
+    });
+}
+
+#[gpui::test]
+fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{CatalogState, account};
+    use crate::features::settings::Page;
+    use crate::ui::components::ComputerBanner;
+    use crate::workspace::cloud::livery::{LiveryFamily, reroll_livery_seed};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    // 1. Default This Mac blank composer keeps a neutral gray banner tray.
+    let neutral_banner_height = cx
+        .debug_bounds("launcher-place")
+        .expect("neutral banner tray")
+        .size
+        .height;
+    assert!(
+        cx.debug_bounds("launcher-place-livery").is_none(),
+        "uncustomized This Mac stays neutral gray"
+    );
+
+    // 2. Switching to Cloud Computer `project-a` immediately renders its own
+    //    per-computer default livery banner on the click frame.
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let cloud_row = cx
+        .debug_bounds("place-cloud-project:project-a")
+        .expect("project-a in place menu");
+    cx.simulate_click(cloud_row.center(), Modifiers::none());
+    draw(cx);
+
+    assert!(
+        cx.debug_bounds("launcher-place-livery").is_some(),
+        "switching to a Cloud Computer immediately renders its per-computer livery banner"
+    );
+    let livery_banner_height = cx
+        .debug_bounds("launcher-place")
+        .expect("livery banner tray")
+        .size
+        .height;
+    assert!(
+        (livery_banner_height - neutral_banner_height).abs() < px(0.5),
+        "Livery and Neutral composer banners must have identical height ({livery_banner_height:?} vs {neutral_banner_height:?})"
+    );
+    settle_cloud(&view, cx, "project-a hosted and live", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+            && s.agent.launcher.read(cx).is_cloud_live("project-a")
+    });
+    draw(cx);
+
+    // 3. Open Right Sidebar inline Computer Settings (`... -> Settings`):
+    //    overview stays calm with a single `Appearance ›` row; clicking it pushes
+    //    into the dedicated Appearance subview with all 6 liveries + Reroll + Neutral.
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    let more_bounds = cx
+        .debug_bounds("inspector-computer-more")
+        .expect("Computer actions button");
+    cx.simulate_click(more_bounds.center(), Modifiers::none());
+    draw(cx);
+    let settings_item = cx
+        .debug_bounds("inspector-menu-settings")
+        .expect("Settings menu item");
+    cx.simulate_click(settings_item.center(), Modifiers::none());
+    draw(cx);
+
+    assert!(
+        cx.debug_bounds("inspector-banner-preview").is_none(),
+        "Settings overview hides styling pickers behind the single Appearance row"
+    );
+    let appearance_row = cx
+        .debug_bounds("inspector-settings-appearance")
+        .expect("Appearance summary row in Settings overview");
+    cx.simulate_click(appearance_row.center(), Modifiers::none());
+    draw(cx);
+
+    assert!(cx.debug_bounds("inspector-computer-appearance").is_some());
+    assert!(cx.debug_bounds("inspector-banner-preview").is_some());
+    for sel in [
+        "inspector-banner-color-none",
+        "inspector-banner-livery-camo",
+        "inspector-banner-livery-stars",
+        "inspector-banner-livery-tartan",
+        "inspector-banner-livery-topo",
+        "inspector-banner-livery-crackle",
+        "inspector-banner-livery-signal",
+    ] {
+        assert!(
+            cx.debug_bounds(sel).is_some(),
+            "Neutral and all 6 livery families appear together in the Appearance subview ({sel})"
+        );
+    }
+    let neutral_tile = cx.debug_bounds("inspector-banner-color-none").unwrap();
+    let camo_tile = cx.debug_bounds("inspector-banner-livery-camo").unwrap();
+    assert!(
+        (neutral_tile.size.width - camo_tile.size.width).abs() <= px(1.)
+            && (neutral_tile.size.height - camo_tile.size.height).abs() < px(0.5)
+            && (neutral_tile.origin.y - camo_tile.origin.y).abs() < px(0.5),
+        "Neutral tile and livery tiles must have identical size in the same grid ({neutral_tile:?} vs {camo_tile:?})"
+    );
+
+    // Pick Stars livery, then Reroll its seed.
+    let stars_card = cx
+        .debug_bounds("inspector-banner-livery-stars")
+        .expect("Stars livery tile");
+    cx.simulate_click(stars_card.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    let initial_stars_seed = view.read_with(cx, |s, cx| {
+        let saved = s
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .computer_identities
+            .get("project-a")
+            .cloned()
+            .expect("project-a identity persisted");
+        match saved.banner {
+            Some(ComputerBanner::Livery {
+                family: LiveryFamily::Stars,
+                seed,
+            }) => seed,
+            other => panic!("expected Stars livery, got {other:?}"),
+        }
+    });
+    assert!(cx.debug_bounds("launcher-place-livery").is_some());
+
+    let reroll_btn = cx
+        .debug_bounds("inspector-banner-livery-reroll")
+        .expect("Reroll button appears when livery is active");
+    cx.simulate_click(reroll_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |s, cx| {
+        let saved = s
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .computer_identities
+            .get("project-a")
+            .cloned()
+            .expect("project-a identity persisted");
+        assert_eq!(
+            saved.banner,
+            Some(ComputerBanner::Livery {
+                family: LiveryFamily::Stars,
+                seed: reroll_livery_seed(initial_stars_seed),
+            })
+        );
+    });
+
+    // Choosing Neutral turns off the livery cleanly while keeping identical preview & banner height.
+    let preview_height_livery = cx
+        .debug_bounds("inspector-banner-preview")
+        .expect("livery preview")
+        .size
+        .height;
+    let neutral_swatch = cx
+        .debug_bounds("inspector-banner-color-none")
+        .expect("Neutral banner option");
+    cx.simulate_click(neutral_swatch.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-place-livery").is_none());
+    let preview_height_neutral = cx
+        .debug_bounds("inspector-banner-preview")
+        .expect("neutral preview")
+        .size
+        .height;
+    assert!(
+        (preview_height_livery - preview_height_neutral).abs() < px(0.5),
+        "Appearance preview banner height must match across Livery and Neutral ({preview_height_livery:?} vs {preview_height_neutral:?})"
+    );
+    view.read_with(cx, |s, cx| {
+        let saved = s
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .computer_identities
+            .get("project-a")
+            .cloned()
+            .expect("project-a identity persisted");
+        assert_eq!(saved.banner, Some(ComputerBanner::Neutral));
+    });
+
+    let back_btn = cx
+        .debug_bounds("inspector-appearance-back")
+        .expect("Back button in Appearance subview");
+    cx.simulate_click(back_btn.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-settings-appearance").is_some());
+    assert!(cx.debug_bounds("inspector-banner-preview").is_none());
+
+    // 4. Product/Account settings must NOT expose a global livery picker — livery belongs
+    //    strictly to each computer (`Page::CloudComputer` / inline Computer Settings).
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Account, w, cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("space-livery-settings").is_none(),
+        "Settings -> Account must not show a product-wide livery picker"
+    );
+
+    // 5. Full Settings -> Cloud Computer puts functional toggles first and collapses
+    //    Appearance by default until clicked.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::CloudComputer, w, cx));
+    draw(cx);
+    let stream_toggle = cx
+        .debug_bounds("cloud-computer-stream-toggle")
+        .expect("Show screen toggle at top of Cloud Computer settings");
+    let appearance_toggle = cx
+        .debug_bounds("cloud-computer-appearance-toggle")
+        .expect("Collapsed Appearance row in Cloud Computer settings");
+    assert!(
+        stream_toggle.origin.y < appearance_toggle.origin.y,
+        "functional toggles stay above Appearance"
+    );
+    assert!(
+        cx.debug_bounds("cloud-computer-banner-preview").is_none(),
+        "Appearance picker is collapsed by default in Cloud Computer settings"
+    );
+    cx.simulate_click(appearance_toggle.center(), Modifiers::none());
+    draw(cx);
+
+    assert!(cx.debug_bounds("cloud-computer-banner-preview").is_some());
+    let topo_card = cx
+        .debug_bounds("cloud-computer-banner-livery-topo")
+        .expect("Topo livery card in Cloud Computer settings");
+    cx.simulate_click(topo_card.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
+
+    assert!(
+        cx.debug_bounds("launcher-place-livery").is_some(),
+        "livery chosen in Cloud Computer settings applies live to the composer banner"
+    );
+    view.read_with(cx, |s, cx| {
+        let lib = s.agent.sessions.read(cx).library();
+        let saved = lib
+            .computer_identities
+            .get("project-a")
+            .expect("project-a identity persisted");
+        assert!(matches!(
+            saved.banner,
+            Some(ComputerBanner::Livery {
+                family: LiveryFamily::Topo,
+                ..
+            })
+        ));
+        // Per-computer isolation: local `This Mac` was never mutated by editing `project-a`.
+        assert!(lib.computer_identities.get("local").is_none());
+    });
+
+    // 5. Returning to This Mac restores its independent Neutral banner.
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let this_mac = cx
+        .debug_bounds("place-machine-local")
+        .expect("This Mac row in place menu");
+    cx.simulate_click(this_mac.center(), Modifiers::none());
+    settle_cloud(&view, cx, "returned to This Mac", &|s, cx| {
+        !s.agent.launcher.read(cx).is_hosted() && s.hosted_project(cx).is_none()
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-place-livery").is_none(),
+        "returning to This Mac keeps its independent neutral banner"
+    );
+}
+
+#[gpui::test]
+fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_folds(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{CatalogState, account};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1360.), px(860.)));
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    // Seed and activate a local conversation card in the center pane.
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    sessions.update(cx, |s, cx| {
+        s.add_saved_session_for_test("Existing local chat", None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let chat_row = cx
+        .debug_bounds("agent-sidebar-row-0")
+        .expect("local chat row rendered");
+    cx.simulate_click(chat_row.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let active_card_id = sessions.read_with(cx, |s, _| {
+        s.shown()
+            .expect("local chat card is open in center")
+            .to_owned()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.sidebar.read(cx).open(cx), "right drawer starts closed");
+    });
+
+    // 1. Clicking the Cloud Computer's chevron ONLY folds/unfolds without opening
+    //    the right drawer or leaving the active chat.
+    let cloud_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-project-a")
+        .expect("project-a chevron");
+    cx.simulate_click(cloud_chevron.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            !s.sidebar.read(cx).open(cx),
+            "clicking chevron must not open the right drawer"
+        );
+        assert_eq!(
+            s.agent.sessions.read(cx).shown(),
+            Some(active_card_id.as_str()),
+            "clicking chevron keeps the active chat intact"
+        );
+    });
+
+    // 2. Clicking the Cloud Computer row itself jumps BOTH center (to a fresh
+    //    blank New Chat on `project-a`, same as `+`) AND right drawer (`Files`).
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    cx.simulate_click(
+        point(cloud_row.origin.x + px(42.), cloud_row.center().y),
+        Modifiers::none(),
+    );
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.sidebar.read(cx).open(cx),
+            "clicking a computer row opens the right Context Drawer"
+        );
+        assert!(s.right_shows(Surface::Files, cx));
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
+        assert!(
+            s.agent.bench.read(cx).active_blank_launcher().is_some(),
+            "clicking a computer row jumps center pane to a blank New Chat"
+        );
+        assert_eq!(
+            s.agent.launcher.read(cx).effective_cloud_project().as_deref(),
+            Some("project-a"),
+            "new chat composer targets the clicked Cloud Computer"
+        );
+    });
+    settle_cloud(&view, cx, "project-a workspace synced for drawer", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+    });
+    draw(cx);
+
+    // 3. Re-opening the saved local chat and right-clicking `project-a` ->
+    //    `Computer settings` opens inline Settings without replacing that chat.
+    let chat_row = cx
+        .debug_bounds("agent-sidebar-row-0")
+        .expect("local chat row rendered");
+    cx.simulate_click(chat_row.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    let click_pt = point(cloud_row.origin.x + px(42.), cloud_row.center().y);
+    cx.simulate_mouse_down(click_pt, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-inspect-screen").is_some());
+    let inspect_settings = cx
+        .debug_bounds("agent-sidebar-inspect-settings")
+        .expect("Computer settings item in right-click menu");
+    cx.simulate_click(inspect_settings.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::ComputerSettings, cx));
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
+        assert_eq!(
+            s.agent.sessions.read(cx).shown(),
+            Some(active_card_id.as_str()),
+            "right-click inspect keeps active chat intact"
+        );
+    });
+
+    // 4. Clicking `This Mac` jumps BOTH center (to a fresh blank New Chat on
+    //    `This Mac`) AND right Context Drawer (to local `Files`).
+    let local_row = cx
+        .debug_bounds("agent-sidebar-machine")
+        .expect("This Mac heading");
+    cx.simulate_click(
+        point(local_row.origin.x + px(42.), local_row.center().y),
+        Modifiers::none(),
+    );
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.sidebar.read(cx).open(cx));
+        assert!(s.right_shows(Surface::Files, cx));
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+        assert!(
+            s.agent.bench.read(cx).active_blank_launcher().is_some(),
+            "clicking This Mac jumps center pane to a blank New Chat"
+        );
+        assert!(
+            !s.agent.launcher.read(cx).is_cloud_target(),
+            "new chat composer targets This Mac"
+        );
+    });
+}
+
+#[gpui::test]
+fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
+    cx: &mut TestAppContext,
+) {
+    use crate::cloud::auth::model::ApiRequest;
+    use crate::features::cloud::{CatalogState, account};
+    use crate::ui::components::{ComputerIdentity, ComputerShape};
+    use std::sync::{Arc, Mutex};
+
+    let deleted_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let deleted_r = deleted_ids.clone();
+    let base = cloud_project_responder();
+    let responder = Arc::new(move |request: &ApiRequest| {
+        let method = request.method.as_str();
+        let path = request.path.as_str();
+        if method == "DELETE" && path.starts_with("/projects/") {
+            let pid = path.trim_start_matches("/projects/").to_owned();
+            deleted_r.lock().unwrap().push(pid);
+            return Ok(serde_json::json!({"code": 0, "data": null}));
+        }
+        if method == "GET" && (path == "/projects/" || path == "/projects") {
+            let deleted = deleted_r.lock().unwrap();
+            let mut list = Vec::new();
+            if !deleted.iter().any(|id| id == "project-a") {
+                list.push(serde_json::json!({
+                    "id": "project-a",
+                    "name": "Bondi",
+                    "org_id": "org-personal",
+                    "updated_at": "2026-10-02T00:00:00Z",
+                    "capabilities": ["project.delete", "project.settings.manage"]
+                }));
+            }
+            if !deleted.iter().any(|id| id == "project-b") {
+                list.push(serde_json::json!({
+                    "id": "project-b",
+                    "name": "ReadOnly",
+                    "org_id": "org-personal",
+                    "updated_at": "2026-10-01T00:00:00Z",
+                    "capabilities": []
+                }));
+            }
+            return Ok(serde_json::json!({"code": 0, "data": list}));
+        }
+        base(request)
+    });
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "two cloud computers loaded", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if entries.len() == 2
+            )
+    });
+    draw(cx);
+
+    // Give `project-a` a custom computer identity so we verify delete cleans it up too.
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.set_computer_identity(
+                "project-a".into(),
+                ComputerIdentity {
+                    name: Some("My Bondi".into()),
+                    shape: ComputerShape::IMacG3,
+                    color: 0x628098,
+                    banner_color: None,
+                    banner: None,
+                },
+                cx,
+            );
+        });
+    });
+    draw(cx);
+
+    // 1. Right-clicking read-only `project-b` (can_delete=false) must NOT offer Delete.
+    let readonly_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-b")
+        .expect("project-b heading");
+    let ro_pt = point(readonly_row.origin.x + px(42.), readonly_row.center().y);
+    cx.simulate_mouse_down(ro_pt, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(ro_pt, MouseButton::Right, Modifiers::none());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-delete-computer").is_none(),
+        "computers without project.delete capability must not offer Delete"
+    );
+
+    // 2. Click `project-a` to activate it and open its Computer Settings in the right drawer.
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    cx.simulate_click(
+        point(cloud_row.origin.x + px(42.), cloud_row.center().y),
+        Modifiers::none(),
+    );
+    settle_cloud(&view, cx, "project-a hosted and live", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+            && s.agent.launcher.read(cx).is_cloud_live("project-a")
+    });
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |sb, cx| sb.open_computer_settings(cx));
+    });
+    draw(cx);
+
+    // Computer Settings exposes `Delete computer…` and opens the confirmation dialog.
+    let settings_delete = cx
+        .debug_bounds("inspector-settings-delete-computer")
+        .expect("Delete computer button in right-sidebar Computer Settings");
+    cx.simulate_click(settings_delete.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        assert!(
+            s.chrome
+                .read(cx)
+                .project_actions
+                .read(cx)
+                .confirm
+                .as_ref()
+                .is_some_and(|c| c.computer_copy),
+            "ADE delete confirmation uses Cloud Computer framing"
+        );
+    });
+    // Cancel dismisses cleanly without calling DELETE.
+    view.update_in(cx, |s, window, cx| {
+        let actions = s.chrome.read(cx).project_actions.clone();
+        actions.update(cx, |a, cx| a.close_project_dialog(window, cx));
+    });
+    draw(cx);
+    assert!(deleted_ids.lock().unwrap().is_empty());
+
+    // 3. Right-click `project-a` in the left sidebar -> `Delete computer…` -> Confirm!
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    let click_pt = point(cloud_row.origin.x + px(42.), cloud_row.center().y);
+    cx.simulate_mouse_down(click_pt, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
+    draw(cx);
+    let menu_delete = cx
+        .debug_bounds("agent-sidebar-delete-computer")
+        .expect("Delete computer item in Cloud Computer right-click menu");
+    cx.simulate_click(menu_delete.center(), Modifiers::none());
+    draw(cx);
+    view.update_in(cx, |s, window, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        let actions = s.chrome.read(cx).project_actions.clone();
+        actions.update(cx, |a, cx| a.confirm_project_change(window, cx));
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "deleted project-a removed and fell back to This Mac",
+        &|s, cx| {
+            !deleted_ids.lock().unwrap().is_empty()
+                && s.hosted_project(cx).is_none()
+                && !s.agent.launcher.read(cx).is_cloud_target()
+                && matches!(
+                    s.cloud.read(cx).catalog.read(cx).state,
+                    CatalogState::Ready(ref entries) if entries.iter().all(|e| e.id != "project-a")
+                )
+        },
+    );
+    draw(cx);
+    assert_eq!(*deleted_ids.lock().unwrap(), vec!["project-a".to_owned()]);
+    view.read_with(cx, |s, cx| {
+        assert!(
+            !s.agent.launcher.read(cx).is_cloud_live("project-a"),
+            "deleted Cloud Computer is evicted from MachinePool"
+        );
+        assert!(
+            !s.agent
+                .sessions
+                .read(cx)
+                .library()
+                .computer_identities
+                .contains_key("project-a"),
+            "deleted Cloud Computer custom identity is cleaned up"
+        );
+        assert_eq!(
+            s.sidebar.read(cx).hosted_project(cx),
+            None,
+            "right sidebar falls back to This Mac after deleting the active Cloud Computer"
         );
     });
 }

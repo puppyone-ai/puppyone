@@ -285,9 +285,8 @@ fn map_event(run_id: &str, event: CloudEvent) -> Option<RunEvent> {
             }
         }
         "state" => {
-            let state = DurableRunState::from_wire(
-                event.data["state"].as_str().unwrap_or("running"),
-            );
+            let state =
+                DurableRunState::from_wire(event.data["state"].as_str().unwrap_or("running"));
             let error_code = event.data["code"].as_str().map(str::to_owned);
             RunEventKind::StateChanged { state, error_code }
         }
@@ -323,7 +322,11 @@ fn map_cloud_error(err: CloudError) -> SessionPortError {
         Some(500..=599) | None => SessionPortErrorCode::Unavailable,
         _ => SessionPortErrorCode::Internal,
     };
-    SessionPortError::new(code, err.message, matches!(err.status, None | Some(500..=599)))
+    SessionPortError::new(
+        code,
+        err.message,
+        matches!(err.status, None | Some(500..=599)),
+    )
 }
 
 #[cfg(test)]

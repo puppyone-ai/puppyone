@@ -4,9 +4,7 @@
 use super::state::{StagedAttachment, StagedAttachmentKind, same_root, workspace_relative_path};
 use super::*;
 use crate::agent::contract::reference_input::classify_agent_attachment;
-use crate::agent::contract::session_port::{
-    AttachmentKind, InlineAttachment, MachineCapabilities,
-};
+use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
 use crate::features::desktop_agent::{
     AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, mention_chip, mime_for,
 };
@@ -843,38 +841,37 @@ impl AgentBenchLauncher {
                             }),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "launcher-visual-remove-{key_id}-{id}"
-                            )))
-                            .debug_selector(move || remove_selector)
-                            .absolute()
-                            .top(px(-6.))
-                            .right(px(-6.))
-                            .size(px(20.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(t_.menu_bg)
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
-                            .hover(move |s| s.bg(action_hover))
-                            .cursor(theme::clickable_cursor())
-                            .tooltip(tooltip(remove_label))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                cx.stop_propagation();
-                                s.remove_attachment(slot, &remove_id, w, cx);
-                            }))
-                            .child(
-                                Icon::new("x")
-                                    .with_size(px(12.))
-                                    .stroke(2.)
-                                    .color(a.text_muted),
-                            ),
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "launcher-visual-remove-{key_id}-{id}"
+                        )))
+                        .accessibility_label(remove_label)
+                        .debug_selector(move || remove_selector)
+                        .absolute()
+                        .top(px(-6.))
+                        .right(px(-6.))
+                        .size(px(20.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(t_.menu_bg)
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .hover(move |s| s.bg(action_hover))
+                        .cursor(theme::clickable_cursor())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            cx.stop_propagation();
+                            s.remove_attachment(slot, &remove_id, w, cx);
+                        }))
+                        .child(
+                            Icon::new("x")
+                                .with_size(px(12.))
+                                .stroke(2.)
+                                .color(a.text_muted),
+                        ),
                     ),
             );
         }

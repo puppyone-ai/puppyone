@@ -150,31 +150,33 @@ pub(super) fn code_block(
     };
 
     let group_name = SharedString::from(format!("{}:{path}:code-group", cx.key));
-    let copy_btn = gpui_kit::base::Button::new(SharedString::from(format!(
-        "{}:{path}:copy",
-        cx.key
-    )))
-    .accessibility_label(label.clone())
-    .debug_selector(|| "agent-code-copy".into())
-    .h(px(22.))
-    .px(px(7.))
-    .gap(px(4.))
-    .rounded(px(6.))
-    .bg(t.panel_raised)
-    .border_1()
-    .border_color(a.border_subtle)
-    .text_size(px((code - 0.5).max(11.)))
-    .text_color(a.text_muted)
-    .cursor(theme::clickable_cursor())
-    .opacity(0.)
-    .group_hover(group_name.clone(), move |s| s.opacity(1.))
-    .hover(move |s| s.bg(t.hover).text_color(a.text))
-    .tooltip(crate::ui::components::tooltip(label.clone()))
-    .child(Icon::new("copy").with_size(px(11.5)).stroke(1.85).color(a.text_muted))
-    .child(label)
-    .on_click(move |_, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-    });
+    let copy_btn =
+        gpui_kit::base::Button::new(SharedString::from(format!("{}:{path}:copy", cx.key)))
+            .accessibility_label(label.clone())
+            .debug_selector(|| "agent-code-copy".into())
+            .h(px(22.))
+            .px(px(7.))
+            .gap(px(4.))
+            .rounded(px(6.))
+            .bg(t.panel_raised)
+            .border_1()
+            .border_color(a.border_subtle)
+            .text_size(px((code - 0.5).max(11.)))
+            .text_color(a.text_muted)
+            .cursor(theme::clickable_cursor())
+            .opacity(0.)
+            .group_hover(group_name.clone(), move |s| s.opacity(1.))
+            .hover(move |s| s.bg(t.hover).text_color(a.text))
+            .child(
+                Icon::new("copy")
+                    .with_size(px(11.5))
+                    .stroke(1.85)
+                    .color(a.text_muted),
+            )
+            .child(label)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            });
 
     let lang_el = display_lang.map(|lang| {
         let selector = format!("agent-code-language:{lang}");
@@ -207,12 +209,6 @@ pub(super) fn code_block(
                 .child(body),
         )
         .children(lang_el)
-        .child(
-            div()
-                .absolute()
-                .top(px(6.))
-                .right(px(8.))
-                .child(copy_btn),
-        )
+        .child(div().absolute().top(px(6.)).right(px(8.)).child(copy_btn))
         .into_any_element()
 }

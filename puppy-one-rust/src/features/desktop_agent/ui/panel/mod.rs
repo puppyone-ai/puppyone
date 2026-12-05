@@ -669,12 +669,12 @@ impl Render for AgentChatTabPanel {
                 s.add_external_paths(paths.paths().to_vec(), cx);
                 s.focus_composer(window, cx);
             }))
-            .on_drop(
-                cx.listener(|s, drag: &crate::ui::resource_drag::ResourceDrag, window, cx| {
+            .on_drop(cx.listener(
+                |s, drag: &crate::ui::resource_drag::ResourceDrag, window, cx| {
                     if s.drop_resources(drag, cx) {
                         s.focus_composer(window, cx);
                     }
-                }),
-            )
+                },
+            ))
     }
 }

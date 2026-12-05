@@ -100,6 +100,9 @@ pub(in crate::app) struct ProjectRename {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ProjectConfirm {
     pub target: Target,
+    /// When `true` (ADE View), frame the confirmation copy around deleting a
+    /// Cloud Computer rather than a generic IDE project.
+    pub computer_copy: bool,
     pub pending: bool,
     pub error: Option<String>,
 }
@@ -127,6 +130,8 @@ pub(in crate::app) enum ActionsEvent {
     Audience(super::audience::AudienceAction),
     /// The project was unlinked or deleted.
     Removed,
+    /// A Cloud project / Cloud Computer was permanently deleted on the server.
+    CloudDeleted { project: String },
 }
 
 pub(in crate::app) struct ProjectActions {
@@ -417,6 +422,31 @@ impl ProjectActions {
         self.menu = None;
         self.confirm = Some(ProjectConfirm {
             target,
+            computer_copy: false,
+            pending: false,
+            error: None,
+        });
+        self.open_dialog(DialogKey::ConfirmProject, cx);
+        self.dialog_focus.focus(window, cx);
+        cx.notify();
+    }
+    /// Confirmation dialog for permanently deleting a Cloud Computer from ADE View.
+    pub(in crate::app) fn ask_confirm_cloud_computer(
+        &mut self,
+        project: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.confirm = Some(ProjectConfirm {
+            target: Target::Cloud {
+                project,
+                name,
+                rename: false,
+                delete: true,
+            },
+            computer_copy: true,
             pending: false,
             error: None,
         });
@@ -640,9 +670,33 @@ impl ProjectActions {
             )
         };
         let pending = confirm.pending;
+        let (title, description, action_label) = if !unlink && confirm.computer_copy {
+            (
+                tr("puppytwo.computer.deleteTitle").to_owned(),
+                tf(
+                    "puppytwo.computer.deleteDescription",
+                    &[("computer", confirm.target.name().to_owned().into())],
+                ),
+                tr(if pending {
+                    "puppytwo.computer.deleting"
+                } else {
+                    "puppytwo.computer.deleteAction"
+                })
+                .to_owned(),
+            )
+        } else {
+            (
+                tr(&key("Title")).to_owned(),
+                tf(
+                    &key("Description"),
+                    &[("project", confirm.target.name().to_owned().into())],
+                ),
+                tr(&key(if pending { "Progress" } else { "Action" })).to_owned(),
+            )
+        };
         Dialog::new("project-confirm")
             .width(420.)
-            .title(tr(&key("Title")))
+            .title(title)
             .on_close(move |w, cx| {
                 let _ = host.update(cx, |s, cx| s.close_project_dialog(w, cx));
             })
@@ -654,10 +708,7 @@ impl ProjectActions {
                             .text_size(px(theme::ty().ui.body))
                             .line_height(relative(1.5))
                             .text_color(t.muted)
-                            .child(tf(
-                                &key("Description"),
-                                &[("project", confirm.target.name().to_owned().into())],
-                            )),
+                            .child(description),
                     )
                     .children(confirm.error.clone().map(|error| {
                         div()
@@ -677,7 +728,7 @@ impl ProjectActions {
             .footer(
                 Button::new("project-confirm-run")
                     .variant(ButtonVariant::SolidDanger)
-                    .label(tr(&key(if pending { "Progress" } else { "Action" })))
+                    .label(action_label)
                     .disabled(pending)
                     .on_click(cx.listener(|s, _, w, cx| s.confirm_project_change(w, cx))),
             )
@@ -728,6 +779,7 @@ impl ProjectActions {
                                 catalog.update(cx, |c, cx| c.apply_delete(&project, cx));
                                 s.window_focus.focus(w, cx);
                                 cx.emit(ActionsEvent::Removed);
+                                cx.emit(ActionsEvent::CloudDeleted { project });
                             }
                             Err(error) => {
                                 if let Some(confirm) = s.confirm.as_mut() {

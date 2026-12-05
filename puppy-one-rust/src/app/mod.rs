@@ -195,8 +195,7 @@ impl Shell {
         explorer_view.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         editor.update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         let context = context::ContextTools::new(window, cx);
-        let agent =
-            agent_bench::AgentCore::new(&preferences, catalog.clone(), initial_view, window, cx);
+        let agent = agent_bench::AgentCore::new(&preferences, catalog.clone(), &dialogs, initial_view, window, cx);
         let cloud = cx.new(|cx| {
             window_cloud::WindowCloud::new(
                 preferences.clone(),
@@ -297,10 +296,7 @@ impl Shell {
         s.wire(&s.chrome.clone(), Self::chrome_event, window, cx);
         s.wire(&s.dialogs.clone(), Self::dialog_event, window, cx);
         s.wire(&s.sidebar.clone(), Self::sidebar_event, window, cx);
-        s.wire(&s.agent.bench.clone(), Self::agent_bench_event, window, cx);
-        s.wire(&s.agent.launcher.clone(), Self::agent_launcher_event, window, cx);
-        s.wire(&s.agent.sessions.clone(), Self::sessions_event, window, cx);
-        s.wire(&s.agent.sidebar.clone(), Self::agent_sidebar_event, window, cx);
+        s.wire_agent_events(window, cx);
         s.wire(&s.cloud.clone(), Self::cloud_event, window, cx);
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);
@@ -309,8 +305,7 @@ impl Shell {
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
             .detach();
-        cx.observe_in(&s.sidebar, window, |s, _, w, cx| s.gate_editors(w, cx))
-            .detach();
+        cx.observe_in(&s.sidebar, window, |s, _, w, cx| s.gate_editors(w, cx)).detach();
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
@@ -324,11 +319,12 @@ impl Shell {
             }
         })
         .detach();
+        // Value-gated DAG: Sessions -> RightSidebar (badge diff) -> WindowChrome (badge diff) -> AgentBench.
         cx.observe(&s.chrome, |s, _, cx| {
             let panes = s.panes.read(cx);
             if s.is_agent_view(cx)
                 && s.agent.bench_has_header
-                && (!panes.explorer().open || !panes.right().open)
+                && (!panes.explorer().open || panes.right_phase().is_settled_closed())
             {
                 s.agent.bench.update(cx, |_, cx| cx.notify());
             }
@@ -775,7 +771,11 @@ impl Render for Shell {
             let end = w - self.frame.layout.editor.right();
             let folder = self.folder_notices(cx);
             let project = self.session.project.downgrade();
-            let proj_notices = self.session.project.read(cx).notices(editor_body, end, folder, project);
+            let proj_notices =
+                self.session
+                    .project
+                    .read(cx)
+                    .notices(editor_body, end, folder, project);
             let (ew, session) = (self.frame.layout.explorer.w, &self.explorer.session);
             root = root
                 .children(proj_notices)

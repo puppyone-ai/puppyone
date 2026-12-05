@@ -62,7 +62,6 @@ impl Homepage {
             .variant(ButtonVariant::PatternDeep)
             .icon(Icon::new("chevron-down").small().stroke(2.))
             .accessibility_label(more)
-            .tooltip(more)
             .disabled(busy)
             .w(px(24.))
             .px(px(0.))

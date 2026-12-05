@@ -26,6 +26,7 @@ use gpui::{prelude::*, *};
 
 pub(super) use gesture::Side;
 pub(super) use layout::Layout;
+pub(in crate::app) use motion::{PanePhase, PanePhaseKind};
 pub(super) use stack::{PaneStack, edges};
 
 /// One side pane: whether it is open, and its width.
@@ -93,6 +94,11 @@ pub(in crate::app) struct PaneFrames {
     pub start: Option<Rect>,
     /// The right sidebar's frame on screen, while it shows.
     pub end: Option<Rect>,
+    /// Explicit 4-state presentation phase of the left Explorer pane.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub start_phase: PanePhase,
+    /// Explicit 4-state presentation phase of the right sidebar pane.
+    pub end_phase: PanePhase,
     /// A frame is moving: frames keep coming.
     pub running: bool,
 }
@@ -113,6 +119,9 @@ pub(super) struct PaneLayout {
     /// The exact width at which the right sidebar content is laid out on the
     /// current frame (updated by [`Self::frames_with_header`] before children render).
     right_content_width: std::cell::Cell<f32>,
+    /// Latest 4-state presentation phases `(start, end)`, updated synchronously
+    /// on open/close commits and refined on every layout frame.
+    phases: std::cell::Cell<(PanePhase, PanePhase)>,
     /// The native window minimum last handed out.
     window_minimum: f32,
     /// Each open edge is a tab stop that resizes with the arrow keys.
@@ -165,6 +174,7 @@ impl PaneLayout {
             available: Default::default(),
             resolved: Default::default(),
             right_content_width: Default::default(),
+            phases: std::cell::Cell::new((PanePhase::Open, PanePhase::settled(right_open))),
             window_minimum: 0.,
             start_focus: cx.focus_handle().tab_stop(true),
             end_focus: cx.focus_handle().tab_stop(true),
@@ -175,6 +185,10 @@ impl PaneLayout {
     }
     pub fn right(&self) -> SidePane {
         self.right
+    }
+    /// Current 4-state presentation phase of the right sidebar pane.
+    pub fn right_phase(&self) -> PanePhase {
+        self.phases.get().1
     }
     /// The exact width at which the right sidebar content is laid out on this
     /// frame (falls back to the stored open width before the first frame).
@@ -203,7 +217,24 @@ impl PaneLayout {
     }
     /// Apply a change to which panes are open and say so.
     fn changed(&mut self, before: (bool, bool), committed: bool, cx: &mut Context<Self>) {
-        if (self.explorer.open, self.right.open) != before {
+        let now = (self.explorer.open, self.right.open);
+        if now != before {
+            let (mut start_phase, mut end_phase) = self.phases.get();
+            if now.0 != before.0 {
+                start_phase = if now.0 {
+                    PanePhase::Opening(0.)
+                } else {
+                    PanePhase::Closing(0.)
+                };
+            }
+            if now.1 != before.1 {
+                end_phase = if now.1 {
+                    PanePhase::Opening(0.)
+                } else {
+                    PanePhase::Closing(0.)
+                };
+            }
+            self.phases.set((start_phase, end_phase));
             cx.emit(PaneEvent::OpenChanged);
         }
         if committed {
@@ -253,6 +284,7 @@ impl PaneLayout {
         self.right.width = 380.;
         *self.motion.get_mut() = Default::default();
         self.changed(before, false, cx);
+        self.phases.set((PanePhase::Closed, PanePhase::Closed));
     }
 
     // ------------------------------------------------------- stored layout
@@ -275,6 +307,10 @@ impl PaneLayout {
         self.right.width = stored.right_width;
         *self.motion.get_mut() = Default::default();
         self.changed(before, false, cx);
+        self.phases.set((
+            PanePhase::settled(self.explorer.open),
+            PanePhase::settled(self.right.open),
+        ));
     }
 
     // ----------------------------------------------------------- edge drag
@@ -513,10 +549,13 @@ impl PaneLayout {
             editor: frame(rail + start, room - end - rail - start),
             auxiliary: frame(room - content.1, content.1),
         };
+        self.phases.set(motion.phases);
         PaneFrames {
             layout,
             start: (start > 0.5).then(|| frame(rail, start)),
             end: (end > 0.5).then(|| frame(room - end, end)),
+            start_phase: motion.phases.0,
+            end_phase: motion.phases.1,
             running: clock.running(),
         }
     }

@@ -561,7 +561,8 @@ fn models_from_several_providers_are_listed_provider_by_provider() {
         ]),
         json!([]),
     );
-    let controls = derive_agent_session_controls(Some(&one), AgentSessionControlSelection::default());
+    let controls =
+        derive_agent_session_controls(Some(&one), AgentSessionControlSelection::default());
     assert!(controls[0].options.iter().all(|o| o.provider.is_none()));
 }
 

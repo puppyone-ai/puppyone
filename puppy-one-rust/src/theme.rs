@@ -84,6 +84,88 @@ pub fn machine_mark(tone: usize, dark: bool) -> Rgba {
     const DARK: [u32; 6] = [0x4b6b8a, 0x7a5f96, 0x4f7d66, 0x8a6a45, 0x8a4f5c, 0x5c6470];
     rgb(if dark { DARK } else { LIGHT }[tone % LIGHT.len()])
 }
+/// Resolved surface tokens for the ADE new-chat composer's tucked top banner
+/// (`launcher-place`) when painted in a computer's banner colour.
+#[derive(Clone, Copy, Debug)]
+pub struct ComputerBannerSurface {
+    pub bg: Rgba,
+    pub border: Rgba,
+    pub ink: Rgba,
+    pub muted: Rgba,
+    pub hover_bg: Rgba,
+}
+
+/// Direct-on-livery foreground tokens for computer names, icons, and hover
+/// states rendered directly on a livery banner (zero outer pill/box).
+#[derive(Clone, Copy, Debug)]
+pub struct LiveryBannerForeground {
+    pub ink: Rgba,
+    pub muted: Rgba,
+    pub hover_bg: Rgba,
+    pub icon_ink: Rgba,
+}
+
+/// Resolves crisp direct-on-livery ink/icon tokens for dark liveries (`stars`,
+/// `signal`, dark `camo`/`tartan`) vs light liveries (`topo`, `crackle`, light
+/// `camo`/`tartan`).
+pub fn livery_banner_foreground(livery_dark: bool) -> LiveryBannerForeground {
+    if livery_dark {
+        let white = rgb(0xffffff);
+        LiveryBannerForeground {
+            ink: alpha(white, 0.96),
+            muted: alpha(white, 0.76),
+            hover_bg: alpha(white, 0.14),
+            icon_ink: alpha(white, 0.94),
+        }
+    } else {
+        let charcoal = rgb(0x1a1d21);
+        LiveryBannerForeground {
+            ink: alpha(charcoal, 0.94),
+            muted: alpha(charcoal, 0.66),
+            hover_bg: alpha(charcoal, 0.08),
+            icon_ink: alpha(charcoal, 0.88),
+        }
+    }
+}
+
+/// Computes an unmistakably tinted yet calm composer-banner palette from a
+/// computer colour, boosting subtle palette chroma slightly before mixing into
+/// `canvas` so every computer colour stays distinct and WCAG-readable in both
+/// light and dark themes.
+pub fn computer_banner_surface(
+    color: u32,
+    canvas: Rgba,
+    text: Rgba,
+    dark: bool,
+) -> ComputerBannerSurface {
+    let base = rgb(color);
+    let mid = (base.r + base.g + base.b) / 3.0;
+    let boost = |c: f32| (mid + (c - mid) * 1.45).clamp(0.0, 1.0);
+    let vivid = Rgba {
+        r: boost(base.r),
+        g: boost(base.g),
+        b: boost(base.b),
+        a: 1.0,
+    };
+    if dark {
+        ComputerBannerSurface {
+            bg: mix(vivid, canvas, 0.34),
+            border: alpha(vivid, 0.44),
+            ink: mix(vivid, text, 0.20),
+            muted: mix(vivid, text, 0.42),
+            hover_bg: alpha(vivid, 0.26),
+        }
+    } else {
+        ComputerBannerSurface {
+            bg: mix(vivid, canvas, 0.28),
+            border: alpha(vivid, 0.34),
+            ink: mix(vivid, text, 0.28),
+            muted: mix(vivid, text, 0.48),
+            hover_bg: alpha(vivid, 0.16),
+        }
+    }
+}
+
 /// Resolves a curated `ComputerMark` silhouette colour for the active light or
 /// dark appearance: in dark mode each muted colour is gently lifted so hollow
 /// silhouettes stay crisp against dark sidebars, menus and selected pills.
@@ -127,6 +209,48 @@ pub fn sidebar_status_running(dark: bool) -> Rgba {
 /// Foreground glyph ink (`?` / `!`) inside filled sidebar status badges.
 pub fn sidebar_status_badge_ink() -> Rgba {
     rgb(0xffffff)
+}
+fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
+    let a = fg.a.clamp(0., 1.);
+    Rgba {
+        r: fg.r * a + bg.r * (1. - a),
+        g: fg.g * a + bg.g * (1. - a),
+        b: fg.b * a + bg.b * (1. - a),
+        a: 1.,
+    }
+}
+/// Exact solid composited background of a `RowVariant::Nav` sidebar row,
+/// used as the cutout halo behind Scheme A's multi-session corner badge
+/// (`ade-card-marks/v1.html`).
+pub fn sidebar_nav_row_bg(selected: bool, hovered: bool, t: &Theme) -> Rgba {
+    let overlay = match (t.agent_stage, selected, hovered) {
+        (true, false, false) => return t.sidebar,
+        (true, true, false) => alpha(t.hover, 0.86),
+        (true, false, true) => alpha(t.hover, 0.6),
+        (true, true, true) => t.hover,
+        (false, false, false) => return t.sidebar,
+        (false, true, _) => t.selected,
+        (false, false, true) => t.hover,
+    };
+    composite_over(overlay, t.sidebar)
+}
+/// Brand cell tint for Scheme D's multi-session split minimap in the left
+/// sidebar (`ade-card-marks/v1.html`): Claude terracotta, Gemini blue, Codex
+/// medium neutral, terminal light neutral, plus quiet distinct tones for the
+/// remaining built-in runtimes.
+pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
+    match icon_key {
+        Some("claude") => rgb(0xD97757),
+        Some("gemini") => rgb(0x4E86F5),
+        Some("built-in-agent" | "puppyone-agent") => sidebar_status_running(t.dark),
+        Some("cursor") => rgb(0x6E78FF),
+        Some("opencode") => rgb(0x3DA672),
+        Some("pi") => rgb(0x9B6CE0),
+        Some("hermes") => rgb(0xC98A3D),
+        Some("workbuddy") => rgb(0x3B9BB8),
+        Some("codex") => alpha(t.text, 0.45),
+        _ => alpha(t.text, 0.22),
+    }
 }
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {
@@ -305,6 +429,21 @@ pub fn screen_overlay_border() -> Rgba {
 /// The Cloud Computer's screen itself, behind a picture of another shape.
 pub fn screen_surface() -> Rgba {
     rgb(0x0c0c0c)
+}
+/// Mac-style pure black outer display bezel filling the sidebar padding around the screen.
+pub fn screen_bezel_surface() -> Rgba {
+    rgb(0x000000)
+}
+/// Powered-off matte black monitor glass while the display is asleep.
+pub fn screen_sleep_glass() -> Rgba {
+    rgb(0x070709)
+}
+/// Hardware monitor status LED: Apple green while awake, warm amber while asleep.
+pub fn screen_led_on() -> Rgba {
+    rgb(0x30d158)
+}
+pub fn screen_led_sleep() -> Rgba {
+    rgb(0xff9f0a)
 }
 /// The open screen's shadow on the main area.
 pub fn screen_stage_shadow(dark: bool) -> Rgba {
@@ -1635,5 +1774,26 @@ mod tests {
         assert!((dark.shell_divider.a - 0.10).abs() < 1e-6);
         let half = mix(rgba(0xffffff80), rgba(0x00000000), 0.5);
         assert!((half.a - 0.251).abs() < 0.01 && (half.r - 1.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn computer_banner_surface_keeps_chroma_and_readable_contrast() {
+        let luminance = |c: Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        for dark in [false, true] {
+            let t = Theme::new(dark);
+            for color in [0x5D7D9C, 0x8C71A8, 0x618F78, 0x9C7C57, 0x9C616E, 0x7A8C5C, 0x5C8A8A] {
+                let s = computer_banner_surface(color, t.canvas, t.text, dark);
+                let spread = s.bg.r.max(s.bg.g).max(s.bg.b) - s.bg.r.min(s.bg.g).min(s.bg.b);
+                assert!(
+                    spread > 0.04,
+                    "banner bg for #{color:06x} (dark={dark}) must stay visibly colored (spread={spread})"
+                );
+                let contrast = (luminance(s.bg) - luminance(s.ink)).abs();
+                assert!(
+                    contrast > 0.45,
+                    "banner ink contrast too low for #{color:06x} (dark={dark}, diff={contrast})"
+                );
+            }
+        }
     }
 }

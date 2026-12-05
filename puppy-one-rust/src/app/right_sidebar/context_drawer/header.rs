@@ -8,7 +8,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon, tooltip,
+            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
         },
     },
 };
@@ -79,7 +79,7 @@ impl ContextDrawer {
             self.surface,
             Surface::Files | Surface::Preview | Surface::Browser
         );
-        let show_screen_tab = self.screen_available(cx);
+        let show_screen_tab = self.screen_tab_available(cx);
         let screen_selected = show_screen_tab && self.surface == Surface::Screen;
         let history_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
         let settings_selected = self.surface == Surface::ComputerSettings;
@@ -117,30 +117,90 @@ impl ContextDrawer {
         };
 
         let current_view = self.files_browser.read(cx).view_mode(cx);
-        let computer_chip = h_flex()
-            .id("inspector-computer-identity")
+        let collapse_label = tr(if hosted {
+            "puppytwo.inspector.collapseCloud"
+        } else {
+            "puppytwo.inspector.collapse"
+        });
+        const CHIP_GROUP: &str = "inspector-computer-identity";
+        let locked_collapse =
+            self.collapsed_from_chip && self.panes.read(cx).right_phase().is_closing();
+        let leading_logo = div()
+            .relative()
+            .size(px(18.))
+            .flex_none()
+            .when(!locked_collapse, |d| {
+                d.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .visible()
+                        .group_hover(CHIP_GROUP, |s| s.invisible())
+                        .child(
+                            div()
+                                .debug_selector(|| "inspector-computer-mark".into())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    ComputerMark::from_identity(&computer.identity)
+                                        .size(18.)
+                                        .busy(
+                                            computer.busy,
+                                            format!("drawer-computer-{}", computer.key),
+                                        ),
+                                ),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!locked_collapse, |d| {
+                        d.invisible().group_hover(CHIP_GROUP, |s| s.visible())
+                    })
+                    .child(
+                        div()
+                            .debug_selector(|| "inspector-computer-collapse-icon".into())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new("sidebar-drawer-collapse")
+                                    .with_size(px(15.))
+                                    .color(t.muted),
+                            ),
+                    ),
+            );
+        let computer_chip = gpui_kit::base::Button::new("inspector-computer-identity")
             .debug_selector(|| "inspector-computer-identity".into())
+            .group(CHIP_GROUP)
+            .accessibility_label(collapse_label)
             .min_w(px(18.))
             .flex_shrink(1.)
             .overflow_hidden()
             .h(px(theme::control_compact()))
             .px(px(4.))
+            .flex()
+            .flex_row()
             .gap(px(6.))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .cursor(theme::navigation_cursor())
+            .cursor(theme::clickable_cursor())
+            .when(locked_collapse, |d| d.bg(unselected_hover_bg))
             .hover(move |s| s.bg(unselected_hover_bg))
             .on_click(cx.listener(|s, _, _, cx| {
-                s.files_browser.update(cx, |fb, cx| fb.go_root(cx));
-                cx.emit(ContextDrawerEvent::OpenFiles);
+                s.collapsed_from_chip = true;
+                cx.notify();
+                cx.emit(ContextDrawerEvent::Collapse);
             }))
-            .child(
-                div().flex_none().child(
-                    ComputerMark::from_identity(&computer.identity)
-                        .size(18.)
-                        .busy(computer.busy, format!("drawer-computer-{}", computer.key)),
-                ),
-            )
+            .child(leading_logo)
             .child(
                 div()
                     .min_w_0()
@@ -160,14 +220,14 @@ impl ContextDrawer {
                         .size(px(6.))
                         .flex_none()
                         .rounded_full()
-                        .bg(t.success)
-                        .tooltip(tooltip(tr("puppytwo.inspector.statusRunning"))),
+                        .bg(t.success),
                 )
             });
 
         let more_highlighted = self.actions_menu_open || secondary_selected;
         let actions_trigger = gpui_kit::base::Button::new("inspector-computer-more")
             .debug_selector(|| "inspector-computer-more".into())
+            .accessibility_label(tr("puppytwo.inspector.computerActions"))
             .w(px(theme::control_compact()))
             .h(px(theme::control_compact()))
             .flex_none()
@@ -184,7 +244,6 @@ impl ContextDrawer {
                     unselected_hover_bg
                 })
             })
-            .tooltip(tooltip(tr("puppytwo.inspector.computerActions")))
             .child(
                 Icon::new("ellipsis")
                     .with_size(px(15.))
@@ -192,6 +251,8 @@ impl ContextDrawer {
                     .color(if more_highlighted { t.text } else { t.muted }),
             );
 
+        let can_install_screen = hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
+        let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
         let host = cx.weak_entity();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
             .anchor(Anchor::TopRight)
@@ -288,6 +349,28 @@ impl ContextDrawer {
                     )
                     .separator();
                 if hosted {
+                    if can_install_screen {
+                        let activate_screen = {
+                            let host = host.clone();
+                            move |_: &mut Window, cx: &mut App| {
+                                let _ = host.update(cx, |s, cx| {
+                                    s.actions_menu_open = false;
+                                    cx.emit(ContextDrawerEvent::ActivateScreen);
+                                });
+                            }
+                        };
+                        menu = menu.item(
+                            MenuItem::new(tr(if installing_screen {
+                                "puppytwo.inspector.activatingScreen"
+                            } else {
+                                "puppytwo.inspector.activateScreen"
+                            }))
+                            .selector("inspector-menu-activate-screen")
+                            .icon("monitor")
+                            .disabled(installing_screen)
+                            .on_click(activate_screen),
+                        );
+                    }
                     let open_cloud = {
                         let host = host.clone();
                         move |_: &mut Window, cx: &mut App| {
@@ -344,7 +427,7 @@ impl ContextDrawer {
                 .separator()
                 .item(
                     MenuItem::new(tr("puppytwo.inspector.collapse"))
-                        .icon("panel-right")
+                        .icon("sidebar-drawer-collapse")
                         .on_click(collapse),
                 )
             });

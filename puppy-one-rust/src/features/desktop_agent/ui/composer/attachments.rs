@@ -110,8 +110,7 @@ impl ComposerView {
                         _ => ImageFormat::Png,
                     };
                     return Some(ImageSource::from(std::sync::Arc::new(Image::from_bytes(
-                        format,
-                        bytes,
+                        format, bytes,
                     ))));
                 }
                 match object_url_bytes(&url) {
@@ -217,31 +216,32 @@ impl ComposerView {
                             }),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("panel-visual-remove-{id}")))
-                            .debug_selector(move || remove_selector)
-                            .absolute()
-                            .top(px(-6.))
-                            .right(px(-6.))
-                            .size(px(20.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(t_.menu_bg)
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
-                            .hover(move |s| s.bg(action_hover))
-                            .tooltip(tooltip(remove))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ComposerEvent::RemoveReference(remove_id.clone()));
-                            }))
-                            .child(
-                                Icon::new("x")
-                                    .with_size(px(12.))
-                                    .stroke(2.)
-                                    .color(a.text_muted),
-                            ),
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "panel-visual-remove-{id}"
+                        )))
+                        .accessibility_label(remove)
+                        .debug_selector(move || remove_selector)
+                        .absolute()
+                        .top(px(-6.))
+                        .right(px(-6.))
+                        .size(px(20.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(t_.menu_bg)
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .hover(move |s| s.bg(action_hover))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ComposerEvent::RemoveReference(remove_id.clone()));
+                        }))
+                        .child(
+                            Icon::new("x")
+                                .with_size(px(12.))
+                                .stroke(2.)
+                                .color(a.text_muted),
+                        ),
                     ),
             );
         }

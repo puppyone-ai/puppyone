@@ -67,8 +67,16 @@ pub fn agent_tool_glyph_kind(tool: &str) -> AgentToolGlyphKind {
         }
         "read" | "cat" | "head" | "tail" | "readfile" | "view" | "viewfile" | "openfile"
         | "getfile" => AgentToolGlyphKind::Read,
-        "edit" | "patch" | "applypatch" | "replace" | "editfile" | "strreplace"
-        | "strreplaceeditor" | "strreplacebasededittool" | "multiedit" | "updatefile"
+        "edit"
+        | "patch"
+        | "applypatch"
+        | "replace"
+        | "editfile"
+        | "strreplace"
+        | "strreplaceeditor"
+        | "strreplacebasededittool"
+        | "multiedit"
+        | "updatefile"
         | "filechange" => AgentToolGlyphKind::Edit,
         "write" | "writefile" | "create" | "createfile" | "savefile" => AgentToolGlyphKind::Write,
         "list" | "ls" | "dir" | "listdir" | "listfiles" | "listdirectory" | "readdir"

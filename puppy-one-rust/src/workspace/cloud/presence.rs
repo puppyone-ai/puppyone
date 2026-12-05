@@ -131,6 +131,35 @@ impl Client {
     }
 }
 
+/// Build an immediate online self-presence entry from the signed-in account so
+/// Cloud banners and headers render the user's avatar on Frame 0 without waiting
+/// for compute boot or the first `/workbench/presence` heartbeat round-trip.
+pub fn self_member(
+    user_id: &str,
+    display_name: Option<&str>,
+    email: Option<&str>,
+) -> WorkbenchMemberPresence {
+    WorkbenchMemberPresence {
+        user_id: user_id.to_owned(),
+        display_name: display_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        email: email
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        avatar_url: None,
+        role: "owner".into(),
+        here: true,
+        working: false,
+        active_agent: None,
+        doing: None,
+        active_path: None,
+        last_seen_at: None,
+    }
+}
+
 /// Build a fallback snapshot from `Organization` members + signed-in user identity.
 pub fn fallback_snapshot(
     project_id: &str,
@@ -139,13 +168,38 @@ pub fn fallback_snapshot(
     current_user_id: &str,
     current_email: Option<&str>,
 ) -> WorkbenchPresenceSnapshot {
+    fallback_snapshot_with_name(
+        project_id,
+        org_id,
+        org_members,
+        current_user_id,
+        None,
+        current_email,
+    )
+}
+
+/// Like [`fallback_snapshot`], preserving a previously known `current_display_name`
+/// so the user's avatar initial never jumps between Frame 0 and the live heartbeat.
+pub fn fallback_snapshot_with_name(
+    project_id: &str,
+    org_id: Option<&str>,
+    org_members: Vec<services::Member>,
+    current_user_id: &str,
+    current_display_name: Option<&str>,
+    current_email: Option<&str>,
+) -> WorkbenchPresenceSnapshot {
     let mut members: Vec<WorkbenchMemberPresence> = org_members
         .into_iter()
         .map(|m| {
             let is_me = m.user_id == current_user_id;
             WorkbenchMemberPresence {
                 user_id: m.user_id,
-                display_name: m.display_name,
+                display_name: m.display_name.or_else(|| {
+                    is_me
+                        .then_some(current_display_name)
+                        .flatten()
+                        .map(str::to_owned)
+                }),
                 email: m.email,
                 avatar_url: None,
                 role: m.role,
@@ -161,19 +215,7 @@ pub fn fallback_snapshot(
     if !members.iter().any(|m| m.user_id == current_user_id) && !current_user_id.is_empty() {
         members.insert(
             0,
-            WorkbenchMemberPresence {
-                user_id: current_user_id.to_owned(),
-                display_name: None,
-                email: current_email.map(str::to_owned),
-                avatar_url: None,
-                role: "owner".into(),
-                here: true,
-                working: false,
-                active_agent: None,
-                doing: None,
-                active_path: None,
-                last_seen_at: None,
-            },
+            self_member(current_user_id, current_display_name, current_email),
         );
     }
     members.sort_by(|a, b| {

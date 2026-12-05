@@ -122,8 +122,8 @@ impl Explorer {
         }
         let collapsed = pins.files_collapsed;
         // Only a chevron on a hairline: the tree under it needs no title.
-        let toggle = div()
-            .id("explorer-files-toggle")
+        let toggle = gpui_kit::base::Button::new("explorer-files-toggle")
+            .accessibility_label(tr("workspace.explorer.allFiles"))
             .debug_selector(|| "explorer-files-toggle".into())
             .group("explorer-files-toggle")
             .flex()
@@ -135,9 +135,6 @@ impl Explorer {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_color(t.subtle)
             .cursor(theme::clickable_cursor())
-            .tooltip(crate::ui::components::tooltip(tr(
-                "workspace.explorer.allFiles",
-            )))
             .child(
                 div()
                     .w(px(metric::SIDEBAR_ICON_SLOT))

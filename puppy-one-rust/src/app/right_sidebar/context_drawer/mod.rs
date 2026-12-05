@@ -1,11 +1,14 @@
 //! Outer right-sidebar Context Drawer for ADE View (`WorkspaceView::Agent`),
-//! split into cohesive submodules (`header`, `preview_bar`, `computer_settings`).
+//! split into focused submodules (`header`, `preview_bar`, `computer_settings`,
+//! `appearance`, `screen_activate`).
+mod appearance;
 mod computer_settings;
 mod header;
 mod preview_bar;
+mod screen_activate;
 
 use super::{
-    Surface,
+    ActiveDrawerHost, Surface,
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
@@ -37,11 +40,14 @@ pub(super) enum ContextDrawerEvent {
     OpenFiles,
     OpenFile(PathBuf),
     OpenScreen,
+    ActivateScreen,
     OpenHistory,
     OpenComputerSettings,
     OpenCloudComputerSettings,
+    OpenPlanSettings,
     OpenProjectSettings,
     BackUpToCloud,
+    DeleteCloudComputer { project_id: String, name: String },
     Collapse,
 }
 
@@ -53,7 +59,17 @@ struct ResolvedComputer {
     busy: bool,
     running: bool,
     hosted: bool,
+    can_delete: bool,
     workspace_label: String,
+}
+
+/// Compact computer badge projected for the collapsed top-right drawer trigger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct ActiveComputerBadge {
+    pub key: String,
+    pub identity: ComputerIdentity,
+    pub busy: bool,
+    pub hosted: bool,
 }
 
 /// Dedicated outer right-drawer view for `WorkspaceView::Agent` (ADE View).
@@ -62,12 +78,18 @@ pub(super) struct ContextDrawer {
     files_browser: Entity<FilesBrowser>,
     browser: Entity<BrowserPane>,
     preferences: Entity<PreferencesStore>,
+    panes: Entity<PaneLayout>,
+    host: Entity<ActiveDrawerHost>,
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     surface: Surface,
-    hosted_project: Option<String>,
+    /// True after clicking the computer identity chip to collapse, keeping `»`
+    /// locked for the `PanePhase::Closing` slide-out window so it never flashes
+    /// back to the logo.
+    collapsed_from_chip: bool,
     actions_menu_open: bool,
     preview_crumbs_menu_open: bool,
+    settings_appearance_open: bool,
 }
 
 impl EventEmitter<ContextDrawerEvent> for ContextDrawer {}
@@ -77,12 +99,15 @@ impl ContextDrawer {
         context: ContextHandles,
         preferences: Entity<PreferencesStore>,
         panes: Entity<PaneLayout>,
+        host: Entity<ActiveDrawerHost>,
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
         let explorer = context.explorer.clone();
         let prefs = preferences.clone();
-        let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, panes, cx));
+        let fb_panes = panes.clone();
+        let fb_host = host.clone();
+        let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, fb_panes, fb_host, cx));
         cx.subscribe(&files_browser, |_, _, event: &FilesBrowserEvent, cx| {
             let FilesBrowserEvent::OpenFile(path) = event;
             cx.emit(ContextDrawerEvent::OpenFile(path.clone()));
@@ -92,6 +117,11 @@ impl ContextDrawer {
         cx.subscribe(&browser, |_, _, event: &BrowserPaneEvent, cx| {
             let BrowserPaneEvent::Close = event;
             cx.emit(ContextDrawerEvent::OpenFiles);
+        })
+        .detach();
+        cx.observe(&host, |s, _, cx| {
+            s.preview_crumbs_menu_open = false;
+            cx.notify();
         })
         .detach();
         cx.observe(&context.docs, |_, _, cx| cx.notify()).detach();
@@ -113,12 +143,22 @@ impl ContextDrawer {
             files_browser,
             browser,
             preferences,
+            panes,
+            host,
             sessions: None,
             cloud_catalog: None,
             surface,
-            hosted_project: None,
+            collapsed_from_chip: false,
             actions_menu_open: false,
             preview_crumbs_menu_open: false,
+            settings_appearance_open: false,
+        }
+    }
+
+    pub fn clear_collapsing(&mut self, cx: &mut Context<Self>) {
+        if self.collapsed_from_chip {
+            self.collapsed_from_chip = false;
+            cx.notify();
         }
     }
 
@@ -132,15 +172,14 @@ impl ContextDrawer {
             self.surface = surface;
             self.actions_menu_open = false;
             self.preview_crumbs_menu_open = false;
+            self.settings_appearance_open = false;
             cx.notify();
         }
     }
 
-    pub fn set_hosted_project(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
-        if self.hosted_project != hosted_project {
-            self.hosted_project = hosted_project.clone();
-            self.files_browser
-                .update(cx, |fb, cx| fb.set_hosted_project(hosted_project, cx));
+    pub fn set_appearance_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_appearance_open != open {
+            self.settings_appearance_open = open;
             cx.notify();
         }
     }
@@ -172,14 +211,51 @@ impl ContextDrawer {
         cx.palette().canvas
     }
 
-    /// `Screen` is shown in the Right Sidebar only for Cloud Computers that
-    /// have a Screen installed/available — never for local computers.
-    fn screen_available(&self, cx: &App) -> bool {
-        self.hosted_project.is_some() && self.context.cloud_screen.read(cx).entry_available(cx)
+    /// `Screen` tab sits right next to `Files` for Cloud Computers when the
+    /// Cloud Screen experiment is enabled — never for local computers.
+    fn screen_tab_available(&self, cx: &App) -> bool {
+        self.host.read(cx).project.is_some()
+            && crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+    }
+
+    /// True once the Cloud Computer's desktop screen is activated and live.
+    fn screen_live_available(&self, cx: &App) -> bool {
+        self.host.read(cx).project.is_some()
+            && self.context.cloud_screen.read(cx).entry_available(cx)
+    }
+
+    /// Projects the active computer's identity & busy state for the collapsed
+    /// top-right drawer trigger so it matches the open drawer's leading logo.
+    pub fn active_computer_badge(
+        &self,
+        hosted_override: Option<&str>,
+        hosted_fallback: bool,
+        cx: &App,
+    ) -> ActiveComputerBadge {
+        let resolved = self.resolve_computer_for(
+            hosted_override.or(self.host.read(cx).project.as_deref()),
+            hosted_fallback,
+            cx,
+        );
+        ActiveComputerBadge {
+            key: resolved.key,
+            identity: resolved.identity,
+            busy: resolved.busy,
+            hosted: resolved.hosted,
+        }
     }
 
     fn resolve_computer(&self, cx: &App) -> ResolvedComputer {
-        let mut cloud_entries: Vec<(String, String)> = self
+        self.resolve_computer_for(self.host.read(cx).project.as_deref(), false, cx)
+    }
+
+    fn resolve_computer_for(
+        &self,
+        hosted_project: Option<&str>,
+        hosted_fallback: bool,
+        cx: &App,
+    ) -> ResolvedComputer {
+        let mut cloud_entries: Vec<(String, String, bool)> = self
             .cloud_catalog
             .as_ref()
             .map(|catalog| {
@@ -193,15 +269,20 @@ impl ContextDrawer {
                     let bt = catalog.activity.get(&b.id).copied().or(b.updated);
                     bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
                 });
-                list.into_iter().map(|e| (e.id, e.name)).collect()
+                list.into_iter()
+                    .map(|e| (e.id, e.name, e.can_delete))
+                    .collect()
             })
             .unwrap_or_default();
-        if let Some(pid) = &self.hosted_project
-            && !cloud_entries.iter().any(|(id, _)| id == pid)
+        if let Some(pid) = hosted_project
+            && !cloud_entries.iter().any(|(id, _, _)| id == pid)
         {
-            cloud_entries.insert(0, (pid.clone(), tr("cloud.home.location.cloud").to_owned()));
+            cloud_entries.insert(
+                0,
+                (pid.to_owned(), tr("cloud.home.location.cloud").to_owned(), false),
+            );
         }
-        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _)| id.as_str()).collect();
+        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _, _)| id.as_str()).collect();
         let sessions_entity = self.sessions.as_ref().and_then(WeakEntity::upgrade);
         let identities = if let Some(sessions) = &sessions_entity {
             sessions
@@ -212,7 +293,7 @@ impl ContextDrawer {
             crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
         };
         let screen = self.context.cloud_screen.read(cx);
-        let screen_working = self.screen_available(cx)
+        let screen_working = self.screen_live_available(cx)
             && screen.operator().is_some()
             && screen.state(cx) == ScreenState::Running;
         let explorer_session = self.context.explorer.read(cx).session().read(cx);
@@ -228,22 +309,22 @@ impl ContextDrawer {
             })
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned());
 
-        if let Some(project_id) = &self.hosted_project {
+        if let Some(project_id) = hosted_project {
             let identity = identities
                 .get(project_id)
                 .cloned()
                 .unwrap_or_else(ComputerIdentity::local_default);
-            let default_name = cloud_entries
+            let (default_name, can_delete) = cloud_entries
                 .iter()
-                .find(|(id, _)| id == project_id)
-                .map(|(_, name)| name.clone())
-                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
+                .find(|(id, _, _)| id == project_id)
+                .map(|(_, name, can_delete)| (name.clone(), *can_delete))
+                .unwrap_or_else(|| (tr("cloud.home.location.cloud").to_owned(), false));
             let label = identity
                 .name
                 .clone()
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or(default_name);
-            let machine = Machine::Cloud(project_id.clone());
+            let machine = Machine::Cloud(project_id.to_owned());
             let (busy, is_live) = sessions_entity
                 .as_ref()
                 .map(|sessions| {
@@ -258,12 +339,30 @@ impl ContextDrawer {
                 })
                 .unwrap_or((false, true));
             return ResolvedComputer {
-                key: project_id.clone(),
+                key: project_id.to_owned(),
                 label,
                 identity,
                 busy,
                 running: is_live || screen_working,
                 hosted: true,
+                can_delete,
+                workspace_label,
+            };
+        }
+
+        if hosted_fallback {
+            return ResolvedComputer {
+                key: "cloud".into(),
+                label: tr("cloud.home.location.cloud").to_owned(),
+                identity: ComputerIdentity::cloud_default(
+                    0,
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                ),
+                busy: false,
+                running: screen_working,
+                hosted: true,
+                can_delete: false,
                 workspace_label,
             };
         }
@@ -297,13 +396,14 @@ impl ContextDrawer {
             busy,
             running: screen_working,
             hosted: false,
+            can_delete: false,
             workspace_label,
         }
     }
 
-    /// Active document's workspace-relative path for the unified Row 2
-    /// breadcrumb path bar above the opened preview inside `Files`.
-    fn preview_relative_path(&self, cx: &App) -> Option<PathBuf> {
+
+    /// Workspace-relative path of the active or loading document in `Preview`.
+    fn preview_path(&self, cx: &App) -> Option<PathBuf> {
         let docs = self.context.docs.read(cx);
         let relative = docs
             .loading_active_pane()
@@ -330,7 +430,7 @@ impl Render for ContextDrawer {
         }
         let body = match self.surface {
             Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
-            Surface::Preview => match self.preview_relative_path(cx) {
+            Surface::Preview => match self.preview_path(cx) {
                 Some(relative) => v_flex()
                     .size_full()
                     .bg(cx.palette().canvas)
@@ -348,8 +448,10 @@ impl Render for ContextDrawer {
             },
             Surface::Browser => self.browser.clone().into_any_element(),
             Surface::Screen => {
-                if self.screen_available(cx) {
+                if self.screen_live_available(cx) {
                     self.context.cloud_screen.clone().into_any_element()
+                } else if self.screen_tab_available(cx) {
+                    self.render_screen_activation(cx)
                 } else {
                     self.files_browser.clone().cached(fill()).into_any_element()
                 }

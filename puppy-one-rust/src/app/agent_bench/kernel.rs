@@ -5,8 +5,8 @@
 //! (holding local `AgentChats` and hosted `HostedChats`), the Agent-view
 //! [`Sessions`] store, and the [`AgentSidebar`]. Outer layout shells only
 //! borrow these handles to place them in the active perspective.
-use super::{AgentBenchLauncher, compose};
-use crate::app::{agent_sidebar::AgentSidebar, sessions::Sessions};
+use super::{AgentBenchLauncher, NewCloudMachine, compose};
+use crate::app::{agent_sidebar::AgentSidebar, dialogs::DialogLayer, sessions::Sessions};
 use crate::features::{
     agent_bench::{AgentBench, ItemKind},
     cloud::CloudCatalog,
@@ -23,19 +23,21 @@ pub(in crate::app) struct AgentCore {
     pub launcher: Entity<AgentBenchLauncher>,
     pub sessions: Entity<Sessions>,
     pub sidebar: Entity<AgentSidebar>,
+    /// ADE View's own "New cloud machine" modal sheet (decoupled from IDE's `CreateProject`).
+    pub new_machine: Entity<NewCloudMachine>,
     /// Whether the Agent-view main-canvas `AgentBench` currently displays its
     /// Row-1 pane bar (tracked so `Shell` updates `agent_main_pane` on header
     /// changes).
     pub bench_has_header: bool,
-    /// Shared per-frame `(window_top, leading, captions, rail)` state read by
-    /// the Agent-view `AgentBench`'s Row-1 chrome provider.
-    pub bench_top_state: Rc<Cell<(bool, bool, bool, f32)>>,
+    /// Shared per-frame Row-1 chrome snapshot read by `AgentBench`'s chrome provider.
+    pub bench_top_state: Rc<Cell<crate::app::views::TopChromeState>>,
 }
 
 impl AgentCore {
     pub fn new(
         preferences: &Entity<PreferencesStore>,
         catalog: Entity<CloudCatalog>,
+        dialogs: &Entity<DialogLayer>,
         initial_view: WorkspaceView,
         window: &mut Window,
         cx: &mut App,
@@ -52,15 +54,32 @@ impl AgentCore {
         let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
         launcher.update(cx, |l, cx| l.set_sessions(sessions.clone(), cx));
         let sidebar = cx.new(|cx| {
-            AgentSidebar::new(sessions.clone(), catalog, preferences.clone(), window, cx)
+            AgentSidebar::new(
+                sessions.clone(),
+                catalog.clone(),
+                preferences.clone(),
+                window,
+                cx,
+            )
+        });
+        let new_machine = cx.new(|cx| {
+            NewCloudMachine::new(
+                catalog,
+                sessions.clone(),
+                launcher.clone(),
+                dialogs,
+                window,
+                cx,
+            )
         });
         Self {
             bench,
             launcher,
             sessions,
             sidebar,
+            new_machine,
             bench_has_header: false,
-            bench_top_state: Rc::new(Cell::new((false, false, false, 0.))),
+            bench_top_state: Rc::new(Cell::new(crate::app::views::TopChromeState::default())),
         }
     }
 
@@ -182,7 +201,8 @@ impl AgentCore {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<AgentChatTabPanel>> {
-        let (existing, slot) = bench.update(cx, |b, cx| b.ensure_item_view(ItemKind::Chat, window, cx));
+        let (existing, slot) =
+            bench.update(cx, |b, cx| b.ensure_item_view(ItemKind::Chat, window, cx));
         if let Some(view) = existing {
             return view.downcast::<AgentChatTabPanel>().ok();
         }

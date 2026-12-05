@@ -483,6 +483,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         // The product has no such experiment.
         hidden_header: true,
         home_space_layout: Default::default(),
+        left_sidebar_card_mark: Default::default(),
         hide_home_view_controls: true,
         start_with_agent: false,
         host_devices: on("enableHostDevices"),

@@ -471,11 +471,8 @@ fn only_long_settled_exploration_folds() {
     );
     let mut running = (*explored[2]).clone();
     running.status = "running".into();
-    let mixed = agent_tool_step_segments(&[
-        explored[0].clone(),
-        Arc::new(running),
-        explored[3].clone(),
-    ]);
+    let mixed =
+        agent_tool_step_segments(&[explored[0].clone(), Arc::new(running), explored[3].clone()]);
     assert!(
         mixed
             .iter()
@@ -494,8 +491,24 @@ fn settled_commands_fold_into_commands_group() {
     assert_eq!(FoldingPolicy::DEFAULT.command_fold_min, 2);
     let cmds: Vec<Arc<Part>> = [
         tool_part("cmd:1", "turn:cmd", "command", 1, "bash", "npm test", "ok"),
-        tool_part("cmd:2", "turn:cmd", "command", 2, "bash", "cargo check", "ok"),
-        tool_part("cmd:3", "turn:cmd", "command", 3, "bash", "git status", "clean"),
+        tool_part(
+            "cmd:2",
+            "turn:cmd",
+            "command",
+            2,
+            "bash",
+            "cargo check",
+            "ok",
+        ),
+        tool_part(
+            "cmd:3",
+            "turn:cmd",
+            "command",
+            3,
+            "bash",
+            "git status",
+            "clean",
+        ),
     ]
     .into_iter()
     .map(|p| Arc::new(part(p)))
@@ -876,11 +889,13 @@ fn extract_viewed_images_html_and_inline_artifacts_covers_changes_and_dedups() {
         "Quarterly Report",
         json!({ "path": "reports/q4.html", "artifactKind": "html" }),
     );
-    Arc::make_mut(&mut html_with_offline).media.push(ActivityMedia {
-        mime_type: "image/png".into(),
-        data_base64: "iVBORw0KGgo=".into(),
-        alt: Some("Quarterly Report".into()),
-    });
+    Arc::make_mut(&mut html_with_offline)
+        .media
+        .push(ActivityMedia {
+            mime_type: "image/png".into(),
+            data_base64: "iVBORw0KGgo=".into(),
+            alt: Some("Quarterly Report".into()),
+        });
 
     let inline_html = part_with(
         "p-inline-html",
@@ -898,7 +913,13 @@ fn extract_viewed_images_html_and_inline_artifacts_covers_changes_and_dedups() {
     });
 
     let parts = vec![
-        part_with("p1", "tool", "completed", "read", json!({ "path": "assets/hero.png" })),
+        part_with(
+            "p1",
+            "tool",
+            "completed",
+            "read",
+            json!({ "path": "assets/hero.png" }),
+        ),
         part_with(
             "p2",
             "file-change",
@@ -912,9 +933,27 @@ fn extract_viewed_images_html_and_inline_artifacts_covers_changes_and_dedups() {
                 ]
             }),
         ),
-        part_with("p3", "tool", "running", "write", json!({ "path": "pages/draft.html" })),
-        part_with("p4", "tool", "failed", "write", json!({ "path": "assets/broken.png" })),
-        part_with("p5", "tool", "completed", "read", json!({ "path": "src/main.rs" })),
+        part_with(
+            "p3",
+            "tool",
+            "running",
+            "write",
+            json!({ "path": "pages/draft.html" }),
+        ),
+        part_with(
+            "p4",
+            "tool",
+            "failed",
+            "write",
+            json!({ "path": "assets/broken.png" }),
+        ),
+        part_with(
+            "p5",
+            "tool",
+            "completed",
+            "read",
+            json!({ "path": "src/main.rs" }),
+        ),
         html_with_offline,
         inline_html,
         shot,
@@ -950,7 +989,9 @@ fn turn_artifact_strip_renders_workspace_html_and_inline_html_cards_and_opens_on
     use super::viewed_images::render_viewed_images_strip;
     use crate::agent::contract::dto::{Part, Record};
     use crate::ui::appearance::ActiveAppearance as _;
-    use gpui::{Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, Window, div};
+    use gpui::{
+        Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, Window, div,
+    };
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1007,8 +1048,9 @@ fn turn_artifact_strip_renders_workspace_html_and_inline_html_cards_and_opens_on
     ];
 
     let media_source = WorkspaceMediaSource::from_loader("test-strip:html", |rel| {
-        (rel == "reports/dashboard.html")
-            .then(|| b"<html><head><title>Ops Dashboard</title></head><body>OK</body></html>".to_vec())
+        (rel == "reports/dashboard.html").then(|| {
+            b"<html><head><title>Ops Dashboard</title></head><body>OK</body></html>".to_vec()
+        })
     });
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let opened_cb = opened.clone();

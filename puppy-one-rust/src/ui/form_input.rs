@@ -55,6 +55,10 @@ pub struct TextInput {
     /// Prompt editors: Kit's smallest editor padding (4px inline, 0 block) so
     /// the host owns the inset, with an explicit text size and line height.
     pub prompt_text: Option<(f32, f32)>,
+    /// Optional font weight applied to the input text (and custom placeholder).
+    pub font_weight: Option<FontWeight>,
+    /// Horizontal text alignment for single-line inputs (defaults to Left).
+    pub text_align: TextAlign,
     /// Draw the placeholder in this palette colour (Kit's follows the global
     /// theme).
     pub placeholder_color: Option<fn(&Theme) -> Rgba>,
@@ -154,6 +158,8 @@ impl TextInput {
             submit_on_enter: false,
             paste_files: false,
             prompt_text: None,
+            font_weight: None,
+            text_align: TextAlign::Left,
             placeholder_color: None,
             min_height: 22.,
             token_renderer: None,
@@ -476,10 +482,12 @@ impl Render for TextInput {
                     .appearance(self.appearance)
                     .disabled(self.disabled)
                     .w_full()
+                    .text_align(self.text_align)
                     .when_some(self.prompt_text, |input, (size, line)| {
                         use gpui_kit::component::Sizable as _;
                         input.xsmall().text_size(px(size)).line_height(px(line))
-                    });
+                    })
+                    .when_some(self.font_weight, |input, weight| input.font_weight(weight));
                 let input = gpui::RenderOnce::render(input, window, cx).into_element();
                 let input = accessibility::ValidatedInput::new(
                     input,
@@ -544,6 +552,8 @@ impl Render for TextInput {
                                 .min_w_0()
                                 .text_size(px(size))
                                 .line_height(px(line))
+                                .when_some(self.font_weight, |d, w| d.font_weight(w))
+                                .when(self.text_align == TextAlign::Center, |d| d.text_center())
                                 .text_color(color)
                                 .truncate()
                                 .child(self.placeholder.clone()),

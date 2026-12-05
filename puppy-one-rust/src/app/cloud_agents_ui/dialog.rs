@@ -261,31 +261,32 @@ impl WindowCloud {
                         .child(state)
                 }))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("cloud-agent-remove:{id}")))
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("cloud-agent-remove:{id}")
-                        })
-                        .absolute()
-                        .top(px(6.))
-                        .right(px(6.))
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(theme::alpha(t.text, 0.10))
-                        .text_color(t.muted)
-                        .opacity(0.)
-                        .group_hover(group, |d| d.opacity(1.))
-                        .hover(|d| d.text_color(t.danger))
-                        .cursor(theme::clickable_cursor())
-                        .tooltip(crate::ui::components::tooltip(label))
-                        .child(Icon::new("x").with_size(px(12.)).stroke(2.2))
-                        .on_click(move |_, _, cx| {
-                            confirm.update(cx, |a, cx| a.confirm_remove(Some(target.clone()), cx))
-                        }),
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "cloud-agent-remove:{id}"
+                    )))
+                    .accessibility_label(label)
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("cloud-agent-remove:{id}")
+                    })
+                    .absolute()
+                    .top(px(6.))
+                    .right(px(6.))
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme::alpha(t.text, 0.10))
+                    .text_color(t.muted)
+                    .opacity(0.)
+                    .group_hover(group, |d| d.opacity(1.))
+                    .hover(|d| d.text_color(t.danger))
+                    .cursor(theme::clickable_cursor())
+                    .child(Icon::new("x").with_size(px(12.)).stroke(2.2))
+                    .on_click(move |_, _, cx| {
+                        confirm.update(cx, |a, cx| a.confirm_remove(Some(target.clone()), cx))
+                    }),
                 );
         }
         tile.into_any_element()

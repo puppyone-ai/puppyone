@@ -8,9 +8,9 @@ use crate::{
     features::cloud::account,
     localization::t as tr,
     theme::{self, Theme, metric},
-    ui::components::{Icon, MutedRow, SettingsSection},
+    ui::components::{ComputerIdentity, Icon, MutedRow, SettingsSection},
     workspace::cloud::sandbox::{
-        CloudSandbox, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
+        CloudSandbox, SandboxError, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
     },
 };
 use gpui::{prelude::*, *};
@@ -21,7 +21,6 @@ use gpui_kit::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SavingKey {
-    Desktop,
     Stream,
     IsolatedAgents,
 }
@@ -31,8 +30,11 @@ pub(in crate::features::settings) struct ComputerPage {
     project: Option<String>,
     sandbox: Option<CloudSandbox>,
     saving: Option<SavingKey>,
-    failed: bool,
+    error: Option<SandboxError>,
     task: Option<Task<()>>,
+    pub(in crate::features::settings) label: Option<String>,
+    pub(in crate::features::settings) identity: Option<ComputerIdentity>,
+    pub(super) banner_expanded: bool,
 }
 
 impl SettingsWorkspaceSurface {
@@ -47,10 +49,11 @@ impl SettingsWorkspaceSurface {
         };
         if self.computer_page.project.as_deref() != Some(project.as_str()) {
             self.computer_page.sandbox = None;
+            self.computer_page.banner_expanded = false;
         }
         self.computer_page.project = Some(project.clone());
         self.computer_page.saving = None;
-        self.computer_page.failed = false;
+        self.computer_page.error = None;
 
         let cancel = Cancellation::default();
         self.computer_page.task = Some(cx.spawn(async move |this, cx| {
@@ -68,11 +71,11 @@ impl SettingsWorkspaceSurface {
                 match fetched {
                     Ok(sandbox) => {
                         s.computer_page.sandbox = Some(sandbox);
-                        s.computer_page.failed = false;
+                        s.computer_page.error = None;
                     }
                     Err(_) => {
                         s.computer_page.sandbox = Some(CloudSandbox::default());
-                        s.computer_page.failed = true;
+                        s.computer_page.error = Some(SandboxError::Failed);
                     }
                 }
                 cx.notify();
@@ -91,14 +94,10 @@ impl SettingsWorkspaceSurface {
             return;
         };
         self.computer_page.saving = Some(key);
-        self.computer_page.failed = false;
+        self.computer_page.error = None;
         cx.notify();
 
         let patch = match key {
-            SavingKey::Desktop => SandboxSettings {
-                desktop: Some(value),
-                ..Default::default()
-            },
             SavingKey::Stream => SandboxSettings {
                 screen_stream: Some(value),
                 ..Default::default()
@@ -127,14 +126,14 @@ impl SettingsWorkspaceSurface {
                 match result {
                     Ok(updated) => {
                         s.computer_page.sandbox = Some(updated.clone());
-                        s.computer_page.failed = false;
+                        s.computer_page.error = None;
                         cx.emit(SettingsEvent::CloudSandboxChanged {
                             project,
                             sandbox: updated,
                         });
                     }
-                    Err(_) => {
-                        s.computer_page.failed = true;
+                    Err(err) => {
+                        s.computer_page.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -144,23 +143,21 @@ impl SettingsWorkspaceSurface {
 
     pub(super) fn cloud_computer(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let sandbox = self.computer_page.sandbox.as_ref();
-        let show_desktop = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
+        let show_screen = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
         let show_isolated_agents =
             crate::features::flags::isolated_agent_sandboxes_enabled(&self.preferences, cx);
-        let desktop_on = sandbox.is_some_and(CloudSandbox::desktop_enabled);
         let stream_on = sandbox.is_none_or(CloudSandbox::stream_enabled);
         let isolated_agents_on =
             sandbox.is_some_and(CloudSandbox::isolated_agent_sandboxes_enabled);
-        let pending = sandbox.is_some_and(CloudSandbox::desktop_pending);
+        let plan_locked = sandbox.is_some_and(|s| s.desktop_entitled == Some(false));
         let disabled = sandbox.is_none() || self.computer_page.saving.is_some();
 
         let meta = theme::ty().ui.meta;
-        let desktop_help = tr(if pending {
-            "cloud.settings.computer.desktopPending"
+        let stream_help = tr(if plan_locked {
+            "cloud.settings.computer.planRequired"
         } else {
-            "cloud.settings.computer.desktopHelp"
+            "cloud.settings.computer.streamHelp"
         });
-        let stream_help = tr("cloud.settings.computer.streamHelp");
         let isolated_agents_help = tr("cloud.settings.computer.isolatedAgentsHelp");
 
         let card = |id: &'static str,
@@ -253,28 +250,21 @@ impl SettingsWorkspaceSurface {
                 .text_color(t.subtle)
                 .child(tr("cloud.settings.computer.detail")),
         );
-        if self.computer_page.failed {
-            section = section.child(
-                div()
-                    .pb(px(10.))
-                    .child(MutedRow::new(tr("cloud.settings.computer.failed")).danger()),
-            );
+        if let Some(error) = self.computer_page.error {
+            let msg = match error {
+                SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
+                SandboxError::Failed => tr("cloud.settings.computer.failed"),
+            };
+            section = section.child(div().pb(px(10.)).child(MutedRow::new(msg).danger()));
         }
         let mut rows = v_flex().w_full().gap(px(12.));
-        if show_desktop {
+        if show_screen {
             rows = rows.child(
                 h_flex()
                     .w_full()
                     .items_stretch()
                     .gap(px(12.))
-                    .child(card(
-                        "cloud-computer-desktop-toggle",
-                        SavingKey::Desktop,
-                        desktop_on,
-                        tr("cloud.settings.computer.desktop"),
-                        desktop_help,
-                        cx,
-                    ))
                     .child(card(
                         "cloud-computer-stream-toggle",
                         SavingKey::Stream,
@@ -295,6 +285,21 @@ impl SettingsWorkspaceSurface {
                 cx,
             )));
         }
+        if let Some(identity) = self.computer_page.identity.as_ref() {
+            let computer_key = self.cloud_project.as_deref().unwrap_or("cloud");
+            let label = self
+                .computer_page
+                .label
+                .clone()
+                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
+            rows = rows.child(self.cloud_computer_banner_card(
+                computer_key,
+                label,
+                identity,
+                t,
+                cx,
+            ));
+        }
         section.child(rows).into_any_element()
     }
 
@@ -305,7 +310,7 @@ impl SettingsWorkspaceSurface {
             sandbox.desktop_enabled(),
             sandbox.stream_enabled(),
             sandbox.desktop_pending(),
-            self.computer_page.failed,
+            self.computer_page.error.is_some(),
         ))
     }
 }

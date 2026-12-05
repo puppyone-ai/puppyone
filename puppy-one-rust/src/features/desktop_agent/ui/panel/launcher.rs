@@ -95,8 +95,8 @@ impl AgentChatTabPanel {
                             .text_color(a.text_subtle)
                             .child(div().flex_1().child(t("agent.launcher.title")))
                             .child(
-                                div()
-                                    .id("agent-launcher-refresh")
+                                gpui_kit::base::Button::new("agent-launcher-refresh")
+                                    .accessibility_label(t("agent.launcher.scanAgain"))
                                     .size(px(22.))
                                     .rounded(px(5.))
                                     .flex()
@@ -104,9 +104,6 @@ impl AgentChatTabPanel {
                                     .justify_center()
                                     .cursor(theme::clickable_cursor())
                                     .hover(move |s| s.bg(a.row_hover))
-                                    .tooltip(crate::ui::components::tooltip(t(
-                                        "agent.launcher.scanAgain",
-                                    )))
                                     .on_click(cx.listener(|s, _, _, cx| {
                                         drop(s.controller.initialize(true));
                                         cx.notify();

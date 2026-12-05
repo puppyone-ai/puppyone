@@ -441,7 +441,10 @@ impl TranscriptView {
             (row, part)
         };
         if let Some(part) = part {
-            self.model.borrow_mut().group_selected.insert(row.clone(), part);
+            self.model
+                .borrow_mut()
+                .group_selected
+                .insert(row.clone(), part);
             self.splice_row(&row, cx);
             cx.notify();
         }
@@ -495,24 +498,30 @@ impl Render for TranscriptView {
             .on_action(cx.listener(|s, _: &crate::ui::input::Copy, window, cx| {
                 s.copy_selection(window, cx);
             }))
-            .on_action(cx.listener(|s, _: &gpui_kit::base::input::Copy, window, cx| {
-                s.copy_selection(window, cx);
-            }))
+            .on_action(
+                cx.listener(|s, _: &gpui_kit::base::input::Copy, window, cx| {
+                    s.copy_selection(window, cx);
+                }),
+            )
             .on_action(cx.listener(|s, _: &crate::ui::input::SelectAll, _, cx| {
                 s.select_all_transcript(cx);
             }))
-            .on_action(cx.listener(|s, _: &gpui_kit::base::input::SelectAll, _, cx| {
-                s.select_all_transcript(cx);
-            }))
-            .on_action(cx.listener(|s, _: &gpui_kit::base::input::Escape, window, cx| {
-                if s.selection.has_selection(cx) {
-                    s.selection.clear(window, cx);
-                    s.notify_list(cx);
-                    cx.notify();
-                } else {
-                    cx.propagate();
-                }
-            }))
+            .on_action(
+                cx.listener(|s, _: &gpui_kit::base::input::SelectAll, _, cx| {
+                    s.select_all_transcript(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|s, _: &gpui_kit::base::input::Escape, window, cx| {
+                    if s.selection.has_selection(cx) {
+                        s.selection.clear(window, cx);
+                        s.notify_list(cx);
+                        cx.notify();
+                    } else {
+                        cx.propagate();
+                    }
+                }),
+            )
             .relative()
             .size_full();
         let is_empty = self.model.borrow().row_signatures.is_empty();
@@ -540,8 +549,7 @@ impl Render for TranscriptView {
                 );
             }
         } else {
-            let list_animating =
-                has_active_disclosures || !self.model.borrow().entering.is_empty();
+            let list_animating = has_active_disclosures || !self.model.borrow().entering.is_empty();
             if list_animating {
                 region = region
                     .child(self.list_view.clone())

@@ -16,8 +16,8 @@ pub use agent_routing_preferences::{
 };
 pub use preference_types::{
     AdeFilesView, ExplorerPins, FilesVisibility, GitSidebarLayout, HeaderCoachmarks,
-    HomeSpaceLayout, HomepageLayout, HomepageSort, PinnedFile, Preferences, RecentProject,
-    RightSidebarSurface, SetupSuggestions, SubThemeIds, ThemeMode, WorkspaceView,
+    HomeSpaceLayout, HomepageLayout, HomepageSort, LeftSidebarCardMark, PinnedFile, Preferences,
+    RecentProject, RightSidebarSurface, SetupSuggestions, SubThemeIds, ThemeMode, WorkspaceView,
     supported_project_name,
 };
 pub use preferences_store::{PreferencesChanged, PreferencesStore, Slice, observe_slice};

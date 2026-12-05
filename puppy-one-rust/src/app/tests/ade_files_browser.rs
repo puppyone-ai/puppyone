@@ -188,7 +188,8 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_some());
     assert!(cx.debug_bounds("ade-files-item:dashboard/dashboard.html").is_some());
 
-    // Click `dashboard.html` -> opens Surface::Preview with Finder back bar.
+    // Click `dashboard.html` -> opens Surface::Preview keeping the exact same
+    // Row 2 `<` `>` + `root › dashboard › dashboard.html` breadcrumb format.
     let file_tile = cx
         .debug_bounds("ade-files-item:dashboard/dashboard.html")
         .unwrap()
@@ -211,8 +212,21 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     view.read_with(cx, |s, cx| {
         assert!(s.right_shows(Surface::Preview, cx));
     });
+    assert!(
+        cx.debug_bounds("context-preview-forward").is_some(),
+        "preview header keeps the back/forward pair"
+    );
+    assert!(
+        cx.debug_bounds("ade-files-crumb:root").is_some()
+            && cx.debug_bounds("ade-files-crumb:dashboard").is_some()
+            && cx
+                .debug_bounds("ade-files-crumb:dashboard/dashboard.html")
+                .is_some(),
+        "preview header keeps the full folder › file breadcrumb trail"
+    );
 
-    // Click `< dashboard` in the preview bar -> returns to `dashboard/` in Grid mode.
+    // Click `<` Back in the preview bar -> returns to `dashboard/` in Grid mode,
+    // and `>` Forward re-opens `dashboard.html`.
     let back = cx.debug_bounds("context-preview-back").unwrap().center();
     cx.simulate_click(back, Modifiers::none());
     cx.run_until_parked();
@@ -222,12 +236,31 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
             .is_some(),
         "returning from Preview preserves the active folder in FilesBrowser"
     );
+    let fwd_to_file = cx.debug_bounds("ade-files-nav-forward").unwrap().center();
+    cx.simulate_click(fwd_to_file, Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds("context-preview-bar").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "clicking Forward in Files did not reopen backed-out preview file"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
-    // Click root folder crumb in Row 2 -> returns cleanly to workspace root.
+    // Click root folder crumb directly inside Preview -> jumps cleanly to workspace root.
     let root_crumb = cx.debug_bounds("ade-files-crumb:root").unwrap().center();
     cx.simulate_click(root_crumb, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+    });
     assert!(cx.debug_bounds("ade-files-item:README.md").is_some());
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_none());
 }
@@ -706,11 +739,11 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
     }
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
     // Unified Row 2 breadcrumb path bar format: `<` `>` + `root › notes › guide.md`.
-    assert!(cx.debug_bounds("ade-preview-nav-forward").is_some());
-    assert!(cx.debug_bounds("ade-preview-crumbs").is_some());
-    assert!(cx.debug_bounds("ade-preview-crumb:root").is_some());
-    assert!(cx.debug_bounds("ade-preview-crumb:notes").is_some());
-    assert!(cx.debug_bounds("ade-preview-crumb-file").is_some());
+    assert!(cx.debug_bounds("context-preview-forward").is_some());
+    assert!(cx.debug_bounds("context-preview-crumbs").is_some());
+    assert!(cx.debug_bounds("ade-files-crumb:root").is_some());
+    assert!(cx.debug_bounds("ade-files-crumb:notes").is_some());
+    assert!(cx.debug_bounds("ade-files-crumb:notes/guide.md").is_some());
 
     // `<` returns to `Files` in `notes/` AND arms `>` Forward to re-open `guide.md`.
     let back = cx.debug_bounds("context-preview-back").unwrap().center();
@@ -737,7 +770,7 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
 
     // 2. Clicking the root breadcrumb directly inside Preview exits to root in `Files`,
     //    then drill into `media/` and open `sample.png`.
-    let root_crumb = cx.debug_bounds("ade-preview-crumb:root").unwrap().center();
+    let root_crumb = cx.debug_bounds("ade-files-crumb:root").unwrap().center();
     cx.simulate_click(root_crumb, Modifiers::none());
     cx.run_until_parked();
     draw(cx);

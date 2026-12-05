@@ -52,6 +52,26 @@ pub struct AgentChoice {
     pub focus: Option<FocusHandle>,
 }
 
+/// Optional status/action panel rendered inside the model column when an Agent
+/// needs VM wake, OAuth sign-in, CLI installation, or carries a quota badge.
+pub struct SessionMenuNotice {
+    /// Quiet pill shown on the right of the Agent header (e.g. "Personal quota").
+    pub badge: Option<SharedString>,
+    /// Body text shown when no models are listed yet. If empty, falls through
+    /// to the default model row while still displaying [`Self::badge`].
+    pub message: SharedString,
+    /// Optional primary action button label (e.g. "Sign in with Browser").
+    pub action_label: Option<SharedString>,
+    /// Callback invoked when the action button is clicked.
+    pub on_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// Show an inline spinner beside the message while waking / authenticating.
+    pub loading: bool,
+    /// Tint the message in the danger colour when reporting a failure.
+    pub is_error: bool,
+    /// Debug selector for automated UI tests.
+    pub selector: &'static str,
+}
+
 /// What the session menu shows. `prefix` names its rows for tests
 /// (`{prefix}-model-{index}`, `{prefix}-agent-{id}`, `{prefix}-effort-{index}`, …).
 pub struct SessionMenu {
@@ -74,6 +94,8 @@ pub struct SessionMenu {
     pub show_mode: bool,
     pub on_control: ChooseControl,
     pub disabled: bool,
+    /// Optional status / OAuth / install notice for Cloud Personal BYO Agents.
+    pub notice: Option<SessionMenuNotice>,
 }
 
 /// `label` without the catalog's "(recommended)" / "(default)" suffix.
@@ -356,14 +378,28 @@ impl SessionMenu {
                 )
                 .child(div().flex_1().min_w_0().child(input))
         });
-        if agent_name.is_some() || search.is_some() {
+        let notice_badge = self.notice.as_ref().and_then(|n| n.badge.clone());
+        if agent_name.is_some() || notice_badge.is_some() || search.is_some() {
+            let header_row = (agent_name.is_some() || notice_badge.is_some()).then(|| {
+                caption_with_badge(
+                    agent_name.clone().unwrap_or_default(),
+                    notice_badge,
+                    inset,
+                    cx,
+                )
+            });
             menu = menu.header(
                 v_flex()
                     .pt(px(metric::MENU_PADDING))
-                    .children(agent_name.clone().map(|name| caption(name, inset, cx)))
+                    .children(header_row)
                     .children(search),
             );
         }
+
+        let blocking_notice = self
+            .notice
+            .as_ref()
+            .is_some_and(|n| !n.message.is_empty() || n.action_label.is_some());
 
         // Flat list of models: no sub-group headers, no hover submenus, inline
         // provider tag only for multi-provider harnesses, check on the active
@@ -399,6 +435,12 @@ impl SessionMenu {
                     menu = menu.item(self.model_row(index, option, chosen, cx));
                 }
             }
+            None if blocking_notice => {
+                if let Some(notice) = self.notice.as_ref() {
+                    menu =
+                        menu.child_element(render_notice_panel(prefix, notice, self.disabled, cx));
+                }
+            }
             None if self.loading => {
                 menu = menu.item(
                     MenuItem::new(t("puppytwo.picker.loadingModels"))
@@ -420,55 +462,56 @@ impl SessionMenu {
         // Bottom Reasoning slider (for the chosen model) + optional compact
         // inline Mode toggle in active conversations.
         let effort_control = self.control(AgentSessionControlId::Effort);
-        let reasoning_footer = (!self.loading).then(|| {
-            let active_model = models.and_then(|c| {
-                c.options
-                    .iter()
-                    .find(|o| c.value.as_deref() == Some(o.value.as_str()))
-                    .or_else(|| c.options.first())
-            });
-            if active_model.is_none() && effort_control.is_none() {
-                return None;
-            }
-            let model_label = active_model
-                .and_then(|o| {
-                    if o.value.eq_ignore_ascii_case("default") {
-                        agent_name.as_ref().map(|n| n.to_string())
-                    } else {
-                        Some(clean_model_label(&o.label))
-                    }
+        let reasoning_footer = (!self.loading)
+            .then(|| {
+                let active_model = models.and_then(|c| {
+                    c.options
+                        .iter()
+                        .find(|o| c.value.as_deref() == Some(o.value.as_str()))
+                        .or_else(|| c.options.first())
+                });
+                if active_model.is_none() && effort_control.is_none() {
+                    return None;
+                }
+                let model_label = active_model
+                    .and_then(|o| {
+                        if o.value.eq_ignore_ascii_case("default") {
+                            agent_name.as_ref().map(|n| n.to_string())
+                        } else {
+                            Some(clean_model_label(&o.label))
+                        }
+                    })
+                    .or_else(|| agent_name.as_ref().map(|n| n.to_string()))
+                    .unwrap_or_else(|| t("puppytwo.picker.defaultModel").to_owned());
+                let efforts = active_model
+                    .map(|o| o.efforts.clone())
+                    .filter(|e| !e.is_empty())
+                    .or_else(|| {
+                        effort_control.map(|c| c.options.iter().map(|o| o.value.clone()).collect())
+                    })
+                    .unwrap_or_default();
+                let default_effort = active_model
+                    .and_then(|o| o.default_effort.clone())
+                    .or_else(|| efforts.first().cloned());
+                let current = effort_control
+                    .and_then(|c| c.value.clone())
+                    .filter(|v| efforts.iter().any(|e| e == v))
+                    .or_else(|| default_effort.clone());
+                let on_control = self.on_control.clone();
+                Some(ReasoningFooter {
+                    prefix,
+                    model_label,
+                    efforts,
+                    current,
+                    default_effort,
+                    fallback_track_width: MODELS_WIDTH - 32.,
+                    disabled: self.disabled,
+                    on_select: Rc::new(move |value, window, cx| {
+                        on_control(AgentSessionControlId::Effort, value, window, cx)
+                    }),
                 })
-                .or_else(|| agent_name.as_ref().map(|n| n.to_string()))
-                .unwrap_or_else(|| t("puppytwo.picker.defaultModel").to_owned());
-            let efforts = active_model
-                .map(|o| o.efforts.clone())
-                .filter(|e| !e.is_empty())
-                .or_else(|| {
-                    effort_control.map(|c| c.options.iter().map(|o| o.value.clone()).collect())
-                })
-                .unwrap_or_default();
-            let default_effort = active_model
-                .and_then(|o| o.default_effort.clone())
-                .or_else(|| efforts.first().cloned());
-            let current = effort_control
-                .and_then(|c| c.value.clone())
-                .filter(|v| efforts.iter().any(|e| e == v))
-                .or_else(|| default_effort.clone());
-            let on_control = self.on_control.clone();
-            Some(ReasoningFooter {
-                prefix,
-                model_label,
-                efforts,
-                current,
-                default_effort,
-                fallback_track_width: MODELS_WIDTH - 32.,
-                disabled: self.disabled,
-                on_select: Rc::new(move |value, window, cx| {
-                    on_control(AgentSessionControlId::Effort, value, window, cx)
-                }),
             })
-        })
-        .flatten();
+            .flatten();
 
         let mode_footer = self
             .show_mode
@@ -641,19 +684,140 @@ impl SessionMenu {
     }
 }
 
-/// A caption over the rows: what they choose.
-fn caption(text: SharedString, inset: f32, cx: &App) -> Div {
+/// A caption over the rows with an optional subtle badge pill on the right.
+fn caption_with_badge(
+    text: SharedString,
+    badge: Option<SharedString>,
+    inset: f32,
+    cx: &App,
+) -> Div {
+    let pal = cx.palette();
     let m = theme::ty();
-    div()
+    h_flex()
         .h(px(28.))
-        .flex()
+        .w_full()
         .items_center()
+        .justify_between()
+        .gap(px(8.))
         .px(px(inset))
-        .text_size(px(m.ui.caption))
-        .line_height(px(m.right.caption_line_height))
-        .text_color(cx.palette().subtle)
-        .truncate()
-        .child(text)
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_size(px(m.ui.caption))
+                .line_height(px(m.right.caption_line_height))
+                .text_color(pal.subtle)
+                .truncate()
+                .child(text),
+        )
+        .when_some(badge, |row, badge| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(999.))
+                    .bg(pal.hover)
+                    .text_size(px(10.5))
+                    .line_height(px(14.))
+                    .text_color(pal.muted)
+                    .child(badge),
+            )
+        })
+}
+
+/// Compact inline notice / OAuth sign-in / install panel inside the model column.
+fn render_notice_panel(
+    prefix: &'static str,
+    notice: &SessionMenuNotice,
+    disabled: bool,
+    cx: &App,
+) -> AnyElement {
+    let pal = cx.palette();
+    let m = theme::ty();
+    let selector = notice.selector;
+    let action_selector = format!("{prefix}-notice-action");
+    let button_bg = if notice.is_error {
+        theme::alpha(pal.danger, 0.12)
+    } else {
+        pal.hover
+    };
+    let button_hover = if notice.is_error {
+        theme::alpha(pal.danger, 0.2)
+    } else {
+        theme::mix(pal.text, pal.hover, 0.08)
+    };
+    let button_fg = if notice.is_error {
+        pal.danger
+    } else {
+        pal.text
+    };
+    let message_color = if notice.is_error {
+        pal.danger
+    } else {
+        pal.muted
+    };
+
+    v_flex()
+        .id(SharedString::from(format!("{prefix}-{selector}")))
+        .debug_selector(move || selector.into())
+        .w_full()
+        .px(px(12.))
+        .py(px(10.))
+        .gap(px(10.))
+        .child(
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(8.))
+                .when(notice.loading, |row| {
+                    row.child(div().mt(px(2.)).flex_shrink_0().child(Spinner::new(
+                        SharedString::from(format!("{prefix}-notice-spinner")),
+                        pal.border,
+                        pal.subtle,
+                    )))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_size(px(m.ui.caption))
+                        .line_height(px(17.))
+                        .text_color(message_color)
+                        .child(notice.message.clone()),
+                ),
+        )
+        .when_some(
+            notice.action_label.clone().zip(notice.on_action.clone()),
+            |col, (label, on_action)| {
+                let sel = action_selector.clone();
+                col.child(
+                    gpui_kit::base::Button::new(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .accessibility_label(label.clone())
+                        .h(px(28.))
+                        .w_full()
+                        .px(px(10.))
+                        .rounded(px(metric::CONTROL_RADIUS))
+                        .bg(button_bg)
+                        .border_1()
+                        .border_color(pal.border)
+                        .text_size(px(m.ui.caption))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(button_fg)
+                        .disabled(disabled)
+                        .when(!disabled, |b| {
+                            b.cursor(theme::clickable_cursor())
+                                .hover(move |s| s.bg(button_hover))
+                        })
+                        .on_click(move |_, window, cx| {
+                            on_action(window, cx);
+                        })
+                        .child(label),
+                )
+            },
+        )
+        .into_any_element()
 }
 
 fn check(cx: &App) -> AnyElement {

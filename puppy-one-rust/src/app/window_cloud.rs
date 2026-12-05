@@ -428,9 +428,16 @@ impl WindowCloud {
         }
     }
     fn sync_cloud_presence(&mut self, cx: &mut Context<Self>) {
-        let project = self.hosted().filter(|_| {
-            !self.session().opening && !self.session().file_mode && self.cloud_enabled(cx)
-        });
+        let project = if self.session().file_mode || !self.cloud_enabled(cx) {
+            None
+        } else if self.session().opening {
+            self.session()
+                .cloud_opening
+                .then(|| self.session().cloud_project.clone())
+                .flatten()
+        } else {
+            self.hosted()
+        };
         if project.is_none() {
             self.members_panel = false;
         }

@@ -28,10 +28,22 @@ impl WindowChrome {
             .selected(open)
             .w(px(theme::metric::TITLEBAR_TOOL_ACTION_WIDTH))
             .px(px(0.));
-        div()
+        let wrapper = div()
+            .relative()
             .ml(px(4.))
-            .child(self.header_popover(Popover::Account, trigger, cx))
-            .into_any_element()
+            .child(self.header_popover(Popover::Account, trigger, cx));
+        if cx.reduce_motion() || crate::platform::accessibility::reduce_motion() {
+            wrapper.into_any_element()
+        } else {
+            wrapper
+                .with_animation(
+                    SharedString::from(format!("header-account-enter-{email}")),
+                    Animation::new(std::time::Duration::from_millis(220))
+                        .with_easing(|t| crate::ui::motion::cubic_bezier(0.22, 1., 0.36, 1., t)),
+                    |d, delta| d.left(px(3. * (1. - delta))).opacity(delta),
+                )
+                .into_any_element()
+        }
     }
 
     /// The account menu's rows: delegated to the shared `user_account` kernel menu.

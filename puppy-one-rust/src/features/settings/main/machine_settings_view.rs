@@ -41,12 +41,6 @@ pub(in crate::features::settings) struct SpacePage {
     /// The window whose keyboard goes to the invitation field once the
     /// owner's page shows (`focusInvite`).
     pub(in crate::features::settings) focus_invite: Option<AnyWindowHandle>,
-    /// Monotonic counter for debounced latest-wins CloudMachine livery saves.
-    pub(super) livery_save_seq: u64,
-    /// In-flight debounced livery save task (cancelled on newer click).
-    pub(super) livery_save_task: Option<Task<()>>,
-    /// Whether the most recent livery save returned an error.
-    pub(super) livery_failed: bool,
 }
 impl SpacePage {
     pub(in crate::features::settings) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -76,9 +70,6 @@ impl SpacePage {
             email,
             epoch: 0,
             focus_invite: None,
-            livery_save_seq: 0,
-            livery_save_task: None,
-            livery_failed: false,
         }
     }
     /// The session namespace and space read.
@@ -121,9 +112,6 @@ impl SpacePage {
         self.transfer_to = None;
         self.removing = None;
         self.focus_invite = None;
-        self.livery_save_seq += 1;
-        self.livery_save_task = None;
-        self.livery_failed = false;
         self.name.update(cx, |input, cx| {
             input.disabled = false;
             input.set_text("", cx);
@@ -427,11 +415,6 @@ impl SettingsWorkspaceSurface {
             .iter()
             .map(|member| self.member_row(member, &me, &name, disabled, t, cx))
             .collect();
-        let livery_editable = space.is_default
-            || page.owner
-            || space.role.as_deref() == Some("owner")
-            || space.can_manage_space;
-        let livery = self.space_livery_subsection(&space, livery_editable, t, cx);
         let mut section = SettingsSection::new(tr("settings.space.membersAndSettings"));
         if page.owner {
             section = section.child(self.invitation(disabled, t, cx));
@@ -455,7 +438,6 @@ impl SettingsWorkspaceSurface {
                     })
                     .children(self.failure()),
             )
-            .child(livery)
             .into_any_element()
     }
 
@@ -640,6 +622,7 @@ impl SettingsWorkspaceSurface {
                                 "space-member-more-{user}"
                             )))
                             .label(tr("native.space.memberActions"))
+                            .no_tooltip()
                             .disabled(disabled),
                         )
                         .menu({
@@ -829,11 +812,6 @@ impl SettingsWorkspaceSurface {
                     cx,
                 )
             }));
-        let livery_editable = space.is_default
-            || page.owner
-            || space.role.as_deref() == Some("owner")
-            || space.can_manage_space;
-        let livery = self.space_livery_subsection(&space, livery_editable, t, cx);
         SettingsSection::new(tr("settings.space.settings"))
             .child(
                 v_flex()
@@ -870,7 +848,6 @@ impl SettingsWorkspaceSurface {
                     )))
                     .children(self.failure()),
             )
-            .child(livery)
             .into_any_element()
     }
 }

@@ -101,6 +101,58 @@ impl ComputerShape {
         Self::MacBook,
     ];
 
+    /// The 11 Hall-of-Fame retro computers offered in ADE's "New cloud machine"
+    /// picker strip (`ade-new-machine/v1.html` `ORDER`).
+    pub const CLOUD_PICKER_ORDER: [Self; 11] = [
+        Self::IMacG3,
+        Self::NextCube,
+        Self::IMacG4,
+        Self::AppleII,
+        Self::Lisa,
+        Self::Mac1984,
+        Self::ThinkPad,
+        Self::MacPro13,
+        Self::Spectrum,
+        Self::Cray1,
+        Self::Alto,
+    ];
+
+    /// Historical model name shown under the editable name (`ade-new-machine/v1.html`).
+    pub const fn real_name(self) -> &'static str {
+        match self {
+            Self::MacBook => "MacBook",
+            Self::AppleII => "Apple II",
+            Self::Lisa => "Lisa",
+            Self::Mac1984 => "Macintosh",
+            Self::NextCube => "NeXT Cube",
+            Self::IMacG3 => "iMac G3",
+            Self::IMacG4 => "iMac G4",
+            Self::MacPro13 => "Mac Pro",
+            Self::ThinkPad => "ThinkPad",
+            Self::Spectrum => "ZX Spectrum",
+            Self::Cray1 => "Cray-1",
+            Self::Alto => "Xerox Alto",
+        }
+    }
+
+    /// Release year shown alongside [`Self::real_name`] (`"{real} · {year}"`).
+    pub const fn year(self) -> u16 {
+        match self {
+            Self::MacBook => 2006,
+            Self::AppleII => 1977,
+            Self::Lisa => 1983,
+            Self::Mac1984 => 1984,
+            Self::NextCube => 1988,
+            Self::IMacG3 => 1998,
+            Self::IMacG4 => 2002,
+            Self::MacPro13 => 2013,
+            Self::ThinkPad => 1992,
+            Self::Spectrum => 1982,
+            Self::Cray1 => 1976,
+            Self::Alto => 1973,
+        }
+    }
+
     pub const fn label_key(self) -> &'static str {
         match self {
             Self::MacBook => "puppytwo.computer.shape.macbook",
@@ -196,6 +248,21 @@ pub const COMPUTER_COLORS: [u32; 8] = [
     0x5C8A8A, // Muted Teal
 ];
 
+/// Localization key for one of [`COMPUTER_COLORS`].
+pub const fn computer_color_label_key(color: u32) -> &'static str {
+    match color {
+        0x5F6670 => "puppytwo.computer.color.slate",
+        0x5D7D9C => "puppytwo.computer.color.steel",
+        0x8C71A8 => "puppytwo.computer.color.violet",
+        0x618F78 => "puppytwo.computer.color.sage",
+        0x9C7C57 => "puppytwo.computer.color.ochre",
+        0x9C616E => "puppytwo.computer.color.rose",
+        0x7A8C5C => "puppytwo.computer.color.olive",
+        0x5C8A8A => "puppytwo.computer.color.teal",
+        _ => "puppytwo.computer.color",
+    }
+}
+
 /// Cloud-computer auto-color order matching `v1.html` `QUIET[1..]` so the first
 /// Cloud Computer receives Steel Blue (`#5D7D9C`), then Muted Violet, Sage
 /// Green, Warm Ochre, Dusty Rose, Olive, Muted Teal, Slate.
@@ -210,6 +277,41 @@ const CLOUD_COLOR_ORDER: [u32; 8] = [
     0x5F6670,
 ];
 
+use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec, resolve_machine_livery};
+
+/// Sentinel stored in legacy [`ComputerIdentity::banner_color`] to explicitly
+/// keep the composer banner neutral gray instead of inheriting color.
+pub const BANNER_COLOR_NONE: u32 = 0;
+
+/// Per-computer banner appearance shown directly above the ADE initial
+/// new-chat composer (`launcher-place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ComputerBanner {
+    /// Clean neutral gray tray (no tint or pattern).
+    Neutral,
+    /// Soft tinted solid color banner (`0xRRGGBB`).
+    Color { color: u32 },
+    /// Procedural livery pattern (`camo`, `stars`, `tartan`, `topo`, `crackle`, `signal`) + seed.
+    Livery { family: LiveryFamily, seed: u32 },
+}
+
+impl ComputerBanner {
+    pub const fn livery_spec(self) -> Option<LiverySpec> {
+        match self {
+            Self::Livery { family, seed } => Some(LiverySpec { family, seed }),
+            _ => None,
+        }
+    }
+
+    pub const fn solid_color(self) -> Option<u32> {
+        match self {
+            Self::Color { color } => Some(color),
+            _ => None,
+        }
+    }
+}
+
 /// User-editable visual identity for one computer (`This Mac` or a Cloud Computer).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerIdentity {
@@ -219,6 +321,14 @@ pub struct ComputerIdentity {
     pub shape: ComputerShape,
     #[serde(default = "default_local_color")]
     pub color: u32,
+    /// Legacy explicit banner color (seamlessly migrated by [`Self::resolved_banner`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_color: Option<u32>,
+    /// Explicit per-computer composer banner appearance (`None` uses this
+    /// computer's default: deterministic per-computer livery on Cloud Computers,
+    /// calm neutral gray on `This Mac`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<ComputerBanner>,
 }
 
 fn default_local_color() -> u32 {
@@ -232,6 +342,8 @@ impl ComputerIdentity {
             name: None,
             shape: ComputerShape::detect_local(),
             color: COMPUTER_COLORS[0],
+            banner_color: None,
+            banner: None,
         }
     }
 
@@ -256,7 +368,48 @@ impl ComputerIdentity {
             name: None,
             shape,
             color,
+            banner_color: None,
+            banner: None,
         }
+    }
+
+    /// Effective per-computer composer banner appearance.
+    ///
+    /// Precedence:
+    /// 1. Explicit `banner` (`Neutral`, `Color`, or `Livery`).
+    /// 2. Legacy `banner_color` (`BANNER_COLOR_NONE` -> `Neutral`, `hex` -> `Color`).
+    /// 3. Per-computer default:
+    ///    - Cloud Computers: deterministic per-computer livery seeded by `computer_key`.
+    ///    - `This Mac`: calm `Neutral` gray (or `Color` if the user customized
+    ///      `This Mac`'s color away from default Slate).
+    pub fn resolved_banner(&self, computer_key: &str, hosted: bool) -> ComputerBanner {
+        if let Some(banner) = self.banner {
+            return banner;
+        }
+        if let Some(color) = self.banner_color {
+            return if color == BANNER_COLOR_NONE {
+                ComputerBanner::Neutral
+            } else {
+                ComputerBanner::Color { color }
+            };
+        }
+        if hosted {
+            let spec = resolve_machine_livery(computer_key, None, None);
+            ComputerBanner::Livery {
+                family: spec.family,
+                seed: spec.seed,
+            }
+        } else if self.color != COMPUTER_COLORS[0] {
+            ComputerBanner::Color { color: self.color }
+        } else {
+            ComputerBanner::Neutral
+        }
+    }
+
+    /// Sets an explicit per-computer banner and clears legacy `banner_color`.
+    pub fn set_banner(&mut self, banner: ComputerBanner) {
+        self.banner = Some(banner);
+        self.banner_color = None;
     }
 }
 
@@ -269,6 +422,7 @@ pub struct ComputerMark {
     busy: bool,
     still: bool,
     anim_id: Option<SharedString>,
+    ink_override: Option<(Rgba, bool)>,
 }
 
 impl ComputerMark {
@@ -280,6 +434,7 @@ impl ComputerMark {
             busy: false,
             still: false,
             anim_id: None,
+            ink_override: None,
         }
     }
 
@@ -289,6 +444,13 @@ impl ComputerMark {
 
     pub fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Overrides the silhouette fill color & surface polarity (used when
+    /// placing the icon directly on a patterned livery banner without a pill).
+    pub fn ink(mut self, color: Rgba, on_dark: bool) -> Self {
+        self.ink_override = Some((color, on_dark));
         self
     }
 
@@ -783,8 +945,13 @@ impl RenderOnce for ComputerMark {
         let shape = self.shape;
         let size = self.size;
         let scale = size / 24.;
-        let dark = cx.is_dark();
-        let body_color = theme::computer_mark_body(self.color, dark);
+        let (body_color, dark) = match self.ink_override {
+            Some((ink, on_dark)) => (ink, on_dark),
+            None => {
+                let dark = cx.is_dark();
+                (theme::computer_mark_body(self.color, dark), dark)
+            }
+        };
         let show_busy = self.busy && !self.still;
 
         let art = canvas(
@@ -851,8 +1018,10 @@ impl RenderOnce for ComputerMark {
 #[cfg(test)]
 mod tests {
     use super::{
-        COMPUTER_COLORS, ComputerIdentity, ComputerShape, ShapeLayer, build_shape_layers,
+        BANNER_COLOR_NONE, COMPUTER_COLORS, ComputerBanner, ComputerIdentity, ComputerShape,
+        ShapeLayer, build_shape_layers,
     };
+    use crate::workspace::cloud::livery::{LiveryFamily, resolve_machine_livery};
     use crate::theme;
     use gpui::{Point, point, px};
     use std::collections::HashSet;
@@ -876,6 +1045,103 @@ mod tests {
         assert_eq!(second.color, COMPUTER_COLORS[2]);
         assert_ne!(first.shape, second.shape);
         assert_ne!(first.color, second.color);
+    }
+
+    #[test]
+    fn banner_defaults_to_per_computer_livery_on_cloud_and_neutral_on_local() {
+        let mut local = ComputerIdentity::local_default();
+        assert_eq!(local.resolved_banner("local", false), ComputerBanner::Neutral);
+
+        // Explicit livery works on local too.
+        local.set_banner(ComputerBanner::Livery {
+            family: LiveryFamily::Stars,
+            seed: 4242,
+        });
+        assert_eq!(
+            local.resolved_banner("local", false),
+            ComputerBanner::Livery {
+                family: LiveryFamily::Stars,
+                seed: 4242,
+            }
+        );
+
+        // Explicit color & neutral overrides work on any computer.
+        local.set_banner(ComputerBanner::Color {
+            color: COMPUTER_COLORS[3],
+        });
+        assert_eq!(
+            local.resolved_banner("local", false),
+            ComputerBanner::Color {
+                color: COMPUTER_COLORS[3],
+            }
+        );
+        local.set_banner(ComputerBanner::Neutral);
+        assert_eq!(local.resolved_banner("local", false), ComputerBanner::Neutral);
+
+        // Cloud computers default to their own deterministic per-computer livery.
+        let cloud = ComputerIdentity::cloud_default(0, &HashSet::new(), &HashSet::new());
+        let expected_a = resolve_machine_livery("project-a", None, None);
+        let expected_b = resolve_machine_livery("project-b", None, None);
+        assert_eq!(
+            cloud.resolved_banner("project-a", true),
+            ComputerBanner::Livery {
+                family: expected_a.family,
+                seed: expected_a.seed,
+            }
+        );
+        assert_ne!(
+            cloud.resolved_banner("project-a", true),
+            cloud.resolved_banner("project-b", true),
+            "distinct cloud computers receive distinct per-computer default liveries"
+        );
+        assert_eq!(
+            cloud.resolved_banner("project-b", true),
+            ComputerBanner::Livery {
+                family: expected_b.family,
+                seed: expected_b.seed,
+            }
+        );
+
+        // Legacy serialized identities (without `banner` or with `banner_color`) deserialize cleanly.
+        let legacy: ComputerIdentity =
+            serde_json::from_str(r#"{"shape":"lisa","color":10255447}"#).expect("legacy json");
+        assert_eq!(legacy.banner, None);
+        assert!(matches!(
+            legacy.resolved_banner("project-lisa", true),
+            ComputerBanner::Livery { .. }
+        ));
+        let legacy_color: ComputerIdentity =
+            serde_json::from_str(r#"{"shape":"lisa","color":10255447,"banner_color":6393720}"#)
+                .expect("legacy banner_color json");
+        assert_eq!(
+            legacy_color.resolved_banner("project-lisa", true),
+            ComputerBanner::Color { color: 0x618F78 }
+        );
+        let legacy_none: ComputerIdentity =
+            serde_json::from_str(&format!(
+                r#"{{"shape":"lisa","color":10255447,"banner_color":{BANNER_COLOR_NONE}}}"#
+            ))
+            .expect("legacy banner_color=0 json");
+        assert_eq!(
+            legacy_none.resolved_banner("project-lisa", true),
+            ComputerBanner::Neutral
+        );
+
+        // Round-trip serialization of explicit `ComputerBanner::Livery`.
+        let mut custom = cloud.clone();
+        custom.set_banner(ComputerBanner::Livery {
+            family: LiveryFamily::Topo,
+            seed: 1337,
+        });
+        let encoded = serde_json::to_string(&custom).expect("serialize");
+        let decoded: ComputerIdentity = serde_json::from_str(&encoded).expect("deserialize");
+        assert_eq!(
+            decoded.resolved_banner("project-a", true),
+            ComputerBanner::Livery {
+                family: LiveryFamily::Topo,
+                seed: 1337,
+            }
+        );
     }
 
     #[test]

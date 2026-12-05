@@ -861,6 +861,22 @@ impl Library {
         self.dismiss_cloud_sessions(&card);
         true
     }
+    /// Removes a deleted Cloud Computer's spaces, cards, custom appearance
+    /// identity, and dismissed-session tombstones, returning removed cards so
+    /// the caller can close any open tabs belonging to them.
+    pub fn remove_cloud_machine(&mut self, project_id: &str) -> Vec<Card> {
+        let machine = Machine::Cloud(project_id.to_owned());
+        self.spaces.retain(|s| s.machine != machine);
+        let (removed, kept): (Vec<Card>, Vec<Card>) = std::mem::take(&mut self.cards)
+            .into_iter()
+            .partition(|c| c.machine == machine);
+        self.cards = kept;
+        self.computer_identities.remove(project_id);
+        self.dismissed_cloud
+            .retain(|entry| entry.project_id != project_id);
+        removed
+    }
+
     /// Removes a Space and all of its cards from the sidebar.
     pub fn remove_space(&mut self, id: &str) -> bool {
         let Some(at) = self.spaces.iter().position(|s| s.id == id) else {

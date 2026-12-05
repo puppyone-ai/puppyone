@@ -187,7 +187,7 @@ impl AgentSidebar {
             .mx(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .mt(px(2.))
             .mb(px(4.))
-            .h(px(HEADING_HEIGHT))
+            .h(px(SEARCH_HEIGHT))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + 2.))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
             .gap(px(4.))
@@ -292,6 +292,7 @@ impl AgentSidebar {
         ink: Rgba,
         count: Option<AnyElement>,
         disclosure: Option<(bool, motion::DisclosureFrame)>,
+        on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         trailing: Vec<AnyElement>,
         actions: Vec<AnyElement>,
         t: &Theme,
@@ -300,11 +301,28 @@ impl AgentSidebar {
         let has_actions = !actions.is_empty();
         let chevron = disclosure.map(|(is_folded, frame)| {
             let selector = format!("agent-sidebar-machine-chevron-{key}");
+            let chevron_hover = t.selected;
             div()
+                .id(SharedString::from(format!(
+                    "agent-sidebar-machine-chevron-btn-{key}"
+                )))
                 .debug_selector(move || selector.clone())
                 .flex_shrink_0()
+                .size(px(20.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(theme::clickable_cursor())
                 .when(!is_folded && !frame.animating, |d| {
-                    d.invisible().group_hover(group.clone(), |s| s.visible())
+                    d.opacity(0.45)
+                        .group_hover(group.clone(), |s| s.opacity(1.0))
+                })
+                .hover(move |s| s.bg(chevron_hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_toggle(event, window, cx);
                 })
                 .child(
                     Icon::new("chevron-right")
@@ -315,16 +333,19 @@ impl AgentSidebar {
                         .group_hover_color(group.clone(), t.muted),
                 )
         });
+        let row_hover = t.hover;
         h_flex()
             .id(group.clone())
             .group(group.clone())
             .relative()
             .flex_shrink_0()
-            .h(px(HEADING_HEIGHT))
+            .h(px(theme::control()))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
             .gap(px(AVATAR_GAP))
             .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .hover(move |s| s.bg(row_hover))
             .text_size(px(theme::ty().left.content))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
@@ -628,6 +649,7 @@ impl AgentSidebar {
                     Icon::new("plus").small().stroke(1.8),
                 )
                 .label(tr("puppytwo.sidebar.newChatHere"))
+                .no_tooltip()
                 .on_click(cx.listener(move |s, _, window, cx| {
                     cx.stop_propagation();
                     s.new_session(Some(new_in.clone()), window, cx);
@@ -637,6 +659,7 @@ impl AgentSidebar {
                     "agent-sidebar-space-more-{space_id}"
                 )))
                 .label(tr("puppytwo.sidebar.more"))
+                .no_tooltip()
                 .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     s.open_menu(MenuTarget::Space(menu_for.clone()), e.position(), cx);
@@ -893,6 +916,7 @@ impl AgentSidebar {
                     Icon::new("plus").small().stroke(1.8),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
+                .no_tooltip()
                 .on_click(cx.listener(|s, _, window, cx| {
                     cx.stop_propagation();
                     s.new_local_chat(window, cx);
@@ -908,6 +932,10 @@ impl AgentSidebar {
             .clone()
             .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
             .into();
+        let on_toggle = cx.listener(|s, _, _, cx| {
+            s.local_folded = !s.local_folded;
+            s.mark_dirty(cx);
+        });
         Self::machine_heading(
             key,
             mark,
@@ -915,6 +943,7 @@ impl AgentSidebar {
             theme::sidebar_machine_name(identity.color, t.dark),
             count,
             Some((is_folded, frame)),
+            on_toggle,
             trailing,
             vec![new_chat],
             t,
@@ -931,8 +960,13 @@ impl AgentSidebar {
             }),
         )
         .on_click(cx.listener(|s, _, _, cx| {
-            s.local_folded = !s.local_folded;
-            s.mark_dirty(cx);
+            s.menu = None;
+            s.customizing = None;
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine: Machine::Local,
+                surface: InspectComputerSurface::Files,
+                new_chat: true,
+            });
         }))
     }
 
@@ -1000,6 +1034,7 @@ impl AgentSidebar {
                     Icon::new("plus").small().stroke(1.8),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
+                .no_tooltip()
                 .on_click(cx.listener(move |s, _, window, cx| {
                     cx.stop_propagation();
                     s.new_cloud_chat(new_chat_id.clone(), window, cx);
@@ -1016,7 +1051,16 @@ impl AgentSidebar {
             .unwrap_or_else(|| entry.name.clone())
             .into();
         let selector = format!("agent-sidebar-cloud-project-{}", entry.id);
-        let (click_id, right_id) = (entry.id.clone(), entry.id.clone());
+        let arrive_alpha = if pinned {
+            0.
+        } else {
+            self.arrival_alpha(&entry.id)
+        };
+        let (toggle_id, inspect_id, right_id) =
+            (entry.id.clone(), entry.id.clone(), entry.id.clone());
+        let on_toggle = cx.listener(move |s, _, _, cx| {
+            s.toggle_cloud_project_folded(toggle_id.clone(), !is_folded, cx);
+        });
         Self::machine_heading(
             &key,
             mark,
@@ -1024,10 +1068,14 @@ impl AgentSidebar {
             theme::sidebar_machine_name(identity.color, t.dark),
             count,
             Some((is_folded, frame)),
+            on_toggle,
             trailing,
             vec![new_chat],
             t,
         )
+        .when(arrive_alpha > 0.005, |d| {
+            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+        })
         .when(!pinned, |d| d.debug_selector(move || selector.clone()))
         .cursor(theme::clickable_cursor())
         .on_mouse_down(
@@ -1038,7 +1086,13 @@ impl AgentSidebar {
             }),
         )
         .on_click(cx.listener(move |s, _, _, cx| {
-            s.toggle_cloud_project_folded(click_id.clone(), !is_folded, cx);
+            s.menu = None;
+            s.customizing = None;
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine: Machine::Cloud(inspect_id.clone()),
+                surface: InspectComputerSurface::Files,
+                new_chat: true,
+            });
         }))
     }
 
@@ -1143,9 +1197,11 @@ impl AgentSidebar {
     /// or animated changed.
     pub(super) fn ensure_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let row_stride = theme::sidebar_stride();
+        let heading_height = theme::control();
         if !self.layout_dirty
             && !self.motion.is_running()
             && (self.layout.row_stride - row_stride).abs() < 0.01
+            && (self.layout.heading_height - heading_height).abs() < 0.01
         {
             return;
         }
@@ -1188,6 +1244,7 @@ impl AgentSidebar {
                 active_hosted.as_deref(),
                 query,
                 row_stride,
+                heading_height,
                 cx,
             )
         };
@@ -1195,6 +1252,7 @@ impl AgentSidebar {
         self.layout = next_layout;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_layout(
         &self,
         s: &Sessions,
@@ -1202,6 +1260,7 @@ impl AgentSidebar {
         active_hosted: Option<&str>,
         query: Option<&str>,
         row_stride: f32,
+        heading_height: f32,
         cx: &Context<Self>,
     ) -> SidebarLayout {
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
@@ -1211,7 +1270,7 @@ impl AgentSidebar {
             .cloned()
             .unwrap_or_else(ComputerIdentity::local_default);
 
-        let mut builder = LayoutBuilder::new(row_stride);
+        let mut builder = LayoutBuilder::new(row_stride, heading_height);
         let mut display_index = 0usize;
         let mut has_prev_block = false;
 
@@ -1233,7 +1292,7 @@ impl AgentSidebar {
                 let heading_top = builder.cursor_y() + top_pad;
                 builder.push_row(
                     "machine:local".into(),
-                    top_pad + HEADING_HEIGHT,
+                    top_pad + heading_height,
                     SidebarRowKind::MachineHeading {
                         machine_idx,
                         top_pad,
@@ -1286,7 +1345,7 @@ impl AgentSidebar {
                                 } else {
                                     "cloud:loading".into()
                                 },
-                                top_pad + HEADING_HEIGHT,
+                                top_pad + heading_height,
                                 SidebarRowKind::CloudStatusBanner { failed, top_pad },
                             );
                         }
@@ -1318,7 +1377,7 @@ impl AgentSidebar {
                     let heading_top = builder.cursor_y() + top_pad;
                     builder.push_row(
                         format!("machine:{}", entry.id),
-                        top_pad + HEADING_HEIGHT,
+                        top_pad + heading_height,
                         SidebarRowKind::MachineHeading {
                             machine_idx,
                             top_pad,
@@ -1354,7 +1413,7 @@ impl AgentSidebar {
         if query.is_some() && display_index == 0 {
             builder.push_row(
                 "search:no-matches".into(),
-                HEADING_HEIGHT,
+                SEARCH_HEIGHT,
                 SidebarRowKind::NoMatches,
             );
         }
@@ -1709,6 +1768,7 @@ impl AgentSidebar {
                         theme::sidebar_machine_ink(t.dark),
                         None,
                         None,
+                        |_, _, _| {},
                         Vec::new(),
                         Vec::new(),
                         t,
@@ -1727,6 +1787,7 @@ impl AgentSidebar {
                         theme::sidebar_machine_ink(t.dark),
                         None,
                         None,
+                        |_, _, _| {},
                         vec![
                             Spinner::new(
                                 "agent-sidebar-cloud-loading-spinner",
@@ -1872,7 +1933,7 @@ impl AgentSidebar {
                     div()
                         .id("agent-sidebar-no-matches")
                         .debug_selector(|| "agent-sidebar-no-matches".into())
-                        .h(px(HEADING_HEIGHT))
+                        .h(px(SEARCH_HEIGHT))
                         .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + 2.))
                         .flex()
                         .items_center()
@@ -1906,7 +1967,7 @@ impl AgentSidebar {
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(HEADING_HEIGHT))
+                .h(px(theme::control()))
                 .overflow_hidden()
                 .child(
                     div()

@@ -46,6 +46,7 @@ struct CloudWatch {
 pub(crate) struct MachinePool {
     hosted: HostedChats,
     states: HashMap<String, ConnectionState>,
+    boot_stages: HashMap<String, crate::workspace::cloud::opening::BootStage>,
     watches: HashMap<String, CloudWatch>,
     next_generation: u64,
 }
@@ -60,8 +61,11 @@ impl MachinePool {
         }
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         let generation = self.next_generation;
-        self.states
-            .insert(project_id.to_owned(), ConnectionState::Connecting { generation });
+        self.states.insert(
+            project_id.to_owned(),
+            ConnectionState::Connecting { generation },
+        );
+        self.boot_stages.remove(project_id);
         generation
     }
 
@@ -96,6 +100,7 @@ impl MachinePool {
         let project_id = target.project.clone();
         let (hub, isolated_root) = self.hosted.register(target, published);
         self.ensure_watch(&project_id, &hub, wake);
+        self.boot_stages.remove(&project_id);
         self.states.insert(project_id, ConnectionState::Live);
         (hub, isolated_root)
     }
@@ -137,8 +142,11 @@ impl MachinePool {
         if self.is_live(project_id) {
             return;
         }
-        self.states
-            .insert(project_id.to_owned(), ConnectionState::Failed(reason.into()));
+        self.boot_stages.remove(project_id);
+        self.states.insert(
+            project_id.to_owned(),
+            ConnectionState::Failed(reason.into()),
+        );
     }
 
     /// Cancels an in-flight `Connecting` attempt for `project_id` (leaves an
@@ -148,18 +156,43 @@ impl MachinePool {
             self.states.get(project_id),
             Some(ConnectionState::Connecting { .. })
         ) {
-            self.states.insert(project_id.to_owned(), ConnectionState::Cold);
+            self.boot_stages.remove(project_id);
+            self.states
+                .insert(project_id.to_owned(), ConnectionState::Cold);
         }
     }
 
     /// Cancels all in-flight `Connecting` attempts (e.g. when returning to
     /// `This Mac` before a Cloud handshake completes), preserving `Live` Hubs.
     pub(crate) fn cancel_all_connecting(&mut self) {
-        for state in self.states.values_mut() {
+        for (project_id, state) in self.states.iter_mut() {
             if matches!(state, ConnectionState::Connecting { .. }) {
                 *state = ConnectionState::Cold;
+                self.boot_stages.remove(project_id);
             }
         }
+    }
+
+    pub(crate) fn set_boot_stage(
+        &mut self,
+        project_id: &str,
+        stage: crate::workspace::cloud::opening::BootStage,
+    ) -> bool {
+        if self.is_live(project_id) {
+            return false;
+        }
+        if self.boot_stages.get(project_id) == Some(&stage) {
+            return false;
+        }
+        self.boot_stages.insert(project_id.to_owned(), stage);
+        true
+    }
+
+    pub(crate) fn boot_stage(
+        &self,
+        project_id: &str,
+    ) -> Option<crate::workspace::cloud::opening::BootStage> {
+        self.boot_stages.get(project_id).copied()
     }
 
     /// Current Compute-Plane FSM state of `project_id` (`Cold` = Sleeping,
@@ -233,6 +266,16 @@ impl MachinePool {
         self.hosted.attach_workspace(project_id, workspace, cx);
     }
 
+    /// Drops a single deleted Cloud Machine's watcher, connection FSM state,
+    /// and warm Hub without disturbing any other warm Cloud Machine.
+    pub(crate) fn forget(&mut self, project_id: &str) {
+        if let Some(watch) = self.watches.remove(project_id) {
+            (watch.unwatch)();
+        }
+        self.states.remove(project_id);
+        self.hosted.remove_project(project_id);
+    }
+
     /// Drops every warm Hub and watcher (used on sign-out / account change).
     pub(crate) fn clear_all(&mut self) {
         for (_, watch) in self.watches.drain() {
@@ -296,7 +339,11 @@ impl MachinePool {
     }
 
     /// Looks up a cached Cloud conversation `session_id` on `project_id`.
-    pub(crate) fn session_for_project(&self, project_id: &str, session_id: &str) -> Option<Session> {
+    pub(crate) fn session_for_project(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> Option<Session> {
         self.hosted.session_for_project(project_id, session_id)
     }
 

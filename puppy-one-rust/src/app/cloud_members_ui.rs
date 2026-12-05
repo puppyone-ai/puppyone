@@ -26,6 +26,22 @@ const MAX_FACES: usize = 3;
 const FACE_SIZE: f32 = 20.;
 const POPOVER_WIDTH: f32 = 280.;
 const POPOVER_PRIORITY: usize = 3;
+const AVATAR_ENTER_MS: u64 = 240;
+const AVATAR_EXIT_MS: u64 = 160;
+const AVATAR_ENTER_SIZE: f32 = 16.;
+const AVATAR_SLIDE_PX: f32 = 4.;
+
+fn avatar_ease_out(t: f32) -> f32 {
+    crate::ui::motion::cubic_bezier(0.22, 1., 0.36, 1., t)
+}
+
+fn avatar_ease_in(t: f32) -> f32 {
+    crate::ui::motion::cubic_bezier(0.4, 0., 1., 1., t)
+}
+
+fn avatar_motion_reduced(cx: &App) -> bool {
+    cx.reduce_motion() || crate::platform::accessibility::reduce_motion()
+}
 
 /// Where a Header or tray member-faces pill sits, so its popover hangs under it.
 pub(in crate::app) type MembersAnchor = Rc<Cell<Bounds<Pixels>>>;
@@ -51,7 +67,7 @@ pub(in crate::app) fn member_faces_pill(
     let plate = livery_plate(t.dark);
     let shown = online.len().min(MAX_FACES);
     let overflow = online.len().saturating_sub(MAX_FACES);
-    let still = crate::platform::accessibility::reduce_motion();
+    let still = avatar_motion_reduced(cx);
 
     let mut stack = h_flex().items_center();
     for (idx, member) in online.iter().take(shown).enumerate() {
@@ -71,7 +87,7 @@ pub(in crate::app) fn member_faces_pill(
             .text_size(px(10.5))
             .line_height(px(10.5))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(Rgba { r: 1., g: 1., b: 1., a: 1. })
+            .text_color(theme::on_solid())
             .child(member.initial());
 
         if member.working {
@@ -97,28 +113,47 @@ pub(in crate::app) fn member_faces_pill(
             };
             face = face.child(ring_el);
         }
-        stack = stack.child(face);
+        let face_el: AnyElement = if still {
+            face.into_any_element()
+        } else {
+            face.with_animation(
+                SharedString::from(format!("{selector}-face-{}", member.user_id)),
+                Animation::new(Duration::from_millis(AVATAR_ENTER_MS)).with_easing(avatar_ease_out),
+                |d, delta| d.opacity(delta),
+            )
+            .into_any_element()
+        };
+        stack = stack.child(face_el);
     }
 
     if overflow > 0 {
-        stack = stack.child(
-            div()
-                .flex_none()
-                .size(px(FACE_SIZE))
-                .ml(px(-3.))
-                .rounded_full()
-                .bg(theme::mix(t.text, t.canvas, 0.12))
-                .border(px(1.5))
-                .border_color(plate.solid)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(9.5))
-                .line_height(px(10.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text)
-                .child(format!("+{overflow}")),
-        );
+        let more = div()
+            .flex_none()
+            .size(px(FACE_SIZE))
+            .ml(px(-3.))
+            .rounded_full()
+            .bg(theme::mix(t.text, t.canvas, 0.12))
+            .border(px(1.5))
+            .border_color(plate.solid)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(9.5))
+            .line_height(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text)
+            .child(format!("+{overflow}"));
+        let more_el: AnyElement = if still {
+            more.into_any_element()
+        } else {
+            more.with_animation(
+                SharedString::from(format!("{selector}-overflow")),
+                Animation::new(Duration::from_millis(AVATAR_ENTER_MS)).with_easing(avatar_ease_out),
+                |d, delta| d.opacity(delta),
+            )
+            .into_any_element()
+        };
+        stack = stack.child(more_el);
     }
 
     let tip = format!(
@@ -133,45 +168,58 @@ pub(in crate::app) fn member_faces_pill(
         ),
     );
     let writer = anchor;
-    Some(
-        h_flex()
-            .id(id)
-            .debug_selector(move || selector.into())
-            .relative()
-            .flex_none()
-            .h(px(26.))
-            .pl(px(7.))
-            .pr(px(5.))
-            .items_center()
-            .rounded_full()
-            .bg(plate.bg)
-            .border(px(0.5))
-            .border_color(plate.edge)
-            .shadow(plate.shadow)
-            .cursor(theme::clickable_cursor())
-            .tooltip(tooltip(tip))
-            .child(stack)
-            .child(
-                canvas(move |bounds, _, _| writer.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                on_toggle(event, window, cx);
-            })
-            .into_any_element(),
-    )
+    let pill = h_flex()
+        .id(id)
+        .debug_selector(move || selector.into())
+        .relative()
+        .flex_none()
+        .h(px(26.))
+        .pl(px(7.))
+        .pr(px(5.))
+        .items_center()
+        .rounded_full()
+        .bg(plate.bg)
+        .border(px(0.5))
+        .border_color(plate.edge)
+        .shadow(plate.shadow)
+        .cursor(theme::clickable_cursor())
+        .tooltip(tooltip(tip))
+        .child(stack)
+        .child(
+            canvas(move |bounds, _, _| writer.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_toggle(event, window, cx);
+        });
+    Some(if still {
+        pill.into_any_element()
+    } else {
+        pill.with_animation(
+            SharedString::from(format!("{selector}-enter")),
+            Animation::new(Duration::from_millis(AVATAR_ENTER_MS)).with_easing(avatar_ease_out),
+            |d, delta| {
+                d.left(px(AVATAR_SLIDE_PX * (1. - delta)))
+                    .opacity(delta)
+            },
+        )
+        .into_any_element()
+    })
 }
 
 /// Bare borderless user avatar(s) placed directly at the top-right edge above
 /// the ADE View Cloud Chat composer — no outer capsule container, no ring or
-/// border around each avatar circle. Clicking still opens the member popover.
+/// border around each avatar circle. Each face enters smoothly inside a fixed
+/// slot keyed by `(anim_scope, user_id)` so switching between Cloud Computers
+/// keeps the signed-in user rock-steady while newly appearing faces glide in.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn member_faces_bare(
     id: impl Into<ElementId>,
     selector: &'static str,
+    anim_scope: u64,
     members: &[WorkbenchMemberPresence],
     space_name: &str,
     anchor: MembersAnchor,
@@ -183,49 +231,96 @@ pub(in crate::app) fn member_faces_bare(
         return None;
     }
     let t = cx.palette();
+    let still = avatar_motion_reduced(cx);
     let shown = online.len().min(MAX_FACES);
     let overflow = online.len().saturating_sub(MAX_FACES);
 
     let mut row = h_flex().items_center().gap(px(4.));
     for member in online.iter().take(shown) {
         let bg = livery_rgba(member.avatar_rgb(), 1.0);
+        let circle = div()
+            .relative()
+            .flex_none()
+            .size(px(FACE_SIZE))
+            .rounded_full()
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(10.5))
+            .line_height(px(10.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::on_solid())
+            .child(member.initial());
+        let animated: AnyElement = if still {
+            circle.into_any_element()
+        } else {
+            circle
+                .with_animation(
+                    SharedString::from(format!(
+                        "{selector}-{anim_scope}-face-{}",
+                        member.user_id
+                    )),
+                    Animation::new(Duration::from_millis(AVATAR_ENTER_MS))
+                        .with_easing(avatar_ease_out),
+                    |d, delta| {
+                        let size = AVATAR_ENTER_SIZE + (FACE_SIZE - AVATAR_ENTER_SIZE) * delta;
+                        d.size(px(size))
+                            .left(px(AVATAR_SLIDE_PX * (1. - delta)))
+                            .opacity(delta)
+                    },
+                )
+                .into_any_element()
+        };
         row = row.child(
             div()
                 .flex_none()
                 .size(px(FACE_SIZE))
-                .rounded_full()
-                .bg(bg)
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.5))
-                .line_height(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Rgba {
-                    r: 1.,
-                    g: 1.,
-                    b: 1.,
-                    a: 1.,
-                })
-                .child(member.initial()),
+                .child(animated),
         );
     }
 
     if overflow > 0 {
+        let more = div()
+            .relative()
+            .flex_none()
+            .size(px(FACE_SIZE))
+            .rounded_full()
+            .bg(theme::mix(t.text, t.canvas, 0.12))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(9.5))
+            .line_height(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text)
+            .child(format!("+{overflow}"));
+        let animated: AnyElement = if still {
+            more.into_any_element()
+        } else {
+            more.with_animation(
+                SharedString::from(format!("{selector}-{anim_scope}-overflow")),
+                Animation::new(Duration::from_millis(AVATAR_ENTER_MS)).with_easing(avatar_ease_out),
+                |d, delta| {
+                    let size = AVATAR_ENTER_SIZE + (FACE_SIZE - AVATAR_ENTER_SIZE) * delta;
+                    d.size(px(size))
+                        .left(px(AVATAR_SLIDE_PX * (1. - delta)))
+                        .opacity(delta)
+                },
+            )
+            .into_any_element()
+        };
         row = row.child(
             div()
                 .flex_none()
                 .size(px(FACE_SIZE))
-                .rounded_full()
-                .bg(theme::mix(t.text, t.canvas, 0.12))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(9.5))
-                .line_height(px(10.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text)
-                .child(format!("+{overflow}")),
+                .child(animated),
         );
     }
 
@@ -250,6 +345,7 @@ pub(in crate::app) fn member_faces_bare(
             .pr(px(2.))
             .items_center()
             .cursor(theme::clickable_cursor())
+            .hover(|s| s.opacity(0.84))
             .tooltip(tooltip(tip))
             .child(row)
             .child(
@@ -262,6 +358,118 @@ pub(in crate::app) fn member_faces_bare(
                 cx.stop_propagation();
                 on_toggle(event, window, cx);
             })
+            .into_any_element(),
+    )
+}
+
+/// Non-interactive fade-and-glide exit ghost rendered briefly when switching
+/// from a Cloud Computer back to `This Mac` so the right-side user avatar exits
+/// smoothly instead of snapping away.
+pub(in crate::app) fn member_faces_bare_exiting(
+    anim_scope: u64,
+    exit_gen: u64,
+    members: &[WorkbenchMemberPresence],
+    cx: &App,
+) -> Option<AnyElement> {
+    if avatar_motion_reduced(cx) {
+        return None;
+    }
+    let online: Vec<&WorkbenchMemberPresence> = members.iter().filter(|m| m.here).collect();
+    if online.is_empty() {
+        return None;
+    }
+    let t = cx.palette();
+    let shown = online.len().min(MAX_FACES);
+    let overflow = online.len().saturating_sub(MAX_FACES);
+
+    let mut row = h_flex().items_center().gap(px(4.));
+    for member in online.iter().take(shown) {
+        let bg = livery_rgba(member.avatar_rgb(), 1.0);
+        let circle = div()
+            .relative()
+            .flex_none()
+            .size(px(FACE_SIZE))
+            .rounded_full()
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(10.5))
+            .line_height(px(10.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::on_solid())
+            .child(member.initial())
+            .with_animation(
+                SharedString::from(format!(
+                    "launcher-cloud-members-exit-{anim_scope}-{exit_gen}-{}",
+                    member.user_id
+                )),
+                Animation::new(Duration::from_millis(AVATAR_EXIT_MS)).with_easing(avatar_ease_in),
+                |d, delta| {
+                    let keep = 1. - delta;
+                    let size = AVATAR_ENTER_SIZE + (FACE_SIZE - AVATAR_ENTER_SIZE) * keep;
+                    d.size(px(size))
+                        .left(px(AVATAR_SLIDE_PX * delta))
+                        .opacity(keep)
+                },
+            );
+        row = row.child(
+            div()
+                .flex_none()
+                .size(px(FACE_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(circle),
+        );
+    }
+
+    if overflow > 0 {
+        let more = div()
+            .relative()
+            .flex_none()
+            .size(px(FACE_SIZE))
+            .rounded_full()
+            .bg(theme::mix(t.text, t.canvas, 0.12))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(9.5))
+            .line_height(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text)
+            .child(format!("+{overflow}"))
+            .with_animation(
+                SharedString::from(format!(
+                    "launcher-cloud-members-exit-{anim_scope}-{exit_gen}-overflow"
+                )),
+                Animation::new(Duration::from_millis(AVATAR_EXIT_MS)).with_easing(avatar_ease_in),
+                |d, delta| {
+                    let keep = 1. - delta;
+                    let size = AVATAR_ENTER_SIZE + (FACE_SIZE - AVATAR_ENTER_SIZE) * keep;
+                    d.size(px(size))
+                        .left(px(AVATAR_SLIDE_PX * delta))
+                        .opacity(keep)
+                },
+            );
+        row = row.child(
+            div()
+                .flex_none()
+                .size(px(FACE_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(more),
+        );
+    }
+
+    Some(
+        h_flex()
+            .relative()
+            .flex_none()
+            .pr(px(2.))
+            .items_center()
+            .child(row)
             .into_any_element(),
     )
 }

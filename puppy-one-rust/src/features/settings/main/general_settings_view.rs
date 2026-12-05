@@ -76,7 +76,6 @@ impl SettingsWorkspaceSurface {
                 Button::new("copy-build")
                     .icon(if copied { "check" } else { "copy" })
                     .accessibility_label(copy_label)
-                    .tooltip(copy_label)
                     // `.desktop-build-version-copy`: a 28px square.
                     .w(px(28.))
                     .px(px(0.))
@@ -96,7 +95,6 @@ impl SettingsWorkspaceSurface {
             )
             .checked(update.as_ref().is_none_or(|u| u.automatically_download))
             .disabled(!usable)
-            .tooltip(tr("updates.settings.autoDownload.detail"))
             .on_change(|enabled, _, cx| {
                 if let Some(updates) = crate::features::updates::global(cx) {
                     // The service reports persistence errors and leaves the switch unchanged.
@@ -122,7 +120,6 @@ impl SettingsWorkspaceSurface {
                     .icon(icon)
                     .label(action.label.clone())
                     .accessibility_label(format!("{}. {detail}", action.label))
-                    .tooltip(detail)
                     .disabled(!action.enabled)
                     .on_click(move |_, _, cx| {
                         if let Some(updates) = crate::features::updates::global(cx) {

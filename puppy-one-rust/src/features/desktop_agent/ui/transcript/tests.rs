@@ -731,7 +731,12 @@ fn a_long_conversation_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
     show(&view, answers((0..2_000).map(|i| format!("Row {i}"))), cx);
     draw(cx);
     let ids: Vec<String> = view.read_with(cx, |v, _| {
-        v.model.borrow().rows.iter().map(|r| r.row.id.clone()).collect()
+        v.model
+            .borrow()
+            .rows
+            .iter()
+            .map(|r| r.row.id.clone())
+            .collect()
     });
     assert_eq!(ids.len(), 2_000);
     let drawn: Vec<&String> = ids
@@ -814,7 +819,12 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
         let rows: Vec<String> = view.read_with(cx, |v, _| {
-            v.model.borrow().rows.iter().map(|row| row.row.id.clone()).collect()
+            v.model
+                .borrow()
+                .rows
+                .iter()
+                .map(|row| row.row.id.clone())
+                .collect()
         });
         rows.into_iter()
             .filter(|id| {
@@ -834,7 +844,9 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
             AgentProjection::project(&actor.snapshot().display, None).unwrap()
         };
         let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
-        view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = reduce_motion);
+        view.update(cx, |v, _| {
+            v.model.borrow_mut().reduce_motion = reduce_motion
+        });
         show(&view, answer(0), cx);
         assert!(
             entering(&view, cx).is_empty(),
@@ -879,7 +891,12 @@ fn loading_frame_then_saved_transcript_never_flashes_tools_or_answers(cx: &mut T
     cx.update(gpui_kit::init);
     let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
         let rows: Vec<String> = view.read_with(cx, |v, _| {
-            v.model.borrow().rows.iter().map(|row| row.row.id.clone()).collect()
+            v.model
+                .borrow()
+                .rows
+                .iter()
+                .map(|row| row.row.id.clone())
+                .collect()
         });
         rows.into_iter()
             .filter(|id| {
@@ -1027,14 +1044,14 @@ fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summ
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     actor
         .dispatch(json!({"type": "command.received", "command": {
-            "commandId": "short-1", "operationId": "op-s1", "kind": "start", "status": "dispatching",
-            "userMessageId": "client-s1", "intentFingerprint": "fp-s1",
-            "intent": {
-                "prompt": "你好",
-                "promptMentions": [],
-                "referenceDisplays": [],
-                "model": null, "effort": null, "mode": null
-            }}}))
+        "commandId": "short-1", "operationId": "op-s1", "kind": "start", "status": "dispatching",
+        "userMessageId": "client-s1", "intentFingerprint": "fp-s1",
+        "intent": {
+            "prompt": "你好",
+            "promptMentions": [],
+            "referenceDisplays": [],
+            "model": null, "effort": null, "mode": null
+        }}}))
         .unwrap();
     present(&view, &actor, cx);
     draw(cx);
@@ -1174,7 +1191,9 @@ fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summ
         cx.debug_bounds("agent-turn-timeline-chart").is_some(),
         "clicking Worked for expands the swimlane timeline"
     );
-    std::thread::sleep(crate::ui::motion::DISCLOSURE_DURATION + std::time::Duration::from_millis(25));
+    std::thread::sleep(
+        crate::ui::motion::DISCLOSURE_DURATION + std::time::Duration::from_millis(25),
+    );
     draw(cx);
     let table_btn = cx
         .debug_bounds("agent-turn-timeline-table-toggle")
@@ -1437,9 +1456,7 @@ fn timeline_card_and_bars_keep_full_width_on_every_animation_frame(cx: &mut Test
 }
 
 #[gpui::test]
-fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(
-    cx: &mut TestAppContext,
-) {
+fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
@@ -1449,7 +1466,8 @@ fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(
     });
 
     let raw_prompt = "antigravity这个是咋回事？";
-    let raw_markdown = "Antigravity 连接失败，显示 `No Model Selected`。\n\n**修复步骤**：先按 `⌘Q` 退出。";
+    let raw_markdown =
+        "Antigravity 连接失败，显示 `No Model Selected`。\n\n**修复步骤**：先按 `⌘Q` 退出。";
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     for event in [
         json!({

@@ -32,8 +32,8 @@ impl HistoryBrowser {
                             .child(question),
                     )
                     .child(
-                        div()
-                            .id("history-permission-allow")
+                        gpui_kit::base::Button::new("history-permission-allow")
+                            .accessibility_label(tr("agent.history.permission.allowAria"))
                             .debug_selector(|| "history-permission-allow".into())
                             .h(px(theme::control()))
                             .px(px(14.))
@@ -49,7 +49,6 @@ impl HistoryBrowser {
                             .line_height(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .hover(move |s| s.border_color(selected).bg(selected))
-                            .tooltip(tooltip(tr("agent.history.permission.allowAria")))
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(HistoryBrowserEvent::Allow)),
                             )

@@ -24,7 +24,9 @@ use crate::{
     platform::local_computers::Record,
     theme::{self, metric},
     ui::appearance::ActiveAppearance,
-    workspace::cloud::sandbox::{CloudSandbox, SandboxSettings, SandboxTarget, ScreenAvailability},
+    workspace::cloud::sandbox::{
+        CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability,
+    },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
@@ -32,7 +34,11 @@ use keys::{InputState, map_pointer};
 use motion::{Place, Pose, ScreenMotion, Shown};
 use rfb::RfbCommand;
 pub use stage::ScreenState;
-use std::{cell::RefCell, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudScreenEvent {
@@ -55,13 +61,15 @@ pub(super) enum StreamPhase {
 pub struct ScreenLayout {
     /// The main area.
     stage: Rect,
-    /// The live screen, while there is a picture.
+    /// The live screen (or powered-off sleeping monitor), while a surface shows.
     shown: Option<Shown>,
+    /// Short-lived visual effects (shutter flash, display power fade, breathing LED).
+    effects_active: bool,
 }
 impl ScreenLayout {
-    /// The screen is moving: the window draws the next frame.
+    /// The screen is moving or running a live effect: the window draws the next frame.
     pub fn moving(&self) -> bool {
-        self.shown.is_some_and(|s| s.moving)
+        self.shown.is_some_and(|s| s.moving) || self.effects_active
     }
     /// The screen moves to or from the main area: native web content there
     /// hides until it lands.
@@ -86,6 +94,8 @@ pub struct CloudScreen {
     /// Sampled once per painted frame by the window (`ScreenMotion`).
     motion: RefCell<ScreenMotion>,
     saving: bool,
+    open_after_install: bool,
+    last_error: Option<SandboxError>,
     phase: StreamPhase,
     generation: u64,
     reconnect_delay: Duration,
@@ -94,6 +104,25 @@ pub struct CloudScreen {
     command_tx: Option<async_channel::Sender<RfbCommand>>,
     frame_image: Option<Arc<RenderImage>>,
     frame_dims: Option<(u32, u32)>,
+    /// Remembers the remote desktop aspect while the display is asleep (VNC paused).
+    last_frame_dims: Option<(u32, u32)>,
+    /// User-selected desktop resolution sent via RFB `SetDesktopSize`.
+    /// Never follows window/drawer resizes automatically.
+    requested_resolution: (u16, u16),
+    /// Whether the low-frequency `⋯` display options menu below the screen is open.
+    resolution_menu_open: bool,
+    /// Local display power sleep: pauses VNC streaming while the cloud computer
+    /// keeps running in the background.
+    display_sleeping: bool,
+    /// Smooth display power-off (`true`) / wake-up (`false`) transition timer.
+    display_transition: Option<(bool, Instant)>,
+    sleep_teardown_task: Option<Task<()>>,
+    /// Brief inline confirmation + shutter flash after copying a screenshot.
+    screenshot_copied: bool,
+    shutter_flash: Option<Instant>,
+    screenshot_feedback_task: Option<Task<()>>,
+    /// Phase origin for the monitor's breathing status LED.
+    led_epoch: Instant,
     viewport_bounds: Option<Bounds<Pixels>>,
     input: InputState,
 }
@@ -137,6 +166,8 @@ impl CloudScreen {
             operator: None,
             motion: RefCell::default(),
             saving: false,
+            open_after_install: false,
+            last_error: None,
             phase: StreamPhase::Idle,
             generation: 0,
             reconnect_delay: Duration::from_secs(1),
@@ -145,6 +176,16 @@ impl CloudScreen {
             command_tx: None,
             frame_image: None,
             frame_dims: None,
+            last_frame_dims: None,
+            requested_resolution: motion::DESKTOP,
+            resolution_menu_open: false,
+            display_sleeping: false,
+            display_transition: None,
+            sleep_teardown_task: None,
+            screenshot_copied: false,
+            shutter_flash: None,
+            screenshot_feedback_task: None,
+            led_epoch: Instant::now(),
             viewport_bounds: None,
             input: InputState::default(),
         }
@@ -167,6 +208,54 @@ impl CloudScreen {
         self.target.is_some()
             && self.sandbox.screen_present()
             && flags::cloud_screen_enabled(&self.preferences, cx)
+    }
+
+    /// True once a Cloud Computer sandbox target has been attached.
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
+
+    /// True when Screen is built into this Cloud Computer but locked behind a
+    /// paid plan or credit top-up.
+    pub fn screen_plan_required(&self) -> bool {
+        self.local.is_none()
+            && (self.sandbox.availability() == ScreenAvailability::PlanRequired
+                || self.sandbox.desktop_entitled == Some(false))
+    }
+
+    /// True when on a legacy non-unified Cloud Computer whose sandbox does not
+    /// have Screen installed yet and the Cloud Screen experiment is enabled.
+    pub fn can_install_screen(&self, cx: &App) -> bool {
+        self.local.is_none()
+            && self.target.is_some()
+            && !self.screen_plan_required()
+            && !self.sandbox.screen_present()
+            && flags::cloud_screen_enabled(&self.preferences, cx)
+    }
+
+    pub fn is_installing_screen(&self) -> bool {
+        self.saving && !self.sandbox.screen_present()
+    }
+
+    pub fn last_install_error(&self) -> Option<SandboxError> {
+        self.last_error
+    }
+
+    /// Triggers an immediate disk-preserving Cloud Computer upgrade to the
+    /// `desktop` profile (`PUT /workbench/sandbox { desktop: true, apply_now: true }`).
+    pub fn install_screen_now(&mut self, cx: &mut Context<Self>) {
+        if !self.can_install_screen(cx) || self.saving {
+            return;
+        }
+        self.open_after_install = true;
+        self.apply_setting(
+            SandboxSettings {
+                desktop: Some(true),
+                apply_now: Some(true),
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     /// What the computer on this computer can show now.
@@ -264,6 +353,8 @@ impl CloudScreen {
         let was_shown = self.is_shown(cx);
         self.teardown_session(cx);
         self.saving = false;
+        self.open_after_install = false;
+        self.last_error = None;
         self.sandbox = target
             .as_ref()
             .map(SandboxTarget::sandbox)
@@ -272,6 +363,15 @@ impl CloudScreen {
         if !same_project {
             self.shown = false;
             self.interactive = false;
+            self.resolution_menu_open = false;
+            self.display_sleeping = false;
+            self.display_transition = None;
+            self.sleep_teardown_task = None;
+            self.last_frame_dims = None;
+            self.screenshot_copied = false;
+            self.shutter_flash = None;
+            self.screenshot_feedback_task = None;
+            self.requested_resolution = motion::DESKTOP;
         }
         self.settle_visibility(was_shown, cx);
         cx.notify();
@@ -325,6 +425,10 @@ impl CloudScreen {
             return;
         }
         self.shown = false;
+        self.resolution_menu_open = false;
+        self.screenshot_copied = false;
+        self.shutter_flash = None;
+        self.screenshot_feedback_task = None;
         self.release_control(cx);
         self.reconcile_stream(cx);
         cx.emit(CloudScreenEvent::VisibilityChanged);
@@ -332,12 +436,133 @@ impl CloudScreen {
     }
 
     pub fn take_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_shown(cx) || self.phase != StreamPhase::Connected {
+        if !self.is_shown(cx) || self.display_sleeping || self.phase != StreamPhase::Connected {
             return;
         }
+        self.resolution_menu_open = false;
         self.interactive = true;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Manually changes the remote desktop resolution via RFB `SetDesktopSize`.
+    /// Never called automatically on window or sidebar resize.
+    pub fn set_resolution(&mut self, width: u16, height: u16, cx: &mut Context<Self>) {
+        let width = (width & !1).clamp(320, 4096);
+        let height = (height & !1).clamp(240, 4096);
+        self.requested_resolution = (width, height);
+        self.resolution_menu_open = false;
+        if self.display_sleeping {
+            self.wake_display(cx);
+        }
+        self.send_cmd(RfbCommand::Resize { width, height });
+        cx.notify();
+    }
+
+    /// Puts the virtual monitor display to sleep (pausing VNC streaming to save
+    /// bandwidth/GPU while the cloud computer & Agent keep running in background).
+    pub fn sleep_display(&mut self, cx: &mut Context<Self>) {
+        if self.display_sleeping {
+            return;
+        }
+        self.display_sleeping = true;
+        self.resolution_menu_open = false;
+        self.shutter_flash = None;
+        self.release_control(cx);
+        if cfg!(test) || cx.reduce_motion() {
+            self.display_transition = None;
+            self.sleep_teardown_task = None;
+            self.teardown_session(cx);
+        } else {
+            self.display_transition = Some((true, Instant::now()));
+            self.sleep_teardown_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(230))
+                    .await;
+                let _ = this.update(cx, |s, cx| {
+                    if s.display_sleeping {
+                        s.teardown_session(cx);
+                        s.display_transition = None;
+                    }
+                    s.sleep_teardown_task = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Wakes the virtual monitor display and immediately resumes the live VNC stream.
+    pub fn wake_display(&mut self, cx: &mut Context<Self>) {
+        if !self.display_sleeping {
+            return;
+        }
+        self.display_sleeping = false;
+        self.sleep_teardown_task = None;
+        self.display_transition = if cfg!(test) || cx.reduce_motion() {
+            None
+        } else {
+            Some((false, Instant::now()))
+        };
+        self.reconcile_stream(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_display_sleep(&mut self, cx: &mut Context<Self>) {
+        if self.display_sleeping {
+            self.wake_display(cx);
+        } else {
+            self.sleep_display(cx);
+        }
+    }
+
+    /// Unified hardware monitor power button: sleeps/wakes the display, wakes a
+    /// sleeping computer, turns screen streaming back on, or retries a dropped stream.
+    pub fn press_power(&mut self, cx: &mut Context<Self>) {
+        if let Some(local) = self.local_screen(cx) {
+            match local {
+                computer_mode::Screen::Asleep => {
+                    self.wake(cx);
+                    return;
+                }
+                computer_mode::Screen::Starting => return,
+                _ => {}
+            }
+        }
+        if self.local.is_none() && self.sandbox.availability() == ScreenAvailability::StreamOff {
+            self.apply_setting(
+                SandboxSettings {
+                    screen_stream: Some(true),
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
+        match self.phase {
+            StreamPhase::Asleep => self.wake(cx),
+            StreamPhase::Failed => self.retry(cx),
+            _ => self.toggle_display_sleep(cx),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_display_sleeping(&self) -> bool {
+        self.display_sleeping
+    }
+
+    pub(super) fn set_resolution_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.resolution_menu_open != open {
+            self.resolution_menu_open = open;
+            cx.notify();
+        }
+    }
+
+    pub fn current_resolution(&self) -> (u16, u16) {
+        self.frame_dims
+            .or(self.last_frame_dims)
+            .map(|(w, h)| (w.min(u32::from(u16::MAX)) as u16, h.min(u32::from(u16::MAX)) as u16))
+            .unwrap_or(self.requested_resolution)
     }
 
     pub fn release_control(&mut self, cx: &mut Context<Self>) {
@@ -362,31 +587,109 @@ impl CloudScreen {
     pub(super) fn live(&self, cx: &App) -> bool {
         self.entry_available(cx)
             && self.streams(cx)
+            && !self.display_sleeping
             && matches!(self.phase, StreamPhase::Connecting | StreamPhase::Connected)
             && self.frame_image.is_some()
+    }
+
+    /// True whenever the physical monitor chassis (pure-black bezel + viewport +
+    /// persistent hardware control bar below it) should stay mounted.
+    /// The chassis and its buttons never vanish across connecting, waking,
+    /// display-sleep, machine-asleep, stream-off, or disconnected states —
+    /// inactive controls simply appear dimmed and non-clickable.
+    pub(super) fn surface_ready(&self, cx: &App) -> bool {
+        if !self.entry_available(cx) {
+            return false;
+        }
+        if let Some(local) = self.local_screen(cx) {
+            return matches!(
+                local,
+                computer_mode::Screen::Desktop { .. }
+                    | computer_mode::Screen::Asleep
+                    | computer_mode::Screen::Starting
+            );
+        }
+        matches!(
+            self.sandbox.availability(),
+            ScreenAvailability::Stream { .. } | ScreenAvailability::StreamOff
+        )
+    }
+
+    pub(super) fn shutter_opacity(&self, now: Instant) -> f32 {
+        let Some(started) = self.shutter_flash else {
+            return 0.;
+        };
+        let t = now.saturating_duration_since(started).as_secs_f32() / 0.14;
+        if t >= 1. {
+            0.
+        } else {
+            let inv = 1. - t;
+            0.38 * inv * inv
+        }
+    }
+
+    /// `(veil_alpha, scanline_alpha)` for the smooth display power-off / wake animation.
+    pub(super) fn display_transition_visual(&self, now: Instant) -> (f32, f32) {
+        let Some((going_asleep, started)) = self.display_transition else {
+            return (0., 0.);
+        };
+        if going_asleep {
+            let t = (now.saturating_duration_since(started).as_secs_f32() / 0.22).clamp(0., 1.);
+            let eased = 1. - (1. - t).powi(3);
+            let scanline = if (0.30..0.88).contains(&t) {
+                let mid = (t - 0.30) / 0.58;
+                (1. - (2. * mid - 1.).abs()).clamp(0., 1.) * 0.28
+            } else {
+                0.
+            };
+            (eased, scanline)
+        } else {
+            let t = (now.saturating_duration_since(started).as_secs_f32() / 0.26).clamp(0., 1.);
+            let eased = 1. - (1. - t).powi(3);
+            ((1. - eased).max(0.), 0.)
+        }
     }
 
     /// Where the screen is this frame over the main area at `stage`.
     /// Samples the motion, so the window calls it once per frame.
     pub fn layout(&self, stage: Rect, animate: bool, cx: &App) -> ScreenLayout {
-        let aspect = motion::aspect(self.frame_dims);
-        let shown = if self.live(cx) {
+        let aspect = motion::aspect(self.frame_dims.or(self.last_frame_dims));
+        let now = Instant::now();
+        let ready = self.surface_ready(cx);
+        let shown = if ready {
             let place = if self.shown {
                 Place::Stage
             } else {
                 Place::Away
             };
             let target = Pose::at(place, stage, aspect);
-            Some(
-                self.motion
-                    .borrow_mut()
-                    .frame(place, target, animate, std::time::Instant::now()),
-            )
+            Some(self.motion.borrow_mut().frame(place, target, animate, now))
         } else {
             self.motion.borrow_mut().forget();
             None
         };
-        ScreenLayout { stage, shown }
+        let shutter_running = self
+            .shutter_flash
+            .is_some_and(|s| now.saturating_duration_since(s) < Duration::from_millis(150));
+        let transition_running = self
+            .display_transition
+            .is_some_and(|(_, s)| now.saturating_duration_since(s) < Duration::from_millis(280));
+        let led_breathing = self.display_sleeping
+            || self.operator.is_some()
+            || matches!(self.phase, StreamPhase::Connecting | StreamPhase::Asleep)
+            || matches!(
+                self.local_screen(cx),
+                Some(computer_mode::Screen::Asleep | computer_mode::Screen::Starting)
+            );
+        let effects_active = animate
+            && ready
+            && self.shown
+            && (shutter_running || transition_running || led_breathing);
+        ScreenLayout {
+            stage,
+            shown,
+            effects_active,
+        }
     }
 
     fn on_preferences_changed(&mut self, cx: &mut Context<Self>) {
@@ -410,7 +713,7 @@ impl CloudScreen {
     }
 
     fn reconcile_stream(&mut self, cx: &mut Context<Self>) {
-        let wants_stream = self.entry_available(cx) && self.streams(cx);
+        let wants_stream = self.entry_available(cx) && self.streams(cx) && !self.display_sleeping;
         if !wants_stream {
             self.teardown_session(cx);
             return;
@@ -421,6 +724,10 @@ impl CloudScreen {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
+        self.display_sleeping = false;
+        self.sleep_teardown_task = None;
+        self.display_transition = None;
+        self.resolution_menu_open = false;
         self.teardown_session(cx);
         if self.entry_available(cx) && self.streams(cx) {
             self.start_stream(cx);
@@ -471,7 +778,10 @@ impl CloudScreen {
             f32::from(stage.size.width),
             f32::from(stage.size.height),
         );
-        Some(motion::on_stage(stage, motion::aspect(self.frame_dims)))
+        Some(motion::on_stage(
+            stage,
+            motion::aspect(self.frame_dims.or(self.last_frame_dims)),
+        ))
     }
 
     /// The desktop pixel under `position`; none in the margin around it.
@@ -670,89 +980,66 @@ impl CloudScreen {
 }
 
 impl Render for CloudScreen {
-    /// The main area while the screen is open: what keeps it from showing
-    /// (desktop off, asleep, disconnected), or the surface that takes the
-    /// pointer and keys. The picture itself is the moving screen above it.
+    /// The main area while the screen is open: non-monitor setup notices
+    /// (preview, plan required, install, unavailable), or the interactive stage
+    /// surface over which `render_live` continuously paints the physical monitor
+    /// bezel, screen states (live/connecting/asleep/off/disconnected), and
+    /// persistent bottom hardware controls.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
-        if let Some(notice) = self.render_local_notice(t, cx) {
-            return notice;
-        }
-        match self.sandbox.availability() {
-            ScreenAvailability::Preview => {
-                return self.render_notice(t, tr("cloud.sandbox.screen.preview-note"), None);
+        if !self.surface_ready(cx) {
+            if let Some(notice) = self.render_local_notice(t, cx) {
+                return notice;
             }
-            ScreenAvailability::Install { pending: true } => {
-                return self.render_notice(t, tr("cloud.sandbox.screen.install-pending"), None);
+            match self.sandbox.availability() {
+                ScreenAvailability::Preview => {
+                    return self.render_notice(t, tr("cloud.sandbox.screen.preview-note"), None);
+                }
+                ScreenAvailability::PlanRequired => {
+                    return self.render_notice(
+                        t,
+                        tr("cloud.settings.computer.planRequired"),
+                        None,
+                    );
+                }
+                ScreenAvailability::Install { pending: true } => {
+                    return self.render_notice(
+                        t,
+                        tr("cloud.sandbox.screen.install-pending"),
+                        None,
+                    );
+                }
+                ScreenAvailability::Install { pending: false } => {
+                    let btn = self.notice_button(
+                        "cloud-screen-install",
+                        tr("cloud.sandbox.screen.install"),
+                        self.saving,
+                        t,
+                        |s, _, _, cx| {
+                            s.apply_setting(
+                                SandboxSettings {
+                                    desktop: Some(true),
+                                    apply_now: Some(true),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                        },
+                        cx,
+                    );
+                    return self.render_notice(
+                        t,
+                        tr("cloud.sandbox.screen.not-installed"),
+                        Some(btn),
+                    );
+                }
+                ScreenAvailability::Unavailable => {
+                    return self.render_notice(t, tr("cloud.sandbox.screen.unavailable"), None);
+                }
+                ScreenAvailability::Stream { .. } | ScreenAvailability::StreamOff => {}
             }
-            ScreenAvailability::Install { pending: false } => {
-                let btn = self.notice_button(
-                    "cloud-screen-install",
-                    tr("cloud.sandbox.screen.install"),
-                    self.saving,
-                    t,
-                    |s, _, _, cx| {
-                        s.apply_setting(
-                            SandboxSettings {
-                                desktop: Some(true),
-                                ..Default::default()
-                            },
-                            cx,
-                        );
-                    },
-                    cx,
-                );
-                return self.render_notice(t, tr("cloud.sandbox.screen.not-installed"), Some(btn));
-            }
-            ScreenAvailability::StreamOff => {
-                let btn = self.notice_button(
-                    "cloud-screen-stream-on",
-                    tr("cloud.sandbox.screen.stream-on"),
-                    self.saving,
-                    t,
-                    |s, _, _, cx| {
-                        s.apply_setting(
-                            SandboxSettings {
-                                screen_stream: Some(true),
-                                ..Default::default()
-                            },
-                            cx,
-                        );
-                    },
-                    cx,
-                );
-                return self.render_notice(t, tr("cloud.sandbox.screen.stream-off"), Some(btn));
-            }
-            ScreenAvailability::Unavailable => {
-                return self.render_notice(t, tr("cloud.sandbox.screen.unavailable"), None);
-            }
-            ScreenAvailability::Stream { .. } => {}
-        }
-
-        if self.phase == StreamPhase::Asleep {
-            let btn = self.notice_button(
-                "cloud-screen-wake",
-                tr("cloud.sandbox.screen.wake"),
-                false,
-                t,
-                |s, _, _, cx| s.wake(cx),
-                cx,
-            );
-            return self.render_notice(t, tr("cloud.sandbox.screen.asleep"), Some(btn));
-        }
-        if self.phase == StreamPhase::Failed {
-            let btn = self.notice_button(
-                "cloud-screen-retry",
-                tr("cloud.sandbox.screen.retry"),
-                false,
-                t,
-                |s, _, _, cx| s.retry(cx),
-                cx,
-            );
-            return self.render_notice(t, tr("cloud.sandbox.screen.disconnected"), Some(btn));
         }
 
-        let meta = theme::ty().ui.meta;
         let entity = cx.entity();
         div()
             .id("cloud-screen-stage")
@@ -783,42 +1070,6 @@ impl Render for CloudScreen {
                 .absolute()
                 .inset_0(),
             )
-            // Before the first picture, the screen's empty shape where it
-            // will show.
-            .when(self.frame_image.is_none(), |d| {
-                let place = self.screen_bounds().zip(self.viewport_bounds);
-                let label = div()
-                    .text_size(px(meta))
-                    .line_height(relative(1.45))
-                    .child(tr("cloud.sandbox.screen.connecting"));
-                d.child(match place {
-                    Some((screen, stage)) => div()
-                        .id("cloud-screen-connecting")
-                        .absolute()
-                        .left(px(screen.x - f32::from(stage.origin.x)))
-                        .top(px(screen.y - f32::from(stage.origin.y)))
-                        .w(px(screen.w))
-                        .h(px(screen.h))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(motion::STAGE_RADIUS))
-                        .bg(theme::screen_surface())
-                        .border_1()
-                        .border_color(theme::alpha(t.text, 0.08))
-                        .text_color(theme::screen_overlay_muted())
-                        .child(label),
-                    None => div()
-                        .id("cloud-screen-connecting")
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(t.subtle)
-                        .child(label),
-                })
-            })
             .into_any_element()
     }
 }

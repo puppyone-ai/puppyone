@@ -2,16 +2,16 @@
 //! is an [`AgentChatTabPanel`] over a controller its project owns, so hiding
 //! or moving the tab never ends its session.
 use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::features::agent_bench::{
+    AgentBench, AgentBenchEvent, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,
+    ItemStatus, RetainedItem,
+};
 use crate::features::desktop_agent::application::agent_controller_registry::AgentControllerRegistry;
 use crate::features::desktop_agent::ui::panel::{
     AgentChatPanelEvent, AgentChatTabPanel, AgentChatTabPresentation,
 };
 use crate::features::settings::AgentRoutingPreferences;
 use crate::features::settings::PreferencesStore;
-use crate::features::agent_bench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
-    AgentBenchEvent, AgentBenchItem,
-};
 use crate::localization::{t as tr, tf};
 use futures_util::future::LocalBoxFuture;
 use gpui::{AnyView, App, Context, Entity, Subscription, Window};
@@ -291,8 +291,8 @@ type AgentRoutingEdit = Box<dyn FnOnce(&AgentRoutingPreferences) -> AgentRouting
 #[cfg(test)]
 mod tests {
     use super::present_agent_chat_workbench_item;
-    use crate::features::desktop_agent::ui::panel::AgentChatTabPresentation;
     use crate::features::agent_bench::ItemStatus;
+    use crate::features::desktop_agent::ui::panel::AgentChatTabPresentation;
 
     fn presentation(
         status: &str,

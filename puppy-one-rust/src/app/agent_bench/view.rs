@@ -10,7 +10,7 @@ use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Icon, tooltip};
+use crate::ui::components::Icon;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -348,7 +348,6 @@ impl AgentBenchLauncher {
                     b.cursor(theme::clickable_cursor())
                         .hover(move |s| s.bg(t.hover).text_color(a.text_muted))
                 })
-                .tooltip(tooltip(tr("terminal.launcher.scanAgain")))
                 .child(
                     Icon::new("refresh-cw")
                         .with_size(px(12.5))
@@ -476,17 +475,22 @@ impl AgentBenchLauncher {
         let m = theme::ty();
         let cloud_project = self.slot_cloud_project(slot, context.root.as_deref());
         let cloud = cloud_project.is_some();
-        let visible = if cloud {
-            vec![hosted_installation()]
+        let (visible, active) = if let Some(project_id) = cloud_project.as_deref() {
+            let store = crate::features::cloud::global_personal_agent(cx);
+            let store_read = store.read(cx);
+            let visible =
+                crate::features::cloud::cloud_visible_installations(store_read, project_id);
+            let active = Some(crate::features::cloud::cloud_active_installation(
+                store_read, project_id,
+            ));
+            (visible, active)
         } else {
-            self.visible_installations()
+            let visible = self.visible_installations();
+            let active =
+                self.selection
+                    .resolve_active(&visible, &self.hidden_agents, self.scanning, false);
+            (visible, active)
         };
-        let active = self.selection.resolve_active(
-            &visible,
-            &self.hidden_agents,
-            self.scanning,
-            cloud,
-        );
         let (chats, terminals) = (context.can_chat, context.can_terminal);
 
         let hero_card = self.render_hero_composer(
@@ -631,29 +635,95 @@ impl AgentBenchLauncher {
             .text_color(a.text)
             .mb(px(if place_mode { 56. } else { 24. }))
             .child(heading_text);
-        // The tucked gray tray above the composer: unified clean surface for
-        // both This Mac and Cloud Computers (computer logo + name + status dot,
-        // without decorative livery banners).
+        // The tucked banner tray above the initial composer: carries each
+        // computer's configured banner (per-computer Livery, solid Color, or
+        // Neutral gray) in one unified borderless geometry (`48px` total with
+        // `10px` tucked behind `hero_card`, `38px` visible band) so switching
+        // styles never shifts layout height.
+        const BANNER_HEIGHT: f32 = 48.;
+        const BANNER_VISIBLE_ROW: f32 = 38.;
         let place_bar = place_parts.map(|parts| {
-            h_flex()
-                .debug_selector(|| "launcher-place".into())
-                .mx(px(14.))
-                .pt(px(5.))
-                .pb(px(15.))
-                .px(px(6.))
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
+            let neutral_bg = theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 });
+            let mut strip = div()
+                .relative()
+                .w_full()
+                .h(px(BANNER_HEIGHT))
                 .rounded_t(px(10.))
-                .bg(theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 }))
-                .child(parts.trigger)
-                .children(parts.members_pill)
+                .overflow_hidden();
+            strip = match parts.banner {
+                crate::ui::components::ComputerBanner::Livery { family, seed } => {
+                    let spec = crate::workspace::cloud::livery::LiverySpec { family, seed };
+                    let family_key = family.key();
+                    strip
+                        .child(
+                            div()
+                                .debug_selector(|| "launcher-place-livery".into())
+                                .absolute()
+                                .inset_0()
+                                .child(
+                                    crate::ui::livery::LiverySurface::new(spec)
+                                        .rounded_top(10.)
+                                        .members(parts.star_members)
+                                        .activity_buckets(parts.activity_buckets)
+                                        .free_span_ratio(0.28, 0.72)
+                                        .edge_scrim(true)
+                                        .twinkle(true),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || {
+                                    format!("launcher-place-livery-family:{family_key}:{seed:04}")
+                                })
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .size(px(1.)),
+                        )
+                }
+                crate::ui::components::ComputerBanner::Color { color: hex } => {
+                    let s = theme::computer_banner_surface(hex, a.canvas, t.text, t.dark);
+                    strip.bg(s.bg).child(
+                        div()
+                            .debug_selector(move || {
+                                format!("launcher-place-banner-color:{hex:06x}")
+                            })
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .size(px(1.)),
+                    )
+                }
+                crate::ui::components::ComputerBanner::Neutral => strip.bg(neutral_bg),
+            };
+            div()
+                .debug_selector(|| "launcher-place".into())
+                .relative()
+                .mx(px(14.))
+                .child(
+                    strip.child(
+                        h_flex()
+                            .relative()
+                            .w_full()
+                            .h(px(BANNER_VISIBLE_ROW))
+                            .px(px(6.))
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(parts.trigger)
+                            .children(parts.members_pill),
+                    ),
+                )
                 .children(parts.menu)
                 .children(parts.members_popover)
                 .into_any_element()
         });
         let hero_card = if place_mode {
-            div().relative().mt(px(-10.)).child(hero_card).into_any_element()
+            div()
+                .relative()
+                .mt(px(-10.))
+                .child(hero_card)
+                .into_any_element()
         } else {
             hero_card
         };
@@ -701,48 +771,45 @@ impl AgentBenchLauncher {
                         s.add_external_paths(slot, group, tab, paths.paths().to_vec(), w, cx);
                     }))
                     .child(
-                        v_flex()
-                            .min_h_full()
-                            .w_full()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .w_full()
-                                    .px(px(STAGE_GUTTER))
-                                    .when(context.global || context.ade_view, |d| d.pb(px(36.)))
-                                    .items_center()
-                                    // The prompt sits at the page's optical centre:
-                                    // two balanced halves around it. Notices and setup
-                                    // hang in the lower half, so they never move it.
-                                    .child(div().flex_1().min_h(px(STAGE_GUTTER)))
-                                    .child(
-                                        v_flex()
-                                            .debug_selector(|| "launcher-stage".into())
-                                            .relative()
-                                            .w_full()
-                                            .min_w_0()
-                                            .max_w(px(HERO_COLUMN_MAX))
-                                            .child(heading)
-                                            .children(place_bar)
-                                            .child(hero_card)
-                                            .child(availability),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_h(px(STAGE_GUTTER))
-                                            .w_full()
-                                            .min_w_0()
-                                            .max_w(px(HERO_COLUMN_MAX))
-                                            .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
-                                            .children(error_row.map(|e| div().mt(px(10.)).child(e)))
-                                            .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
-                                            .children(recent_section)
-                                            .when_some(footer, |d, footer| {
-                                                d.child(div().flex_1().min_h(px(12.))).child(footer)
-                                            }),
-                                    ),
-                            ),
+                        v_flex().min_h_full().w_full().child(
+                            v_flex()
+                                .flex_1()
+                                .w_full()
+                                .px(px(STAGE_GUTTER))
+                                .when(context.global || context.ade_view, |d| d.pb(px(36.)))
+                                .items_center()
+                                // The prompt sits at the page's optical centre:
+                                // two balanced halves around it. Notices and setup
+                                // hang in the lower half, so they never move it.
+                                .child(div().flex_1().min_h(px(STAGE_GUTTER)))
+                                .child(
+                                    v_flex()
+                                        .debug_selector(|| "launcher-stage".into())
+                                        .relative()
+                                        .w_full()
+                                        .min_w_0()
+                                        .max_w(px(HERO_COLUMN_MAX))
+                                        .child(heading)
+                                        .children(place_bar)
+                                        .child(hero_card)
+                                        .child(availability),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_h(px(STAGE_GUTTER))
+                                        .w_full()
+                                        .min_w_0()
+                                        .max_w(px(HERO_COLUMN_MAX))
+                                        .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
+                                        .children(error_row.map(|e| div().mt(px(10.)).child(e)))
+                                        .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
+                                        .children(recent_section)
+                                        .when_some(footer, |d, footer| {
+                                            d.child(div().flex_1().min_h(px(12.))).child(footer)
+                                        }),
+                                ),
+                        ),
                     ),
             )
             .child(crate::ui::scrollbar::vertical(

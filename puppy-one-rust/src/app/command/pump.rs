@@ -50,6 +50,11 @@ impl Shell {
                 self.open_modal(Modal::ProjectFailure { path, message }, cx);
             }
         }
+        if let Some((project, stage)) = pumped.cloud_boot_stage {
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.update_cloud_boot_stage(&project, stage, cx));
+        }
         // A Cloud opening that failed says why (`ProjectNavigationFailure`).
         if let Some((project, failure)) = pumped.cloud_failure {
             // A link's conversation is not shown in a project that failed.
@@ -210,9 +215,17 @@ impl Shell {
                     l.flush_pending_cloud_prompt(open, window, cx)
                 });
             }
+            let cloud_identity = hosted
+                .as_deref()
+                .map(|pid| self.resolve_cloud_computer_identity(pid, cx));
             self.dialogs.update(cx, |d, cx| {
                 d.set_root(root, cx);
                 d.set_cloud_project(hosted, cx);
+                let (label, identity) = match cloud_identity {
+                    Some((l, id)) => (Some(l), Some(id)),
+                    None => (None, None),
+                };
+                d.set_cloud_computer_identity(label, identity, cx);
             });
             if !self.file_mode() && self.is_agent_view(cx) && self.files(cx).opened().is_some() {
                 self.sidebar.update(cx, |s, cx| s.open_preview(cx));

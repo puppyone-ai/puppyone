@@ -32,6 +32,9 @@ pub struct CloudPresence {
     pub members: Vec<WorkbenchMemberPresence>,
     pub activity_buckets: Vec<f32>,
     pub active_runs: u32,
+    /// Last server-reported `(user_id, display_name)` for the signed-in user,
+    /// reused when switching Cloud Computers so the avatar initial never jumps.
+    self_identity: Option<(String, String)>,
     active_path: Option<String>,
     visible: bool,
     route_missing: bool,
@@ -46,6 +49,7 @@ impl CloudPresence {
             members: Vec::new(),
             activity_buckets: Vec::new(),
             active_runs: 0,
+            self_identity: None,
             active_path: None,
             visible: true,
             route_missing: false,
@@ -54,8 +58,33 @@ impl CloudPresence {
         }
     }
 
+    pub fn project_id(&self) -> Option<&str> {
+        self.scope.as_ref().map(|s| s.project_id.as_str())
+    }
+
     pub fn current_user_id(&self) -> Option<&str> {
         self.scope.as_ref().map(|s| s.user_id.as_str())
+    }
+
+    pub fn cached_self_display_name(&self, user_id: &str) -> Option<&str> {
+        self.self_identity
+            .as_ref()
+            .filter(|(uid, _)| uid == user_id)
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Synthesizes an immediate online self-presence member from the active
+    /// signed-in account so Cloud banners never appear empty while connecting
+    /// or switching between Cloud Computers.
+    pub fn immediate_self_member(&self, cx: &App) -> Option<(WorkbenchMemberPresence, String)> {
+        let acc = account::snapshot(cx).and_then(|s| s.account)?;
+        let user_id = acc.binding.user;
+        if user_id.is_empty() {
+            return None;
+        }
+        let display_name = self.cached_self_display_name(&user_id);
+        let member = presence::self_member(&user_id, display_name, Some(acc.email.as_str()));
+        Some((member, user_id))
     }
 
     pub fn has_online_members(&self) -> bool {
@@ -63,7 +92,10 @@ impl CloudPresence {
     }
 
     pub fn star_members(&self) -> Vec<LiveryStarMember> {
-        self.members.iter().map(WorkbenchMemberPresence::to_star).collect()
+        self.members
+            .iter()
+            .map(WorkbenchMemberPresence::to_star)
+            .collect()
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -103,7 +135,14 @@ impl CloudPresence {
                 binding.epoch,
                 pid
             );
-            Some((key, pid.to_owned(), org_id.map(str::to_owned), email, broker, binding))
+            Some((
+                key,
+                pid.to_owned(),
+                org_id.map(str::to_owned),
+                email,
+                broker,
+                binding,
+            ))
         });
 
         let next_key = target.as_ref().map(|t| t.0.as_str());
@@ -147,11 +186,15 @@ impl CloudPresence {
             });
             if let Some(scope) = &self.scope {
                 // Seed immediate self presence so the UI shows a face on frame 1.
-                self.members = presence::fallback_snapshot(
+                let cached_name = self
+                    .cached_self_display_name(&scope.user_id)
+                    .map(str::to_owned);
+                self.members = presence::fallback_snapshot_with_name(
                     &scope.project_id,
                     scope.org_id.as_deref(),
                     Vec::new(),
                     &scope.user_id,
+                    cached_name.as_deref(),
                     scope.email.as_deref(),
                 )
                 .members;
@@ -211,6 +254,7 @@ impl CloudPresence {
         let project_id = scope.project_id.clone();
         let org_id = scope.org_id.clone();
         let user_id = scope.user_id.clone();
+        let cached_display_name = self.cached_self_display_name(&user_id).map(str::to_owned);
         let email = scope.email.clone();
         let active_path = self.active_path.clone();
         let client = scope.client.clone();
@@ -226,11 +270,12 @@ impl CloudPresence {
                             .as_deref()
                             .and_then(|oid| services.members(oid).ok())
                             .unwrap_or_default();
-                        let snap = presence::fallback_snapshot(
+                        let snap = presence::fallback_snapshot_with_name(
                             &project_id,
                             org_id.as_deref(),
                             org_members,
                             &user_id,
+                            cached_display_name.as_deref(),
                             email.as_deref(),
                         );
                         return Ok((snap, true));
@@ -242,11 +287,12 @@ impl CloudPresence {
                 .as_deref()
                 .and_then(|oid| services.members(oid).ok())
                 .unwrap_or_default();
-            let snap = presence::fallback_snapshot(
+            let snap = presence::fallback_snapshot_with_name(
                 &project_id,
                 org_id.as_deref(),
                 org_members,
                 &user_id,
+                cached_display_name.as_deref(),
                 email.as_deref(),
             );
             Ok((snap, true))
@@ -269,6 +315,17 @@ impl CloudPresence {
     }
 
     fn apply_snapshot(&mut self, snap: WorkbenchPresenceSnapshot, cx: &mut Context<Self>) {
+        if let Some(uid) = self.current_user_id().map(str::to_owned)
+            && let Some(name) = snap
+                .members
+                .iter()
+                .find(|m| m.user_id == uid)
+                .and_then(|m| m.display_name.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            self.self_identity = Some((uid, name.to_owned()));
+        }
         if self.members != snap.members
             || self.activity_buckets != snap.activity_buckets
             || self.active_runs != snap.active_runs

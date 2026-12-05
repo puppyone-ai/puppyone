@@ -19,10 +19,7 @@ pub(super) fn column_widths(maxima: &[f32], available: f32) -> Vec<f32> {
         return maxima.to_vec();
     }
     let extra = min_floor - total;
-    maxima
-        .iter()
-        .map(|m| m + extra * m / total)
-        .collect()
+    maxima.iter().map(|m| m + extra * m / total).collect()
 }
 
 /// The arrows scroll a focused table this far (Chromium's line step).

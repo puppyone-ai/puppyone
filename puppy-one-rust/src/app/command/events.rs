@@ -479,8 +479,9 @@ impl Shell {
         let page = crate::features::settings::Page::Space;
         self.show_settings(Some(page), Some(space), invite, window, cx);
     }
-    /// Open Settings directly on a Space's livery picker: `Page::Account` for
-    /// Personal Space, `Page::SpaceSettings` for a Team Space owner, else `Page::Space`.
+    /// Open per-computer appearance & livery settings: pushes directly to the
+    /// right-drawer `Appearance` subview in ADE View, or `Settings › Cloud Computer`
+    /// when a Cloud project is active in IDE View.
     pub(in crate::app) fn open_space_livery_settings(
         &mut self,
         space: Option<String>,
@@ -488,31 +489,74 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use crate::features::settings::Page;
-        let resolved = crate::features::cloud::global_machines_read(cx).and_then(|s| {
-            let spaces = s.machines();
-            space
-                .as_deref()
-                .and_then(|id| spaces.iter().find(|sp| sp.id == id))
-                .or_else(|| {
-                    self.hosted_project(cx)
-                        .as_deref()
-                        .and_then(|p| crate::features::cloud::owner_of(p, cx))
-                        .and_then(|org| spaces.iter().find(|sp| sp.id == org))
-                })
-                .or_else(|| spaces.iter().find(|sp| sp.is_default))
-                .or_else(|| spaces.first())
-                .cloned()
-        });
-        let (page, target_space) = match resolved {
-            Some(sp) if sp.is_default => (Page::Account, Some(sp.id)),
-            Some(sp) if sp.role.as_deref() == Some("owner") || sp.can_manage_space => {
-                (Page::SpaceSettings, Some(sp.id))
-            }
-            Some(sp) => (Page::Space, Some(sp.id)),
-            None => (Page::Account, space),
+        if self.is_agent_view(cx) {
+            self.sidebar
+                .update(cx, |s, cx| s.open_computer_appearance(cx));
+            cx.notify();
+            return;
+        }
+        let target_page = if self.hosted_project(cx).is_some()
+            && crate::features::flags::cloud_computer_settings_enabled(&self.prefs.store, cx)
+        {
+            Page::CloudComputer
+        } else {
+            Page::General
         };
-        self.show_settings(Some(page), target_space, false, window, cx);
+        self.show_settings(Some(target_page), space, false, window, cx);
     }
+    /// Resolves `(display_name, ComputerIdentity)` for a Cloud Computer id using
+    /// the same catalog ordering as `AgentBenchLauncher` and `ContextDrawer`.
+    pub(in crate::app) fn resolve_cloud_computer_identity(
+        &self,
+        project_id: &str,
+        cx: &App,
+    ) -> (String, crate::ui::components::ComputerIdentity) {
+        let mut cloud_entries: Vec<(String, String)> = {
+            let catalog = self.cloud.read(cx).catalog.read(cx);
+            let mut list = match &catalog.state {
+                crate::features::cloud::CatalogState::Ready(entries) => entries.clone(),
+                _ => Vec::new(),
+            };
+            list.sort_by(|a, b| {
+                let at = catalog.activity.get(&a.id).copied().or(a.updated);
+                let bt = catalog.activity.get(&b.id).copied().or(b.updated);
+                bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+            });
+            list.into_iter().map(|e| (e.id, e.name)).collect()
+        };
+        if !cloud_entries.iter().any(|(id, _)| id == project_id) {
+            cloud_entries.insert(
+                0,
+                (
+                    project_id.to_owned(),
+                    crate::localization::t("cloud.home.location.cloud").to_owned(),
+                ),
+            );
+        }
+        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _)| id.as_str()).collect();
+        let identities = self
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .resolve_computer_identities(&cloud_ids);
+        let identity = identities
+            .get(project_id)
+            .cloned()
+            .unwrap_or_else(crate::ui::components::ComputerIdentity::local_default);
+        let default_name = cloud_entries
+            .iter()
+            .find(|(id, _)| id == project_id)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| crate::localization::t("cloud.home.location.cloud").to_owned());
+        let label = identity
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(default_name);
+        (label, identity)
+    }
+
     /// Opens Settings with a fresh `resolveSettingsSpace` context: `space`
     /// locks Settings to one Space (`openSpaceSettings`); `None` (`openSettingsDialog`
     /// / `Command::Settings`) clears any earlier Space lock so Settings follows
@@ -533,6 +577,9 @@ impl Shell {
         let hosted = (!self.home_visible(cx))
             .then(|| self.hosted_project(cx))
             .flatten();
+        let cloud_identity = hosted
+            .as_deref()
+            .map(|pid| self.resolve_cloud_computer_identity(pid, cx));
         let handle = invite.then(|| window.window_handle());
         self.dialogs.update(cx, |d, cx| {
             if from_feedback {
@@ -541,6 +588,11 @@ impl Shell {
             d.set_root(root, cx);
             d.settings.update(cx, |settings, cx| {
                 settings.set_space_context(hosted, space, handle, cx);
+                let (label, identity) = match cloud_identity {
+                    Some((l, id)) => (Some(l), Some(id)),
+                    None => (None, None),
+                };
+                settings.set_cloud_computer_identity(label, identity, cx);
                 if let Some(page) = page {
                     settings.select_page(page, cx);
                 }
@@ -621,6 +673,15 @@ impl Shell {
                 let (project, sandbox) = (project.clone(), sandbox.clone());
                 self.cloud
                     .update(cx, |c, cx| c.sync_sandbox(&project, sandbox, cx));
+            }
+            DialogEvent::CloudComputerBannerChanged { project, banner } => {
+                let project = project.clone();
+                let banner = *banner;
+                let (_, mut identity) = self.resolve_cloud_computer_identity(&project, cx);
+                identity.set_banner(banner);
+                self.agent.sessions.update(cx, |s, cx| {
+                    s.set_computer_identity(project, identity, cx);
+                });
             }
             DialogEvent::ForgetProject(path) => {
                 let path = path.clone();
@@ -1007,16 +1068,207 @@ impl Shell {
         cx.notify();
     }
     /// What Puppy Two's left Agent sidebar asks of the window.
+    /// Subscribes `Shell` to all first-class `AgentCore` entities (keeping
+    /// `src/app/mod.rs` under its composition-root size ceiling).
+    pub(in crate::app) fn wire_agent_events(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.wire(&self.agent.bench.clone(), Self::agent_bench_event, window, cx);
+        self.wire(
+            &self.agent.launcher.clone(),
+            Self::agent_launcher_event,
+            window,
+            cx,
+        );
+        self.wire(
+            &self.agent.sessions.clone(),
+            Self::sessions_event,
+            window,
+            cx,
+        );
+        self.wire(
+            &self.agent.sidebar.clone(),
+            Self::agent_sidebar_event,
+            window,
+            cx,
+        );
+        self.wire(
+            &self.agent.new_machine.clone(),
+            Self::new_cloud_machine_event,
+            window,
+            cx,
+        );
+    }
+
+    /// Opens ADE View's own "New cloud machine" sheet (`ade-new-machine/v1.html`),
+    /// completely separate from IDE View's `CreateProject` dialog.
+    pub(in crate::app) fn open_new_cloud_machine(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_popover(None, cx);
+        let signed_in = matches!(
+            super::super::user_account::state(cx),
+            super::super::user_account::UserAccountState::SignedIn { .. }
+        );
+        if crate::features::flags::account_available(cx) && !signed_in {
+            self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
+        } else if !crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
+            self.open_settings(crate::features::settings::Page::Experimental, window, cx);
+        } else {
+            self.agent
+                .new_machine
+                .update(cx, |m, cx| m.open(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn new_cloud_machine_event(
+        &mut self,
+        event: &agent_bench::NewCloudMachineEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use agent_bench::NewCloudMachineEvent;
+        match event {
+            NewCloudMachineEvent::Connect { project_id } => {
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                self.agent
+                    .launcher
+                    .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+            }
+            NewCloudMachineEvent::Ready { project_id } => {
+                self.agent
+                    .sidebar
+                    .update(cx, |s, cx| s.flash_new_machine(project_id.clone(), cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Best local folder to inspect when clicking `This Mac` in the left sidebar.
+    fn inspect_local_root(&self, cx: &App) -> PathBuf {
+        if self.hosted_project(cx).is_none()
+            && let Some(root) = self.workspace_root(cx)
+        {
+            return root;
+        }
+        if let Some(recent) = self
+            .prefs
+            .store
+            .read(cx)
+            .state
+            .recent_projects
+            .iter()
+            .find(|r| r.path.is_dir())
+        {
+            return recent.path.clone();
+        }
+        crate::platform::paths::home_dir()
+    }
+
     pub(in crate::app) fn agent_sidebar_event(
         &mut self,
         event: &agent_sidebar::AgentSidebarEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_sidebar::AgentSidebarEvent;
+        use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
         match event {
             AgentSidebarEvent::NewThread => {
                 return self.command(Command::NewThread, window, cx);
+            }
+            AgentSidebarEvent::NewCloudMachine => {
+                return self.open_new_cloud_machine(window, cx);
+            }
+            AgentSidebarEvent::DeleteCloudMachine { project_id, name } => {
+                return self.confirm_delete_cloud_computer(
+                    project_id.clone(),
+                    name.clone(),
+                    window,
+                    cx,
+                );
+            }
+            AgentSidebarEvent::InspectComputer {
+                machine,
+                surface,
+                new_chat,
+            } => {
+                self.set_popover(None, cx);
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                let local_root = matches!(
+                    machine,
+                    sessions::Machine::Local | sessions::Machine::Remote(_)
+                )
+                .then(|| self.inspect_local_root(cx));
+                if *new_chat {
+                    self.agent.sessions.update(cx, |s, cx| {
+                        s.new_session_on(machine.clone(), None, window, cx);
+                    });
+                }
+                let blank_tab = self.agent.bench.read(cx).active_blank_launcher();
+                match machine {
+                    sessions::Machine::Cloud(project_id) => {
+                        if !*new_chat
+                            && let Some((group, tab)) = blank_tab
+                        {
+                            let slot =
+                                super::super::agent_bench::LauncherSlot::of(group, Some(tab));
+                            self.agent.launcher.update(cx, |l, cx| {
+                                l.set_draft_cloud(
+                                    slot,
+                                    group,
+                                    tab,
+                                    project_id.clone(),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                        let wake_compute = !matches!(surface, InspectComputerSurface::Settings);
+                        self.sync_cloud_workspace_silently(
+                            project_id.clone(),
+                            wake_compute,
+                            window,
+                            cx,
+                        );
+                        self.sidebar.update(cx, |s, cx| match surface {
+                            InspectComputerSurface::Files => s.open_files(cx),
+                            InspectComputerSurface::Screen => s.open_screen(cx),
+                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                        });
+                    }
+                    sessions::Machine::Local | sessions::Machine::Remote(_) => {
+                        let local_root = local_root.unwrap_or_else(|| self.inspect_local_root(cx));
+                        if let Some((group, tab)) = blank_tab
+                            && (*new_chat || self.agent.launcher.read(cx).is_cloud_target())
+                        {
+                            let slot =
+                                super::super::agent_bench::LauncherSlot::of(group, Some(tab));
+                            self.agent.launcher.update(cx, |l, cx| {
+                                l.set_draft_folder(
+                                    slot,
+                                    group,
+                                    tab,
+                                    local_root.clone(),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                        self.sync_local_workspace_silently(local_root, window, cx);
+                        self.sidebar.update(cx, |s, cx| match surface {
+                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
+                                s.open_files(cx)
+                            }
+                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                        });
+                    }
+                }
             }
             AgentSidebarEvent::OpenCloudProject {
                 project_id,
@@ -1286,27 +1538,8 @@ impl Shell {
                 self.sync_local_workspace_silently(root, window, cx);
                 cx.notify();
             }
-            LauncherEvent::SetupCloudComputer => {
-                self.set_popover(None, cx);
-                let signed_in = matches!(
-                    super::super::user_account::state(cx),
-                    super::super::user_account::UserAccountState::SignedIn { .. }
-                );
-                if crate::features::flags::account_available(cx) && !signed_in {
-                    self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
-                } else if !crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
-                    self.open_settings(crate::features::settings::Page::Experimental, window, cx);
-                } else {
-                    self.home
-                        .update(cx, |h, cx| h.begin_create_project(window, cx));
-                }
-                cx.notify();
-            }
-            LauncherEvent::AddCloudFolder => {
-                self.set_popover(None, cx);
-                self.home
-                    .update(cx, |h, cx| h.begin_create_project(window, cx));
-                cx.notify();
+            LauncherEvent::SetupCloudComputer | LauncherEvent::AddCloudFolder => {
+                self.open_new_cloud_machine(window, cx);
             }
             LauncherEvent::OpenSpaceLivery { space_id } => {
                 return self.open_space_livery_settings(space_id.clone(), window, cx);
@@ -1340,6 +1573,14 @@ impl Shell {
             SidebarEvent::BackUpToCloud => {
                 return self.cloud.update(cx, |c, cx| c.put_in_cloud(window, cx));
             }
+            SidebarEvent::DeleteCloudComputer { project_id, name } => {
+                return self.confirm_delete_cloud_computer(
+                    project_id.clone(),
+                    name.clone(),
+                    window,
+                    cx,
+                );
+            }
             SidebarEvent::ComputeSurfaceOpened => {
                 if self.is_agent_view(cx)
                     && let Some(project_id) =
@@ -1355,6 +1596,21 @@ impl Shell {
             }
         }
         self.receive(window, cx);
+        cx.notify();
+    }
+    /// Opens the shared permanent-delete confirmation dialog for a Cloud Computer.
+    pub(in crate::app) fn confirm_delete_cloud_computer(
+        &mut self,
+        project_id: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_popover(None, cx);
+        let actions = self.chrome.read(cx).project_actions.clone();
+        actions.update(cx, |a, cx| {
+            a.ask_confirm_cloud_computer(project_id, name, window, cx)
+        });
         cx.notify();
     }
     /// A project's menu acted: who can open it, or a folder's new name,
@@ -1376,6 +1632,39 @@ impl Shell {
             self.session.project.update(cx, |p, _| p.record.name = name);
             self.sync_session_view(cx);
             self.sync_window_title(window, cx);
+        }
+        if let ActionsEvent::CloudDeleted { project } = event {
+            let project = project.clone();
+            let was_active = self.shows_cloud_project(&project, cx)
+                || self
+                    .agent
+                    .launcher
+                    .read(cx)
+                    .effective_cloud_project()
+                    .as_deref()
+                    == Some(project.as_str())
+                || self.sidebar.read(cx).hosted_project(cx) == Some(project.as_str());
+            self.session
+                .docs
+                .update(cx, |d, _| d.evict_cloud_project(&project));
+            self.agent
+                .sessions
+                .update(cx, |s, cx| s.remove_cloud_machine(&project, cx));
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.forget_cloud_machine(&project, cx));
+            if was_active {
+                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                if self.is_agent_view(cx) {
+                    let root = self.inspect_local_root(cx);
+                    self.agent.launcher.update(cx, |l, cx| {
+                        l.switch_to_local_folder(root.clone(), window, cx);
+                    });
+                    self.sync_local_workspace_silently(root, window, cx);
+                } else if !self.home_visible(cx) {
+                    self.command(Command::Home, window, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -1896,6 +2185,9 @@ impl Shell {
             ExplorerEvent::CopyLink { path, folder } => self
                 .cloud
                 .update(cx, |c, cx| c.copy_link(path, *folder, cx)),
+            ExplorerEvent::ConnectAgents => self
+                .cloud
+                .update(cx, |c, cx| c.open_agents_add(None, window, cx)),
         }
         self.receive(window, cx);
         cx.notify();

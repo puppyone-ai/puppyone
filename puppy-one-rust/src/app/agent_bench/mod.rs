@@ -18,6 +18,7 @@ mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
 mod machine_pool;
+mod new_machine;
 mod pending;
 mod place;
 mod provider_popover;
@@ -27,15 +28,19 @@ mod tests;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
 pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;
-pub(in crate::app) use state::LauncherSlot;
+pub(in crate::app) use new_machine::{NewCloudMachine, NewCloudMachineEvent};
 pub(crate) use place::this_machine_label;
+pub(in crate::app) use state::LauncherSlot;
 #[cfg(test)]
 pub(crate) use view::HERO_COLUMN_MAX;
 
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::RuntimeInspection;
+use crate::features::agent_bench::{
+    AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
+    PendingCard, RetainedItem,
+};
 use crate::features::cloud::{CloudCatalog, hosted_installation};
-use crate::workspace::machine::MachineId;
 use crate::features::desktop_agent::{
     AgentChats, AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent,
     SeededSubmission, SessionPickers, filter_launcher_inspection,
@@ -43,18 +48,15 @@ use crate::features::desktop_agent::{
 use crate::features::local_agents::agent_chat_runtime_id;
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 use crate::features::terminal::TerminalItem;
-use crate::features::agent_bench::{
-    AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
-    PendingCard, RetainedItem,
-};
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
 use crate::wake::Wake;
+use crate::workspace::machine::MachineId;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
-    AgentSelection, LauncherPageState, launcher_placeholder,
-    resolve_runtime_controls, route_patch_for_control,
+    AgentSelection, LauncherPageState, launcher_placeholder, resolve_runtime_controls,
+    route_patch_for_control,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -200,6 +202,8 @@ impl AgentBenchLauncher {
             cx.notify();
         })
         .detach();
+        let personal_agent = crate::features::cloud::global_personal_agent(cx);
+        cx.observe(&personal_agent, |_, _, cx| cx.notify()).detach();
         let found = discovery.read(cx).inventory();
         let (scanning, refreshing) = {
             let discovery = discovery.read(cx);
@@ -307,11 +311,7 @@ impl AgentBenchLauncher {
 
     /// Connects the shared `CloudCatalog` so the ADE place picker can list
     /// ready Cloud computer folders and stay live as Cloud state changes.
-    pub fn set_cloud_catalog(
-        &mut self,
-        catalog: Entity<CloudCatalog>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_cloud_catalog(&mut self, catalog: Entity<CloudCatalog>, cx: &mut Context<Self>) {
         cx.observe(&catalog, |s, _, cx| {
             s.sync_cloud_hub_kinds(cx);
             cx.notify();
@@ -455,11 +455,7 @@ impl AgentBenchLauncher {
         self.pool.isolated_project()
     }
 
-    pub(super) fn is_slot_cloud(
-        &self,
-        slot: LauncherSlot,
-        root: Option<&std::path::Path>,
-    ) -> bool {
+    pub(super) fn is_slot_cloud(&self, slot: LauncherSlot, root: Option<&std::path::Path>) -> bool {
         self.slot_cloud_project(slot, root).is_some()
     }
 
@@ -506,11 +502,7 @@ impl AgentBenchLauncher {
 
     /// Transitions `project_id`'s Compute Plane into `Connecting` (`Waking`)
     /// without disturbing the active Chat Control Plane or blank launcher.
-    pub(crate) fn begin_cloud_compute_wake(
-        &mut self,
-        project_id: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn begin_cloud_compute_wake(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if !self.pool.is_live(project_id) && !self.pool.is_connecting(project_id) {
             self.pool.begin_connect(project_id);
             cx.notify();
@@ -708,11 +700,67 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
+    /// Drops a single deleted Cloud Computer from `MachinePool` and closes or
+    /// re-homes any open tabs/drafts targeting it without disturbing other
+    /// warm Cloud Computers.
+    pub(crate) fn forget_cloud_machine(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let was_active_target = self.active_cloud_target.as_deref() == Some(project_id)
+            || self.pool.isolated_project().as_deref() == Some(project_id);
+        self.pool.forget(project_id);
+        if self.active_cloud_target.as_deref() == Some(project_id) {
+            self.active_cloud_target = None;
+        }
+        if self
+            .pending_cloud_prompt
+            .as_ref()
+            .is_some_and(|p| p.project_id == project_id)
+        {
+            self.pending_cloud_prompt = None;
+        }
+        for page in self.pages.values_mut() {
+            if matches!(&page.draft_machine, MachineId::Cloud(id) if id == project_id) {
+                page.draft_machine = MachineId::Local;
+                page.members_popover_open = false;
+            }
+        }
+        let home = crate::platform::paths::home_dir();
+        if let Some(workbench) = self.workbench.upgrade() {
+            if workbench.read(cx).is_global_tabs() {
+                let dead_tabs: Vec<(Id, bool)> = workbench
+                    .read(cx)
+                    .global_tabs(cx)
+                    .into_iter()
+                    .filter(|t| {
+                        MachineId::cloud_project_from_tab_root(&t.root).as_deref()
+                            == Some(project_id)
+                    })
+                    .map(|t| (t.tab, t.launcher))
+                    .collect();
+                if !dead_tabs.is_empty() {
+                    workbench.update(cx, |wb, cx| {
+                        for (tab, is_launcher) in dead_tabs {
+                            if is_launcher {
+                                wb.set_launcher_root(tab, home.clone(), cx);
+                            } else {
+                                wb.close_tab(tab, cx);
+                            }
+                        }
+                    });
+                }
+            } else if was_active_target {
+                self.show_with_mode(home, false, cx);
+            }
+        }
+        self.sync_placeholders(cx);
+        cx.notify();
+    }
+
     /// Revokes every Cloud Hub in `MachinePool` (called on sign-out or account
     /// switch) and closes any open Cloud tabs in `AgentBench`.
     pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
         self.pool.clear_all();
+        crate::features::cloud::global_personal_agent(cx).update(cx, |s, cx| s.clear_all(cx));
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
         for page in self.pages.values_mut() {
@@ -952,7 +1000,8 @@ impl AgentBenchLauncher {
             workbench
                 .update(cx, |w, cx| w.prepare_launch_slot(cx))
                 .and_then(|(g, launcher)| {
-                    let t = launcher.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(g, cx)))?;
+                    let t = launcher
+                        .or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(g, cx)))?;
                     Some((g, t))
                 })
         }) else {
@@ -1045,6 +1094,17 @@ impl AgentBenchLauncher {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
             self.ensure_active_inspection(cx);
+            let tab_root = match slot {
+                LauncherSlot::Tab(tab_id) => self
+                    .workbench
+                    .upgrade()
+                    .and_then(|wb| wb.read(cx).tab_root(tab_id).cloned()),
+                LauncherSlot::EmptyGroup(_) => self.shown.root.clone(),
+            };
+            if let Some(project_id) = self.slot_cloud_project(slot, tab_root.as_deref()) {
+                crate::features::cloud::global_personal_agent(cx)
+                    .update(cx, |s, cx| s.probe_status(&project_id, cx));
+            }
         } else if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
             search.update(cx, |s, cx| s.clear(cx));
         }
@@ -1300,9 +1360,11 @@ impl AgentBenchLauncher {
         cx: &App,
     ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
         if let Some(project_id) = self.hosted_project() {
-            return self
-                .pool
-                .cached_recent_sessions_for_project(&project_id, &self.shown.open_chats, 3);
+            return self.pool.cached_recent_sessions_for_project(
+                &project_id,
+                &self.shown.open_chats,
+                3,
+            );
         }
         if !self.history_discovery(cx) {
             return Vec::new();
@@ -1721,6 +1783,26 @@ impl AgentBenchLauncher {
         } else {
             Vec::new()
         };
+        let cloud_byo_selection = target_cloud.as_deref().and_then(|project_id| {
+            let store = crate::features::cloud::global_personal_agent(cx);
+            store.read(cx).active_selection(project_id)
+        });
+        if let (Some(cloud_project), Some(selection)) =
+            (target_cloud.as_deref(), cloud_byo_selection.as_ref())
+        {
+            let store = crate::features::cloud::global_personal_agent(cx);
+            let logged_in = store
+                .read(cx)
+                .is_cli_logged_in(cloud_project, selection.agent_id);
+            if !logged_in {
+                let notice = store
+                    .read(cx)
+                    .readiness_notice(cloud_project, selection.agent_id);
+                self.set_picker_open(slot, true, cx);
+                self.set_notice(slot, notice, cx);
+                return;
+            }
+        }
         if let Some(cloud_project) = target_cloud.as_deref() {
             let chat_plane_ready = self.ensure_cloud_chat_plane(cloud_project, cx);
             if !chat_plane_ready {
@@ -1761,22 +1843,35 @@ impl AgentBenchLauncher {
         input.update(cx, |i, cx| i.set_text("", cx));
         if let Some(cloud_project) = target_cloud {
             let shared = self.effective_hosted_shared(&cloud_project, cx);
-            let needs_compute_wake = !self.pool.is_live(&cloud_project);
-            self.launch_hosted_with_prompt(
-                &cloud_project,
-                group,
-                tab,
-                prompt,
-                cloud_attachments,
-                shared,
-                window,
-                cx,
-            );
-            if needs_compute_wake {
-                cx.emit(LauncherEvent::WakeCloudCompute {
-                    project_id: cloud_project,
-                    submit: true,
-                });
+            if let Some(selection) = cloud_byo_selection {
+                self.launch_personal_byo_with_prompt(
+                    &cloud_project,
+                    group,
+                    tab,
+                    selection,
+                    prompt,
+                    shared,
+                    window,
+                    cx,
+                );
+            } else {
+                let needs_compute_wake = !self.pool.is_live(&cloud_project);
+                self.launch_hosted_with_prompt(
+                    &cloud_project,
+                    group,
+                    tab,
+                    prompt,
+                    cloud_attachments,
+                    shared,
+                    window,
+                    cx,
+                );
+                if needs_compute_wake {
+                    cx.emit(LauncherEvent::WakeCloudCompute {
+                        project_id: cloud_project,
+                        submit: true,
+                    });
+                }
             }
         } else {
             let runtime_id = agent_chat_runtime_id(&installation);
@@ -1864,6 +1959,96 @@ impl AgentBenchLauncher {
             cx,
         ) {
             Ok(item) => {
+                self.hosted_locked = false;
+                self.remove_page(slot);
+                self.remove_page(LauncherSlot::Tab(id));
+                self.active_cloud_target = Some(project_id.to_owned());
+                workbench.update(cx, |w, cx| w.place(group, Some(id), Rc::new(item), cx));
+            }
+            Err(error) => {
+                self.set_launch_error(LauncherSlot::Tab(id), error, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Creates a Cloud chat tab on `project_id` and immediately runs the
+    /// initial prompt through the caller's Personal BYO Agent VM (without
+    /// submitting a Hosted Cloud Agent run or waking the Hosted sandbox).
+    #[allow(clippy::too_many_arguments)]
+    fn launch_personal_byo_with_prompt(
+        &mut self,
+        project_id: &str,
+        group: Id,
+        tab: Option<Id>,
+        selection: crate::features::cloud::PersonalAgentSelection,
+        prompt: String,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let is_global = workbench.read(cx).is_global_tabs();
+        let tab_root = if is_global {
+            MachineId::cloud_tab_root(project_id)
+        } else {
+            let Some(root) = self
+                .pool
+                .isolated_root_for(project_id)
+                .or_else(|| workbench.read(cx).root().cloned())
+            else {
+                return;
+            };
+            root
+        };
+        let can_chat = {
+            let w = workbench.read(cx);
+            if let Some(tab) = tab
+                && !is_global
+                && !w.launcher_available(&tab_root, tab)
+            {
+                return;
+            }
+            w.can_create_for(&tab_root, ItemKind::Chat)
+        };
+        if !can_chat {
+            return;
+        }
+        let slot = LauncherSlot::of(group, tab);
+        self.clear_launch_error(slot);
+        let Some(id) = tab.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
+        else {
+            return;
+        };
+        if is_global {
+            workbench.update(cx, |w, cx| {
+                w.set_tab_root(id, tab_root.clone(), cx);
+            });
+        }
+        match self.pool.chat_for_project_with_attachments(
+            project_id,
+            &tab_root,
+            &format!("tab:{id}"),
+            None,
+            None,
+            Vec::new(),
+            shared,
+            window,
+            cx,
+        ) {
+            Ok(item) => {
+                item.conversation().update(cx, |conv, cx| {
+                    conv.submit_personal_byo(
+                        selection.agent_id,
+                        selection.model,
+                        selection.reasoning_effort,
+                        prompt,
+                        window,
+                        cx,
+                    );
+                });
                 self.hosted_locked = false;
                 self.remove_page(slot);
                 self.remove_page(LauncherSlot::Tab(id));
@@ -1980,8 +2165,7 @@ impl AgentBenchLauncher {
         else {
             return;
         };
-        let tab = existing
-            .or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)));
+        let tab = existing.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)));
         let slot = LauncherSlot::of(group, tab);
         self.seed_draft_prompt(slot, group, tab, seed, window, cx);
     }
@@ -1994,7 +2178,10 @@ impl AgentBenchLauncher {
     }
 
     /// Looks up a warm Cloud `Hub` by `project_id`.
-    pub(crate) fn hub_for_cloud(&self, project_id: &str) -> Option<Arc<crate::features::cloud::Hub>> {
+    pub(crate) fn hub_for_cloud(
+        &self,
+        project_id: &str,
+    ) -> Option<Arc<crate::features::cloud::Hub>> {
         self.pool.hub_for(project_id)
     }
     /// The hosted Cloud Machine currently targeted by the active tab/slot
@@ -2030,6 +2217,25 @@ impl AgentBenchLauncher {
     /// Explicit per-machine connection FSM state for `project_id`.
     pub(crate) fn cloud_state(&self, project_id: &str) -> machine_pool::ConnectionState {
         self.pool.state(project_id)
+    }
+    /// Updates the live server boot stage for `project_id`, notifying observers
+    /// only when the stage actually advances.
+    pub(crate) fn update_cloud_boot_stage(
+        &mut self,
+        project_id: &str,
+        stage: crate::workspace::cloud::opening::BootStage,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pool.set_boot_stage(project_id, stage) {
+            cx.notify();
+        }
+    }
+    /// Latest server boot stage reported while `project_id` is opening.
+    pub(crate) fn cloud_boot_stage(
+        &self,
+        project_id: &str,
+    ) -> Option<crate::workspace::cloud::opening::BootStage> {
+        self.pool.boot_stage(project_id)
     }
     /// All Cloud Machine sessions across every warm Hub in `MachinePool`.
     pub(crate) fn all_live_cloud_sessions(
@@ -2218,7 +2424,11 @@ impl AgentBenchLauncher {
             {
                 return;
             }
-            (root.clone(), w.open_roots(), w.can_create_for(&root, ItemKind::Chat))
+            (
+                root.clone(),
+                w.open_roots(),
+                w.can_create_for(&root, ItemKind::Chat),
+            )
         };
         if !can_chat {
             return;

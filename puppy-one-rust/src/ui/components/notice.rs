@@ -7,7 +7,6 @@
 use super::{
     Icon,
     surface::{SurfaceFrame, child_id},
-    tooltip,
 };
 use crate::{
     theme::{self, Theme},
@@ -15,7 +14,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
-    base::{h_flex, v_flex},
+    base::{Button as BaseButton, h_flex, v_flex},
     component::Sizable as _,
 };
 use std::rc::Rc;
@@ -271,8 +270,8 @@ impl RenderOnce for FloatingNotice {
                     .clone()
                     .unwrap_or_else(|| crate::localization::t("shared-ui.notice.dismiss").into());
                 d.child(
-                    div()
-                        .id(child_id(&id, "dismiss"))
+                    BaseButton::new(child_id(&id, "dismiss"))
+                        .accessibility_label(label)
                         .flex()
                         .flex_shrink_0()
                         .items_center()
@@ -283,7 +282,6 @@ impl RenderOnce for FloatingNotice {
                         .text_color(t.muted)
                         .cursor(theme::clickable_cursor())
                         .hover(|s| s.bg(t.control).text_color(t.text))
-                        .tooltip(tooltip(label))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             handler(window, cx)

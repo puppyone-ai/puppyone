@@ -18,7 +18,6 @@ use gpui_kit::base::{Disableable as _, h_flex};
 impl SettingsWorkspaceSurface {
     pub(super) fn privacy(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let title = tr("settings.privacy.productAnalyze.title");
-        let detail = tr("settings.privacy.productAnalyze.detail");
         let underline = theme::alpha(t.muted, 0.42);
         let state = telemetry::global(cx);
         let (checked, disabled, error) = match &state {
@@ -64,7 +63,6 @@ impl SettingsWorkspaceSurface {
         let switch = Switch::new("product-analytics", title)
             .checked(checked)
             .disabled(disabled)
-            .tooltip(detail)
             .on_change(move |checked, _, cx| {
                 if let Some(entity) = &state {
                     entity.update(cx, |t, cx| t.set_analytics(checked, cx));

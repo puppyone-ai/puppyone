@@ -183,6 +183,22 @@ impl HostedChats {
         }
     }
 
+    /// Drops a single deleted Cloud Computer's warm Hub, media source, and
+    /// live conversation handles without disturbing other Cloud Computers.
+    pub fn remove_project(&mut self, project_id: &str) {
+        if self
+            .hosted
+            .as_ref()
+            .is_some_and(|hub| hub.project() == project_id)
+        {
+            self.hosted = None;
+        }
+        self.by_project.remove(project_id);
+        self.hubs.retain(|_, hub| hub.project() != project_id);
+        self.media_sources.remove(project_id);
+        self.conversations.borrow_mut().remove(project_id);
+    }
+
     /// Drops every warm Hub in this window (used when Cloud authority is revoked
     /// or the signed-in account changes).
     pub fn clear_all(&mut self) {

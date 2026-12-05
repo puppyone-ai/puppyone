@@ -19,7 +19,8 @@ pub use fixtures::{
     responding_screen_account_fixture, sign_in_again, sign_in_fixture,
 };
 pub use transport::{
-    BILLING_DISABLED, Cancellation, HostTunnel, ScreenReceiver, ScreenSender, ScreenSocket,
+    BILLING_DISABLED, Cancellation, HostTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
+    ScreenSender, ScreenSocket,
     ServiceCode, StreamEvent,
 };
 #[cfg(test)]

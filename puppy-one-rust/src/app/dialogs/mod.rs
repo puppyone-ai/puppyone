@@ -78,6 +78,8 @@ pub(super) enum DialogKey {
     HostSharing,
     /// `CreateTeamDialog`: start a space.
     CreateSpace,
+    /// ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
+    NewCloudMachine,
     /// `CloudSignInDialog`: explains what signing in unlocks before browser OAuth.
     SignIn,
     /// A project's folder that cannot be opened (`UnavailableProjectDialog`,
@@ -155,6 +157,11 @@ pub(super) enum DialogEvent {
         project: String,
         sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
     },
+    /// Settings › Computer updated a Cloud Computer's composer banner.
+    CloudComputerBannerChanged {
+        project: String,
+        banner: crate::ui::components::ComputerBanner,
+    },
     /// Settings' scope switcher asked for a new space.
     CreateSpace,
 }
@@ -219,6 +226,12 @@ impl DialogLayer {
                     cx.emit(DialogEvent::CloudSandboxChanged {
                         project: project.clone(),
                         sandbox: sandbox.clone(),
+                    });
+                }
+                SettingsEvent::CloudComputerBannerChanged { project, banner } => {
+                    cx.emit(DialogEvent::CloudComputerBannerChanged {
+                        project: project.clone(),
+                        banner: *banner,
                     });
                 }
                 // The window's dialog makes the space; once made, Settings
@@ -421,6 +434,16 @@ impl DialogLayer {
     pub fn set_cloud_project(&mut self, project: Option<String>, cx: &mut Context<Self>) {
         self.settings
             .update(cx, |s, cx| s.set_cloud_project(project, cx));
+    }
+    /// Active Cloud Computer label & visual identity for Settings › Cloud Computer.
+    pub fn set_cloud_computer_identity(
+        &mut self,
+        label: Option<String>,
+        identity: Option<crate::ui::components::ComputerIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings
+            .update(cx, |s, cx| s.set_cloud_computer_identity(label, identity, cx));
     }
     /// The Documents error over everything (`None` when it cleared), and
     /// whether the failed file operation behind a notice can run again.

@@ -126,6 +126,8 @@ pub(in crate::app) enum ExplorerEvent {
     },
     /// Cloud Explorer "Copy Link": the hosted resource URL of `path`.
     CopyLink { path: PathBuf, folder: bool },
+    /// Open the Cloud Agents invite / chat-app connection dialog.
+    ConnectAgents,
     /// A notice.
     Error(String),
 }
@@ -251,6 +253,37 @@ impl Explorer {
     /// hosted inside sibling views (e.g. `FilesBrowser` Icons / List / Search).
     pub(in crate::app) fn context_menu_host(&self) -> Entity<ExplorerContextMenuHost> {
         self.context_menu_host.clone()
+    }
+    /// Requests creation of `entry` inside `parent` using the same Shell
+    /// instant-create / folder-dialog path as the Explorer menus.
+    pub(in crate::app) fn emit_create(
+        &mut self,
+        entry: Entry,
+        parent: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        cx.emit(ExplorerEvent::Create { entry, parent });
+        cx.notify();
+    }
+    /// Requests opening the Cloud Agents invite dialog.
+    pub(in crate::app) fn emit_connect_agents(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.emit(ExplorerEvent::ConnectAgents);
+        cx.notify();
+    }
+    /// `true` when the active workspace root is listed, idle, error-free, and
+    /// has zero visible rows or pinned entries.
+    pub(in crate::app) fn is_empty_root(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        let listed = session.workspace().is_some();
+        let rows = session.tree().rows.len();
+        let loading = rows == 0 && (self.host.folder_busy || self.host.picking);
+        listed
+            && !loading
+            && rows == 0
+            && session.operation_error().is_none()
+            && session.pins(cx).files.is_empty()
     }
     /// The owner window (`agent_presence::owner`).
     pub fn with_presence_owner(mut self, owner: String) -> Self {

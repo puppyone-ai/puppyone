@@ -861,6 +861,7 @@ impl CloudHistory {
                             },
                         )
                         .label(tr("cloud.history.refresh"))
+                        .no_tooltip()
                         .w(px(24.))
                         .h(px(theme::control_tight()))
                         .color(t.subtle)
@@ -1356,6 +1357,7 @@ impl Render for CloudHistory {
                     tr("shared-ui.navigation.back"),
                     t,
                 )
+                .no_tooltip()
                 .on_click(cx.listener(|s, _, _, cx| s.back(cx))),
             )
             .child(view_title(tr("source-control.history.title"), t))
@@ -1366,6 +1368,7 @@ impl Render for CloudHistory {
                     .child(
                         IconButton::new("cloud-history-refresh", refresh_icon)
                             .label(tr("cloud.history.refresh"))
+                            .no_tooltip()
                             .with_size(px(24.))
                             .color(t.subtle)
                             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
@@ -1380,6 +1383,7 @@ impl Render for CloudHistory {
                             tr("common.action.close"),
                             t,
                         )
+                        .no_tooltip()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(CloudHistoryEvent::Close))),
                     ),
             );

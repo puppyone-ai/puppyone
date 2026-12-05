@@ -28,7 +28,6 @@ use crate::{
     localization::{Arg, t as tr, tf},
     theme::{self, Theme, metric},
     ui::{
-        agent_brand_mark::{LauncherIdentity, tile_glyph_at},
         appearance::ActiveAppearance,
         components::{
             AnchoredMenu, Button, ButtonVariant, ComputerIdentity, ComputerMark, Dialog, Icon,
@@ -49,16 +48,38 @@ use gpui_kit::{
 };
 use std::collections::HashMap;
 
+mod card_mark;
 mod customize;
 mod drag;
 mod layout;
 mod list;
 mod motion;
 
+/// Which computer resource surface to open when inspecting a computer from the left sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum InspectComputerSurface {
+    Files,
+    Screen,
+    Settings,
+}
+
 /// What Puppy Two's Agent sidebar asks of the window shell.
 pub(in crate::app) enum AgentSidebarEvent {
     /// Opens a fresh chat on the active card's computer (or `This Mac` when nothing is selected).
     NewThread,
+    /// Opens ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
+    NewCloudMachine,
+    /// Asks the window to open the permanent delete confirmation dialog for a
+    /// Cloud Computer (`project.delete` capability required).
+    DeleteCloudMachine { project_id: String, name: String },
+    /// Opens a computer directly in the right Context Drawer (`Files`, `Screen`,
+    /// or `Settings`). When `new_chat` is `true` (left-clicking a computer row),
+    /// also switches the center pane to a fresh blank chat on that computer.
+    InspectComputer {
+        machine: Machine,
+        surface: InspectComputerSurface,
+        new_chat: bool,
+    },
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
     #[allow(dead_code)]
@@ -101,17 +122,13 @@ const SPACE_GUIDE_X: f32 = metric::SIDEBAR_ROW_CONTENT_LEFT + 4.5;
 const SUBHEADING_HEIGHT: f32 = 32.;
 /// Exact height of an empty Space's drop placeholder (`h(28)`).
 const SPACE_EMPTY_HEIGHT: f32 = 28.;
-/// A computer heading's height, and the search field's.
-const HEADING_HEIGHT: f32 = 28.;
+/// Height of the sidebar search field and no-matches placeholder.
+const SEARCH_HEIGHT: f32 = 28.;
 /// Small glyphs in headings: the search field's, a loading computer's.
 const HEADING_GLYPH: f32 = 16.;
 /// A card's mark: its Agent's glyph alone, no tile, a step under the
 /// computer's avatar so the computer leads.
 const ROW_MARK: f32 = 16.;
-/// How far each session behind a card's top one shows as an edge above
-/// its mark, and how much shorter that edge is on each side.
-const STACK_STEP: f32 = 3.;
-const STACK_INSET: f32 = 2.;
 
 /// What a card's, Space's, or Computer's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +196,8 @@ pub(super) struct AgentSidebar {
     /// Disclosure animations for computers and Spaces (mirrors IDE View's
     /// Explorer motion).
     motion: motion::SidebarMotion,
+    /// Newly arrived Cloud Machine playing the 1.6s arrival glow (`ade-new-machine/v1.html`).
+    arrived_machine: Option<(String, std::time::Instant)>,
     /// Dev captures (`cloud-fixture`): Cloud Machines listed without an
     /// account, and the one in use.
     #[cfg(feature = "dev-capture")]
@@ -233,6 +252,7 @@ impl AgentSidebar {
             drag: drag::SidebarDragState::default(),
             spring_task: None,
             motion: motion::SidebarMotion::default(),
+            arrived_machine: None,
             #[cfg(feature = "dev-capture")]
             lab_cloud: None,
         };
@@ -243,6 +263,31 @@ impl AgentSidebar {
     pub(super) fn mark_dirty(&mut self, cx: &mut Context<Self>) {
         self.layout_dirty = true;
         cx.notify();
+    }
+
+    /// Highlights a newly turned-on Cloud Machine heading with a 1.6s arrival
+    /// glow (`ade-new-machine/v1.html` `.mh.new`) and expands its group.
+    pub(in crate::app) fn flash_new_machine(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.cloud_folded.insert(project_id.clone(), false);
+        self.arrived_machine = Some((project_id, std::time::Instant::now()));
+        self.mark_dirty(cx);
+    }
+
+    /// Current opacity (`0.14 -> 0.0` over 1.6s) of the arrival highlight for `project_id`.
+    pub(super) fn arrival_alpha(&self, project_id: &str) -> f32 {
+        let Some((id, started)) = &self.arrived_machine else {
+            return 0.;
+        };
+        if id != project_id {
+            return 0.;
+        }
+        let elapsed = started.elapsed().as_secs_f32();
+        if elapsed >= 1.6 {
+            0.
+        } else {
+            let t = (elapsed / 1.6).clamp(0., 1.);
+            0.14 * (1. - t) * (1. - t)
+        }
     }
 
     fn ensure_cloud_loaded(&self, cx: &mut App) {
@@ -653,55 +698,6 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    /// A card's mark: its session's Agent glyph; for a card of several, the
-    /// edges of one or two more show above it, as cards on a desk: the
-    /// session focused there last (else the first) in front. Every row's
-    /// name starts at the same place.
-    fn card_mark(s: &Sessions, card: &Card, t: &Theme, cx: &App) -> AnyElement {
-        let front = s.focused(card).or(card.sessions.first());
-        let mark = Self::row_mark(front.and_then(|c| s.icon_key(c, cx)).as_deref(), t);
-        let behind = card.sessions.len().saturating_sub(1).min(2);
-        // The farthest first; each a step fainter the farther back.
-        let edges = (1..=behind).rev().map(|depth| {
-            let depth = depth as f32;
-            div()
-                .absolute()
-                .top(px(-STACK_STEP * depth))
-                .left(px(STACK_INSET * depth))
-                .w(px(ROW_MARK - 2. * STACK_INSET * depth))
-                .h(px(1.5))
-                .rounded_full()
-                .bg(theme::alpha(t.text, 0.3 - 0.1 * depth))
-        });
-        div()
-            .relative()
-            .size(px(ROW_MARK))
-            .flex_shrink_0()
-            .children(edges)
-            .child(mark)
-            .into_any_element()
-    }
-
-    /// A row's mark: its Agent's glyph, quiet and without a tile, so the
-    /// names lead within the computer that holds them.
-    fn row_mark(key: Option<&str>, t: &Theme) -> Div {
-        let glyph = match key {
-            Some(key) => tile_glyph_at(LauncherIdentity::brand(key), ROW_MARK, t.dark, t.muted),
-            None => Icon::new("message-square")
-                .with_size(px(ROW_MARK))
-                .stroke(1.7)
-                .color(t.muted)
-                .into_any_element(),
-        };
-        div()
-            .size(px(ROW_MARK))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(glyph)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn render_row(
         &self,
@@ -740,11 +736,28 @@ impl AgentSidebar {
         };
         let card_mark = s.card_mark(card);
         let unread = !draft && card_mark == Some(Mark::Unread);
+        let card_mark_style = self
+            .preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_card_mark;
+        let row_group = SharedString::from(format!("sidebar-row-{row_id}"));
+        let leading_mark = card_mark::render_card_mark(
+            s,
+            card,
+            card_mark_style,
+            shown,
+            row_group,
+            ghost,
+            t,
+            cx,
+        );
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .selected(shown)
             .open(menu_open)
-            .leading(div().mr(px(3.)).child(Self::card_mark(s, card, t, cx)))
+            .leading(div().mr(px(3.)).child(leading_mark))
             .text_color(if draft {
                 t.subtle
             } else if unread {
@@ -908,6 +921,7 @@ impl AgentSidebar {
             row = row.action(
                 RowActionButton::more(SharedString::from(format!("agent-sidebar-more-{id}")))
                     .label(tr("puppytwo.sidebar.more"))
+                    .no_tooltip()
                     .open(menu_open)
                     .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -1373,9 +1387,47 @@ impl AgentSidebar {
                     .unwrap_or_else(ComputerIdentity::local_default);
                 let default_name = crate::app::agent_bench::this_machine_label().to_owned();
                 let at = open.at;
+                let weak_inspect_files = this.clone();
+                let weak_inspect_settings = this.clone();
                 let weak_new_space = this.clone();
                 let weak_customize = this.clone();
+                let weak_new_machine = this.clone();
+                let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
+                    && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
                 menu = menu
+                    .item(
+                        MenuItem::new(tr("puppytwo.computer.openFiles"))
+                            .selector("agent-sidebar-inspect-files")
+                            .icon("folder")
+                            .on_click(move |_, cx| {
+                                let _ = weak_inspect_files.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::InspectComputer {
+                                        machine: Machine::Local,
+                                        surface: InspectComputerSurface::Files,
+                                        new_chat: false,
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        MenuItem::new(tr("puppytwo.computer.openSettings"))
+                            .selector("agent-sidebar-inspect-settings")
+                            .icon("settings")
+                            .on_click(move |_, cx| {
+                                let _ = weak_inspect_settings.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::InspectComputer {
+                                        machine: Machine::Local,
+                                        surface: InspectComputerSurface::Settings,
+                                        new_chat: false,
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
                     .item(
                         MenuItem::new(tr("puppytwo.sidebar.newSpace"))
                             .icon("layers")
@@ -1384,7 +1436,22 @@ impl AgentSidebar {
                                     s.new_space(Machine::Local, None, window, cx)
                                 });
                             }),
-                    )
+                    );
+                if cloud_ready {
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
+                            .selector("agent-sidebar-new-cloud-machine")
+                            .icon("plus")
+                            .on_click(move |_, cx| {
+                                let _ = weak_new_machine.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu = menu
                     .separator()
                     .item(
                         MenuItem::new(tr("puppytwo.computer.customize"))
@@ -1412,15 +1479,85 @@ impl AgentSidebar {
                     .resolve_computer_identities(&cloud_ids)
                     .remove(project_id)
                     .unwrap_or_else(ComputerIdentity::local_default);
-                let default_name = entries
-                    .iter()
-                    .find(|e| &e.id == project_id)
+                let entry = entries.iter().find(|e| &e.id == project_id);
+                let default_name = entry
                     .map(|e| e.name.clone())
                     .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
+                let display_name = identity
+                    .name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| default_name.clone());
+                let can_delete = entry.is_some_and(|e| e.can_delete);
                 let at = open.at;
                 let custom_id = project_id.clone();
+                let files_id = project_id.clone();
+                let screen_id = project_id.clone();
+                let settings_id = project_id.clone();
+                let delete_id = project_id.clone();
+                let weak_inspect_files = this.clone();
+                let weak_inspect_screen = this.clone();
+                let weak_inspect_settings = this.clone();
                 let weak_customize = this.clone();
+                let weak_new_machine = this.clone();
+                let weak_delete = this.clone();
+                let screen_on =
+                    crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
+                menu = menu.item(
+                    MenuItem::new(tr("puppytwo.computer.openFiles"))
+                        .selector("agent-sidebar-inspect-files")
+                        .icon("folder")
+                        .on_click(move |_, cx| {
+                            let id = files_id.clone();
+                            let _ = weak_inspect_files.update(cx, |s, cx| {
+                                s.menu = None;
+                                cx.emit(AgentSidebarEvent::InspectComputer {
+                                    machine: Machine::Cloud(id),
+                                    surface: InspectComputerSurface::Files,
+                                    new_chat: false,
+                                });
+                                cx.notify();
+                            });
+                        }),
+                );
+                if screen_on {
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.computer.openScreen"))
+                            .selector("agent-sidebar-inspect-screen")
+                            .icon("monitor")
+                            .on_click(move |_, cx| {
+                                let id = screen_id.clone();
+                                let _ = weak_inspect_screen.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::InspectComputer {
+                                        machine: Machine::Cloud(id),
+                                        surface: InspectComputerSurface::Screen,
+                                        new_chat: false,
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
                 menu = menu
+                    .item(
+                        MenuItem::new(tr("puppytwo.computer.openSettings"))
+                            .selector("agent-sidebar-inspect-settings")
+                            .icon("settings")
+                            .on_click(move |_, cx| {
+                                let id = settings_id.clone();
+                                let _ = weak_inspect_settings.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::InspectComputer {
+                                        machine: Machine::Cloud(id),
+                                        surface: InspectComputerSurface::Settings,
+                                        new_chat: false,
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
                     .item(
                         MenuItem::new(tr("puppytwo.sidebar.newChat"))
                             .icon("plus")
@@ -1438,6 +1575,18 @@ impl AgentSidebar {
                                 },
                                 project_id.clone(),
                             )),
+                    )
+                    .item(
+                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
+                            .selector("agent-sidebar-new-cloud-machine")
+                            .icon("plus")
+                            .on_click(move |_, cx| {
+                                let _ = weak_new_machine.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                                    cx.notify();
+                                });
+                            }),
                     )
                     .separator()
                     .item(
@@ -1457,6 +1606,26 @@ impl AgentSidebar {
                                 });
                             }),
                     );
+                if can_delete {
+                    menu = menu.separator().item(
+                        MenuItem::new(tr("puppytwo.computer.delete"))
+                            .selector("agent-sidebar-delete-computer")
+                            .icon("trash-2")
+                            .danger()
+                            .on_click(move |_, cx| {
+                                let id = delete_id.clone();
+                                let name = display_name.clone();
+                                let _ = weak_delete.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::DeleteCloudMachine {
+                                        project_id: id,
+                                        name,
+                                    });
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
             }
         }
         let (escape, dismiss) = (this.clone(), this.clone());
@@ -1583,6 +1752,13 @@ impl Render for AgentSidebar {
         let slide_targets = self.drag.compute_row_targets(&self.layout);
         if self.drag.slides.sync(&slide_targets, !cx.reduce_motion()) {
             window.request_animation_frame();
+        }
+        if let Some((_, started)) = &self.arrived_machine {
+            if cx.reduce_motion() || started.elapsed() >= std::time::Duration::from_millis(1600) {
+                self.arrived_machine = None;
+            } else {
+                window.request_animation_frame();
+            }
         }
         let t = cx.palette();
         let pinned = self.render_pinned_overlay(&t, cx);

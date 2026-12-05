@@ -150,13 +150,6 @@ impl SettingsWorkspaceSurface {
         // page the account entry in every Header opens.
         let credits = (payments && account.is_some() && status == Status::Authenticated)
             .then(|| self.compute_credits(true, t, cx));
-        // Personal Space livery lives here so every signed-in user can pick and
-        // reroll their Personal Cloud Computer livery immediately after sign-in.
-        let personal_livery = (account.is_some() && status == Status::Authenticated)
-            .then(|| self.settings_machine(cx))
-            .flatten()
-            .filter(|space| space.is_default)
-            .map(|space| self.space_livery_subsection(&space, true, t, cx));
         SettingsSection::new(tr(Page::Account.title()))
             .child(
                 v_flex()
@@ -185,7 +178,6 @@ impl SettingsWorkspaceSurface {
                     .children(error),
             )
             .children(credits)
-            .children(personal_livery)
             .into_any_element()
     }
     /// `AccountAICredits`: the available balance and the top-up packs.

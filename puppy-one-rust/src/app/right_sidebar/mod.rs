@@ -17,7 +17,7 @@ mod context_drawer;
 mod files_browser;
 mod files_shell;
 
-pub(in crate::app) use context_drawer::INSPECTOR_HEADER_HEIGHT;
+pub(in crate::app) use context_drawer::{ActiveComputerBadge, INSPECTOR_HEADER_HEIGHT};
 
 use super::{context::ContextHandles, panes::PaneLayout};
 use crate::features::{
@@ -79,6 +79,8 @@ pub(super) enum SidebarEvent {
     GitFailure,
     /// The backup card's Publish (`cloudBackup.start`).
     BackUpToCloud,
+    /// Permanent delete confirmation requested from a Cloud Computer's inline Settings.
+    DeleteCloudComputer { project_id: String, name: String },
     /// Drawer or History closed itself: the window takes the focus back.
     Closed,
     /// ADE View opened or switched to a compute-dependent right-drawer surface
@@ -87,10 +89,21 @@ pub(super) enum SidebarEvent {
     ComputeSurfaceOpened,
 }
 
+/// Single authoritative hosted-project state shared across `RightSidebar`,
+/// `ContextDrawer`, and `FilesBrowser` (eliminates mirrored `hosted_project`
+/// copies and manual `set_hosted_project` fan-out).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ActiveDrawerHost {
+    pub project: Option<String>,
+}
+
 pub(super) struct RightSidebar {
     /// Borrowed handles to the window's first-class Agent and Context cores.
     bench: Entity<AgentBench>,
     context: ContextHandles,
+    /// Single authoritative hosted-project slot shared with `ContextDrawer`
+    /// and `FilesBrowser`.
+    host: Entity<ActiveDrawerHost>,
     /// Dedicated outer shells rendered in the right column.
     files_shell: Entity<FilesRightShell>,
     context_drawer: Entity<ContextDrawer>,
@@ -104,10 +117,11 @@ pub(super) struct RightSidebar {
     files_surface: Surface,
     agent_right_open: bool,
     agent_surface: Surface,
-    /// Current hosted Cloud project id, if any (drives the Context Drawer Changes/History tab).
-    hosted_project: Option<String>,
     /// Whether the window is currently showing Homepage.
     home_visible: bool,
+    /// Last computer badge projected for the collapsed top-right trigger so
+    /// `sessions`/`cloud_catalog` observers only notify when the badge changes.
+    last_badge: Option<ActiveComputerBadge>,
     /// The stored surface has been applied (once, when preferences load).
     restored: bool,
     file_mode: bool,
@@ -130,6 +144,7 @@ impl RightSidebar {
         } else {
             surface
         };
+        let host = cx.new(|_| ActiveDrawerHost::default());
         let files_shell = cx.new(|cx| {
             FilesRightShell::new(
                 bench.clone(),
@@ -145,6 +160,7 @@ impl RightSidebar {
                 context.clone(),
                 preferences.clone(),
                 panes.clone(),
+                host.clone(),
                 if is_agent { initial_surface } else { Surface::Files },
                 cx,
             )
@@ -153,15 +169,30 @@ impl RightSidebar {
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
             ContextDrawerEvent::OpenFile(path) => cx.emit(SidebarEvent::OpenFile(path.clone())),
             ContextDrawerEvent::OpenScreen => s.open_screen(cx),
+            ContextDrawerEvent::ActivateScreen => {
+                s.open_screen(cx);
+                s.context
+                    .cloud_screen
+                    .update(cx, |screen, cx| screen.install_screen_now(cx));
+            }
             ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
             ContextDrawerEvent::OpenComputerSettings => s.open_computer_settings(cx),
             ContextDrawerEvent::OpenCloudComputerSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::CloudComputer))
             }
+            ContextDrawerEvent::OpenPlanSettings => {
+                cx.emit(SidebarEvent::OpenSettings(Page::Plan))
+            }
             ContextDrawerEvent::OpenProjectSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::Project))
             }
             ContextDrawerEvent::BackUpToCloud => cx.emit(SidebarEvent::BackUpToCloud),
+            ContextDrawerEvent::DeleteCloudComputer { project_id, name } => {
+                cx.emit(SidebarEvent::DeleteCloudComputer {
+                    project_id: project_id.clone(),
+                    name: name.clone(),
+                });
+            }
             ContextDrawerEvent::Collapse => {
                 s.collapse(cx);
                 cx.emit(SidebarEvent::Closed);
@@ -190,14 +221,18 @@ impl RightSidebar {
         cx.observe(&context.host_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&context.cloud_screen, |s, _, cx| {
-            if s.guard_screen_surface(cx) {
+            let fell_back = s.guard_screen_surface(cx);
+            s.sync_screen_visibility(cx);
+            if fell_back {
                 s.sync_shells(cx);
-                s.sync_screen_visibility(cx);
                 cx.notify();
             }
         })
         .detach();
         cx.observe(&panes, |s, _, cx| {
+            if s.panes.read(cx).right().open {
+                s.context_drawer.update(cx, |d, cx| d.clear_collapsing(cx));
+            }
             if !s.shows(Surface::Git, cx) {
                 s.context
                     .source_control
@@ -220,12 +255,18 @@ impl RightSidebar {
                 let surface = store.state.right_sidebar_surface;
                 s.restore(surface, cx);
             }
+            if s.guard_screen_surface(cx) {
+                s.sync_shells(cx);
+                s.sync_screen_visibility(cx);
+                cx.notify();
+            }
         })
         .detach();
         let initial_open = panes.read(cx).right().open;
         let mut sidebar = Self {
             bench,
             context,
+            host,
             files_shell,
             context_drawer,
             preferences: preferences.clone(),
@@ -236,8 +277,8 @@ impl RightSidebar {
             files_surface: Surface::Agent,
             agent_right_open: if is_agent { initial_open } else { false },
             agent_surface: Surface::Files,
-            hosted_project: None,
             home_visible: false,
+            last_badge: None,
             restored: false,
             file_mode: false,
         };
@@ -258,8 +299,21 @@ impl RightSidebar {
         cloud_catalog: Entity<crate::features::cloud::CloudCatalog>,
         cx: &mut Context<Self>,
     ) {
+        cx.observe(&sessions, |s, _, cx| s.notify_if_badge_changed(cx))
+            .detach();
+        cx.observe(&cloud_catalog, |s, _, cx| s.notify_if_badge_changed(cx))
+            .detach();
         self.context_drawer
             .update(cx, |d, cx| d.set_sessions(sessions, cloud_catalog, cx));
+        self.last_badge = Some(self.active_computer_badge(None, false, cx));
+    }
+
+    fn notify_if_badge_changed(&mut self, cx: &mut Context<Self>) {
+        let next = self.active_computer_badge(None, false, cx);
+        if self.last_badge.as_ref() != Some(&next) {
+            self.last_badge = Some(next);
+            cx.notify();
+        }
     }
 
     /// Whether the right column is currently showing the Agent-view Context
@@ -268,28 +322,62 @@ impl RightSidebar {
         !self.file_mode && self.view == WorkspaceView::Agent
     }
 
-    fn sync_shells(&self, cx: &mut App) {
-        let surface = self.surface;
-        let hosted = self.hosted_project.clone();
-        self.files_shell
-            .update(cx, |shell, cx| shell.set_surface(surface, cx));
-        self.context_drawer.update(cx, |drawer, cx| {
-            drawer.set_surface(surface, cx);
-            drawer.set_hosted_project(hosted, cx);
-        });
+    /// Hosted Cloud project currently shown by the Context Drawer, if any.
+    pub fn hosted_project<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.host.read(cx).project.as_deref()
     }
 
-    /// `Screen` is only available in the ADE Right Sidebar for Cloud Computers
-    /// whose sandbox ships a Screen — never for local computers.
-    fn screen_available(&self, cx: &App) -> bool {
-        self.hosted_project.is_some() && self.context.cloud_screen.read(cx).entry_available(cx)
+    fn set_host(&self, next: Option<String>, cx: &mut App) -> bool {
+        self.host.update(cx, |host, cx| {
+            if host.project == next {
+                return false;
+            }
+            host.project = next;
+            cx.notify();
+            true
+        })
+    }
+
+    /// Active computer identity projected for the collapsed top-right trigger.
+    pub(in crate::app) fn active_computer_badge(
+        &self,
+        hosted_override: Option<&str>,
+        hosted_fallback: bool,
+        cx: &App,
+    ) -> ActiveComputerBadge {
+        self.context_drawer
+            .read(cx)
+            .active_computer_badge(hosted_override, hosted_fallback, cx)
+    }
+
+    fn sync_shells(&self, cx: &mut App) {
+        let surface = self.surface;
+        self.files_shell
+            .update(cx, |shell, cx| shell.set_surface(surface, cx));
+        self.context_drawer
+            .update(cx, |drawer, cx| drawer.set_surface(surface, cx));
+    }
+
+    /// `Screen` tab appears next to `Files` in the ADE Right Sidebar for Cloud
+    /// Computers whenever the Cloud Computer Screen experiment is enabled —
+    /// never for local computers. Before the sandbox desktop is installed, the
+    /// tab invites the user to activate it on demand.
+    fn screen_tab_available(&self, cx: &App) -> bool {
+        self.host.read(cx).project.is_some()
+            && crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+    }
+
+    /// True once the active Cloud Computer has an activated desktop screen ready
+    /// to mount and stream inside `Surface::Screen`.
+    fn screen_live_available(&self, cx: &App) -> bool {
+        self.host.read(cx).project.is_some()
+            && self.context.cloud_screen.read(cx).entry_available(cx)
     }
 
     /// Falls back from `Surface::Screen` to `Surface::Files` whenever the active
-    /// computer has no Right Sidebar Screen (local computer, or a Cloud Computer
-    /// without Screen installed).
+    /// computer has no Right Sidebar Screen tab (local computer, or experiment off).
     fn guard_screen_surface(&mut self, cx: &App) -> bool {
-        if self.screen_available(cx) {
+        if self.screen_tab_available(cx) {
             return false;
         }
         if self.agent_surface == Surface::Screen {
@@ -372,9 +460,9 @@ impl RightSidebar {
         hosted_project: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.home_visible != home_visible || self.hosted_project != hosted_project;
+        let host_changed = self.set_host(hosted_project, cx);
+        let changed = self.home_visible != home_visible || host_changed;
         self.home_visible = home_visible;
-        self.hosted_project = hosted_project;
         let fell_back = self.guard_screen_surface(cx);
         if changed || fell_back {
             self.sync_shells(cx);
@@ -409,7 +497,7 @@ impl RightSidebar {
             return;
         }
         let wants_screen =
-            !self.home_visible && self.shows(Surface::Screen, cx) && self.screen_available(cx);
+            !self.home_visible && self.shows(Surface::Screen, cx) && self.screen_live_available(cx);
         let screen = self.context.cloud_screen.read(cx);
         if wants_screen {
             if !screen.is_shown(cx) {
@@ -495,7 +583,7 @@ impl RightSidebar {
 
     /// Updates right-column metadata when a local or hosted workspace is entered.
     pub fn enter(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
-        self.hosted_project = hosted_project;
+        self.set_host(hosted_project, cx);
         self.guard_screen_surface(cx);
         self.sync_shells(cx);
         self.sync_bench_visibility(cx);
@@ -504,7 +592,7 @@ impl RightSidebar {
     }
 
     /// Frame-0 atomic context update when ADE View switches to another Machine:
-    /// updates `hosted_project` immediately so the right drawer's path bar and
+    /// updates `host` immediately so the right drawer's path bar and
     /// Files skeleton reflect the target Machine, and exits any stale file
     /// `Preview` (or `Screen` when leaving a screen-capable Cloud Computer) back
     /// to `Surface::Files`.
@@ -512,8 +600,7 @@ impl RightSidebar {
         if !self.is_agent_shell() {
             return;
         }
-        let machine_changed = self.hosted_project != hosted_project;
-        self.hosted_project = hosted_project;
+        let machine_changed = self.set_host(hosted_project, cx);
         if machine_changed && self.surface == Surface::Preview {
             self.surface = Surface::Files;
             self.agent_surface = Surface::Files;
@@ -597,10 +684,11 @@ impl RightSidebar {
         self.open_preview(cx);
     }
 
-    /// Opens the ADE View right Context Drawer on `Screen` (`CloudScreen`),
-    /// falling back to `Files` when the active computer has no Screen.
+    /// Opens the ADE View right Context Drawer on `Screen` (`CloudScreen` or
+    /// its activation prompt), falling back to `Files` when the active computer
+    /// has no Screen tab.
     pub fn open_screen(&mut self, cx: &mut Context<Self>) {
-        if !self.screen_available(cx) {
+        if !self.screen_tab_available(cx) {
             return self.open_files(cx);
         }
         self.set_surface(Surface::Screen, cx);
@@ -615,13 +703,24 @@ impl RightSidebar {
     /// Opens the ADE View right Context Drawer on `Settings` (`ComputerSettings`).
     pub fn open_computer_settings(&mut self, cx: &mut Context<Self>) {
         self.set_surface(Surface::ComputerSettings, cx);
+        self.context_drawer
+            .update(cx, |d, cx| d.set_appearance_open(false, cx));
+        self.set_open(true, cx);
+        cx.notify();
+    }
+
+    /// Opens the ADE View right Context Drawer directly on the computer's `Appearance` subview.
+    pub fn open_computer_appearance(&mut self, cx: &mut Context<Self>) {
+        self.set_surface(Surface::ComputerSettings, cx);
+        self.context_drawer
+            .update(cx, |d, cx| d.set_appearance_open(true, cx));
         self.set_open(true, cx);
         cx.notify();
     }
 
     /// Drawer Changes/History tab: switches to CloudHistory (hosted) or Git (local).
     fn open_changes_or_history(&mut self, cx: &mut Context<Self>) {
-        if let Some(project) = self.hosted_project.clone() {
+        if let Some(project) = self.host.read(cx).project.clone() {
             self.set_surface(Surface::CloudHistory, cx);
             let open = self
                 .context
@@ -662,7 +761,7 @@ impl RightSidebar {
                     | Surface::Browser
                     | Surface::Screen
                     | Surface::ComputerSettings
-            ) || (self.surface == Surface::Screen && !self.screen_available(cx))
+            ) || (self.surface == Surface::Screen && !self.screen_tab_available(cx))
             {
                 self.set_surface(Surface::Files, cx);
             }
@@ -798,7 +897,7 @@ impl RightSidebar {
                     | Surface::Browser
                     | Surface::Screen
                     | Surface::ComputerSettings
-            ) || (self.surface == Surface::Screen && !self.screen_available(cx))
+            ) || (self.surface == Surface::Screen && !self.screen_tab_available(cx))
             {
                 self.surface = Surface::Files;
                 self.agent_surface = Surface::Files;

@@ -75,6 +75,7 @@ impl AgentBench {
             Icon::new("ellipsis").small().stroke(1.9),
         )
         .label(label)
+        .no_tooltip()
         .w(px(header_layout::COMPACT))
         .h(px(theme::control_compact()))
         .color(t.muted)
@@ -132,6 +133,7 @@ impl AgentBench {
                                 Icon::new("x").xsmall().stroke(1.8),
                             )
                             .label(close_label)
+                            .no_tooltip()
                             .with_size(px(theme::control()))
                             .color(t.subtle)
                             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))

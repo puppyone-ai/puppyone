@@ -98,10 +98,11 @@ impl FilesBrowser {
                 list.into_iter().map(|e| (e.id, e.name)).collect()
             })
             .unwrap_or_default();
-        if let Some(pid) = &self.hosted_project
+        let hosted_project = self.host.read(cx).project.as_deref();
+        if let Some(pid) = hosted_project
             && !cloud_entries.iter().any(|(id, _)| id == pid)
         {
-            cloud_entries.insert(0, (pid.clone(), tr("cloud.home.location.cloud").to_owned()));
+            cloud_entries.insert(0, (pid.to_owned(), tr("cloud.home.location.cloud").to_owned()));
         }
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _)| id.as_str()).collect();
         let identities = if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
@@ -113,7 +114,7 @@ impl FilesBrowser {
         } else {
             crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
         };
-        if let Some(project_id) = &self.hosted_project {
+        if let Some(project_id) = hosted_project {
             let fallback = ComputerIdentity::local_default();
             let identity = identities.get(project_id).unwrap_or(&fallback);
             let default_name = cloud_entries
@@ -172,7 +173,6 @@ impl FilesBrowser {
             .when(can_back, |d| {
                 d.cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg))
-                    .tooltip(tooltip(tr("ade.files.back")))
                     .on_click(cx.listener(|s, _, _, cx| s.go_back(cx)))
             })
             .child(
@@ -195,7 +195,6 @@ impl FilesBrowser {
             .when(can_fwd, |d| {
                 d.cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg))
-                    .tooltip(tooltip(tr("ade.files.forward")))
                     .on_click(cx.listener(|s, _, _, cx| s.go_forward(cx)))
             })
             .child(
@@ -416,7 +415,6 @@ impl FilesBrowser {
             .justify_center()
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(hover_bg))
-            .tooltip(tooltip(tr("ade.files.search")))
             .on_click(cx.listener(|s, _, window, cx| s.toggle_search(window, cx)))
             .child(
                 Icon::new("search")
@@ -624,6 +622,9 @@ impl FilesBrowser {
             })
         });
 
+        let t = cx.palette();
+        let takes_files = self.explorer.read(cx).takes_files(cx);
+        let drop_target = self.nav.current.clone();
         div()
             .id("ade-files-grid")
             .debug_selector(|| "ade-files-grid".into())
@@ -638,6 +639,15 @@ impl FilesBrowser {
                             s.open_folder_create_menu(e.position, cx);
                         }),
                     )
+                    .when(takes_files, |d| {
+                        d.drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(t.hover))
+                            .on_drop(cx.listener(move |s, paths: &ExternalPaths, _, cx| {
+                                cx.stop_propagation();
+                                s.explorer.update(cx, |e, cx| {
+                                    e.drop_external(paths.paths(), &drop_target, cx);
+                                });
+                            }))
+                    })
                     .child(list),
             )
             .child(crate::ui::scrollbar::vertical(
@@ -784,6 +794,9 @@ impl FilesBrowser {
         .pb(px(16.))
         .track_scroll(&scroll);
 
+        let t = cx.palette();
+        let takes_files = self.explorer.read(cx).takes_files(cx);
+        let drop_target = self.nav.current.clone();
         div()
             .id("ade-files-list")
             .debug_selector(|| "ade-files-list".into())
@@ -798,6 +811,15 @@ impl FilesBrowser {
                             s.open_folder_create_menu(e.position, cx);
                         }),
                     )
+                    .when(takes_files, |d| {
+                        d.drag_over::<ExternalPaths>(move |d, _, _, _| d.bg(t.hover))
+                            .on_drop(cx.listener(move |s, paths: &ExternalPaths, _, cx| {
+                                cx.stop_propagation();
+                                s.explorer.update(cx, |e, cx| {
+                                    e.drop_external(paths.paths(), &drop_target, cx);
+                                });
+                            }))
+                    })
                     .child(list),
             )
             .child(crate::ui::scrollbar::vertical(
@@ -1050,40 +1072,21 @@ impl FilesBrowser {
                 )
                 .into_any_element();
         }
-        let message = if filtered {
-            tr("ade.files.noMatches")
-        } else {
-            tr("ade.files.emptyFolder")
-        };
-        let empty_canvas = v_flex()
+        if !filtered {
+            return self.render_empty_state(self.nav.current.clone(), cx);
+        }
+        v_flex()
             .size_full()
             .items_center()
             .justify_center()
             .p(px(24.))
-            .when(!filtered, |d| {
-                d.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                        s.open_folder_create_menu(e.position, cx);
-                    }),
-                )
-            })
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(t.subtle)
-                    .child(message),
-            );
-        if filtered {
-            empty_canvas.into_any_element()
-        } else {
-            div()
-                .relative()
-                .size_full()
-                .child(empty_canvas)
-                .child(self.explorer.read(cx).context_menu_host())
-                .into_any_element()
-        }
+                    .child(tr("ade.files.noMatches")),
+            )
+            .into_any_element()
     }
 }
 

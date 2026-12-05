@@ -63,6 +63,7 @@ impl RenderOnce for SidebarFooter {
                 Icon::new(icon).with_size(px(metric::SIDEBAR_UTILITY_ICON)),
             )
             .label(tr(label))
+            .when(task == Task::Settings, |b| b.no_tooltip())
             .with_size(px(theme::control_compact()))
             .color(t.sidebar_utility)
             .selected(self.task == Some(task))

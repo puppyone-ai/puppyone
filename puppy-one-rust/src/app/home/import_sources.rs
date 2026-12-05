@@ -329,6 +329,7 @@ impl Homepage {
                     IconButton::new("import-back", "arrow-left")
                         .debug_selector(|| "import-back".into())
                         .label(tr("onboarding.entry.import.back"))
+                        .no_tooltip()
                         .with_size(px(24.))
                         .color(t.muted)
                         .disabled(busy)

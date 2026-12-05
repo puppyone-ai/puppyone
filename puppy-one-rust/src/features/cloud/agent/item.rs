@@ -2,11 +2,11 @@
 //! its run when its tab closes, and an unconfirmed submission keeps the tab.
 use super::conversation::{CloudAgentConversation, ConversationEvent};
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::features::desktop_agent::{agent_chat_close_copy, present_agent_chat_workbench_item};
 use crate::features::agent_bench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
-    AgentBenchEvent, AgentBenchItem,
+    AgentBench, AgentBenchEvent, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,
+    ItemStatus, RetainedItem,
 };
+use crate::features::desktop_agent::{agent_chat_close_copy, present_agent_chat_workbench_item};
 use crate::localization::t as tr;
 use gpui::{AnyView, App, Context, Entity, Subscription, Window};
 use std::path::PathBuf;
@@ -22,6 +22,10 @@ pub struct CloudAgentItem {
 impl CloudAgentItem {
     pub fn new(conversation: Entity<CloudAgentConversation>, root: PathBuf) -> Self {
         Self { conversation, root }
+    }
+
+    pub fn conversation(&self) -> &Entity<CloudAgentConversation> {
+        &self.conversation
     }
 }
 

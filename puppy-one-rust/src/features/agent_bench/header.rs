@@ -431,7 +431,7 @@ impl AgentBench {
             let close = (!compact).then(|| {
                 gpui_kit::base::Button::new(("close-tab", tab))
                     .debug_selector(move || format!("workbench-close-{tab}"))
-                    .accessibility_label(close_label.clone())
+                    .accessibility_label(close_label)
                     .absolute()
                     .right(px(2.))
                     .top(px((control - CLOSE) / 2.))
@@ -444,7 +444,6 @@ impl AgentBench {
                         b.invisible()
                             .group_hover(group_name.clone(), |s| s.visible())
                     })
-                    .tooltip(crate::ui::components::tooltip(close_label.clone()))
                     .child(Icon::new("x").xsmall().stroke(1.8).color(t.subtle))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
@@ -470,7 +469,7 @@ impl AgentBench {
         }
         let square = |id: ElementId, name: &'static str, label: SharedString, open: bool| {
             gpui_kit::base::Button::new(id)
-                .accessibility_label(label.clone())
+                .accessibility_label(label)
                 .absolute()
                 .top_0()
                 .w(px(metrics::COMPACT))
@@ -480,7 +479,6 @@ impl AgentBench {
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(t.hover).text_color(t.text))
-                .tooltip(crate::ui::components::tooltip(label))
                 .child(Icon::new(name).small().stroke(1.9).color(if open {
                     t.text
                 } else {

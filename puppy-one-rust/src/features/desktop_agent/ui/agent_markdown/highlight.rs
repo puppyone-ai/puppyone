@@ -177,7 +177,10 @@ fn highlight_spans(source: &str, raw_language: &str, colors: &SyntaxColors) -> C
         tag = inferred.to_owned();
     }
     if tag.is_empty()
-        || matches!(tag.as_str(), "text" | "plaintext" | "txt" | "plain" | "diff")
+        || matches!(
+            tag.as_str(),
+            "text" | "plaintext" | "txt" | "plain" | "diff"
+        )
         || !within_budget(source)
     {
         return Arc::default();
@@ -256,12 +259,7 @@ fn highlight_with_treesitter(
 /// inside a string literal), the narrower inner span takes precedence over its
 /// enclosing span and the enclosing span resumes immediately afterward. For
 /// identical ranges, earlier captures win (matching GPUI Kit's precedence).
-fn spans_to_runs(
-    source: &str,
-    spans: &[LexSpan],
-    font: &Font,
-    base_ink: Rgba,
-) -> Vec<TextRun> {
+fn spans_to_runs(source: &str, spans: &[LexSpan], font: &Font, base_ink: Rgba) -> Vec<TextRun> {
     let len = source.len();
     let base_hsla: Hsla = base_ink.into();
     if spans.is_empty() {
@@ -401,8 +399,14 @@ mod tests {
         let runs = highlight_code_runs_with_colors(ts, "ts", &font, base, &colors);
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), ts.len());
         assert_eq!(run_for(ts, &runs, "const").0.color, colors.keyword.into());
-        assert_eq!(run_for(ts, &runs, "\"hello\"").0.color, colors.string.into());
-        assert_eq!(run_for(ts, &runs, "// 中文注释").0.color, colors.comment.into());
+        assert_eq!(
+            run_for(ts, &runs, "\"hello\"").0.color,
+            colors.string.into()
+        );
+        assert_eq!(
+            run_for(ts, &runs, "// 中文注释").0.color,
+            colors.comment.into()
+        );
 
         // Python
         let py = "def greet(name: str) -> str:\n    return f\"hi {name}\"";
@@ -415,7 +419,10 @@ mod tests {
         let sh = "# list files\ngit ls-files | wc -l";
         let runs = highlight_code_runs_with_colors(sh, "bash", &font, base, &colors);
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), sh.len());
-        assert_eq!(run_for(sh, &runs, "# list files").0.color, colors.comment.into());
+        assert_eq!(
+            run_for(sh, &runs, "# list files").0.color,
+            colors.comment.into()
+        );
     }
 
     #[test]
@@ -432,15 +439,33 @@ mod tests {
         let rust = "#[derive(Debug)]\npub fn add<'a>(x: usize) -> Result<String, &'a str> {\n    println!(\"sum = {}\", x + 1); // 注释\n    Ok(String::new())\n}";
         let runs = highlight_code_runs_with_colors(rust, "rust,no_run", &font, base, &colors);
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), rust.len());
-        assert_eq!(run_for(rust, &runs, "#[derive(Debug)]").0.color, colors.meta.into());
+        assert_eq!(
+            run_for(rust, &runs, "#[derive(Debug)]").0.color,
+            colors.meta.into()
+        );
         assert_eq!(run_for(rust, &runs, "pub").0.color, colors.keyword.into());
         assert_eq!(run_for(rust, &runs, "fn").0.color, colors.keyword.into());
         assert_eq!(run_for(rust, &runs, "'a").0.color, colors.type_name.into());
-        assert_eq!(run_for(rust, &runs, "usize").0.color, colors.type_name.into());
-        assert_eq!(run_for(rust, &runs, "Result").0.color, colors.type_name.into());
-        assert_eq!(run_for(rust, &runs, "println!").0.color, colors.function.into());
-        assert_eq!(run_for(rust, &runs, "\"sum = {}\"").0.color, colors.string.into());
-        assert_eq!(run_for(rust, &runs, "// 注释").0.color, colors.comment.into());
+        assert_eq!(
+            run_for(rust, &runs, "usize").0.color,
+            colors.type_name.into()
+        );
+        assert_eq!(
+            run_for(rust, &runs, "Result").0.color,
+            colors.type_name.into()
+        );
+        assert_eq!(
+            run_for(rust, &runs, "println!").0.color,
+            colors.function.into()
+        );
+        assert_eq!(
+            run_for(rust, &runs, "\"sum = {}\"").0.color,
+            colors.string.into()
+        );
+        assert_eq!(
+            run_for(rust, &runs, "// 注释").0.color,
+            colors.comment.into()
+        );
         assert_eq!(run_for(rust, &runs, "Ok").0.color, colors.constant.into());
 
         // Plaintext / blank stays a single monochrome run.
@@ -462,7 +487,10 @@ mod tests {
         };
         let font = test_font();
         for (lang, snippet) in [
-            ("rust", "pub fn broken(s: &str) { let x = \"unterminated 中文"),
+            (
+                "rust",
+                "pub fn broken(s: &str) { let x = \"unterminated 中文",
+            ),
             ("rust", "/* nested /* unclosed comment"),
             ("rust", "let raw = r##\"streaming raw"),
             ("typescript", "export function f(x: Record<string, "),
@@ -483,7 +511,10 @@ mod tests {
         assert_eq!(language_from_path("src/ui/disclosure.rs"), Some("rs"));
         assert_eq!(language_from_path("components/App.tsx"), Some("tsx"));
         assert_eq!(language_from_path("scripts/check.py"), Some("py"));
-        assert_eq!(language_from_path("deploy/Dockerfile.prod"), Some("dockerfile"));
+        assert_eq!(
+            language_from_path("deploy/Dockerfile.prod"),
+            Some("dockerfile")
+        );
         assert_eq!(language_from_path("Makefile"), Some("makefile"));
         assert_eq!(language_from_path(".env.local"), Some("env"));
         assert_eq!(language_from_path("notes.txt"), None);
@@ -504,15 +535,28 @@ mod tests {
             assert_ne!(resolved.type_name, resolved.comment);
             let font = test_font();
             let base = if dark {
-                Rgba { r: 0.9, g: 0.9, b: 0.9, a: 1. }
+                Rgba {
+                    r: 0.9,
+                    g: 0.9,
+                    b: 0.9,
+                    a: 1.,
+                }
             } else {
-                Rgba { r: 0.13, g: 0.13, b: 0.13, a: 1. }
+                Rgba {
+                    r: 0.13,
+                    g: 0.13,
+                    b: 0.13,
+                    a: 1.,
+                }
             };
             let py = "def greet(name: str):\n    return \"hello\\nworld\"";
             let runs = highlight_code_runs(py, "python", &font, base, dark);
             assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), py.len());
             assert_eq!(run_for(py, &runs, "def").0.color, resolved.keyword.into());
-            assert_eq!(run_for(py, &runs, "greet").0.color, resolved.function.into());
+            assert_eq!(
+                run_for(py, &runs, "greet").0.color,
+                resolved.function.into()
+            );
             assert_eq!(run_for(py, &runs, "\\n").0.color, resolved.special.into());
         }
     }
@@ -521,7 +565,12 @@ mod tests {
     fn nested_spans_preserve_inner_escapes_and_resume_outer_string() {
         let colors = default_chromatic_syntax_colors(true);
         let font = test_font();
-        let base = Rgba { r: 0.9, g: 0.9, b: 0.9, a: 1. };
+        let base = Rgba {
+            r: 0.9,
+            g: 0.9,
+            b: 0.9,
+            a: 1.,
+        };
         let src = "\"hi\\nbye\"";
         let spans = vec![
             LexSpan::new(0..src.len(), colors.string, false),
@@ -539,7 +588,12 @@ mod tests {
     fn shebang_infers_language_for_untagged_fences_without_false_positives() {
         let colors = default_chromatic_syntax_colors(true);
         let font = test_font();
-        let base = Rgba { r: 0.9, g: 0.9, b: 0.9, a: 1. };
+        let base = Rgba {
+            r: 0.9,
+            g: 0.9,
+            b: 0.9,
+            a: 1.,
+        };
         let sh = "#!/usr/bin/env bash\necho \"ok\"";
         let runs = highlight_code_runs_with_colors(sh, "", &font, base, &colors);
         assert!(runs.len() > 1, "shebang script should highlight");

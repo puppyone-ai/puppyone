@@ -173,6 +173,20 @@ impl SetupSuggestions {
     }
 }
 
+/// Experimental left-sidebar multi-session card mark (`ade-card-marks/v1.html`):
+/// how a card containing multiple split chats renders its leading 16×16 mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftSidebarCardMark {
+    /// Scheme A: keep the active session's Agent mark and attach a
+    /// miniature split badge in the bottom-right corner with the last-used pane lit.
+    Badge,
+    /// Scheme D (default): replace the leading mark with a miniature split window
+    /// map whose cells are filled with each Agent's brand tone.
+    #[default]
+    Minimap,
+}
+
 /// Experimental Home page Space switching layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -203,6 +217,10 @@ pub struct Experimental {
     pub hidden_header: bool,
     /// Native only: experimental Home Space switching style (Classic / Arc / Tabs).
     pub home_space_layout: HomeSpaceLayout,
+    /// Native only: how multi-session cards in ADE View's left sidebar mark
+    /// their split layout (`ade-card-marks/v1.html`: Scheme D split minimap
+    /// default, Scheme A corner badge).
+    pub left_sidebar_card_mark: LeftSidebarCardMark,
     /// Native only: hide Grid/List layout and Sort controls on Home.
     pub hide_home_view_controls: bool,
     /// Native only: offer "Start with Agent" (detected Local Agents) when
@@ -229,6 +247,7 @@ impl Default for Experimental {
             editor_tabs_in_header: false,
             hidden_header: true,
             home_space_layout: HomeSpaceLayout::Arc,
+            left_sidebar_card_mark: LeftSidebarCardMark::Minimap,
             hide_home_view_controls: true,
             start_with_agent: false,
             markdown_block_drag: false,

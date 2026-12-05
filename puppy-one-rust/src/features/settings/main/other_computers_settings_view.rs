@@ -270,7 +270,7 @@ impl SettingsWorkspaceSurface {
         Button::new(SharedString::from(format!("computer-more-{id}")))
             .variant(ButtonVariant::Ghost)
             .icon(Icon::new("ellipsis").with_size(px(16.)))
-            .tooltip(tf(
+            .accessibility_label(tf(
                 "hosts.home.computerActions",
                 &[("host", bidi_isolate(&name).into())],
             ))

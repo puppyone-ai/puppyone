@@ -196,6 +196,11 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
     {
         return Error::InvalidCredentials;
     }
+    // Plan quota limit (`projects.max`) is a product limit rather than an
+    // authorization denial; surface it distinctly without leaking raw prose.
+    if status == 403 && project_limit_exceeded(value) {
+        return Error::Response(403, Some(PROJECT_LIMIT_EXCEEDED), Default::default());
+    }
     // The status-level denial wins over any misleading allowlisted body code.
     if status == 403 {
         return Error::Http(403);
@@ -334,6 +339,24 @@ pub(super) fn completion_error(
 /// available"). It is a product state, not a fault; only the fixed reason
 /// travels on, never the server's prose.
 pub const BILLING_DISABLED: &str = "hosting_billing_disabled";
+pub const PROJECT_LIMIT_EXCEEDED: &str = "project_limit_exceeded";
+
+fn project_limit_exceeded(value: &serde_json::Value) -> bool {
+    let containers = ["/data", "/detail", ""];
+    containers.iter().any(|prefix| {
+        let code = value
+            .pointer(&format!("{prefix}/code"))
+            .and_then(serde_json::Value::as_str);
+        let reason = value
+            .pointer(&format!("{prefix}/reason"))
+            .and_then(serde_json::Value::as_str);
+        let limit = value
+            .pointer(&format!("{prefix}/limit"))
+            .and_then(serde_json::Value::as_str);
+        code == Some("entitlement_required")
+            && (reason == Some("limit_exceeded") || limit == Some("projects.max"))
+    })
+}
 fn billing_disabled(value: &serde_json::Value) -> bool {
     let code = [
         "/detail/code",
@@ -441,5 +464,26 @@ mod refusal_tests {
         // Arbitrary unreviewed prose never survives into Error::Response.
         let unreviewed = serde_json::json!({"detail": "Arbitrary database text"});
         assert_eq!(response_error(409, &unreviewed), Error::Http(409));
+    }
+
+    #[test]
+    fn project_limit_403_is_distinguished_from_permission_denied() {
+        let quota = serde_json::json!({
+            "code": 1003,
+            "message": "Entitlement required",
+            "data": {
+                "code": "entitlement_required",
+                "reason": "limit_exceeded",
+                "limit": "projects.max",
+                "current": 3,
+                "maximum": 3
+            }
+        });
+        assert_eq!(
+            response_error(403, &quota),
+            Error::Response(403, Some(PROJECT_LIMIT_EXCEEDED), Default::default())
+        );
+        let forbidden = serde_json::json!({"message": "Not a member of this organization"});
+        assert_eq!(response_error(403, &forbidden), Error::Http(403));
     }
 }

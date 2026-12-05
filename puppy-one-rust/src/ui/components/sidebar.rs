@@ -369,6 +369,11 @@ impl RowActionButton {
         self.button = self.button.label(label);
         self
     }
+    /// Keep the accessible name but show no tooltip.
+    pub fn no_tooltip(mut self) -> Self {
+        self.button = self.button.no_tooltip();
+        self
+    }
     pub fn danger(mut self) -> Self {
         self.button = self.button.danger();
         self

@@ -36,6 +36,7 @@ impl ComposerView {
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
                 .label(t("agent.reference.addFromComputer"))
+                .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
@@ -110,8 +111,19 @@ impl ComposerView {
     pub(super) fn render_unified_control(
         &mut self,
         view: &ComposerInput,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let Some(picker) = self.custom_picker.clone() {
+            let pill = picker(window, cx);
+            return Some(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .child(pill)
+                    .into_any_element(),
+            );
+        }
         if !view.session_controls.is_empty() {
             let controls = view.session_controls.clone();
             let runtime = view.runtime_label.clone();

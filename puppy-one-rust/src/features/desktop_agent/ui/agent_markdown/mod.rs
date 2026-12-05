@@ -112,7 +112,18 @@ pub fn render_with_actions(
     app: &mut App,
 ) -> Div {
     render_impl(
-        text, text_theme(t), key, order, 0, width, false, None, None, actions, window, app,
+        text,
+        text_theme(t),
+        key,
+        order,
+        0,
+        width,
+        false,
+        None,
+        None,
+        actions,
+        window,
+        app,
     )
 }
 

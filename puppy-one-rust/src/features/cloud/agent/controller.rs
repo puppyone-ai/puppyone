@@ -201,8 +201,8 @@ impl Hub {
             .session_owner_name
             .clone()
             .or_else(|| run.sender_name.clone());
-        let prompt_title = Some(run.prompt.chars().take(80).collect::<String>())
-            .filter(|t| !t.trim().is_empty());
+        let prompt_title =
+            Some(run.prompt.chars().take(80).collect::<String>()).filter(|t| !t.trim().is_empty());
         {
             let mut history = self.history.lock().unwrap();
             if let Some(existing) = history.sessions.iter_mut().find(|s| s.id == run.session_id) {
@@ -215,7 +215,11 @@ impl Hub {
                 if owner_name.is_some() {
                     existing.owner_name = owner_name;
                 }
-                if existing.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                if existing
+                    .title
+                    .as_deref()
+                    .is_none_or(|t| t.trim().is_empty())
+                {
                     existing.title = prompt_title;
                 }
                 if !run.updated_at.is_empty() {
@@ -910,7 +914,9 @@ impl Core {
         let (active_run, revision) = {
             let s = self.state.lock().unwrap();
             match s.runs.last() {
-                Some(run) if run.active() => (Some((run.id.clone(), run.stop_requested)), s.revision),
+                Some(run) if run.active() => {
+                    (Some((run.id.clone(), run.stop_requested)), s.revision)
+                }
                 _ => (None, s.revision),
             }
         };
@@ -1049,8 +1055,7 @@ impl Core {
                 self.save();
                 {
                     let mut history = self.hub.history.lock().unwrap();
-                    if let Some(existing) =
-                        history.sessions.iter_mut().find(|s| s.id == session.id)
+                    if let Some(existing) = history.sessions.iter_mut().find(|s| s.id == session.id)
                     {
                         existing.visibility = session.visibility.clone();
                         existing.owner_user_id = session.owner_user_id.clone();
@@ -1130,8 +1135,7 @@ impl Core {
                 }
                 {
                     let mut history = self.hub.history.lock().unwrap();
-                    if let Some(existing) =
-                        history.sessions.iter_mut().find(|s| s.id == session.id)
+                    if let Some(existing) = history.sessions.iter_mut().find(|s| s.id == session.id)
                     {
                         existing.owner_user_id = session.owner_user_id.clone().or(me_id);
                         existing.owner_name = session.owner_name.clone();
@@ -1262,9 +1266,10 @@ impl Core {
                                     })
                                 };
                                 if changed {
-                                    let active_snapshot = latest_active
-                                        .as_deref()
-                                        .and_then(|active_id| self.hub.client.snapshot(active_id).ok());
+                                    let active_snapshot =
+                                        latest_active.as_deref().and_then(|active_id| {
+                                            self.hub.client.snapshot(active_id).ok()
+                                        });
                                     if !self.alive() || self.revision() != revision {
                                         continue;
                                     }
@@ -1296,11 +1301,7 @@ impl Core {
                             Err(_) => {}
                         }
                     }
-                    let slice = self
-                        .hub
-                        .idle_poll_ms
-                        .load(Ordering::SeqCst)
-                        .min(200);
+                    let slice = self.hub.idle_poll_ms.load(Ordering::SeqCst).min(200);
                     if !self.pause(slice) {
                         break;
                     }

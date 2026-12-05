@@ -23,21 +23,32 @@ fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
 }
 
-/// The open screen sits inside the main area's margin at the desktop's
-/// shape (the test desktop is 4×2: 2:1), centred, whatever the window.
+/// The open screen sits inside its flush pure-black sidebar padding bezel at
+/// the top of the stage, horizontally centred at the desktop's shape (the test
+/// desktop is 4×2: 2:1), with room underneath for the restrained toolbar.
 fn assert_screen_on_stage(cx: &mut VisualTestContext) {
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
+    let bezel = cx.debug_bounds("cloud-screen-bezel").unwrap();
     let live = cx.debug_bounds("cloud-screen-live").unwrap();
     let (w, h) = (f32::from(live.size.width), f32::from(live.size.height));
     assert!((w / h - 2.).abs() < 0.02, "{live:?}");
-    let left = f32::from(live.origin.x - stage.origin.x);
-    let right = f32::from(stage.bottom_right().x - live.bottom_right().x);
-    let top = f32::from(live.origin.y - stage.origin.y);
-    let bottom = f32::from(stage.bottom_right().y - live.bottom_right().y);
-    for margin in [left, right, top, bottom] {
-        assert!(margin >= 31.5, "{live:?} in {stage:?}");
+    // Pure-black bezel fills flush to the sidebar's left/top/right edges (0px outer gray gap).
+    assert!((f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1., "{bezel:?} in {stage:?}");
+    assert!((f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1., "{bezel:?} in {stage:?}");
+    assert!((f32::from(bezel.size.width - stage.size.width)).abs() <= 1., "{bezel:?} in {stage:?}");
+    // Live screen sits cleanly inset by >= 12px pure-black padding on top/left/right/bottom.
+    let left = f32::from(live.origin.x - bezel.origin.x);
+    let right = f32::from(bezel.bottom_right().x - live.bottom_right().x);
+    let top = f32::from(live.origin.y - bezel.origin.y);
+    let bottom_pad = f32::from(bezel.bottom_right().y - live.bottom_right().y);
+    let below_bezel = f32::from(stage.bottom_right().y - bezel.bottom_right().y);
+    for pad in [left, right, top, bottom_pad] {
+        assert!(pad >= 11.5, "{live:?} inside {bezel:?}");
     }
-    assert!((left - right).abs() <= 1. && (top - bottom).abs() <= 1.);
+    assert!((top - 12.).abs() <= 1., "top black padding is 12px: {live:?} in {bezel:?}");
+    assert!((bottom_pad - 12.).abs() <= 1., "bottom black padding is 12px: {live:?} in {bezel:?}");
+    assert!(below_bezel >= 43.5, "room below bezel for toolbar: {bezel:?} in {stage:?}");
+    assert!((left - right).abs() <= 1., "horizontally centred: {live:?} in {bezel:?}");
 }
 
 fn repository_context_json() -> Value {
@@ -1044,8 +1055,9 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
         assert!(!s.cloud.read(cx).screen_shown(cx));
     });
 
-    // Reopen Screen, then simulate a Cloud Computer without Desktop/Screen
-    // installed: the Screen tab hides and the drawer falls back to Files.
+    // Reopen Screen, then simulate a Cloud Computer whose Screen is not yet
+    // activated: the Screen tab stays beside Files and shows the Activate Screen
+    // prompt instead of a live stream.
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
     cx.simulate_click(screen_tab, Modifiers::none());
     draw(cx);
@@ -1055,12 +1067,505 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
     sync_sandbox(&view, cx, &sandbox_json(false, false, false));
     draw(cx);
     assert!(
-        cx.debug_bounds("inspector-tab-screen").is_none(),
-        "Cloud Computer without Screen installed must hide the Screen tab"
+        cx.debug_bounds("inspector-tab-screen").is_some(),
+        "Cloud Computer keeps the Screen tab beside Files while unactivated"
     );
+    assert!(
+        cx.debug_bounds("inspector-screen-activate").is_some(),
+        "unactivated Cloud Computer Screen tab renders the Activate Screen view"
+    );
+    assert!(cx.debug_bounds("inspector-activate-screen").is_some());
     view.read_with(cx, |s, cx| {
-        assert!(s.right_shows(Surface::Files, cx));
+        assert!(s.right_shows(Surface::Screen, cx));
         assert!(!s.cloud.read(cx).screen_shown(cx));
     });
+
+    // Turning off the Cloud Computer Screen experimental flag hides the Screen
+    // tab and falls back cleanly to Files.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|state| state.experimental.cloud_computer_screen = false, cx);
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+    });
+    hold_open.store(false, Ordering::Release);
+}
+
+#[gpui::test]
+fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(
+    cx: &mut TestAppContext,
+) {
+    let paid = Arc::new(AtomicBool::new(false));
+    let paid_api = paid.clone();
+    let sandbox = Arc::new(Mutex::new(sandbox_json(false, false, false)));
+    let sandbox_api = sandbox.clone();
+    let saw_apply_now = Arc::new(AtomicBool::new(false));
+    let saw_apply_api = saw_apply_now.clone();
+    let api: Responder = Arc::new(move |req| {
+        let path = req.path.as_str();
+        if path.ends_with("/workbench/sandbox") {
+            let body = req.body.clone().unwrap_or_default();
+            if body.get("apply_now").and_then(Value::as_bool) == Some(true) {
+                saw_apply_api.store(true, Ordering::Release);
+            }
+            if !paid_api.load(Ordering::Acquire) {
+                return Err(AuthError::Http(402));
+            }
+            let upgraded = sandbox_json(true, true, true);
+            *sandbox_api.lock().unwrap() = upgraded.clone();
+            return Ok(upgraded);
+        }
+        if path.ends_with("/workbench/screen/session") {
+            return Ok(json!({
+                "ticket": "tok-upgrade",
+                "protocol": "puppyone.screen.v1",
+                "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                "transport": "vnc",
+            }));
+        }
+        if path.ends_with("/repository-context") {
+            return Ok(repository_context_json());
+        }
+        if path.ends_with("/workbench/files") {
+            return Ok(json!({"entries": [{"name": "cloud.md", "kind": "file", "size": 5}]}));
+        }
+        if path.ends_with("/workbench") {
+            return Ok(json!({
+                "workspace": {
+                    "id": "ws-a",
+                    "project_id": "project-a",
+                    "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                    "state": "running",
+                    "target_ref": "refs/heads/main",
+                    "sandbox": sandbox_api.lock().unwrap().clone(),
+                }
+            }));
+        }
+        Ok(json!({}))
+    });
+    let hold_open = Arc::new(AtomicBool::new(true));
+    let hold_ws = hold_open.clone();
+    let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        let (client_sock, server_sock) = ScreenSocket::pair();
+        spawn_rfb_frame_server(server_sock, hold_ws.clone());
+        Ok(client_sock)
+    });
+
+    let (view, cx) = open_cloud_project_window(cx, true, api, screen_ws);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    // Unactivated Cloud Computer shows the Screen tab right beside Files;
+    // clicking it reveals the in-place Activate Screen view.
+    let files_tab = cx
+        .debug_bounds("inspector-tab-files")
+        .expect("Files tab visible");
+    let screen_tab = cx
+        .debug_bounds("inspector-tab-screen")
+        .expect("Screen tab visible beside Files for Cloud Computer");
+    assert!(
+        f32::from(screen_tab.origin.x) > f32::from(files_tab.origin.x),
+        "Screen tab must appear to the right of Files"
+    );
+    cx.simulate_click(screen_tab.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-screen-activate").is_some());
+    assert!(cx.debug_bounds("inspector-activate-screen").is_some());
+
+    // Unpaid account clicks Activate Screen -> receives 402 and switches CTA to
+    // Upgrade / Top up right inside the Screen tab.
+    click_selector(cx, "inspector-activate-screen");
+    settle_screen(&view, cx, "unpaid 402 error surfaced", &|s, cx| {
+        s.right_shows(Surface::Screen, cx)
+            && s.cloud.read(cx).screen.read(cx).last_install_error()
+                == Some(crate::workspace::cloud::sandbox::SandboxError::PlanRequired)
+    });
+    assert!(saw_apply_now.load(Ordering::Acquire));
+    assert!(cx.debug_bounds("inspector-upgrade-screen").is_some());
+
+    // Once paid, activating upgrades live in place and transitions seamlessly
+    // into the live Screen stream inside the same Screen tab.
+    paid.store(true, Ordering::Release);
+    click_selector(cx, "inspector-computer-more");
+    assert!(cx.debug_bounds("inspector-menu-activate-screen").is_some());
+    click_selector(cx, "inspector-menu-activate-screen");
+    settle_screen(&view, cx, "live desktop upgrade opens Screen", &|s, cx| {
+        s.right_shows(Surface::Screen, cx)
+            && s.cloud.read(cx).screen_shown(cx)
+            && s.cloud.read(cx).screen.read(cx).has_live_frame()
+    });
+    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+    assert!(cx.debug_bounds("inspector-screen-activate").is_none());
+    hold_open.store(false, Ordering::Release);
+}
+
+#[gpui::test]
+fn ade_unified_cloud_screen_gates_unpaid_and_streams_immediately_when_paid(
+    cx: &mut TestAppContext,
+) {
+    let unified_unpaid = json!({
+        "profile": "base",
+        "next_profile": "base",
+        "desktop_entitled": false,
+        "settings": {},
+        "features": [
+            {"id": "desktop", "installed": true, "enabled": false, "preview": false, "reason": "not_entitled"},
+            {"id": "screen_stream", "installed": true, "enabled": false, "preview": false, "reason": "requires", "transport": "vnc"},
+            {"id": "browser", "installed": true, "enabled": false, "preview": false, "reason": "requires"},
+        ]
+    });
+    let unified_paid = json!({
+        "profile": "base",
+        "next_profile": "base",
+        "desktop_entitled": true,
+        "settings": {},
+        "features": [
+            {"id": "desktop", "installed": true, "enabled": true, "preview": false, "reason": null},
+            {"id": "screen_stream", "installed": true, "enabled": true, "preview": false, "reason": null, "transport": "vnc"},
+            {"id": "browser", "installed": true, "enabled": true, "preview": false, "reason": null},
+        ]
+    });
+    let sandbox = Arc::new(Mutex::new(unified_unpaid));
+    let sandbox_api = sandbox.clone();
+    let api: Responder = Arc::new(move |req| {
+        let path = req.path.as_str();
+        if path.ends_with("/workbench/screen/session") {
+            return Ok(json!({
+                "ticket": "tok-unified",
+                "protocol": "puppyone.screen.v1",
+                "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                "transport": "vnc",
+            }));
+        }
+        if path.ends_with("/repository-context") {
+            return Ok(repository_context_json());
+        }
+        if path.ends_with("/workbench/files") {
+            return Ok(json!({"entries": [{"name": "cloud.md", "kind": "file", "size": 5}]}));
+        }
+        if path.ends_with("/workbench") {
+            return Ok(json!({
+                "workspace": {
+                    "id": "ws-a",
+                    "project_id": "project-a",
+                    "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                    "state": "running",
+                    "target_ref": "refs/heads/main",
+                    "sandbox": sandbox_api.lock().unwrap().clone(),
+                }
+            }));
+        }
+        Ok(json!({}))
+    });
+    let hold_open = Arc::new(AtomicBool::new(true));
+    let hold_ws = hold_open.clone();
+    let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        let (client_sock, server_sock) = ScreenSocket::pair();
+        spawn_rfb_frame_server(server_sock, hold_ws.clone());
+        Ok(client_sock)
+    });
+
+    let (view, cx) = open_cloud_project_window(cx, true, api, screen_ws);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+
+    // Unpaid user sees Screen tab next to Files; clicking it shows Unlock / Upgrade CTA
+    // without any "Install Screen" button.
+    let screen_tab = cx
+        .debug_bounds("inspector-tab-screen")
+        .expect("Screen tab visible beside Files");
+    cx.simulate_click(screen_tab.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-screen-activate").is_some());
+    assert!(cx.debug_bounds("inspector-upgrade-screen").is_some());
+    assert!(cx.debug_bounds("inspector-activate-screen").is_none());
+
+    // Once user upgrades / tops up, the exact same Screen tab streams immediately
+    // with zero install button and zero machine restart.
+    *sandbox.lock().unwrap() = unified_paid.clone();
+    sync_sandbox(&view, cx, &unified_paid);
+    settle_screen(&view, cx, "paid unified desktop streams immediately", &|s, cx| {
+        s.right_shows(Surface::Screen, cx)
+            && s.cloud.read(cx).screen_shown(cx)
+            && s.cloud.read(cx).screen.read(cx).has_live_frame()
+    });
+    assert!(cx.debug_bounds("inspector-screen-activate").is_none());
+    assert!(cx.debug_bounds("cloud-screen-live").is_some());
+    hold_open.store(false, Ordering::Release);
+}
+
+#[gpui::test]
+fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
+    cx: &mut TestAppContext,
+) {
+    let resize_requests: Arc<Mutex<Vec<(u16, u16)>>> = Arc::new(Mutex::new(Vec::new()));
+    let resize_log = resize_requests.clone();
+    let connect_count = Arc::new(AtomicUsize::new(0));
+    let connect_log = connect_count.clone();
+    let hold_open = Arc::new(AtomicBool::new(true));
+    let hold_ws = hold_open.clone();
+    let api: Responder = Arc::new(|req| {
+        let path = req.path.as_str();
+        Ok(if path.ends_with("/workbench/screen/session") {
+            json!({
+                "ticket": "tok-res",
+                "protocol": "puppyone.screen.v1",
+                "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                "transport": "vnc",
+            })
+        } else if path.ends_with("/repository-context") {
+            repository_context_json()
+        } else if path.ends_with("/workbench/files") {
+            json!({"entries": [{"name": "cloud.md", "kind": "file", "size": 5}]})
+        } else if path.ends_with("/workbench") {
+            json!({
+                "workspace": {
+                    "id": "ws-a",
+                    "project_id": "project-a",
+                    "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                    "state": "running",
+                    "target_ref": "refs/heads/main",
+                    "sandbox": sandbox_json(true, true, true),
+                }
+            })
+        } else {
+            json!({})
+        })
+    });
+    let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        connect_log.fetch_add(1, Ordering::AcqRel);
+        let (client_sock, server_sock) = ScreenSocket::pair();
+        let hold = hold_ws.clone();
+        let log = resize_log.clone();
+        std::thread::spawn(move || {
+            block_on_rfb(async move {
+                let _ = server_sock.send(b"RFB 003.008\n".to_vec()).await;
+                let _ = server_sock.recv().await;
+                let _ = server_sock.send(vec![1, 1]).await;
+                let _ = server_sock.recv().await;
+                let _ = server_sock.send(0u32.to_be_bytes().to_vec()).await;
+                let _ = server_sock.recv().await;
+                // ServerInit: 4x2 desktop.
+                let mut init = Vec::new();
+                init.extend_from_slice(&4u16.to_be_bytes());
+                init.extend_from_slice(&2u16.to_be_bytes());
+                init.extend_from_slice(&[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
+                init.extend_from_slice(&2u32.to_be_bytes());
+                init.extend_from_slice(b"po");
+                let _ = server_sock.send(init).await;
+                let _ = server_sock.recv().await;
+                // Send ExtendedDesktopSize + 4x2 Raw frame so SetDesktopSize is active.
+                let mut update = vec![0, 0];
+                update.extend_from_slice(&2u16.to_be_bytes());
+                // Rect 1: ExtendedDesktopSize (-308) with screen id=1, flags=0.
+                update.extend_from_slice(&0u16.to_be_bytes());
+                update.extend_from_slice(&0u16.to_be_bytes());
+                update.extend_from_slice(&4u16.to_be_bytes());
+                update.extend_from_slice(&2u16.to_be_bytes());
+                update.extend_from_slice(&(-308i32).to_be_bytes());
+                update.extend_from_slice(&[1, 0, 0, 0]);
+                update.extend_from_slice(&1u32.to_be_bytes());
+                update.extend_from_slice(&[0; 8]);
+                update.extend_from_slice(&0u32.to_be_bytes());
+                // Rect 2: Raw 4x2 frame.
+                update.extend_from_slice(&0u16.to_be_bytes());
+                update.extend_from_slice(&0u16.to_be_bytes());
+                update.extend_from_slice(&4u16.to_be_bytes());
+                update.extend_from_slice(&2u16.to_be_bytes());
+                update.extend_from_slice(&0i32.to_be_bytes());
+                for _ in 0..8 {
+                    update.extend_from_slice(&[0x33, 0x66, 0x99, 0xff]);
+                }
+                let _ = server_sock.send(update).await;
+
+                while hold.load(Ordering::Acquire) {
+                    if let Some(pkt) = server_sock.recv().await {
+                        if pkt.len() >= 6 && pkt[0] == 251 {
+                            let w = u16::from_be_bytes([pkt[2], pkt[3]]);
+                            let h = u16::from_be_bytes([pkt[4], pkt[5]]);
+                            log.lock().unwrap().push((w, h));
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            });
+        });
+        Ok(client_sock)
+    });
+
+    let (view, cx) = open_cloud_project_window(cx, true, api, screen_ws);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    click_selector(cx, "inspector-tab-screen");
+    settle_screen(&view, cx, "ADE screen live with initial 1024x768 default resize", &|s, cx| {
+        s.right_shows(Surface::Screen, cx)
+            && s.cloud.read(cx).screen_shown(cx)
+            && s.cloud.read(cx).screen.read(cx).has_live_frame()
+            && resize_requests.lock().unwrap().contains(&(1024, 768))
+    });
+    draw(cx);
+
+    // 1. Pure-black sidebar padding band sits flush with the right drawer's top,
+    //    left, and right edges (0px outer gray gap), insets the live desktop by 12px
+    //    of pure black padding, and puts the restrained toolbar cleanly below it.
+    let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
+    let bezel = cx
+        .debug_bounds("cloud-screen-bezel")
+        .expect("flush pure-black bezel band wraps the live screen");
+    let live = cx.debug_bounds("cloud-screen-live").unwrap();
+    let toolbar = cx
+        .debug_bounds("cloud-screen-toolbar")
+        .expect("restrained screen toolbar sits directly below the bezel");
+    assert!(
+        (f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1.
+            && (f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1.
+            && (f32::from(bezel.size.width - stage.size.width)).abs() <= 1.,
+        "black padding band must sit flush with sidebar edges (0px gray margin): bezel={bezel:?} stage={stage:?}"
+    );
+    assert!(
+        (f32::from(live.origin.x - bezel.origin.x) - 12.).abs() <= 1.
+            && (f32::from(live.origin.y - bezel.origin.y) - 12.).abs() <= 1.
+            && (f32::from(bezel.bottom_right().x - live.bottom_right().x) - 12.).abs() <= 1.
+            && (f32::from(bezel.bottom_right().y - live.bottom_right().y) - 12.).abs() <= 1.,
+        "sidebar-to-screen padding must be 12px pure black on all sides: bezel={bezel:?} live={live:?}"
+    );
+    assert!(
+        f32::from(toolbar.origin.y) >= f32::from(bezel.bottom()) + 4.
+            && (f32::from(toolbar.origin.x - bezel.origin.x)).abs() <= 1.
+            && (f32::from(toolbar.size.width - bezel.size.width)).abs() <= 1.,
+        "toolbar sits flush below the black bezel band: toolbar={toolbar:?} bezel={bezel:?}"
+    );
+
+    // 2. Resizing the window must NOT send any automatic SetDesktopSize request.
+    let before_window_resize = resize_requests.lock().unwrap().len();
+    cx.simulate_resize(size(px(1080.), px(780.)));
+    draw(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        resize_requests.lock().unwrap().len(),
+        before_window_resize,
+        "window resize must never auto-resize desktop resolution"
+    );
+
+    // 3. Low-frequency resolution presets live inside the `⋯` display menu; choosing 1920 × 1080 sends SetDesktopSize(1920, 1080).
+    click_selector(cx, "cloud-screen-more-trigger");
+    click_selector(cx, "cloud-screen-resolution-1920x1080");
+    settle_screen(&view, cx, "manual 1920x1080 SetDesktopSize sent", &|_, _| {
+        resize_requests.lock().unwrap().contains(&(1920, 1080))
+    });
+
+    // 4. High-frequency screenshot button copies a valid RGBA PNG (converted from BGRA) to clipboard.
+    click_selector(cx, "cloud-screen-screenshot");
+    let copied_img = cx
+        .read_from_clipboard()
+        .and_then(|item| {
+            item.entries().iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::Image(img) => Some(img.clone()),
+                _ => None,
+            })
+        })
+        .expect("screenshot button writes a PNG image to clipboard");
+    assert_eq!(copied_img.format, gpui::ImageFormat::Png);
+    let decoded = image::load_from_memory(&copied_img.bytes)
+        .expect("clipboard PNG bytes decode cleanly")
+        .to_rgba8();
+    assert_eq!(decoded.dimensions(), (4, 2));
+    // RFB wire pixel was BGRA [0x33, 0x66, 0x99, 0xff] -> RGBA [0x99, 0x66, 0x33, 0xff].
+    assert_eq!(decoded.get_pixel(0, 0).0, [0x99, 0x66, 0x33, 0xff]);
+
+    // 5. High-frequency control toggle enters control without covering the screen, and releases cleanly.
+    click_selector(cx, "cloud-screen-toolbar-control");
+    view.read_with(cx, |s, cx| {
+        assert!(s.cloud.read(cx).screen_interactive(cx));
+    });
+    let current_bezel = cx
+        .debug_bounds("cloud-screen-bezel")
+        .expect("outer bezel still rendered after resize");
+    let release_bounds = cx
+        .debug_bounds("cloud-screen-release-control")
+        .expect("Release control button lives in the bottom toolbar");
+    assert!(
+        f32::from(release_bounds.origin.y) >= f32::from(current_bezel.bottom()),
+        "Release control must sit in the bottom toolbar, never covering the live desktop: {release_bounds:?} vs {current_bezel:?}"
+    );
+    click_selector(cx, "cloud-screen-release-control");
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx));
+    });
+
+    // 6. Low-frequency Reconnect inside `⋯` triggers a fresh RFB stream connection.
+    let before_reconnect = connect_count.load(Ordering::Acquire);
+    click_selector(cx, "cloud-screen-more-trigger");
+    click_selector(cx, "cloud-screen-reconnect");
+    settle_screen(&view, cx, "menu reconnect establishes fresh RFB stream", &|s, cx| {
+        connect_count.load(Ordering::Acquire) > before_reconnect
+            && s.cloud.read(cx).screen.read(cx).has_live_frame()
+    });
+
+    // 7. Hardware power switch sleeps the display (pausing VNC while keeping the monitor bezel
+    //    mounted) and clicking the sleeping glass surface wakes the display and resumes VNC.
+    let bezel_before_sleep = cx.debug_bounds("cloud-screen-bezel").unwrap();
+    assert!(cx.debug_bounds("cloud-screen-led").is_some());
+    click_selector(cx, "cloud-screen-power");
+    view.read_with(cx, |s, cx| {
+        let sc = s.cloud.read(cx).screen.read(cx);
+        assert!(sc.is_display_sleeping(), "power button puts display to sleep");
+        assert!(!sc.has_live_frame(), "sleeping display pauses VNC stream");
+    });
+    assert!(
+        cx.debug_bounds("cloud-screen-sleep-surface").is_some(),
+        "sleeping monitor renders click-to-wake dark glass inside bezel"
+    );
+    // Physical monitor buttons stay mounted (dimmed & non-clickable) while the screen is off.
+    assert!(cx.debug_bounds("cloud-screen-toolbar").is_some());
+    assert!(cx.debug_bounds("cloud-screen-toolbar-control").is_some());
+    assert!(cx.debug_bounds("cloud-screen-screenshot").is_some());
+    assert!(cx.debug_bounds("cloud-screen-more-trigger").is_some());
+    assert!(cx.debug_bounds("cloud-screen-power").is_some());
+    // Clicking dimmed buttons while asleep does nothing (never takes control or opens menu).
+    click_selector(cx, "cloud-screen-toolbar-control");
+    click_selector(cx, "cloud-screen-more-trigger");
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx));
+    });
+    assert!(cx.debug_bounds("cloud-screen-resolution-1920x1080").is_none());
+    let bezel_while_asleep = cx.debug_bounds("cloud-screen-bezel").unwrap();
+    assert!(
+        (f32::from(bezel_while_asleep.size.height - bezel_before_sleep.size.height)).abs() <= 1.,
+        "monitor bezel keeps exact height while asleep"
+    );
+
+    let connects_before_wake = connect_count.load(Ordering::Acquire);
+    click_selector(cx, "cloud-screen-sleep-surface");
+    settle_screen(&view, cx, "clicking sleeping display wakes and resumes VNC", &|s, cx| {
+        let sc = s.cloud.read(cx).screen.read(cx);
+        !sc.is_display_sleeping()
+            && connect_count.load(Ordering::Acquire) > connects_before_wake
+            && sc.has_live_frame()
+    });
+    assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_none());
     hold_open.store(false, Ordering::Release);
 }

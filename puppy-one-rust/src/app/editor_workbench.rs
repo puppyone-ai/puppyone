@@ -14,7 +14,7 @@ use crate::{
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Icon, IconButton, ResizeHandle, tooltip},
+        components::{Icon, IconButton, ResizeHandle},
     },
 };
 use gpui::{prelude::*, *};
@@ -533,32 +533,33 @@ impl EditorArea {
                         }),
                 )
                 .child(
-                    div()
-                        .id(SharedString::from(format!("editor-tab-close-{tab_suffix}")))
-                        .size(px(24.))
-                        .flex_shrink_0()
-                        .mr(px(3.))
-                        .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-                        .flex()
-                        .when(!active, |d| d.hidden())
-                        .group_hover("editor-tab", |s| s.flex())
-                        .items_center()
-                        .justify_center()
-                        .cursor(theme::clickable_cursor())
-                        .tooltip(tooltip(close))
-                        .on_click(self.listener(move |s, _, _, cx| {
-                            cx.stop_propagation();
-                            s.docs.update(cx, |d, _| match slot {
-                                Some(slot_id) => d.close_slot(slot_id),
-                                None => {
-                                    let wake = d.wake().clone();
-                                    d.close_editor_key(&button_close_key, &wake);
-                                }
-                            });
-                            cx.emit(EditorEvent::Pump);
-                            cx.notify();
-                        }))
-                        .child(Icon::new("x").small()),
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "editor-tab-close-{tab_suffix}"
+                    )))
+                    .accessibility_label(close)
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .mr(px(3.))
+                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+                    .flex()
+                    .when(!active, |d| d.hidden())
+                    .group_hover("editor-tab", |s| s.flex())
+                    .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .on_click(self.listener(move |s, _, _, cx| {
+                        cx.stop_propagation();
+                        s.docs.update(cx, |d, _| match slot {
+                            Some(slot_id) => d.close_slot(slot_id),
+                            None => {
+                                let wake = d.wake().clone();
+                                d.close_editor_key(&button_close_key, &wake);
+                            }
+                        });
+                        cx.emit(EditorEvent::Pump);
+                        cx.notify();
+                    }))
+                    .child(Icon::new("x").small()),
                 );
             tabs = tabs.child(tab);
         }
@@ -799,6 +800,7 @@ impl EditorArea {
                                     "x",
                                 )
                                 .label(crate::localization::t("editor.panes.closePane"))
+                                .no_tooltip()
                                 .on_click(cx.listener(
                                     move |s, _, w, cx| {
                                         s.docs.update(cx, |d, _| d.close_pane(&close));

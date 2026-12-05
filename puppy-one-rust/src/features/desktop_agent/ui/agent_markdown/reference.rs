@@ -132,7 +132,24 @@ pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
         c.is_whitespace()
             || matches!(
                 c,
-                '(' | ')' | '{' | '}' | '[' | ']' | '<' | '>' | ';' | '|' | '&' | '$' | '*' | '?' | '=' | ',' | '\'' | '"' | '`'
+                '(' | ')'
+                    | '{'
+                    | '}'
+                    | '['
+                    | ']'
+                    | '<'
+                    | '>'
+                    | ';'
+                    | '|'
+                    | '&'
+                    | '$'
+                    | '*'
+                    | '?'
+                    | '='
+                    | ','
+                    | '\''
+                    | '"'
+                    | '`'
             )
     }) {
         return None;
@@ -162,7 +179,8 @@ pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
     let has_known_ext = ext.as_deref().is_some_and(is_known_file_extension);
     let is_known_named = is_known_extensionless_file(basename);
 
-    let accepted = if clean.starts_with("~/") || clean.starts_with("./") || clean.starts_with("../") {
+    let accepted = if clean.starts_with("~/") || clean.starts_with("./") || clean.starts_with("../")
+    {
         has_known_ext || is_known_named || clean.ends_with('/')
     } else if clean.starts_with('/') {
         // Guard against URL route paths like `/api/v1` or slash commands like `/swarm`:
@@ -299,7 +317,10 @@ fn has_url_scheme(s: &str) -> bool {
     scheme
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 /// Splits trailing `#L10-L20` / `#10` or `:10` / `:10:5` line anchors off a path.
@@ -349,7 +370,9 @@ fn normalize_line_anchor(frag: &str) -> Option<String> {
         return Some(trimmed.to_owned());
     }
     // `L10`, `L10-L20`, `L10-20`
-    let rest = trimmed.strip_prefix('L').or_else(|| trimmed.strip_prefix('l'))?;
+    let rest = trimmed
+        .strip_prefix('L')
+        .or_else(|| trimmed.strip_prefix('l'))?;
     let mut parts = rest.split('-');
     let start = parts.next()?;
     if start.is_empty() || !start.chars().all(|c| c.is_ascii_digit()) {
@@ -358,7 +381,10 @@ fn normalize_line_anchor(frag: &str) -> Option<String> {
     match parts.next() {
         None => Some(format!("L{start}")),
         Some(end) if parts.next().is_none() => {
-            let end = end.strip_prefix('L').or_else(|| end.strip_prefix('l')).unwrap_or(end);
+            let end = end
+                .strip_prefix('L')
+                .or_else(|| end.strip_prefix('l'))
+                .unwrap_or(end);
             if !end.is_empty() && end.chars().all(|c| c.is_ascii_digit()) {
                 Some(format!("L{start}-{end}"))
             } else {
@@ -396,10 +422,10 @@ fn classify_file_kind(path: &str) -> FileChipKind {
         Some("csv" | "tsv" | "xls" | "xlsx") => FileChipKind::Sheet,
         Some("md" | "mdx" | "txt" | "rtf" | "doc" | "docx") => FileChipKind::Document,
         Some(
-            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "rb" | "java"
-            | "kt" | "swift" | "c" | "cc" | "cpp" | "h" | "hpp" | "cs" | "php" | "sh" | "bash"
-            | "zsh" | "sql" | "css" | "scss" | "sass" | "less" | "json" | "toml" | "yaml"
-            | "yml" | "xml" | "lock",
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "rb" | "java" | "kt"
+            | "swift" | "c" | "cc" | "cpp" | "h" | "hpp" | "cs" | "php" | "sh" | "bash" | "zsh"
+            | "sql" | "css" | "scss" | "sass" | "less" | "json" | "toml" | "yaml" | "yml" | "xml"
+            | "lock",
         ) => FileChipKind::Code,
         _ => FileChipKind::Generic,
     }

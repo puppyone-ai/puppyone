@@ -408,17 +408,18 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
         agents::BUILT_IN_AGENT_ID,
         agents::BUILT_IN_AGENT_LABEL,
     );
-    let set = |cx: &mut VisualTestContext,
-               f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
-        launcher.update(cx, |l, cx| {
-            l.discovery_override = true;
-            f(l, cx);
-            cx.notify();
-        });
-        cx.update(|w, cx| {
-            w.draw(cx).clear(cx);
-        });
-    };
+    let set =
+        |cx: &mut VisualTestContext,
+         f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
+            launcher.update(cx, |l, cx| {
+                l.discovery_override = true;
+                f(l, cx);
+                cx.notify();
+            });
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+            });
+        };
     let top = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector).map(|b| b.top())
     };
@@ -576,6 +577,126 @@ fn a_hosted_launcher_offers_its_agent_without_a_shell_or_local_discovery(cx: &mu
         assert!(cx.debug_bounds(absent).is_none(), "{absent}");
     }
     assert_eq!(launcher.read_with(cx, |l, _| l.discovery_label()), None);
+}
+
+#[gpui::test]
+fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut TestAppContext) {
+    use crate::cloud::auth::{Cancellation, model::ApiRequest};
+    use crate::features::cloud::Hub;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    use crate::workspace::cloud::personal_agent::{
+        CliAgentId, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentWorkbench,
+    };
+    use serde_json::Value;
+
+    struct Offline;
+    impl Transport for Offline {
+        fn request(&self, _: ApiRequest) -> Result<Value, Error> {
+            Err(Error {
+                status: None,
+                code: None,
+                request_id: None,
+                unknown: false,
+                message: "offline".into(),
+            })
+        }
+        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
+            Ok(vec![])
+        }
+    }
+
+    let (workbench, launcher, cx) = compose(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        Client::new(Arc::new(Offline), "project-byo".into(), "wb-1".into()),
+        "puppyone-cloud://test/byo-launcher".into(),
+        dir.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+    launcher.update(cx, |l, cx| {
+        l.open_hub_for_test(hub);
+        l.show(PathBuf::from("byo-launcher"), cx);
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    // Seed logged-out Codex so opening the picker shows the OAuth sign-in action.
+    cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+            store.seed_for_test(
+                "project-byo",
+                PersonalAgentWorkbench {
+                    id: "wb-personal".into(),
+                    state: "running".into(),
+                    ..Default::default()
+                },
+                vec![DiscoveredCloudCliAgent {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    tier: 1,
+                    installed: true,
+                    installable: false,
+                    auth_state: "logged_out".into(),
+                    models: vec![],
+                    ..Default::default()
+                }],
+                cx,
+            );
+            store.select_agent("project-byo", Some(CliAgentId::Codex), cx);
+        });
+    });
+    launcher.update(cx, |l, cx| {
+        l.set_picker_open(LauncherSlot::Tab(tab), true, cx);
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("launcher-agent-puppyone-cloud-agent")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("launcher-agent-cloud-byo-codex").is_some());
+    assert!(cx.debug_bounds("launcher-agent-cloud-byo-claude").is_some());
+    assert!(
+        cx.debug_bounds("launcher-agent-cloud-byo-opencode")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cloud-byo-sign-in").is_some());
+    assert!(cx.debug_bounds("launcher-notice-action").is_some());
+
+    // Once signed in, Codex lists real discovered models instead of the sign-in card.
+    cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+            store.seed_for_test(
+                "project-byo",
+                PersonalAgentWorkbench {
+                    id: "wb-personal".into(),
+                    state: "running".into(),
+                    ..Default::default()
+                },
+                vec![DiscoveredCloudCliAgent {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    tier: 1,
+                    installed: true,
+                    installable: false,
+                    auth_state: "logged_in".into(),
+                    models: vec![CloudCliModel {
+                        id: "gpt-5.4".into(),
+                        label: "GPT-5.4".into(),
+                        reasoning: vec!["low".into(), "medium".into(), "high".into()],
+                    }],
+                    ..Default::default()
+                }],
+                cx,
+            );
+        });
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("launcher-model-0").is_some());
+    assert!(cx.debug_bounds("cloud-byo-sign-in").is_none());
 }
 
 /// `uses detected ... and keeps Terminal in the same launch group`,
@@ -1023,17 +1144,18 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         agents::BUILT_IN_AGENT_ID,
         agents::BUILT_IN_AGENT_LABEL,
     );
-    let set = |cx: &mut VisualTestContext,
-               f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
-        launcher.update(cx, |l, cx| {
-            l.discovery_override = true;
-            f(l, cx);
-            cx.notify();
-        });
-        cx.update(|w, cx| {
-            w.draw(cx).clear(cx);
-        });
-    };
+    let set =
+        |cx: &mut VisualTestContext,
+         f: &dyn Fn(&mut AgentBenchLauncher, &mut Context<AgentBenchLauncher>)| {
+            launcher.update(cx, |l, cx| {
+                l.discovery_override = true;
+                f(l, cx);
+                cx.notify();
+            });
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+            });
+        };
     // The launcher's status, and whether it sits in the Agent list.
     let status = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
@@ -1963,8 +2085,13 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     click(cx, "launcher-model-1");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     let model = cx.debug_bounds("launcher-model-1").expect("o3's row");
-    let effort = cx.debug_bounds("launcher-effort-2").expect("o3's xhigh tick");
-    assert!(effort.origin.y >= model.bottom(), "reasoning slider below the model list");
+    let effort = cx
+        .debug_bounds("launcher-effort-2")
+        .expect("o3's xhigh tick");
+    assert!(
+        effort.origin.y >= model.bottom(),
+        "reasoning slider below the model list"
+    );
     click(cx, "launcher-effort-2");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     assert!(cx.debug_bounds("launcher-reasoning-reset").is_some());
@@ -2031,7 +2158,9 @@ fn the_launcher_title_keeps_its_size_on_a_narrow_stage(cx: &mut TestAppContext) 
         l.scanning = false;
         cx.notify();
     });
-    workbench.update(cx, |w, cx| w.new_launcher_tab(0, cx)).unwrap();
+    workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
     let heading = |cx: &mut VisualTestContext, width: f32| {
         cx.simulate_resize(size(px(width), px(700.)));
         cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -2067,12 +2196,8 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
     let prefs = cx.update(|_, cx| {
         cx.new(|_| {
             let mut store = PreferencesStore::memory();
-            store
-                .state
-                .add_recent_projects(&[downloads.clone()], 100);
-            store
-                .state
-                .add_recent_projects(&[repo.clone()], 200);
+            store.state.add_recent_projects(&[downloads.clone()], 100);
+            store.state.add_recent_projects(&[repo.clone()], 200);
             store
         })
     });
@@ -2178,7 +2303,10 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
     draw(cx);
     assert!(cx.debug_bounds("launcher-folder-menu").is_none());
     workbench.read_with(cx, |w, _| {
-        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(sub_rust.as_path()));
+        assert_eq!(
+            w.tab_root(tab).map(PathBuf::as_path),
+            Some(sub_rust.as_path())
+        );
     });
     assert!(
         cx.debug_bounds("launcher-place-up-0").is_some(),

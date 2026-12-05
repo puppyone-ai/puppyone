@@ -390,14 +390,15 @@ pub fn menu(
     let icon_button = |id: ElementId,
                        icon: &'static str,
                        label: SharedString,
+                       show_tooltip: bool,
                        fg: Rgba,
                        hover_bg: Rgba,
                        hover_fg: Rgba,
                        focused: bool,
                        action: Action,
                        on_action: OnAction| {
-        div()
-            .id(id)
+        gpui_kit::base::Button::new(id)
+            .accessibility_label(label.clone())
             .size(px(ACTION))
             .flex()
             .items_center()
@@ -406,7 +407,7 @@ pub fn menu(
             .cursor(theme::clickable_cursor())
             .when(focused, |d| d.bg(hover_bg))
             .hover(move |s| s.bg(hover_bg))
-            .tooltip(tooltip(label))
+            .when(show_tooltip, |d| d.tooltip(tooltip(label)))
             .on_click(move |_, window, cx| on_action(action.clone(), window, cx))
             .child(Icon::new(icon).color(if focused { hover_fg } else { fg }))
     };
@@ -472,6 +473,7 @@ pub fn menu(
             "desktop-editor-pane-menu-find".into(),
             "search",
             t("editor.find.label").into(),
+            false,
             t_.muted,
             t_.hover,
             t_.text,
@@ -486,6 +488,7 @@ pub fn menu(
             "desktop-editor-pane-menu-external".into(),
             "external-link",
             t("editor.openDefaultApp").into(),
+            true,
             t_.muted,
             t_.hover,
             t_.text,
@@ -499,6 +502,7 @@ pub fn menu(
         "desktop-editor-pane-menu-close".into(),
         "x",
         t("editor.panes.closePane").into(),
+        false,
         t_.danger,
         theme::alpha(t_.danger, 0.10),
         t_.danger,

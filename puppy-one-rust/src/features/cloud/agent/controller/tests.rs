@@ -773,7 +773,9 @@ fn shared_channel_submission_sends_project_visibility_and_idle_sync_picks_up_tea
     // Teammate Alice submits a run from another client; idle polling merges it automatically.
     teammate_posted.store(true, Ordering::SeqCst);
     settle(&c, "alice's teammate run arrives via idle sync", |s| {
-        s.runs.iter().any(|r| r.id == "run-2" && r.sender_name.as_deref() == Some("Alice"))
+        s.runs
+            .iter()
+            .any(|r| r.id == "run-2" && r.sender_name.as_deref() == Some("Alice"))
     });
     assert_eq!(c.snapshot().runs.len(), 2);
 }
@@ -863,11 +865,17 @@ fn take_over_stops_teammate_run_and_submits_followup_once_settled() {
     // Bob takes over with a follow-up prompt.
     c.take_over(Some("My turn now".into()));
     settle(&c, "bob's takeover run completed", |s| {
-        s.runs.iter().any(|r| r.id == "run-bob" && r.prompt == "My turn now")
+        s.runs
+            .iter()
+            .any(|r| r.id == "run-bob" && r.prompt == "My turn now")
     });
     assert_eq!(fake.count("POST", "/agents/runs/run-alice/stop"), 1);
     assert_eq!(fake.bodies("/agents/runs").len(), 1);
-    assert!(fake.bodies("/agents/runs")[0].get("session_visibility").is_none());
+    assert!(
+        fake.bodies("/agents/runs")[0]
+            .get("session_visibility")
+            .is_none()
+    );
 }
 
 #[test]
@@ -897,7 +905,10 @@ fn history_discovers_project_agents_when_cache_is_empty() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, "session-shared");
     assert!(sessions[0].is_shared());
-    assert_eq!(s.fake.count("GET", "/projects/project-a/access/surfaces"), 1);
+    assert_eq!(
+        s.fake.count("GET", "/projects/project-a/access/surfaces"),
+        1
+    );
 }
 
 #[test]
@@ -940,7 +951,10 @@ fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
     assert_eq!(loaded.agent_id.as_deref(), Some("agent-1"));
     assert_eq!(
         texts(&loaded),
-        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 1".into())]
+        vec![
+            ("user".into(), "hello".into()),
+            ("assistant".into(), "reply 1".into())
+        ]
     );
     assert_eq!(s.fake.count("GET", "/agents/sessions/session-1/runs"), 1);
     drop(c1);
@@ -954,7 +968,10 @@ fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
     let cached = c2.snapshot();
     assert_eq!(
         texts(&cached),
-        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 1".into())],
+        vec![
+            ("user".into(), "hello".into()),
+            ("assistant".into(), "reply 1".into())
+        ],
         "reopened Cloud session renders cached transcript at 0ms while revalidating"
     );
     assert_eq!(cached.agent_id.as_deref(), Some("agent-1"));
@@ -966,7 +983,10 @@ fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
     });
     assert_eq!(
         texts(&c2.snapshot()),
-        vec![("user".into(), "hello".into()), ("assistant".into(), "reply 2".into())]
+        vec![
+            ("user".into(), "hello".into()),
+            ("assistant".into(), "reply 2".into())
+        ]
     );
 }
 
@@ -1061,7 +1081,9 @@ fn update_visibility_and_takeover_task_update_owner_visibility_and_history() {
     let ctrl =
         CloudAgentController::new_with_shared(hub.clone(), "tab-team", Some(session), true, wake)
             .unwrap();
-    settle(&ctrl, "teammate task loaded", |st| !st.loading && st.runs.len() == 1);
+    settle(&ctrl, "teammate task loaded", |st| {
+        !st.loading && st.runs.len() == 1
+    });
     let snap = ctrl.snapshot();
     assert!(snap.is_teammate_task());
     assert!(snap.is_shared());

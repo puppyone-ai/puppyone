@@ -112,7 +112,12 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .hover(move |s| s.bg(hover_bg).text_color(text_hover))
         .on_click(move |_, window, cx| on_toggle(window, cx))
         .children(head_icon)
-        .child(div().flex_none().whitespace_nowrap().child(props.header_label))
+        .child(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(props.header_label),
+        )
         .child(ribbon)
         .child(div().flex_1().min_w_0())
         .child(chevron);
@@ -156,13 +161,8 @@ fn render_ribbon(model: &TurnTimelineModel, tl: &TurnTimelinePalette) -> AnyElem
     }
     let total_gap = RIBBON_GAP * run_count.saturating_sub(1) as f32;
     let usable = (RIBBON_WIDTH - total_gap).max(20.);
-    let denom = (model
-        .ribbon
-        .iter()
-        .map(|r| r.duration_ms)
-        .sum::<f64>()
-        + model.pending_ms)
-        .max(1.);
+    let denom =
+        (model.ribbon.iter().map(|r| r.duration_ms).sum::<f64>() + model.pending_ms).max(1.);
 
     let mut bar = h_flex()
         .w(px(RIBBON_WIDTH))
@@ -236,7 +236,9 @@ fn render_expanded_card(
         .child(div().flex_1())
         .child(
             div()
-                .id(SharedString::from(format!("turn-timeline-table-btn:{row_id}")))
+                .id(SharedString::from(format!(
+                    "turn-timeline-table-btn:{row_id}"
+                )))
                 .debug_selector(|| "agent-turn-timeline-table-toggle".into())
                 .px(px(7.))
                 .py(px(2.))
@@ -328,13 +330,7 @@ fn render_lane_row(
         .items_center()
         .gap(px(7.))
         .pr(px(12.))
-        .child(
-            div()
-                .size(px(10.))
-                .flex_none()
-                .rounded(px(2.))
-                .bg(color),
-        )
+        .child(div().size(px(10.)).flex_none().rounded(px(2.)).bg(color))
         .child(
             div()
                 .text_size(px(12.))
@@ -391,12 +387,11 @@ fn render_lane_row(
     // Colored step segments with interactive hover + rich tooltip.
     for (idx, seg) in lane.segments.iter().enumerate() {
         let left_ratio = (seg.start_ms / span).clamp(0., 1.) as f32;
-        let width_ratio = ((seg.end_ms - seg.start_ms) / span).clamp(0., 1. - left_ratio as f64) as f32;
+        let width_ratio =
+            ((seg.end_ms - seg.start_ms) / span).clamp(0., 1. - left_ratio as f64) as f32;
         let tip_text = format_segment_tooltip(seg);
-        let seg_id = SharedString::from(format!(
-            "turn-timeline-seg:{row_id}:{:?}:{idx}",
-            lane.lane
-        ));
+        let seg_id =
+            SharedString::from(format!("turn-timeline-seg:{row_id}:{:?}:{idx}", lane.lane));
 
         track = track.child(
             div()

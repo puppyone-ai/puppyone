@@ -12,24 +12,41 @@ use crate::agent::contract::dto::{
     RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::MachineCapabilities;
-use crate::workspace::cloud::agent::CloudAttachment;
-use std::collections::HashMap;
 use crate::features::chat_session::{
     ChatSessionShell, DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
     TaskBarStatus, TaskOwner, TaskVisibility, reconnecting_notice,
+};
+use crate::features::cloud::clients::personal_agent_client;
+use crate::features::cloud::personal_agent::{
+    self, cli_icon_key, cli_label, cloud_session_menu, cloud_trigger_summary, global_personal_agent,
 };
 use crate::features::desktop_agent::{
     AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
     AgentTheme, ButtonTone, ComposerEvent, ComposerInput, ComposerView, DockEvent, DocksInput,
     DocksView, EmptyStateView, ProviderNoticesView, ReplicaStatus, SessionPickers, SubmitPrompt,
     TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, agent_button,
-    can_submit, default_chat_view_model,
+    can_submit, default_chat_view_model, session_menu::session_trigger,
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
-use crate::ui::{appearance::ActiveAppearance, resource_drag::ResourceDrag};
+use crate::ui::{
+    appearance::ActiveAppearance,
+    components::{Menu, PopoverMenu},
+    form_input::TextInput,
+    resource_drag::ResourceDrag,
+};
+use crate::workspace::cloud::agent::{CloudAttachment, Run, RunSnapshot};
+use crate::workspace::cloud::personal_agent::{
+    CliAgentId, PersonalAgentRunRequest, ReasoningEffort,
+};
 use gpui::{prelude::*, *};
+use std::collections::HashMap;
 use std::rc::Rc;
+
+fn global_personal_agent_read_selected(cx: &App, project_id: &str) -> Option<CliAgentId> {
+    // Only read if the global store has already been initialized.
+    crate::features::cloud::personal_agent::try_selected_agent(cx, project_id)
+}
 
 /// The hosted runtime's id (`CloudAgentHistory`'s `cloud-pi`).
 pub const HOSTED_RUNTIME_ID: &str = "cloud-pi";
@@ -253,9 +270,7 @@ pub enum ConversationEvent {
     },
     /// Explicit compute intent (debounced typing or cold submission) asking
     /// the shell's `IntentWakeRouter` to silently wake the Cloud sandbox.
-    ComputeIntent {
-        submit: bool,
-    },
+    ComputeIntent { submit: bool },
 }
 impl EventEmitter<ConversationEvent> for CloudAgentConversation {}
 
@@ -279,6 +294,22 @@ pub struct CloudAgentConversation {
     typing_wake_task: Option<Task<()>>,
     typing_wake_emitted: bool,
     media_source: Option<WorkspaceMediaSource>,
+    /// Personal BYO Agent turns executed inside the caller's own Personal Agent VM.
+    byo_runs: Vec<Run>,
+    /// Active Personal BYO run id while waiting on `personal_agent::Client::run_turn`.
+    byo_active_run_id: Option<String>,
+    /// Whether Stop has been requested for the active Personal BYO run.
+    byo_stopping: bool,
+    /// Last error returned by a Personal BYO run or stop command.
+    byo_error: Option<String>,
+    /// Whether the Cloud Computer model picker popover is open in this chat.
+    byo_picker_open: bool,
+    /// Filter input inside this conversation's Cloud model picker.
+    byo_query: Entity<TextInput>,
+    /// Stable per-tab session id forwarded to Personal BYO turns.
+    byo_session_id: String,
+    /// Monotonic sequence counter for synthetic BYO runs.
+    byo_next_seq: u64,
 }
 
 impl CloudAgentConversation {
@@ -316,6 +347,86 @@ impl CloudAgentConversation {
         let docks = cx.new(|_| DocksView::default());
         cx.subscribe(&docks, |s: &mut Self, _, event, cx| s.dock_event(event, cx))
             .detach();
+        let byo_query = cx.new(|cx| {
+            let mut input =
+                TextInput::new(t("puppytwo.picker.searchModels"), false, 120, window, cx);
+            input.appearance = false;
+            input
+        });
+        cx.observe(&byo_query, |_, _, cx| cx.notify()).detach();
+        let personal_store = global_personal_agent(cx);
+        cx.observe_in(&personal_store, window, |s, _, window, cx| {
+            s.on_state_change(window, cx);
+        })
+        .detach();
+        let project_id = chat.hub().project().to_owned();
+        let conv_weak = cx.weak_entity();
+        let store_for_picker = personal_store.clone();
+        let query_for_picker = byo_query.clone();
+        composer.update(cx, |c, cx| {
+            c.set_custom_picker(
+                Some(Rc::new(move |_window, cx| {
+                    let open = conv_weak
+                        .upgrade()
+                        .is_some_and(|e| e.read(cx).byo_picker_open);
+                    let disabled = conv_weak
+                        .upgrade()
+                        .is_some_and(|e| e.read(cx).is_picker_disabled());
+                    let (icon_key, label, effort) =
+                        cloud_trigger_summary(store_for_picker.read(cx), &project_id);
+                    let selector = SharedString::from(format!("cloud-chat-agent-picker:{label}"));
+                    let trigger = session_trigger(
+                        "cloud-chat-agent-picker-trigger",
+                        selector,
+                        icon_key,
+                        (label, effort),
+                        open,
+                        disabled,
+                        cx,
+                    );
+                    let conv_toggle = conv_weak.clone();
+                    let store_toggle = store_for_picker.clone();
+                    let pid_toggle = project_id.clone();
+                    let store_menu = store_for_picker.clone();
+                    let pid_menu = project_id.clone();
+                    let query_menu = query_for_picker.clone();
+                    PopoverMenu::new("cloud-chat-agent-popover-menu")
+                        .anchor(Anchor::BottomRight)
+                        .open(open)
+                        .on_open_change(move |opened, _, cx| {
+                            if *opened {
+                                store_toggle.update(cx, |s, cx| s.probe_status(&pid_toggle, cx));
+                            }
+                            let _ = conv_toggle.update(cx, |s, cx| {
+                                s.byo_picker_open = *opened;
+                                if !*opened {
+                                    s.byo_query.update(cx, |q, cx| q.clear(cx));
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .trigger(trigger)
+                        .content(move |dismiss, _, cx| {
+                            let menu = Menu::new("cloud-chat-agent-menu")
+                                .on_dismiss(move |window, cx| dismiss(window, cx));
+                            let spec = cloud_session_menu(
+                                "cloud-chat",
+                                pid_menu.clone(),
+                                store_menu.clone(),
+                                Some(query_menu.clone()),
+                                disabled,
+                                |_, _| None,
+                                cx,
+                            );
+                            div()
+                                .debug_selector(|| "cloud-chat-agent-popover".into())
+                                .child(spec.build(menu, cx))
+                        })
+                        .into_any_element()
+                })),
+                cx,
+            );
+        });
         let mut conversation = Self {
             chat: Rc::new(chat),
             presented: true,
@@ -335,9 +446,22 @@ impl CloudAgentConversation {
             typing_wake_task: None,
             typing_wake_emitted: false,
             media_source: None,
+            byo_runs: Vec::new(),
+            byo_active_run_id: None,
+            byo_stopping: false,
+            byo_error: None,
+            byo_picker_open: false,
+            byo_query,
+            byo_session_id: format!("byo-session-{}", uuid::Uuid::new_v4()),
+            byo_next_seq: 1,
         };
         conversation.on_state_change(window, cx);
         conversation
+    }
+
+    fn is_picker_disabled(&self) -> bool {
+        let snapshot = self.chat.snapshot();
+        snapshot.is_teammate_task() || snapshot.running() || self.byo_active_run_id.is_some()
     }
 
     /// Attaches a Channel 2 [`WorkspaceMediaSource`] (backed by Cloud
@@ -352,7 +476,7 @@ impl CloudAgentConversation {
             return;
         }
         self.media_source = source;
-        let (_, state, view) = self.read();
+        let (_, state, view) = self.read(cx);
         let mut transcript = TranscriptInput::of(&state, &view);
         transcript.media_source = self.media_source.clone();
         self.transcript
@@ -388,15 +512,208 @@ impl CloudAgentConversation {
         }
     }
 
-    /// The conversation as a chat's state and view model.
-    fn read(&self) -> (CloudAgentState, AgentControllerState, AgentChatViewModel) {
-        let snapshot = self.chat.snapshot();
+    /// Active BYO CLI selected in the global store (or the last BYO run's CLI).
+    fn active_byo_cli(&self, cx: &App) -> Option<CliAgentId> {
+        let project_id = self.chat.hub().project();
+        let store_cli = global_personal_agent_read_selected(cx, project_id);
+        store_cli.or_else(|| {
+            self.byo_runs
+                .last()
+                .and_then(|r| personal_agent::cloud_byo_agent_from_installation_id(&r.agent_id))
+        })
+    }
+
+    /// The conversation as a chat's state and view model (combining Hosted
+    /// runs and Personal BYO Agent VM runs).
+    fn read(&self, cx: &App) -> (CloudAgentState, AgentControllerState, AgentChatViewModel) {
+        let mut snapshot = self.chat.snapshot();
+        if !self.byo_runs.is_empty() {
+            snapshot.runs.extend(self.byo_runs.iter().cloned());
+        }
         let mut state = hosted_controller_state(&snapshot);
         state.references = self.draft_references.clone();
         state.draft_mentions = self.draft_mentions.clone();
+        if self.byo_active_run_id.is_some() {
+            state.phase = AgentControllerPhase::Running;
+            state.stopping = self.byo_stopping;
+        }
         let mut view = default_chat_view_model(&state, self.presented);
         hosted_view(&mut view, &snapshot);
+        if self.byo_active_run_id.is_some() {
+            view.running = true;
+            view.working = true;
+            view.show_ready_empty_state = false;
+        }
+        if self.byo_error.is_some() {
+            view.show_status = true;
+        }
+        if let Some(cli) = self.active_byo_cli(cx) {
+            view.runtime.runtime_label = cli_label(cli).to_owned();
+            view.runtime.runtime_icon_key = Some(cli_icon_key(cli).to_owned());
+        }
         (snapshot, state, view)
+    }
+
+    /// Starts one Personal BYO Agent turn against the caller's own Personal
+    /// Agent VM, updating this conversation's transcript and stop controls.
+    pub fn submit_personal_byo(
+        &mut self,
+        cli: CliAgentId,
+        model: Option<String>,
+        reasoning_effort: Option<ReasoningEffort>,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = prompt.trim().to_owned();
+        if prompt.is_empty() || self.byo_active_run_id.is_some() {
+            return;
+        }
+        let Some(client) = personal_agent_client(cx) else {
+            self.byo_error = Some("Sign in to PuppyOne Cloud first.".to_owned());
+            self.on_state_change(window, cx);
+            return;
+        };
+        let project_id = self.chat.hub().project().to_owned();
+        let vm_known_running = global_personal_agent(cx)
+            .read(cx)
+            .is_vm_running(&project_id);
+        let run_id = format!("byo-{}", uuid::Uuid::new_v4());
+        let session_id = self
+            .chat
+            .snapshot()
+            .session_id
+            .clone()
+            .unwrap_or_else(|| self.byo_session_id.clone());
+        let seq = self.byo_next_seq;
+        self.byo_next_seq += 1;
+        let pending_run = Run {
+            id: run_id.clone(),
+            project_id: project_id.clone(),
+            workbench_id: None,
+            agent_id: cli.as_str().to_owned(),
+            session_id: session_id.clone(),
+            user_id: self.chat.hub().current_user().map(str::to_owned),
+            sender_name: None,
+            sender_avatar_url: None,
+            session_visibility: None,
+            session_owner_user_id: None,
+            session_owner_name: None,
+            request_id: run_id.clone(),
+            prompt: prompt.clone(),
+            state: "running".to_owned(),
+            sequence: seq,
+            stop_requested: false,
+            snapshot: RunSnapshot {
+                text: Some(String::new()),
+                code: None,
+            },
+            publication: None,
+            tools: Some(Vec::new()),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        self.byo_runs.push(pending_run);
+        self.byo_active_run_id = Some(run_id.clone());
+        self.byo_stopping = false;
+        self.byo_error = None;
+        self.drop_notice = None;
+        self.byo_picker_open = false;
+        self.transcript.update(cx, |t, _| t.follow_latest());
+        self.on_state_change(window, cx);
+
+        let request = PersonalAgentRunRequest {
+            agent_id: cli,
+            prompt,
+            model,
+            reasoning_effort,
+            cwd: None,
+            session_id: Some(session_id),
+            run_id: Some(run_id.clone()),
+        };
+        let task = cx.background_executor().spawn(async move {
+            personal_agent::run_personal_byo_turn(&client, &project_id, vm_known_running, &request)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                if let Some(run) = s.byo_runs.iter_mut().find(|r| r.id == run_id) {
+                    match result {
+                        Ok(res) => {
+                            let state = match res.status.as_str() {
+                                "completed" | "succeeded" | "ok" => "succeeded",
+                                "stopped" | "cancelled" | "canceled" => "stopped",
+                                _ if res.exit_code == Some(0) => "succeeded",
+                                _ => "failed",
+                            };
+                            let text = if !res.text.trim().is_empty() {
+                                res.text
+                            } else {
+                                res.stderr.clone().unwrap_or_default()
+                            };
+                            run.state = state.to_owned();
+                            run.snapshot.text = Some(text);
+                            if state == "failed" {
+                                if let Some(stderr) = res.stderr.filter(|m| !m.trim().is_empty()) {
+                                    s.byo_error = Some(stderr);
+                                } else {
+                                    s.byo_error = Some(format!(
+                                        "{} exited with status {}",
+                                        cli_label(cli),
+                                        res.exit_code
+                                            .map(|c| c.to_string())
+                                            .unwrap_or_else(|| res.status.clone())
+                                    ));
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            run.state = "failed".to_owned();
+                            run.snapshot.text = Some(err.clone());
+                            s.byo_error = Some(err);
+                        }
+                    }
+                }
+                if s.byo_active_run_id.as_deref() == Some(run_id.as_str()) {
+                    s.byo_active_run_id = None;
+                    s.byo_stopping = false;
+                }
+                s.on_state_change(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn stop_personal_byo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run_id) = self.byo_active_run_id.clone() else {
+            return;
+        };
+        if self.byo_stopping {
+            return;
+        }
+        let Some(client) = personal_agent_client(cx) else {
+            return;
+        };
+        let project_id = self.chat.hub().project().to_owned();
+        self.byo_stopping = true;
+        if let Some(run) = self.byo_runs.iter_mut().find(|r| r.id == run_id) {
+            run.stop_requested = true;
+        }
+        self.on_state_change(window, cx);
+        let task = cx
+            .background_executor()
+            .spawn(async move { client.stop_run(&project_id, &run_id) });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                if let Err(err) = res {
+                    s.byo_stopping = false;
+                    s.byo_error = Some(format!("Failed to stop Personal Agent run: {err:?}"));
+                    s.on_state_change(window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// The hosted chat changed.
@@ -407,9 +724,10 @@ impl CloudAgentConversation {
             });
             self.draft_mentions.clear();
         }
-        let (snapshot, state, view) = self.read();
+        let (snapshot, state, view) = self.read(cx);
         let caps = MachineCapabilities::cloud_hosted();
-        let mut composer = ComposerInput::of(&state, &view, |id| self.draft_previews.get(id).cloned());
+        let mut composer =
+            ComposerInput::of(&state, &view, |id| self.draft_previews.get(id).cloned());
         let can_choose_visibility =
             snapshot.session_id.is_none() && snapshot.runs.is_empty() && !snapshot.submitting;
         let is_team_context =
@@ -431,7 +749,15 @@ impl CloudAgentConversation {
         }
         self.composer
             .update(cx, |c, cx| c.set_input(composer, window, cx));
-        let presentation = hosted_presentation(&snapshot, &self.chat.hub().history());
+        let mut presentation = hosted_presentation(&snapshot, &self.chat.hub().history());
+        if let Some(cli) = self.active_byo_cli(cx) {
+            presentation.runtime_label = Some(cli_label(cli).to_owned());
+            presentation.runtime_icon_key = Some(cli_icon_key(cli).to_owned());
+        }
+        if self.byo_active_run_id.is_some() {
+            presentation.running = true;
+            presentation.status_code = "running".into();
+        }
         if self.last_presentation.as_ref() != Some(&presentation) {
             self.last_presentation = Some(presentation);
             cx.emit(ConversationEvent::Presentation);
@@ -462,11 +788,46 @@ impl CloudAgentConversation {
         {
             return;
         }
-        let (_, state, view) = self.read();
+        let (_, state, view) = self.read(cx);
         let has_images = !self.draft_images.is_empty();
         let allowed = can_submit(&state, &view)
             || (has_images && !view.composer_disabled && !view.running && !view.read_only);
         if !allowed || !view.routing_ready {
+            return;
+        }
+        let project_id = self.chat.hub().project().to_owned();
+        let byo_selection = global_personal_agent(cx)
+            .read(cx)
+            .active_selection(&project_id);
+        if let Some(selection) = byo_selection {
+            let store = global_personal_agent(cx);
+            let logged_in = store
+                .read(cx)
+                .is_cli_logged_in(&project_id, selection.agent_id);
+            if !logged_in {
+                let notice = store
+                    .read(cx)
+                    .readiness_notice(&project_id, selection.agent_id);
+                self.byo_picker_open = true;
+                self.drop_notice = Some(notice.into());
+                cx.notify();
+                return;
+            }
+            let prompt = state.draft.clone();
+            self.draft_references.clear();
+            self.draft_mentions.clear();
+            self.draft_images.clear();
+            self.draft_previews.clear();
+            self.chat.set_draft(String::new());
+            self.submit_personal_byo(
+                selection.agent_id,
+                selection.model,
+                selection.reasoning_effort,
+                prompt,
+                window,
+                cx,
+            );
+            cx.notify();
             return;
         }
         let attachments: Vec<CloudAttachment> = self
@@ -496,7 +857,7 @@ impl CloudAgentConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (snapshot, _, view) = self.read();
+        let (snapshot, _, view) = self.read(cx);
         if snapshot.is_teammate_task() || view.composer_disabled {
             return;
         }
@@ -516,7 +877,7 @@ impl CloudAgentConversation {
     }
 
     fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (snapshot, _, view) = self.read();
+        let (snapshot, _, view) = self.read(cx);
         if snapshot.is_teammate_task() || view.composer_disabled {
             return;
         }
@@ -544,13 +905,8 @@ impl CloudAgentConversation {
     /// Workspace entries dragged from this Cloud Machine's file browser become
     /// atomic inline `@relative/path` mentions in the prompt; drags from other
     /// machines or local folders are refused with a subtle status notice.
-    fn drop_resources(
-        &mut self,
-        drag: &ResourceDrag,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (snapshot, _, view) = self.read();
+    fn drop_resources(&mut self, drag: &ResourceDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let (snapshot, _, view) = self.read(cx);
         if snapshot.is_teammate_task() || view.composer_disabled {
             return;
         }
@@ -653,7 +1009,13 @@ impl CloudAgentConversation {
             ComposerEvent::Paste(pasted) => self.stage_pasted_images(pasted, window, cx),
             ComposerEvent::PickFiles => self.pick_images(window, cx),
             ComposerEvent::Submit => self.submit(window, cx),
-            ComposerEvent::Stop => self.chat.stop(),
+            ComposerEvent::Stop => {
+                if self.byo_active_run_id.is_some() {
+                    self.stop_personal_byo(window, cx);
+                } else {
+                    self.chat.stop();
+                }
+            }
             ComposerEvent::SetShared(shared) => self.chat.set_shared(*shared),
             _ => {}
         }
@@ -920,9 +1282,28 @@ impl CloudAgentConversation {
                     .into_any_element(),
             );
         }
+        if let Some(error) = self.byo_error.clone() {
+            let dismiss = agent_button(
+                "byo-error-dismiss",
+                t("cloud.personalAgent.cancelAuth").into(),
+                ButtonTone::Secondary,
+                false,
+                &a,
+            )
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.byo_error = None;
+                cx.notify();
+            }));
+            items.push(
+                StatusCard::new(error)
+                    .tone(StatusTone::Blocking)
+                    .actions(vec![dismiss.into_any_element()])
+                    .into_any_element(),
+            );
+        }
         if let Some(state) = exceptional_state(chat) {
-            let mut card = StatusCard::new(t(&format!("cloud.agent.{state}")))
-                .tone(StatusTone::Neutral);
+            let mut card =
+                StatusCard::new(t(&format!("cloud.agent.{state}"))).tone(StatusTone::Neutral);
             if let Some(code) = chat.runs.last().and_then(|run| run.snapshot.code.clone()) {
                 card = card.description(format!("{}: {code}", t("agent.header.diagnostics")));
             }
@@ -934,7 +1315,7 @@ impl CloudAgentConversation {
 
 impl Render for CloudAgentConversation {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (snapshot, _, view) = self.read();
+        let (snapshot, _, view) = self.read(cx);
         let header = self.build_task_bar(&snapshot);
         let status_items = if view.show_status {
             self.build_status_items(&snapshot, cx)
@@ -959,9 +1340,11 @@ impl Render for CloudAgentConversation {
             .footer(Some(footer))
             .build(cx)
             .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
-            .on_drop(cx.listener(|s, drag: &ResourceDrag, window, cx| {
-                s.drop_resources(drag, window, cx)
-            }))
+            .on_drop(
+                cx.listener(|s, drag: &ResourceDrag, window, cx| {
+                    s.drop_resources(drag, window, cx)
+                }),
+            )
     }
 }
 
@@ -1264,11 +1647,10 @@ mod tests {
         );
         hub.set_team_machine(true);
         let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new_with_shared(hub, "empty-tab", None, true, wake)
-            .unwrap();
-        let (conversation, cx) = cx.add_window_view(|window, cx| {
-            CloudAgentConversation::new(chat, changes, window, cx)
-        });
+        let chat =
+            CloudAgentController::new_with_shared(hub, "empty-tab", None, true, wake).unwrap();
+        let (conversation, cx) =
+            cx.add_window_view(|window, cx| CloudAgentConversation::new(chat, changes, window, cx));
         settle(cx, "empty hosted chat ready", &|cx| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.debug_bounds("hosted-channel-private").is_some()
@@ -1303,9 +1685,8 @@ mod tests {
         // Personal Cloud Computer: team_machine stays false.
         let (wake, changes) = Wake::channel();
         let chat = CloudAgentController::new(hub, "personal-tab", None, wake).unwrap();
-        let (_conversation, cx) = cx.add_window_view(|window, cx| {
-            CloudAgentConversation::new(chat, changes, window, cx)
-        });
+        let (_conversation, cx) =
+            cx.add_window_view(|window, cx| CloudAgentConversation::new(chat, changes, window, cx));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("hosted-channel-team").is_none());
@@ -1401,11 +1782,11 @@ mod tests {
             updated_at: "2026-12-04T01:01:00Z".into(),
         };
         let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new_with_shared(hub, "team-tab", Some(session), true, wake)
-            .unwrap();
-        let (conversation, cx) = cx.add_window_view(|window, cx| {
-            CloudAgentConversation::new(chat, changes, window, cx)
-        });
+        let chat =
+            CloudAgentController::new_with_shared(hub, "team-tab", Some(session), true, wake)
+                .unwrap();
+        let (conversation, cx) =
+            cx.add_window_view(|window, cx| CloudAgentConversation::new(chat, changes, window, cx));
         settle(cx, "teammate read-only dock ready", &|cx| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.debug_bounds("hosted-readonly-dock").is_some()
@@ -1448,9 +1829,8 @@ mod tests {
         let (wake, changes) = Wake::channel();
         let chat =
             CloudAgentController::new_with_shared(hub, "parity-tab", None, true, wake).unwrap();
-        let (_conversation, cx) = cx.add_window_view(|window, cx| {
-            CloudAgentConversation::new(chat, changes, window, cx)
-        });
+        let (_conversation, cx) =
+            cx.add_window_view(|window, cx| CloudAgentConversation::new(chat, changes, window, cx));
         cx.simulate_resize(gpui::size(px(640.), px(720.)));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1467,20 +1847,23 @@ mod tests {
         // Narrow viewport (< 680 + 48): composer sits strictly inside the shared 24px gutter
         // and 20px bottom dock padding (identical to Local AgentChatTabPanel).
         assert!(
-            f32::from(composer.origin.x - dock.origin.x) >= crate::features::chat_session::CHAT_GUTTER - 1.,
+            f32::from(composer.origin.x - dock.origin.x)
+                >= crate::features::chat_session::CHAT_GUTTER - 1.,
             "Cloud composer must use shared CHAT_GUTTER ({}px), got composer={composer:?} dock={dock:?}",
             crate::features::chat_session::CHAT_GUTTER
         );
         assert!(
-            f32::from(panel.bottom() - composer.bottom()) >= crate::features::chat_session::DOCK_BOTTOM_PADDING,
+            f32::from(panel.bottom() - composer.bottom())
+                >= crate::features::chat_session::DOCK_BOTTOM_PADDING,
             "Cloud composer must use shared DOCK_BOTTOM_PADDING ({}px), got panel={panel:?} composer={composer:?}",
             crate::features::chat_session::DOCK_BOTTOM_PADDING
         );
-        // Capability-driven composer: no dead disabled `+` attach button,
-        // fixed-runtime badge sits beside Send, and Team Cloud draft toggle sits inside toolbar.
+        // Capability-driven composer: interactive Cloud Agent picker (Hosted + Personal BYO)
+        // sits beside Send, and Team Cloud draft toggle sits inside toolbar.
         assert!(
-            cx.debug_bounds("agent-runtime-badge").is_some(),
-            "Cloud composer renders fixed-runtime badge beside Send"
+            cx.debug_bounds("cloud-chat-agent-picker:Puppyone Agent")
+                .is_some(),
+            "Cloud composer renders interactive Cloud Agent picker beside Send"
         );
         assert!(
             cx.debug_bounds("hosted-channel-team").is_some()
@@ -1505,9 +1888,8 @@ mod tests {
         let (wake, changes) = Wake::channel();
         let chat =
             CloudAgentController::new_with_shared(hub, "img-tab", None, false, wake).unwrap();
-        let (conversation, cx) = cx.add_window_view(|window, cx| {
-            CloudAgentConversation::new(chat, changes, window, cx)
-        });
+        let (conversation, cx) =
+            cx.add_window_view(|window, cx| CloudAgentConversation::new(chat, changes, window, cx));
         cx.run_until_parked();
 
         let mut png = Vec::new();

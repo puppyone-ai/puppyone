@@ -124,6 +124,30 @@ impl Runtime {
         self.prewarming.insert(project, (authority, docs));
     }
 
+
+    /// Evicts a single deleted Cloud Computer from the warm workspace pool and
+    /// cancels any in-flight speculative pre-warm or open targeting it.
+    pub fn evict_cloud_project(&mut self, project_id: &str) {
+        self.cloud_pool.evict_project(project_id);
+        if self
+            .preparing_cloud
+            .as_ref()
+            .is_some_and(|(id, _)| id == project_id)
+        {
+            self.preparing_cloud = None;
+            self.revoke_preparing();
+        }
+        if let Some((_, mut docs)) = self.prewarming.remove(project_id) {
+            docs.cancel_cloud();
+        }
+        self.prewarmed.retain(|(ws, _)| {
+            ws.agent_target()
+                .as_ref()
+                .map(|t| t.project.as_str())
+                != Some(project_id)
+        });
+    }
+
     /// Clears every pooled Cloud workspace and cancels in-flight speculative
     /// pre-warms (called when Cloud authority changes or is revoked).
     pub fn clear_cloud_pool(&mut self) {
@@ -253,6 +277,18 @@ impl Runtime {
             .as_ref()
             .and_then(|p| *p.cloud_phase.lock().unwrap())
             .or(*self.scratch.cloud_phase.lock().unwrap())
+    }
+    /// The fine-grained server boot stage of the active Cloud opening, paired
+    /// with its `project_id`.
+    pub fn cloud_boot_stage(
+        &self,
+    ) -> Option<(String, crate::workspace::cloud::opening::BootStage)> {
+        let (project, _) = self.preparing_cloud.as_ref()?;
+        let stage = self
+            .preparing
+            .as_ref()
+            .and_then(|p| *p.cloud_boot_stage.lock().unwrap())?;
+        Some((project.clone(), stage))
     }
     /// Why the last Cloud opening failed, taken once.
     pub fn take_cloud_failure(&mut self) -> Option<crate::workspace::cloud::opening::Failure> {

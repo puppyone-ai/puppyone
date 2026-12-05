@@ -190,7 +190,13 @@ pub(super) fn cached_prepared_inline(
         return hit;
     }
     let mut out = Flattened::default();
-    flatten(inlines, preserve, palette, &mut out, (weight, false, false, None));
+    flatten(
+        inlines,
+        preserve,
+        palette,
+        &mut out,
+        (weight, false, false, None),
+    );
     let prepared = Arc::new(PreparedInline {
         text: SharedString::from(out.text),
         runs: Arc::new(out.runs),
@@ -424,4 +430,3 @@ mod tests {
         assert!(Arc::ptr_eq(&a.runs, &b.runs));
     }
 }
-

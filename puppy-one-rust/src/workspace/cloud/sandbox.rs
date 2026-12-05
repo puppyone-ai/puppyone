@@ -22,12 +22,15 @@ pub enum SandboxSlot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxError {
+    PlanRequired,
+    Busy,
     Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenConnectError {
     Asleep,
+    PlanRequired,
     Failed,
 }
 
@@ -36,6 +39,7 @@ pub struct SandboxSettings {
     pub desktop: Option<bool>,
     pub screen_stream: Option<bool>,
     pub isolated_agent_sandboxes: Option<bool>,
+    pub apply_now: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,12 +59,14 @@ pub struct CloudSandbox {
     pub next_profile: Option<String>,
     pub settings: SandboxSettings,
     pub features: Vec<SandboxFeature>,
+    pub desktop_entitled: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScreenAvailability {
     Stream { transport: String },
     Preview,
+    PlanRequired,
     Install { pending: bool },
     StreamOff,
     Unavailable,
@@ -72,21 +78,32 @@ impl CloudSandbox {
         self.features.iter().find(|f| f.id == SCREEN_STREAM_FEATURE)
     }
 
-    /// The bound computer has a screen to show: its Profile ships
-    /// `screen_stream`, or the server reports it as a preview. A stream the
-    /// owner turned off is still present.
+    fn plan_gated(&self) -> bool {
+        self.desktop_entitled == Some(false)
+            || self
+                .features
+                .iter()
+                .any(|f| (f.id == "desktop" || f.id == SCREEN_STREAM_FEATURE) && f.reason.as_deref() == Some("not_entitled"))
+    }
+
+    /// The bound computer has an entitled screen ready to show/stream: its
+    /// Profile ships `screen_stream` (or preview) and the user is entitled to
+    /// use it. A stream the owner turned off is still present.
     pub fn screen_present(&self) -> bool {
-        self.screen_feature()
-            .is_some_and(|f| f.installed || f.preview)
+        !self.plan_gated()
+            && self
+                .screen_feature()
+                .is_some_and(|f| f.installed || f.preview)
     }
 
     /// `cloudSandboxContributions`: enabled client entry points for `slot`.
     pub fn contributions(&self, slot: Option<SandboxSlot>) -> Vec<&'static str> {
         let _ = slot;
-        if self
-            .features
-            .iter()
-            .any(|f| f.id == SCREEN_STREAM_FEATURE && f.enabled)
+        if !self.plan_gated()
+            && self
+                .features
+                .iter()
+                .any(|f| f.id == SCREEN_STREAM_FEATURE && f.enabled)
         {
             vec![SCREEN_STREAM_FEATURE]
         } else {
@@ -101,6 +118,9 @@ impl CloudSandbox {
             && f.preview
         {
             return ScreenAvailability::Preview;
+        }
+        if self.plan_gated() {
+            return ScreenAvailability::PlanRequired;
         }
         if feature.is_none()
             || feature.is_some_and(|f| {
@@ -125,9 +145,11 @@ impl CloudSandbox {
     }
 
     pub fn desktop_enabled(&self) -> bool {
-        self.settings
-            .desktop
-            .unwrap_or_else(|| self.next_profile.as_deref() == Some("desktop"))
+        self.screen_feature().is_some_and(|f| f.installed)
+            || self
+                .settings
+                .desktop
+                .unwrap_or_else(|| self.next_profile.as_deref() == Some("desktop"))
     }
 
     pub fn stream_enabled(&self) -> bool {
@@ -160,6 +182,7 @@ pub fn read_sandbox(value: &Value) -> CloudSandbox {
             desktop: s.get("desktop").and_then(Value::as_bool),
             screen_stream: s.get("screen_stream").and_then(Value::as_bool),
             isolated_agent_sandboxes: s.get("isolated_agent_sandboxes").and_then(Value::as_bool),
+            apply_now: None,
         })
         .unwrap_or_default();
     let features = obj
@@ -178,6 +201,7 @@ pub fn read_sandbox(value: &Value) -> CloudSandbox {
             .map(str::to_owned),
         settings,
         features,
+        desktop_entitled: obj.get("desktop_entitled").and_then(Value::as_bool),
     }
 }
 
@@ -258,7 +282,22 @@ pub fn settings_body(patch: &SandboxSettings) -> Option<Value> {
     if let Some(isolated) = patch.isolated_agent_sandboxes {
         body.insert("isolated_agent_sandboxes".into(), Value::Bool(isolated));
     }
+    if patch.apply_now == Some(true) {
+        body.insert("apply_now".into(), Value::Bool(true));
+    }
     (!body.is_empty()).then_some(Value::Object(body))
+}
+
+fn map_sandbox_error(error: auth::Error) -> SandboxError {
+    match error {
+        auth::Error::Http(402)
+        | auth::Error::Service(402, _)
+        | auth::Error::Response(402, _, _) => SandboxError::PlanRequired,
+        auth::Error::Http(409)
+        | auth::Error::Service(409, _)
+        | auth::Error::Response(409, _, _) => SandboxError::Busy,
+        _ => SandboxError::Failed,
+    }
 }
 
 /// Sends `PUT /projects/{project_id}/workbench/sandbox` and parses the updated sandbox.
@@ -282,12 +321,15 @@ pub fn update_project_sandbox(
     };
     let response = broker
         .request_scoped(binding, &req, cancel)
-        .map_err(|_| SandboxError::Failed)?;
+        .map_err(map_sandbox_error)?;
     Ok(read_sandbox(&unwrap_envelope(response)))
 }
 
 fn map_connect_error(error: auth::Error) -> ScreenConnectError {
     match error {
+        auth::Error::Http(402)
+        | auth::Error::Service(402, _)
+        | auth::Error::Response(402, _, _) => ScreenConnectError::PlanRequired,
         auth::Error::Http(409)
         | auth::Error::Service(409, _)
         | auth::Error::Response(409, _, _) => ScreenConnectError::Asleep,

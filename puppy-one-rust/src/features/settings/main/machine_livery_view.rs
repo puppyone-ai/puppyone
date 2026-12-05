@@ -1,374 +1,495 @@
-//! Settings CloudMachine Livery picker (`SpaceLiverySettings`):
-//! 6 deterministic pattern families (`camo`, `stars`, `tartan`, `topo`,
-//! `crackle`, `signal`), live mini header/tray preview with frosted decals and
-//! CloudMachine member faces, `"Reroll (same family)"` button, and `No.XXXX` serial.
-//!
-//! Shown for **every** CloudMachine:
-//! - Personal CloudMachine on `Page::Account` (always owned & editable by the signed-in user)
-//! - Team CloudMachine on `Page::SpaceSettings` and `Page::Space` (editable by owner)
-//!
-//! Saves optimistically: updates `global_machines` immediately on click so every
-//! Header, ADE composer place tray, `MachineMark`, and place menu chip repaints on
-//! the very next frame with zero loading flicker, while coalescing rapid clicks
-//! into a single debounced `PUT /organizations/{id}` request.
-use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
-use crate::localization::t as tr;
-use crate::theme::{self, Theme};
-use crate::ui::components::{
-    Button, SettingRow, SettingsNote, SettingsSubsection, MachineMark, MachineMarkSize,
+//! Collapsible per-computer Appearance & Banner disclosure card inside
+//! `Settings › Cloud Computer` (`Page::CloudComputer`): collapsed by default
+//! to a single summary row so functional switches stay front and center, and
+//! expands on click to reveal a borderless live banner preview + 6 procedural
+//! liveries (with Reroll) + Neutral.
+use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
+use crate::{
+    localization::t as tr,
+    theme::{self, Theme, metric},
+    ui::{
+        components::{
+            ComputerBanner, ComputerIdentity, ComputerMark, Icon, computer_color_label_key,
+        },
+        livery::LiverySurface,
+    },
+    workspace::cloud::livery::{
+        LiveryFamily, LiverySpec, format_livery_serial, livery_is_dark, reroll_livery_seed,
+        resolve_machine_livery,
+    },
 };
-use crate::ui::livery::{LiverySurface, livery_plate, livery_rgba};
-use crate::workspace::cloud::livery::{
-    LIVERY_SEED_MODULO, LiveryFamily, LiveryStarMember, format_livery_serial,
-    member_avatar_color, member_avatar_initial, reroll_livery_seed, resolve_livery_accent,
-};
-use crate::workspace::cloud::machines::CloudMachine;
 use gpui::{prelude::*, *};
-use gpui_kit::base::{Disableable as _, h_flex, v_flex};
-use std::time::Duration;
-
-const SAVE_DEBOUNCE: Duration = Duration::from_millis(180);
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::Sizable as _,
+};
 
 impl SettingsWorkspaceSurface {
-    /// Optimistically apply a new livery for `org_id` locally and debounce
-    /// the `PUT /organizations/{id}` save so rapid family clicks or rerolls
-    /// never flicker or drop intermediate choices.
-    pub(super) fn apply_space_livery(
+    pub(super) fn select_cloud_computer_banner(
         &mut self,
-        org_id: String,
-        family: LiveryFamily,
-        seed: u32,
+        banner: ComputerBanner,
         cx: &mut Context<Self>,
     ) {
-        let safe_seed = seed % LIVERY_SEED_MODULO;
-        crate::features::cloud::global_machines(cx).update(cx, |spaces, cx| {
-            spaces.set_machine_livery(&org_id, family, safe_seed, cx);
-        });
-        let Some(client) = crate::features::cloud::services_client(cx) else {
+        let Some(project) = self.cloud_project.clone() else {
             return;
         };
-        self.space_page.livery_save_seq += 1;
-        let seq = self.space_page.livery_save_seq;
-        self.space_page.livery_failed = false;
-        self.space_page.livery_save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DEBOUNCE).await;
-            let save_org = org_id.clone();
-            let result = cx
-                .background_spawn(async move { client.update_space_livery(&save_org, family, safe_seed) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.space_page.livery_save_seq != seq {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        s.space_page.livery_failed = false;
-                        crate::features::cloud::global_machines(cx)
-                            .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
-                    }
-                    Err(_) => {
-                        s.space_page.livery_failed = true;
-                    }
-                }
-                cx.notify();
-            });
-        }));
+        let identity = self
+            .computer_page
+            .identity
+            .get_or_insert_with(ComputerIdentity::local_default);
+        if identity.resolved_banner(&project, true) == banner && identity.banner == Some(banner) {
+            return;
+        }
+        identity.set_banner(banner);
+        cx.emit(SettingsEvent::CloudComputerBannerChanged { project, banner });
         cx.notify();
     }
 
-    /// CloudMachine Livery picker subsection for `space`.
-    pub(in crate::features::settings) fn space_livery_subsection(
+    fn toggle_cloud_computer_banner_expanded(&mut self, cx: &mut Context<Self>) {
+        self.computer_page.banner_expanded = !self.computer_page.banner_expanded;
+        cx.notify();
+    }
+
+    /// Renders the collapsible per-computer Appearance / Banner card inside
+    /// `Page::CloudComputer` (collapsed by default).
+    pub(super) fn cloud_computer_banner_card(
         &self,
-        space: &CloudMachine,
-        editable: bool,
+        project_key: &str,
+        label: String,
+        identity: &ComputerIdentity,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let spec = space.livery();
-        let space_name = crate::features::cloud::machine_name(space);
-        let accent = livery_rgba(resolve_livery_accent(spec.family, spec.seed), 1.0);
-        let plate = livery_plate(t.dark);
         let ui = &theme::ty().ui;
-        let org_id = space.id.clone();
-
-        // Preview faces from real CloudMachine members when loaded for this CloudMachine, else
-        // the signed-in account / CloudMachine initial.
-        let members_for_space: Vec<(String, String, bool, bool)> = if self.space_page.org()
-            == Some(space.id.as_str())
-            && !self.space_page.members.is_empty()
-        {
-            self.space_page
-                .members
-                .iter()
-                .take(3)
-                .enumerate()
-                .map(|(idx, m)| {
-                    (
-                        m.user_id.clone(),
-                        member_avatar_initial(m.display_name.as_deref(), m.email.as_deref()),
-                        idx < 2,
-                        idx == 0,
-                    )
-                })
-                .collect()
-        } else {
-            let initial = crate::features::cloud::account::snapshot(cx)
-                .and_then(|s| s.account)
-                .map(|a| member_avatar_initial(None, Some(&a.email)))
-                .unwrap_or_else(|| member_avatar_initial(Some(&space_name), None));
-            vec![(space.id.clone(), initial, true, true)]
+        let meta = ui.meta;
+        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let expanded = self.computer_page.banner_expanded;
+        let resolved_banner = identity.resolved_banner(project_key, true);
+        let default_seed = resolve_machine_livery(project_key, None, None).seed;
+        let current_livery = resolved_banner.livery_spec();
+        let active_seed = current_livery.map_or(default_seed, |s| s.seed);
+        let active_banner_label: String = match resolved_banner {
+            ComputerBanner::Livery { family, seed } => format!(
+                "{} {}",
+                tr(family.label_key()),
+                format_livery_serial(seed)
+            ),
+            ComputerBanner::Color { color } => tr(computer_color_label_key(color)).to_owned(),
+            ComputerBanner::Neutral => tr("puppytwo.computer.bannerColorNone").to_owned(),
         };
 
-        let star_members: Vec<LiveryStarMember> = members_for_space
-            .iter()
-            .map(|(id, _, here, working)| LiveryStarMember {
-                id: id.clone(),
-                here: *here,
-                working: *working,
-            })
-            .collect();
-
-        // 6 family swatch buttons (`84×30`), laid out in a clean 3×2 grid.
-        let mut family_cards = h_flex().flex_wrap().max_w(px(320.)).gap(px(10.));
-        for (idx, family) in LIVERY_FAMILIES_LIST.iter().copied().enumerate() {
-            let selected = family == spec.family;
-            let card_org = org_id.clone();
-            let seed = spec.seed;
-            let ring_color = if selected {
-                t.text
-            } else {
-                theme::fade(t.border, 0.0)
-            };
-            let swatch = div()
-                .p(px(2.))
-                .rounded(px(8.))
-                .border(px(1.5))
-                .border_color(ring_color)
+        // Compact borderless banner swatch used in the collapsed summary header.
+        let summary_chip: AnyElement = match resolved_banner {
+            ComputerBanner::Livery { family, seed } => div()
+                .w(px(30.))
+                .h(px(15.))
+                .rounded(px(4.))
+                .overflow_hidden()
                 .child(
-                    LiverySurface::new(crate::workspace::cloud::livery::LiverySpec {
-                        family,
-                        seed,
-                    })
-                    .size(84., 30.)
-                    .rounded(6.)
-                    .preview_mode(true)
-                    .inner_border(true),
-                );
-            family_cards = family_cards.child(
+                    LiverySurface::new(LiverySpec { family, seed })
+                        .rounded(4.)
+                        .preview_mode(true),
+                )
+                .into_any_element(),
+            ComputerBanner::Color { color } => {
+                let s = theme::computer_banner_surface(color, a.canvas, t.text, t.dark);
+                div()
+                    .w(px(30.))
+                    .h(px(15.))
+                    .rounded(px(4.))
+                    .bg(s.bg)
+                    .into_any_element()
+            }
+            ComputerBanner::Neutral => div()
+                .w(px(30.))
+                .h(px(15.))
+                .rounded(px(4.))
+                .bg(theme::mix(
+                    a.text,
+                    a.canvas,
+                    if t.dark { 0.14 } else { 0.11 },
+                ))
+                .into_any_element(),
+        };
+
+        let header = h_flex()
+            .id("cloud-computer-appearance-toggle")
+            .debug_selector(|| "cloud-computer-appearance-toggle".into())
+            .w_full()
+            .p(px(14.))
+            .gap(px(12.))
+            .items_center()
+            .justify_between()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(t.hover))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.toggle_cloud_computer_banner_expanded(cx);
+            }))
+            .child(
                 v_flex()
-                    .id(("space-livery-family", idx))
-                    .debug_selector(move || format!("space-livery-option:{}", family.key()))
-                    .items_center()
-                    .gap(px(5.))
-                    .when(editable, |d| d.cursor(theme::clickable_cursor()))
-                    .when(!editable, |d| d.opacity(0.75))
-                    .child(swatch)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(ui.caption))
-                            .font_weight(if selected {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if selected { t.text } else { t.muted })
-                            .child(tr(family.label_key())),
+                            .text_size(px(ui.label))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text)
+                            .child(tr("settings.appearance.title")),
                     )
-                    .when(editable, |d| {
-                        d.on_click(cx.listener(move |s, _, _, cx| {
-                            s.apply_space_livery(card_org.clone(), family, seed, cx);
-                        }))
-                    }),
-            );
-        }
-
-        // Live 40px mini header/tray preview with frosted decals.
-        let mut preview_faces = h_flex().items_center();
-        for (idx, (id, initial, _, working)) in members_for_space.iter().enumerate() {
-            let bg = livery_rgba(member_avatar_color(id), 1.0);
-            let mut face = div()
-                .relative()
-                .flex_none()
-                .size(px(18.))
-                .when(idx > 0, |d| d.ml(px(-3.)))
-                .rounded_full()
-                .bg(bg)
-                .border(px(1.5))
-                .border_color(plate.solid)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(9.5))
-                .line_height(px(9.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Rgba { r: 1., g: 1., b: 1., a: 1. })
-                .child(initial.clone());
-            if *working {
-                face = face.child(
-                    div()
-                        .absolute()
-                        .inset(px(-3.))
-                        .rounded_full()
-                        .border(px(1.5))
-                        .border_color(accent),
-                );
-            }
-            preview_faces = preview_faces.child(face);
-        }
-
-        let preview_banner = div()
-            .debug_selector(|| "space-livery-preview".into())
-            .relative()
-            .w_full()
-            .max_w(px(420.))
-            .h(px(40.))
-            .rounded(px(8.))
-            .overflow_hidden()
-            .border(px(0.5))
-            .border_color(Rgba { r: 0., g: 0., b: 0., a: 0.18 })
-            .child(
-                div().absolute().inset_0().child(
-                    LiverySurface::new(spec)
-                        .rounded(8.)
-                        .members(star_members)
-                        .free_span_ratio(0.32, 0.70)
-                        .preview_mode(true),
-                ),
+                    .child(
+                        div()
+                            .text_size(px(meta))
+                            .line_height(relative(1.4))
+                            .text_color(t.subtle)
+                            .child(tr("puppytwo.computer.bannerColorHint")),
+                    ),
             )
             .child(
                 h_flex()
-                    .relative()
-                    .size_full()
-                    .px(px(8.))
+                    .flex_shrink_0()
+                    .gap(px(8.))
                     .items_center()
-                    .justify_between()
+                    .child(ComputerMark::from_identity(identity).size(15.).still(true))
+                    .child(summary_chip)
                     .child(
-                        h_flex()
-                            .h(px(24.))
-                            .px(px(6.))
-                            .gap(px(6.))
-                            .items_center()
-                            .rounded(px(6.))
-                            .bg(plate.bg)
-                            .border(px(0.5))
-                            .border_color(plate.edge)
-                            .shadow(plate.shadow.clone())
-                            .child(
-                                MachineMark::new(0, "S")
-                                    .size(MachineMarkSize::Medium)
-                                    .livery(spec),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(160.))
-                                    .truncate()
-                                    .text_size(px(ui.caption))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.text)
-                                    .child(space_name),
-                            ),
+                        div()
+                            .debug_selector(|| "cloud-computer-banner-livery-serial".into())
+                            .when(current_livery.is_some(), |d| d.font_family(theme::mono()))
+                            .text_size(px(ui.caption))
+                            .text_color(t.muted)
+                            .child(active_banner_label),
                     )
                     .child(
-                        h_flex()
-                            .h(px(24.))
-                            .px(px(6.))
-                            .items_center()
-                            .rounded_full()
-                            .bg(plate.bg)
-                            .border(px(0.5))
-                            .border_color(plate.edge)
-                            .shadow(plate.shadow)
-                            .child(preview_faces),
+                        Icon::new(if expanded { "chevron-up" } else { "chevron-down" })
+                            .with_size(px(14.))
+                            .stroke(1.7)
+                            .color(t.muted),
                     ),
             );
 
-        let reroll_org = org_id;
-        let next_seed = reroll_livery_seed(spec.seed);
-        let family_now = spec.family;
-        let serial_label = format!(
-            "{} {}",
-            tr(spec.family.label_key()),
-            format_livery_serial(spec.seed)
-        );
-        let controls = h_flex()
-            .items_center()
-            .gap(px(10.))
-            .when(editable, |d| {
-                d.child(
-                    Button::new("space-livery-reroll")
-                        .debug_selector(|| "space-livery-reroll".into())
-                        .label(tr("settings.space.livery.reroll"))
-                        .disabled(!editable)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.apply_space_livery(reroll_org.clone(), family_now, next_seed, cx);
-                        })),
-                )
-            })
-            .child(
-                div()
-                    .debug_selector(|| "space-livery-serial".into())
-                    .font_family(theme::mono())
-                    .text_size(px(ui.caption))
-                    .text_color(t.subtle)
-                    .child(serial_label),
-            );
+        let mut card = v_flex()
+            .w_full()
+            .rounded(px(metric::CONTROL_RADIUS + 2.))
+            .border_1()
+            .border_color(t.border_subtle)
+            .overflow_hidden()
+            .child(header);
 
-        let row_label = |title: &str, desc: &str| {
-            v_flex()
-                .max_w(px(230.))
-                .gap(px(3.))
-                .child(div().text_color(t.text).child(title.to_owned()))
+        if !expanded {
+            return card.into_any_element();
+        }
+
+        // Expanded content: unified borderless live preview (`36px` strip, `29px`
+        // visible band across Livery, Color, and Neutral) + 6 liveries + Reroll + Neutral.
+        let banner_strip: AnyElement = {
+            let mut strip = div()
+                .relative()
+                .mx(px(10.))
+                .h(px(36.))
+                .rounded_t(px(8.))
+                .overflow_hidden();
+            let row_content: AnyElement = match resolved_banner {
+                ComputerBanner::Livery { family, seed } => {
+                    let spec = LiverySpec { family, seed };
+                    let dark = livery_is_dark(family, seed);
+                    let fg = theme::livery_banner_foreground(dark);
+                    strip = strip.child(
+                        div().absolute().inset_0().child(
+                            LiverySurface::new(spec)
+                                .rounded_top(8.)
+                                .edge_scrim(true)
+                                .preview_mode(true),
+                        ),
+                    );
+                    h_flex()
+                        .px(px(2.))
+                        .gap(px(6.))
+                        .items_center()
+                        .child(
+                            ComputerMark::from_identity(identity)
+                                .size(14.)
+                                .ink(fg.icon_ink, dark)
+                                .still(true),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(fg.ink)
+                                .child(label),
+                        )
+                        .child(div().size(px(5.5)).rounded_full().bg(t.success))
+                        .child(
+                            Icon::new("chevron-down")
+                                .with_size(px(11.))
+                                .stroke(1.8)
+                                .color(fg.muted),
+                        )
+                        .into_any_element()
+                }
+                ComputerBanner::Color { color } => {
+                    let s = theme::computer_banner_surface(color, a.canvas, t.text, t.dark);
+                    strip = strip.bg(s.bg);
+                    h_flex()
+                        .px(px(2.))
+                        .gap(px(6.))
+                        .items_center()
+                        .child(ComputerMark::from_identity(identity).size(14.).still(true))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .text_color(s.ink)
+                                .child(label),
+                        )
+                        .child(div().size(px(5.5)).rounded_full().bg(t.success))
+                        .child(
+                            Icon::new("chevron-down")
+                                .with_size(px(11.))
+                                .stroke(1.8)
+                                .color(s.muted),
+                        )
+                        .into_any_element()
+                }
+                ComputerBanner::Neutral => {
+                    strip = strip.bg(theme::mix(
+                        a.text,
+                        a.canvas,
+                        if t.dark { 0.09 } else { 0.075 },
+                    ));
+                    h_flex()
+                        .px(px(2.))
+                        .gap(px(6.))
+                        .items_center()
+                        .child(ComputerMark::from_identity(identity).size(14.).still(true))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .text_color(t.text)
+                                .child(label),
+                        )
+                        .child(div().size(px(5.5)).rounded_full().bg(t.success))
+                        .child(
+                            Icon::new("chevron-down")
+                                .with_size(px(11.))
+                                .stroke(1.8)
+                                .color(t.muted),
+                        )
+                        .into_any_element()
+                }
+            };
+            strip
                 .child(
-                    div()
-                        .text_size(px(ui.caption))
-                        .line_height(px(16.))
-                        .text_color(t.subtle)
-                        .whitespace_normal()
-                        .child(desc.to_owned()),
+                    h_flex()
+                        .relative()
+                        .w_full()
+                        .h(px(29.))
+                        .px(px(6.))
+                        .items_center()
+                        .child(row_content),
                 )
+                .into_any_element()
         };
 
-        v_flex()
-            .id("space-livery-section")
-            .debug_selector(|| "space-livery-settings".into())
+        let preview = v_flex()
+            .debug_selector(|| "cloud-computer-banner-preview".into())
             .w_full()
-            .gap(px(6.))
+            .max_w(px(340.))
+            .child(banner_strip)
             .child(
-                SettingsSubsection::new()
-                    .title(tr("settings.space.livery.title"))
-                    .child(
-                        SettingRow::new("")
-                            .items_start()
-                            .py(px(10.))
-                            .label_element(row_label(
-                                tr("settings.space.livery.title"),
-                                tr("settings.space.livery.description"),
-                            ))
-                            .control(family_cards),
-                    )
-                    .child(
-                        SettingRow::new("")
-                            .items_start()
-                            .py(px(10.))
-                            .label_element(row_label(
-                                tr("settings.space.livery.current"),
-                                tr("settings.space.livery.currentHint"),
-                            ))
-                            .control(
-                                v_flex()
-                                    .w_full()
-                                    .max_w(px(360.))
-                                    .gap(px(10.))
-                                    .child(preview_banner)
-                                    .child(controls),
-                            ),
+                div()
+                    .relative()
+                    .mt(px(-7.))
+                    .w_full()
+                    .h(px(18.))
+                    .rounded(px(9.))
+                    .border_1()
+                    .border_color(a.composer_border)
+                    .bg(a.composer_surface),
+            );
+
+        let hover_ring = theme::alpha(t.text, 0.28);
+        let neutral_tile_bg = theme::mix(a.text, a.canvas, if t.dark { 0.14 } else { 0.10 });
+        let banner_options: [Option<LiveryFamily>; 7] = [
+            None,
+            Some(LiveryFamily::Camo),
+            Some(LiveryFamily::Stars),
+            Some(LiveryFamily::Tartan),
+            Some(LiveryFamily::Topo),
+            Some(LiveryFamily::Crackle),
+            Some(LiveryFamily::Signal),
+        ];
+        let mut livery_grid = v_flex().w_full().max_w(px(340.)).gap(px(8.));
+        for chunk in banner_options.chunks(4) {
+            let mut row = h_flex().w_full().gap(px(8.));
+            for &opt in chunk {
+                let (id, sel, label, selected, target, swatch_inner): (
+                    SharedString,
+                    SharedString,
+                    &'static str,
+                    bool,
+                    ComputerBanner,
+                    AnyElement,
+                ) = match opt {
+                    None => (
+                        "cloud-computer-banner-color-none".into(),
+                        "cloud-computer-banner-color-none".into(),
+                        tr("puppytwo.computer.bannerColorNone"),
+                        resolved_banner == ComputerBanner::Neutral,
+                        ComputerBanner::Neutral,
+                        div()
+                            .w_full()
+                            .h(px(28.))
+                            .rounded(px(6.))
+                            .bg(neutral_tile_bg)
+                            .into_any_element(),
                     ),
-            )
-            .when(self.space_page.livery_failed, |d| {
-                d.child(SettingsNote::new(tr("native.space.failed")).danger())
-            })
-            .into_any_element()
+                    Some(family) => {
+                        let fk = family.key();
+                        let s = SharedString::from(format!("cloud-computer-banner-livery-{fk}"));
+                        (
+                            s.clone(),
+                            s,
+                            tr(family.label_key()),
+                            current_livery.is_some_and(|spec| spec.family == family),
+                            ComputerBanner::Livery {
+                                family,
+                                seed: active_seed,
+                            },
+                            div()
+                                .w_full()
+                                .h(px(28.))
+                                .rounded(px(6.))
+                                .overflow_hidden()
+                                .child(
+                                    LiverySurface::new(LiverySpec {
+                                        family,
+                                        seed: active_seed,
+                                    })
+                                    .rounded(6.)
+                                    .preview_mode(true),
+                                )
+                                .into_any_element(),
+                        )
+                    }
+                };
+                let ring_color = if selected {
+                    t.text
+                } else {
+                    theme::fade(t.border, 0.0)
+                };
+                row = row.child(
+                    v_flex()
+                        .id(id)
+                        .debug_selector(move || sel.to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(4.))
+                        .cursor(theme::clickable_cursor())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.select_cloud_computer_banner(target, cx);
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .p(px(2.))
+                                .rounded(px(8.))
+                                .border(px(1.5))
+                                .border_color(ring_color)
+                                .when(!selected, |d| d.hover(move |s| s.border_color(hover_ring)))
+                                .child(swatch_inner),
+                        )
+                        .child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .text_size(px(ui.caption))
+                                .font_weight(if selected {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(if selected { t.text } else { t.muted })
+                                .child(label),
+                        ),
+                );
+            }
+            for _ in chunk.len()..4 {
+                row = row.child(div().flex_1().min_w_0());
+            }
+            livery_grid = livery_grid.child(row);
+        }
+
+        let reroll_button = current_livery.map(|spec| {
+            let next_seed = reroll_livery_seed(spec.seed);
+            h_flex()
+                .id("cloud-computer-banner-livery-reroll")
+                .debug_selector(|| "cloud-computer-banner-livery-reroll".into())
+                .h(px(24.))
+                .px(px(8.))
+                .gap(px(4.))
+                .items_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.border_subtle)
+                .text_size(px(ui.caption))
+                .text_color(t.muted)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(t.hover).text_color(t.text))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.select_cloud_computer_banner(
+                        ComputerBanner::Livery {
+                            family: spec.family,
+                            seed: next_seed,
+                        },
+                        cx,
+                    );
+                }))
+                .child(Icon::new("refresh-cw").with_size(px(11.)).stroke(1.8))
+                .child(tr("puppytwo.computer.bannerReroll"))
+        });
+
+        card = card.child(
+            v_flex()
+                .w_full()
+                .p(px(14.))
+                .gap(px(12.))
+                .border_t_1()
+                .border_color(t.border_subtle)
+                .child(preview)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(340.))
+                        .gap(px(8.))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(ui.caption))
+                                        .text_color(t.muted)
+                                        .child(tr("puppytwo.computer.bannerColor")),
+                                )
+                                .children(reroll_button),
+                        )
+                        .child(livery_grid),
+                ),
+        );
+
+        card.into_any_element()
     }
 }
-
-const LIVERY_FAMILIES_LIST: [LiveryFamily; 6] = LiveryFamily::ALL;

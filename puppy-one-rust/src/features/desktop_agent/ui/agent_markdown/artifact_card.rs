@@ -85,9 +85,7 @@ pub(super) fn render_inline_artifact_card(
 
     // Per-block view-source toggle persisted on the window (default: Preview).
     let state_key = SharedString::from(format!("{}:{path}:artifact-show-source", cx.key));
-    let show_source_state = cx
-        .window
-        .use_keyed_state(state_key, cx.app, |_, _| false);
+    let show_source_state = cx.window.use_keyed_state(state_key, cx.app, |_, _| false);
     let show_source = *show_source_state.read(cx.app);
 
     let hover_bg = theme::alpha(t.accent, if t.dark { 0.16 } else { 0.10 });
@@ -142,62 +140,63 @@ pub(super) fn render_inline_artifact_card(
     let open_src = source.to_owned();
     let open_cb = cx.on_open_file.clone();
     let open_tip = crate::localization::t("agent.chip.openInPreview");
-    let open_btn = h_flex()
-        .id(SharedString::from(format!(
-            "{}:{path}:artifact-open",
-            cx.key
-        )))
-        .debug_selector(|| "agent-artifact-open".into())
-        .items_center()
-        .gap(px(4.))
-        .px(px(7.))
-        .h(px(22.))
-        .rounded(px(5.))
-        .cursor(CursorStyle::PointingHand)
-        .text_size(px(caption))
-        .text_color(link_ink)
-        .hover(move |s| s.bg(hover_bg))
-        .tooltip(tooltip(open_tip))
-        .on_click(move |_, window, app| {
-            if let Some(cb) = &open_cb
-                && let Some(temp_path) =
-                    materialize_inline_preview_file(open_ext, open_src.as_bytes())
-            {
-                cb(temp_path.to_string_lossy().into_owned(), window, app);
-            }
-        })
-        .child(
-            Icon::new("arrow-up-right")
-                .with_size(px(12.))
-                .stroke(1.8)
-                .color(link_ink),
-        )
-        .child(crate::localization::t("puppytwo.inspector.preview"));
+    let open_btn = gpui_kit::base::Button::new(SharedString::from(format!(
+        "{}:{path}:artifact-open",
+        cx.key
+    )))
+    .accessibility_label(open_tip)
+    .debug_selector(|| "agent-artifact-open".into())
+    .flex()
+    .flex_row()
+    .items_center()
+    .gap(px(4.))
+    .px(px(7.))
+    .h(px(22.))
+    .rounded(px(5.))
+    .cursor(CursorStyle::PointingHand)
+    .text_size(px(caption))
+    .text_color(link_ink)
+    .hover(move |s| s.bg(hover_bg))
+    .on_click(move |_, window, app| {
+        if let Some(cb) = &open_cb
+            && let Some(temp_path) = materialize_inline_preview_file(open_ext, open_src.as_bytes())
+        {
+            cb(temp_path.to_string_lossy().into_owned(), window, app);
+        }
+    })
+    .child(
+        Icon::new("arrow-up-right")
+            .with_size(px(12.))
+            .stroke(1.8)
+            .color(link_ink),
+    )
+    .child(crate::localization::t("puppytwo.inspector.preview"));
 
     let copy_src = source.to_owned();
     let copy_label = crate::localization::t("common.action.copy");
-    let copy_btn = h_flex()
-        .id(SharedString::from(format!(
-            "{}:{path}:artifact-copy",
-            cx.key
-        )))
-        .debug_selector(|| "agent-artifact-copy".into())
-        .items_center()
-        .justify_center()
-        .size(px(22.))
-        .rounded(px(5.))
-        .cursor(CursorStyle::PointingHand)
-        .hover(move |s| s.bg(hover_bg))
-        .tooltip(tooltip(copy_label))
-        .on_click(move |_, _, app| {
-            app.write_to_clipboard(ClipboardItem::new_string(copy_src.clone()));
-        })
-        .child(
-            Icon::new("copy")
-                .with_size(px(12.))
-                .stroke(1.8)
-                .color(a.text_muted),
-        );
+    let copy_btn = gpui_kit::base::Button::new(SharedString::from(format!(
+        "{}:{path}:artifact-copy",
+        cx.key
+    )))
+    .accessibility_label(copy_label)
+    .debug_selector(|| "agent-artifact-copy".into())
+    .flex()
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .size(px(22.))
+    .rounded(px(5.))
+    .cursor(CursorStyle::PointingHand)
+    .hover(move |s| s.bg(hover_bg))
+    .on_click(move |_, _, app| {
+        app.write_to_clipboard(ClipboardItem::new_string(copy_src.clone()));
+    })
+    .child(
+        Icon::new("copy")
+            .with_size(px(12.))
+            .stroke(1.8)
+            .color(a.text_muted),
+    );
 
     let header = h_flex()
         .w_full()
@@ -308,8 +307,7 @@ fn render_svg_stage(
         .tooltip(tooltip(tip))
         .on_click(move |_, window, app| {
             if let Some(cb) = &open_cb
-                && let Some(temp_path) =
-                    materialize_inline_preview_file("svg", open_src.as_bytes())
+                && let Some(temp_path) = materialize_inline_preview_file("svg", open_src.as_bytes())
             {
                 cb(temp_path.to_string_lossy().into_owned(), window, app);
             }
@@ -332,8 +330,8 @@ fn render_html_stage(
 ) -> AnyElement {
     let request = html_snapshot_request(source, t);
     let available = (cx.width - 2.).clamp(180., 680.);
-    let stage_h = (available * (HTML_SNAPSHOT_VIEWPORT_H / HTML_SNAPSHOT_VIEWPORT_W))
-        .clamp(140., 340.);
+    let stage_h =
+        (available * (HTML_SNAPSHOT_VIEWPORT_H / HTML_SNAPSHOT_VIEWPORT_W)).clamp(140., 340.);
 
     match html_snapshot::get(&request, cx.window, cx.app) {
         HtmlSnapshotState::Ready(rendered) => {

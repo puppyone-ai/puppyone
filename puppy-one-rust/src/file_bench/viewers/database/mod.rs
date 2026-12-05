@@ -528,10 +528,22 @@ fn icon_button(
     active: bool,
     disabled: bool,
     p: theme::Theme,
-) -> Stateful<Div> {
+) -> gpui_kit::base::Button {
+    icon_button_no_tooltip(id, icon, label, active, disabled, p)
+        .tooltip(crate::ui::components::tooltip(t(label)))
+}
+
+fn icon_button_no_tooltip(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    active: bool,
+    disabled: bool,
+    p: theme::Theme,
+) -> gpui_kit::base::Button {
     let hover = theme::alpha(p.hover, 0.56);
-    div()
-        .id(id)
+    gpui_kit::base::Button::new(id)
+        .accessibility_label(t(label))
         .debug_selector(move || id.into())
         .size(px(28.))
         .flex_none()
@@ -546,7 +558,6 @@ fn icon_button(
             d.cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(hover).text_color(p.text))
         })
-        .tooltip(crate::ui::components::tooltip(t(label)))
         .child(Icon::new(icon).with_size(px(14.)))
 }
 fn separator(p: theme::Theme) -> Div {
@@ -724,7 +735,7 @@ impl DatabaseView {
             )
             .child(separator(p))
             .child(
-                icon_button(
+                icon_button_no_tooltip(
                     "database-reload",
                     "refresh-cw",
                     "editor.database.reload",
@@ -1145,7 +1156,7 @@ impl Render for DatabaseView {
                                 .flex()
                                 .gap(px(3.))
                                 .child(
-                                    icon_button(
+                                    icon_button_no_tooltip(
                                         "database-failure-reload",
                                         "refresh-cw",
                                         "editor.database.reload",

@@ -98,7 +98,7 @@ impl Render for BrowserPane {
         let url_str = self.url.clone().unwrap_or_default();
         let display = Self::display_url(&url_str);
         let external_url = url_str.clone();
-        let icon_btn = |id: &'static str, icon: &'static str, tip: SharedString| {
+        let icon_btn = |id: &'static str, icon: &'static str, tip: Option<SharedString>| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -111,7 +111,7 @@ impl Render for BrowserPane {
                 .text_color(t.muted)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                .tooltip(tooltip(tip))
+                .when_some(tip, |d, tip| d.tooltip(tooltip(tip)))
                 .child(Icon::new(icon).with_size(px(14.)).stroke(1.8))
         };
 
@@ -179,20 +179,17 @@ impl Render for BrowserPane {
                     ),
             )
             .child(
-                icon_btn(
-                    "context-browser-reload",
-                    "refresh-cw",
-                    tr("common.reload").into(),
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.frame.update(cx, |frame, _| frame.reload());
-                })),
+                icon_btn("context-browser-reload", "refresh-cw", None).on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.frame.update(cx, |frame, _| frame.reload());
+                    },
+                )),
             )
             .child(
                 icon_btn(
                     "context-browser-open-external",
                     "external-link",
-                    tr("native.web.openInBrowser").into(),
+                    Some(tr("native.web.openInBrowser").into()),
                 )
                 .on_click(move |_, _, cx| {
                     if !external_url.is_empty() {

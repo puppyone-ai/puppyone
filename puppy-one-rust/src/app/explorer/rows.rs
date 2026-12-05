@@ -359,6 +359,7 @@ impl Explorer {
                     MenuAt::Row(item.path.clone(), RowTrigger::Create),
                     RowActionButton::new(("row-create", index), Icon::new("plus").stroke(2.))
                         .label(tr("workspace.node.createNew"))
+                        .no_tooltip()
                         .open(lit == Some(RowTrigger::Create)),
                     move |s, cx| {
                         let at = MenuAt::Row(parent.clone(), RowTrigger::Create);
@@ -381,6 +382,7 @@ impl Explorer {
                 MenuAt::Row(item.path.clone(), RowTrigger::More),
                 RowActionButton::more(("row-more", index))
                     .label(tr("workspace.node.moreActions"))
+                    .no_tooltip()
                     .open(lit == Some(RowTrigger::More)),
                 move |s, cx| {
                     s.open_node_menu(index, MenuAt::Row(path.clone(), RowTrigger::More), cx)

@@ -68,8 +68,8 @@ impl LiveryFamily {
     }
 }
 
-/// Resolved Space livery specification: family + 0..9999 deterministic seed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Resolved livery specification: family + 0..9999 deterministic seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LiverySpec {
     pub family: LiveryFamily,
     pub seed: u32,
@@ -93,6 +93,9 @@ pub struct LiveryPaintOptions<'a> {
     pub free_span: Option<(f32, f32)>,
     /// Static lively waveform for Settings thumbnails/previews.
     pub preview_mode: bool,
+    /// Soft, borderless edge-scrim gradient under leading computer label and
+    /// trailing avatars so bare text & icons stay readable directly on any livery.
+    pub edge_scrim: bool,
 }
 
 /// Rendered 2x HiDPI BGRA bitmap + metadata (accent RGB & twinkling star coords in CSS px).
@@ -205,6 +208,46 @@ pub fn reroll_livery_seed(seed: u32) -> u32 {
 /// Format serial badge (`No.0042`).
 pub fn format_livery_serial(seed: u32) -> String {
     format!("No.{:04}", seed % LIVERY_SEED_MODULO)
+}
+
+fn rgb_luma(rgb: [u8; 3]) -> f32 {
+    (0.2126 * rgb[0] as f32 + 0.7152 * rgb[1] as f32 + 0.0722 * rgb[2] as f32) / 255.0
+}
+
+/// Returns whether a livery family+seed reads as a dark surface so bare
+/// foreground ink/icons placed directly on the banner use crisp light text
+/// instead of dark charcoal.
+pub fn livery_is_dark(family: LiveryFamily, seed: u32) -> bool {
+    let safe = seed % LIVERY_SEED_MODULO;
+    match family {
+        LiveryFamily::Stars | LiveryFamily::Signal => true,
+        LiveryFamily::Topo | LiveryFamily::Crackle => false,
+        LiveryFamily::Camo => {
+            let pal = CAMO_PALETTES[(safe as usize) % CAMO_PALETTES.len()];
+            let avg = 0.30 * rgb_luma(pal[0])
+                + 0.28 * rgb_luma(pal[1])
+                + 0.24 * rgb_luma(pal[2])
+                + 0.18 * rgb_luma(pal[3]);
+            avg < 0.50
+        }
+        LiveryFamily::Tartan => {
+            let mut r = Mulberry32::new(safe);
+            let mut pick = Vec::with_capacity(4);
+            while pick.len() < 4 {
+                let idx = (r.next_f64() * TARTAN_THREADS.len() as f64).floor() as usize;
+                let idx = idx.min(TARTAN_THREADS.len() - 1);
+                if !pick.contains(&idx) {
+                    pick.push(idx);
+                }
+            }
+            let avg: f32 = pick
+                .iter()
+                .map(|&idx| rgb_luma(TARTAN_THREADS[idx]) * 0.95)
+                .sum::<f32>()
+                / pick.len() as f32;
+            avg < 0.52
+        }
+    }
 }
 
 /// Deterministic RGB accent matching `resolveLiveryAccent` in `liveryEngine.ts`.
@@ -518,12 +561,60 @@ pub fn rasterize_livery(
         LiveryFamily::Crackle => (paint_crackle(&mut canvas, lw as f32, lh as f32, seed), Vec::new()),
         LiveryFamily::Signal => (paint_signal(&mut canvas, lw as f32, lh as f32, seed, opt), Vec::new()),
     };
+    if opt.edge_scrim && w > 8 {
+        apply_banner_edge_scrim(&mut canvas, spec.family, seed);
+    }
     LiveryRaster {
         pixel_width: w as u32,
         pixel_height: h as u32,
         bgra: canvas.data,
         accent,
         live_stars,
+    }
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Blends a feather-soft edge veil at the leading label zone (and very subtly
+/// behind trailing avatars) so bare computer names and user avatars sit directly
+/// on the livery with zero outer pill/box while keeping crisp legibility.
+fn apply_banner_edge_scrim(canvas: &mut BgraCanvas, family: LiveryFamily, seed: u32) {
+    let dark = livery_is_dark(family, seed);
+    let veil = if dark { [10, 12, 16] } else { [248, 247, 244] };
+    let left_peak = match (family, dark) {
+        (LiveryFamily::Stars | LiveryFamily::Signal, _) => 0.18,
+        (LiveryFamily::Topo | LiveryFamily::Crackle, _) => 0.26,
+        (LiveryFamily::Camo | LiveryFamily::Tartan, true) => 0.48,
+        (LiveryFamily::Camo | LiveryFamily::Tartan, false) => 0.52,
+    };
+    let right_peak = left_peak * 0.42;
+    let inv_w = 1.0 / (canvas.w.saturating_sub(1).max(1) as f32);
+    for x in 0..canvas.w {
+        let u = x as f32 * inv_w;
+        // Left zone: steady gentle veil from 0..16%, smooth feather down to 0 by 52%.
+        let left = if u <= 0.16 {
+            1.0
+        } else if u < 0.52 {
+            1.0 - smoothstep((u - 0.16) / 0.36)
+        } else {
+            0.0
+        };
+        // Right zone: subtle edge feather from 78%..100% behind bare avatars.
+        let right = if u > 0.78 {
+            smoothstep((u - 0.78) / 0.22)
+        } else {
+            0.0
+        };
+        let alpha = (left * left_peak).max(right * right_peak);
+        if alpha <= 0.002 {
+            continue;
+        }
+        for y in 0..canvas.h {
+            canvas.blend_pixel(x as i32, y as i32, veil, alpha);
+        }
     }
 }
 
@@ -1000,6 +1091,7 @@ mod tests {
             activity_buckets: &buckets,
             free_span: Some((140.0, 420.0)),
             preview_mode: false,
+            edge_scrim: false,
         };
         for family in LiveryFamily::ALL {
             let raster = rasterize_livery(LiverySpec { family, seed: 1234 }, 240, 40, &opt);
@@ -1011,5 +1103,26 @@ mod tests {
                 assert_eq!(raster.live_stars.len(), 1);
             }
         }
+        // Dark/light polarity + edge_scrim rasterizes cleanly across palettes.
+        assert!(livery_is_dark(LiveryFamily::Stars, 0));
+        assert!(livery_is_dark(LiveryFamily::Signal, 0));
+        assert!(!livery_is_dark(LiveryFamily::Topo, 0));
+        assert!(!livery_is_dark(LiveryFamily::Crackle, 0));
+        assert!(livery_is_dark(LiveryFamily::Camo, 0)); // woodland
+        assert!(!livery_is_dark(LiveryFamily::Camo, 3)); // arctic
+        let scrim_opt = LiveryPaintOptions {
+            edge_scrim: true,
+            ..opt
+        };
+        let scrimmed = rasterize_livery(
+            LiverySpec {
+                family: LiveryFamily::Camo,
+                seed: 0,
+            },
+            240,
+            40,
+            &scrim_opt,
+        );
+        assert_eq!(scrimmed.bgra.len(), 480 * 80 * 4);
     }
 }

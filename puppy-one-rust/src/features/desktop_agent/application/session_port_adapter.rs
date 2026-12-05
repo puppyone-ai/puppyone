@@ -526,9 +526,7 @@ mod tests {
         Capabilities, Mode, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
         RuntimeReadiness,
     };
-    use crate::agent::contract::session_port::{
-        AttachmentKind, MachineKind, SessionPortErrorCode,
-    };
+    use crate::agent::contract::session_port::{AttachmentKind, MachineKind, SessionPortErrorCode};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct EchoBackend {

@@ -18,6 +18,7 @@ const ENC_COPY_RECT: i32 = 1;
 const ENC_ZLIB: i32 = 6;
 const ENC_ZRLE: i32 = 16;
 const ENC_DESKTOP_SIZE: i32 = -223;
+const ENC_CURSOR: i32 = -239;
 const ENC_EXTENDED_DESKTOP_SIZE: i32 = -308;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,6 +362,7 @@ async fn negotiate(tx: &ScreenSender, reader: &mut ByteReader) -> Result<Framebu
         ENC_ZRLE,
         ENC_ZLIB,
         ENC_RAW,
+        ENC_CURSOR,
         ENC_EXTENDED_DESKTOP_SIZE,
         ENC_DESKTOP_SIZE,
     ];
@@ -502,6 +504,22 @@ async fn read_loop(
                                 *fb = Framebuffer::new(w, h)?;
                                 resized = true;
                             }
+                        }
+                        ENC_CURSOR => {
+                            // RFC 6143 §7.8.1 Cursor pseudo-encoding: advertising -239
+                            // instructs Xvnc to stop compositing a lagging software pointer
+                            // into framebuffer frames so the user interacts with one
+                            // zero-latency native cursor.
+                            let pixels = usize::from(w)
+                                .checked_mul(usize::from(h))
+                                .and_then(|n| n.checked_mul(4))
+                                .ok_or(RfbError::Protocol)?;
+                            let mask = usize::from(w)
+                                .div_ceil(8)
+                                .checked_mul(usize::from(h))
+                                .ok_or(RfbError::Protocol)?;
+                            let total = pixels.checked_add(mask).ok_or(RfbError::Protocol)?;
+                            reader.skip(total).await?;
                         }
                         ENC_EXTENDED_DESKTOP_SIZE => {
                             let screens = usize::from(reader.u8().await?);
@@ -811,6 +829,12 @@ mod tests {
                 // Receive SetPixelFormat + SetEncodings + initial FramebufferUpdateRequest.
                 let setup = server_sock.recv().await.unwrap();
                 assert_eq!(setup[0], 0);
+                // Must advertise RFC 6143 Cursor pseudo-encoding (-239) so Xvnc stops
+                // baking a lagging software cursor into framebuffer updates.
+                assert!(
+                    setup.windows(4).any(|w| w == ENC_CURSOR.to_be_bytes()),
+                    "SetEncodings must include ENC_CURSOR (-239)"
+                );
 
                 // Send ServerCutText (must be ignored), then ExtendedDesktopSize + ZRLE solid 2x2 + CopyRect 2x2.
                 let mut cut = vec![3, 0, 0, 0];
@@ -822,7 +846,7 @@ mod tests {
                 let zrle_tile = deflate_sync(&mut zrle_comp, &[1, 0x11, 0x22, 0x33]);
 
                 let mut update = vec![0, 0];
-                update.extend_from_slice(&3u16.to_be_bytes());
+                update.extend_from_slice(&4u16.to_be_bytes());
                 // Rect 1: ExtendedDesktopSize (4x2, screen id = 7, flags = 0).
                 update.extend_from_slice(&0u16.to_be_bytes());
                 update.extend_from_slice(&0u16.to_be_bytes());
@@ -833,7 +857,15 @@ mod tests {
                 update.extend_from_slice(&7u32.to_be_bytes());
                 update.extend_from_slice(&[0; 8]);
                 update.extend_from_slice(&0u32.to_be_bytes());
-                // Rect 2: ZRLE solid at (0, 0, 2, 2) with CPIXEL [0x11, 0x22, 0x33].
+                // Rect 2: Cursor pseudo-encoding (-239) with non-byte-aligned width 9x2:
+                // 9 * 2 * 4 = 72 pixel bytes + ceil(9/8) * 2 = 4 mask bytes = 76 bytes.
+                update.extend_from_slice(&1u16.to_be_bytes());
+                update.extend_from_slice(&1u16.to_be_bytes());
+                update.extend_from_slice(&9u16.to_be_bytes());
+                update.extend_from_slice(&2u16.to_be_bytes());
+                update.extend_from_slice(&ENC_CURSOR.to_be_bytes());
+                update.extend_from_slice(&vec![0xaa; 76]);
+                // Rect 3: ZRLE solid at (0, 0, 2, 2) with CPIXEL [0x11, 0x22, 0x33].
                 update.extend_from_slice(&0u16.to_be_bytes());
                 update.extend_from_slice(&0u16.to_be_bytes());
                 update.extend_from_slice(&2u16.to_be_bytes());

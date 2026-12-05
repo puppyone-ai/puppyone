@@ -173,7 +173,13 @@ pub(super) fn flatten(
                         None => c,
                     })
                     .collect();
-                push(out, &raised, font(crate::theme::sans(), weight), color, None)
+                push(
+                    out,
+                    &raised,
+                    font(crate::theme::sans(), weight),
+                    color,
+                    None,
+                )
             }
             Inline::SoftBreak => push(
                 out,

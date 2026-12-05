@@ -230,6 +230,7 @@ impl SettingsWorkspaceSurface {
                         Icon::new(icon).small().stroke(if add { 1.9 } else { 1.8 }),
                     )
                     .label(label)
+                    .when(add, |b| b.no_tooltip())
                     .color(t.muted)
                     .on_click(move |_, _, cx| {
                         let Some(catalog) = catalog.clone() else {
@@ -438,7 +439,6 @@ impl SettingsWorkspaceSurface {
                                 tr("settings.appearance.pointerCursors.title"),
                             )
                             .checked(state.pointer_cursors)
-                            .tooltip(tr("settings.appearance.pointerCursors.detail"))
                             .on_change(move |on, _, cx| {
                                 pointer_prefs
                                     .update(cx, |p, cx| p.change(|p| p.pointer_cursors = on, cx))

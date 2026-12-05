@@ -11,6 +11,6 @@ pub mod agent_stream_presentation;
 pub mod agent_tool_evidence;
 pub mod agent_ui_state;
 pub mod agent_workspace_path;
-pub mod turn_timeline;
 #[cfg(test)]
 mod tests;
+pub mod turn_timeline;

@@ -373,6 +373,57 @@ for path in (root / 'src').rglob('*.rs'):
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if colour_literal.search(line) and not line.lstrip().startswith('//'):
             errors.append(f'{path.relative_to(root)}:{number}: colour literal outside theme.rs')
+# Frontend state hygiene guardrails (GPUI best practices):
+# 1. Pure visual hover must use GPUI `group` + `group_hover`, never entity `.on_hover()`.
+#    Non-visual `.on_hover()` (timers, keyboard/pointer index sync, physics tilt, drag leave,
+#    cross-cell table handles) must either live in the audited semantic list below or carry a
+#    `// hover-state:` justification within the preceding 3 lines.
+SEMANTIC_ON_HOVER_ALLOWLIST = {
+    'src/ui/components/notice.rs',
+    'src/ui/components/menu.rs',
+    'src/app/home/projects/groups_view.rs',
+    'src/app/home/projects/machine_views.rs',
+    'src/app/home/projects/row.rs',
+    'src/app/home/value/mod.rs',
+    'src/app/home/components/layout.rs',
+    'src/app/window_cloud/sign_in/mod.rs',
+    'src/app/window_cloud.rs',
+    'src/app/cloud_computer_ui.rs',
+    'src/app/right_sidebar/files_browser/views.rs',
+    'src/features/terminal/view/mod.rs',
+    'src/file_bench/host/mod.rs',
+    'src/file_bench/engines/table/controls.rs',
+    'src/file_bench/engines/view/mod.rs',
+    'src/file_bench/viewers/markdown/features/table/controls.rs',
+    'src/file_bench/viewers/csv/view/expand.rs',
+    'src/file_bench/viewers/csv/view.rs',
+}
+for path in (root / 'src').rglob('*.rs'):
+    if fixture(path):
+        continue
+    rel = str(path.relative_to(root))
+    lines = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0].splitlines()
+    for idx, line in enumerate(lines):
+        if '.on_hover(' in line and not line.lstrip().startswith('//'):
+            window = "\n".join(lines[max(0, idx - 3):idx + 1])
+            if rel not in SEMANTIC_ON_HOVER_ALLOWLIST and 'hover-state:' not in window:
+                errors.append(
+                    f'{rel}:{idx + 1}: unannotated .on_hover() — prefer GPUI group_hover '
+                    'for pure-visual hover or add a `// hover-state: <reason>` comment'
+                )
+        if rel.startswith('src/app/right_sidebar/') and re.match(
+            r'^\s{4}(?:pub(?:\([^)]*\))?\s+)?hosted_project\s*:\s*Option<String>\s*,',
+            line,
+        ):
+            errors.append(
+                f'{rel}:{idx + 1}: mirrored hosted_project field in right_sidebar — '
+                'read the shared ActiveDrawerHost entity instead'
+            )
+        if rel.startswith('src/app/') and 'Rc<Cell<(bool,' in line:
+            errors.append(
+                f'{rel}:{idx + 1}: anonymous boolean-tuple Rc<Cell<...>> — '
+                'use a named state struct (e.g. TopChromeState)'
+            )
 # Crates: every source module belongs to one crate. `crates/*/lib.rs`
 # mount theirs from src/ by `#[path]` (an inline module mounts a subtree's
 # children), the window (`main.rs`) declares the rest; `bench.rs` holds the

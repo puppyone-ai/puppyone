@@ -126,9 +126,15 @@ fn cache_key(
     activity_buckets: &[f32],
     free_span: Option<(f32, f32)>,
     preview_mode: bool,
+    edge_scrim: bool,
 ) -> String {
     use std::fmt::Write as _;
-    let mut key = format!("{}:{}:{w}x{h}", spec.family.key(), spec.seed);
+    let mut key = format!(
+        "{}:{}:{w}x{h}:{}",
+        spec.family.key(),
+        spec.seed,
+        u8::from(edge_scrim)
+    );
     match spec.family {
         LiveryFamily::Stars => {
             key.push('|');
@@ -164,6 +170,7 @@ fn render_cached(
     activity_buckets: &[f32],
     free_span: Option<(f32, f32)>,
     preview_mode: bool,
+    edge_scrim: bool,
 ) -> Option<CachedLivery> {
     let key = cache_key(
         spec,
@@ -173,6 +180,7 @@ fn render_cached(
         activity_buckets,
         free_span,
         preview_mode,
+        edge_scrim,
     );
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -182,6 +190,7 @@ fn render_cached(
                 activity_buckets,
                 free_span,
                 preview_mode,
+                edge_scrim,
             };
             let raster = rasterize_livery(spec, logical_w, logical_h, &opt);
             let buf = image::RgbaImage::from_raw(
@@ -243,6 +252,7 @@ pub struct LiverySurface {
     activity_buckets: Vec<f32>,
     free_span_ratio: Option<(f32, f32)>,
     preview_mode: bool,
+    edge_scrim: bool,
     twinkle: bool,
     fixed_size: Option<(f32, f32)>,
     inner_border: bool,
@@ -257,6 +267,7 @@ impl LiverySurface {
             activity_buckets: Vec::new(),
             free_span_ratio: None,
             preview_mode: false,
+            edge_scrim: false,
             twinkle: false,
             fixed_size: None,
             inner_border: false,
@@ -299,6 +310,12 @@ impl LiverySurface {
         self
     }
 
+    /// Feather-soft edge scrim under bare text & user avatars on banner surfaces.
+    pub fn edge_scrim(mut self, enabled: bool) -> Self {
+        self.edge_scrim = enabled;
+        self
+    }
+
     /// Animate twinkling working stars on live `stars` banners.
     pub fn twinkle(mut self, twinkle: bool) -> Self {
         self.twinkle = twinkle;
@@ -320,6 +337,7 @@ impl RenderOnce for LiverySurface {
         let activity_buckets = self.activity_buckets;
         let free_span_ratio = self.free_span_ratio;
         let preview_mode = self.preview_mode;
+        let edge_scrim = self.edge_scrim;
         let fixed_size = self.fixed_size;
 
         // Precompute twinkling stars when we know approximate banner width or fixed size.
@@ -347,6 +365,7 @@ impl RenderOnce for LiverySurface {
                     &activity_buckets,
                     free_span,
                     preview_mode,
+                    edge_scrim,
                 ) {
                     let _ = window.paint_image(
                         bounds,

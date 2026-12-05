@@ -102,6 +102,8 @@ pub(super) struct Pumped {
     pub failure: Option<(PathBuf, String)>,
     /// A Cloud opening that failed: the Project and why.
     pub cloud_failure: Option<(String, Failure)>,
+    /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
+    pub cloud_boot_stage: Option<(String, crate::workspace::cloud::opening::BootStage)>,
     /// A close a document could not finish (`finishInterceptedClose`).
     pub close_refused: bool,
     /// Resource operations that finished, by owner.
@@ -263,6 +265,7 @@ impl ProjectLifecycle {
             Pumped {
                 failure: d.root_failure.take(),
                 cloud_failure: None,
+                cloud_boot_stage: d.cloud_boot_stage(),
                 close_refused: std::mem::take(&mut d.close_refused),
                 operations: std::mem::take(&mut d.operation_results),
                 entered: None,

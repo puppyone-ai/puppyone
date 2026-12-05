@@ -29,33 +29,58 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// How much smaller the screen is while it grows in or fades out.
 const AWAY_SCALE: f32 = 0.96;
 
-/// The Cloud Computer's desktop: one fixed 16:10 resolution (WXGA, the
-/// size computer-use Agents see best at), never the window's. A window
-/// resize only scales the picture, so its shape never changes and an
-/// Agent at work never has the desktop reflow under it.
-pub const DESKTOP: (u16, u16) = (1280, 800);
-/// The open screen keeps this margin from the main area's edges.
-pub const STAGE_MARGIN: f32 = 32.;
-pub const STAGE_RADIUS: f32 = 12.;
+/// The Cloud Computer's default desktop: 4:3 XGA (lowest-pixel preset — crisp
+/// in a narrow drawer, low render/VNC overhead, and ideal for computer-use
+/// Agents). Never follows window resizes automatically; users can step up
+/// resolution manually via the screen toolbar.
+pub const DESKTOP: (u16, u16) = (1024, 768);
+/// Curated manual desktop resolution presets (`(width, height, aspect_tag)`).
+pub const RESOLUTION_PRESETS: &[(u16, u16, &str)] = &[
+    (1024, 768, "4:3"),
+    (1280, 720, "16:9"),
+    (1280, 800, "16:10"),
+    (1440, 900, "16:10"),
+    (1920, 1080, "16:9"),
+    (900, 1200, "3:4"),
+];
+/// Outer Mac-style pure-black padding directly between the right sidebar edges
+/// and the live desktop viewport (takes 0px from remote desktop content).
+pub const STAGE_BEZEL: f32 = 12.;
+/// Vertical room reserved below the black bezel band for the restrained toolbar.
+pub const STAGE_BOTTOM_RESERVE: f32 = 44.;
+/// Sharp inner display corners so zero desktop pixels are clipped.
+pub const STAGE_RADIUS: f32 = 0.;
+
+/// Flush full-width black bezel band inside `stage` framing `display` with
+/// `STAGE_BEZEL` pure-black padding on top, bottom, and sides (no floating outer box).
+pub fn bezel_rect(stage: Rect, display: Rect) -> Rect {
+    Rect::new(
+        stage.x,
+        stage.y,
+        stage.w,
+        (display.h + 2. * STAGE_BEZEL).min(stage.h),
+    )
+}
 
 /// Height over width of the desktop as it is shown: the picture's own when
 /// there is one (a server that cannot resize keeps its own), else
-/// [`DESKTOP`]'s, kept between 2:1 and 4:3.
+/// [`DESKTOP`]'s.
 pub fn aspect(frame: Option<(u32, u32)>) -> f32 {
     let (w, h) = match frame {
         Some((w, h)) if w > 0 && h > 0 => (w as f32, h as f32),
         _ => (f32::from(DESKTOP.0), f32::from(DESKTOP.1)),
     };
-    (h / w).clamp(0.5, 0.75)
+    (h / w).clamp(0.4, 1.5)
 }
 
-/// The open screen on the main area at `stage`: as large as fits inside the
-/// margin at `aspect`, centred.
+/// The open screen's inner display viewport on the stage at `stage`: inset by
+/// `STAGE_BEZEL` on top/left/right/bottom so the sidebar-to-screen padding itself
+/// forms the flush Mac-style black bezel, leaving room below for the toolbar.
 pub fn on_stage(stage: Rect, aspect: f32) -> Rect {
-    let (room_w, room_h) = (
-        (stage.w - 2. * STAGE_MARGIN).max(1.),
-        (stage.h - 2. * STAGE_MARGIN).max(1.),
-    );
+    let side = STAGE_BEZEL;
+    let top = STAGE_BEZEL;
+    let bottom = STAGE_BOTTOM_RESERVE + STAGE_BEZEL;
+    let (room_w, room_h) = ((stage.w - 2. * side).max(1.), (stage.h - top - bottom).max(1.));
     let (w, h) = if room_h / room_w > aspect {
         (room_w, room_w * aspect)
     } else {
@@ -63,7 +88,7 @@ pub fn on_stage(stage: Rect, aspect: f32) -> Rect {
     };
     Rect::new(
         (stage.x + (stage.w - w) / 2.).round(),
-        (stage.y + (stage.h - h) / 2.).round(),
+        (stage.y + top).round(),
         w.round(),
         h.round(),
     )
@@ -297,26 +322,36 @@ mod tests {
 
     #[test]
     fn the_open_screen_keeps_its_shape_and_margin_whatever_the_window() {
-        // Wide, tall and square main areas: always 16:10, centred, inside
-        // the margin, touching it on the tighter side.
+        // Wide, tall and square stages: always 16:10, horizontally centred,
+        // aligned snugly to the top margin, leaving bottom space for controls.
         for stage in [
             STAGE,
             Rect::new(260., 40., 700., 900.),
             Rect::new(0., 40., 1800., 600.),
         ] {
             let screen = on_stage(stage, aspect(None));
-            assert!((screen.h / screen.w - 0.625).abs() < 0.01, "{screen:?}");
-            assert!(screen.x >= stage.x + STAGE_MARGIN - 0.5);
-            assert!(screen.y >= stage.y + STAGE_MARGIN - 0.5);
-            assert!(screen.right() <= stage.right() - STAGE_MARGIN + 0.5);
-            assert!(screen.bottom() <= stage.bottom() - STAGE_MARGIN + 0.5);
-            let (left, top) = (screen.x - stage.x, screen.y - stage.y);
+            let bezel = bezel_rect(stage, screen);
+            assert!((screen.h / screen.w - 0.75).abs() < 0.01, "{screen:?}");
+            assert_eq!(bezel.x, stage.x);
+            assert_eq!(bezel.y, stage.y);
+            assert_eq!(bezel.w, stage.w);
+            assert!(screen.x >= stage.x + STAGE_BEZEL - 0.5, "{screen:?}");
+            assert!((screen.y - (stage.y + STAGE_BEZEL)).abs() <= 0.5, "{screen:?}");
+            assert!(screen.right() <= stage.right() - STAGE_BEZEL + 0.5, "{screen:?}");
+            assert!(
+                bezel.bottom() <= stage.bottom() - STAGE_BOTTOM_RESERVE + 0.5,
+                "{bezel:?}"
+            );
+            let left = screen.x - stage.x;
             assert!((left - (stage.right() - screen.right())).abs() <= 1.);
-            assert!((top - (stage.bottom() - screen.bottom())).abs() <= 1.);
-            assert!((left - STAGE_MARGIN).abs() <= 0.5 || (top - STAGE_MARGIN).abs() <= 0.5);
+            let bottom = stage.bottom() - bezel.bottom();
+            assert!(
+                (left - STAGE_BEZEL).abs() <= 0.5 || (bottom - STAGE_BOTTOM_RESERVE).abs() <= 0.5
+            );
         }
-        // The desktop's own shape wins when the server keeps one.
+        // The desktop's own shape wins when the server keeps one (including tall).
         assert_eq!(aspect(Some((1024, 768))), 0.75);
         assert_eq!(aspect(Some((1280, 800))), 0.625);
+        assert!((aspect(Some((900, 1200))) - 1.3333).abs() < 0.001);
     }
 }

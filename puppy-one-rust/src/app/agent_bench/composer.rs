@@ -64,6 +64,7 @@ impl AgentBenchLauncher {
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
                 .label(tr("agent.reference.addFromComputer"))
+                .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
@@ -115,11 +116,12 @@ impl AgentBenchLauncher {
                 cx,
             )
         } else {
+            let summary = self.trigger_summary(active, cloud_project, cx);
             session_trigger(
                 ("launcher-agent-picker", key_id),
                 "launcher-agent-picker",
                 active.map(|inst| inst.runtime.icon_key()),
-                self.trigger_summary(active, cloud, cx),
+                summary,
                 picker_open,
                 false,
                 cx,
@@ -130,6 +132,7 @@ impl AgentBenchLauncher {
         let host_content = cx.weak_entity();
         let active_cloned = active.cloned();
         let visible_cloned = visible.to_vec();
+        let cloud_project_owned = cloud_project.map(str::to_owned);
         // The trigger sits beside send, so its menu hangs from its right edge.
         let agent_pill = PopoverMenu::new(("launcher-agent-popover-menu", key_id))
             .anchor(Anchor::TopRight)
@@ -150,7 +153,7 @@ impl AgentBenchLauncher {
                         &visible_cloned,
                         chats,
                         terminals,
-                        cloud,
+                        cloud_project_owned.as_deref(),
                         window,
                         cx,
                     )

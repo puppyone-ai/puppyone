@@ -158,20 +158,22 @@ impl TranscriptModel {
         let open_file: OpenFile = Rc::new(move |path, _, cx| {
             let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
         });
-        let viewed_strip = (!nested).then(|| {
-            let single = [Arc::new(part.clone())];
-            render_viewed_images_strip(
-                &key,
-                &single,
-                self.input.workspace_root.as_deref(),
-                self.input.media_source.as_ref(),
-                Some(open_file.clone()),
-                palette,
-                &a,
-                window,
-                cx,
-            )
-        }).flatten();
+        let viewed_strip = (!nested)
+            .then(|| {
+                let single = [Arc::new(part.clone())];
+                render_viewed_images_strip(
+                    &key,
+                    &single,
+                    self.input.workspace_root.as_deref(),
+                    self.input.media_source.as_ref(),
+                    Some(open_file.clone()),
+                    palette,
+                    &a,
+                    window,
+                    cx,
+                )
+            })
+            .flatten();
         let detail = (has_detail && disclosure.visible(expanded)).then(|| match &shell.detail {
             ShellDetail::Command(cmd) => {
                 let show_all = self.expanded_detail_outputs.contains(&key);
@@ -305,16 +307,14 @@ impl TranscriptModel {
         {
             self.group_selected.remove(row_id);
         }
-        let mut group = v_flex()
-            .min_w_0()
-            .mx(px(STEP_OUTER_MARGIN))
-            .mb(px(8.));
+        let mut group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN)).mb(px(8.));
         for segment in agent_tool_step_segments(parts) {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {
-                    group = group.child(self.render_activity(
-                        row_index, row_id, &part, true, false, weak, window, cx,
-                    ));
+                    group =
+                        group.child(self.render_activity(
+                            row_index, row_id, &part, true, false, weak, window, cx,
+                        ));
                 }
                 AgentToolStepSegment::Group {
                     id,

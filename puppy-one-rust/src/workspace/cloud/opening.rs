@@ -20,6 +20,18 @@ pub enum Phase {
     Connecting,
     Files,
 }
+
+/// Fine-grained server lifecycle stage observed while opening or creating a
+/// Cloud Machine, used to drive truthful multi-step boot progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootStage {
+    Checking,
+    Queued,
+    Allocating,
+    Connecting,
+    Initializing,
+    CheckingFiles,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery {
     Retry,
@@ -158,6 +170,7 @@ fn request(
     project: &str,
     method: Method,
     wait: bool,
+    since_phase: Option<&str>,
 ) -> Result<serde_json::Value, Failure> {
     let started = Instant::now();
     let stage = if method == Method::GET {
@@ -165,6 +178,13 @@ fn request(
     } else {
         "open"
     };
+    let mut query = Vec::new();
+    if wait {
+        query.push(("wait_seconds".into(), "20".into()));
+        if let Some(phase) = since_phase.filter(|p| !p.trim().is_empty()) {
+            query.push(("since_phase".into(), phase.to_owned()));
+        }
+    }
     broker
         .request_scoped(
             binding,
@@ -172,11 +192,7 @@ fn request(
                 idempotency_key: None,
                 method: method.clone(),
                 path: format!("/projects/{project}/workbench"),
-                query: if wait {
-                    vec![("wait_seconds".into(), "20".into())]
-                } else {
-                    Vec::new()
-                },
+                query,
                 body: None,
             },
             cancel,
@@ -225,6 +241,21 @@ fn phase(row: &model::Runtime) -> Phase {
     match row.operation.as_ref().and_then(|op| op.phase.as_deref()) {
         Some("initializing" | "checking_files") => Phase::Files,
         _ => Phase::Connecting,
+    }
+}
+fn boot_stage(row: &model::Runtime) -> BootStage {
+    match row.operation.as_ref().and_then(|op| op.phase.as_deref()) {
+        Some("queued") => BootStage::Queued,
+        Some("allocating") => BootStage::Allocating,
+        Some("connecting") => BootStage::Connecting,
+        Some("initializing") => BootStage::Initializing,
+        Some("checking_files" | "ready") => BootStage::CheckingFiles,
+        _ => match row.state.as_str() {
+            "allocating" => BootStage::Allocating,
+            "resuming" => BootStage::Connecting,
+            "running" => BootStage::CheckingFiles,
+            _ => BootStage::Queued,
+        },
     }
 }
 fn state(row: &model::Runtime) -> Result<bool, Failure> {
@@ -311,7 +342,9 @@ pub(super) fn wake(
 ) -> Woken {
     let project = runtime.project_id.as_str();
     let same = |row: &model::Runtime| row.id == runtime.id && row.generation == runtime.generation;
-    let read = |method: Method, wait: bool| request(broker, binding, cancel, project, method, wait);
+    let read = |method: Method, wait: bool| {
+        request(broker, binding, cancel, project, method, wait, None)
+    };
     let workspace = |mut value: serde_json::Value| {
         if value["workspace"].is_null() {
             Err(Woken::Replaced)
@@ -370,7 +403,21 @@ pub fn prepare(
     target: Target,
     cancel: &Cancellation,
     force: bool,
+    report: impl FnMut(Phase),
+) -> Result<Prepared, Failure> {
+    prepare_with_stage(broker, binding, target, cancel, force, report, |_| {})
+}
+
+/// Like [`prepare`], additionally reporting fine-grained [`BootStage`]
+/// transitions observed from the server's `operation.phase` stream.
+pub fn prepare_with_stage(
+    broker: Arc<Broker>,
+    binding: Binding,
+    target: Target,
+    cancel: &Cancellation,
+    force: bool,
     mut report: impl FnMut(Phase),
+    mut report_stage: impl FnMut(BootStage),
 ) -> Result<Prepared, Failure> {
     // `progress.set`: a stage is reported once, when it changes.
     let mut last = None;
@@ -380,6 +427,13 @@ pub fn prepare(
             report(phase);
         }
     };
+    let mut last_stage = None;
+    let mut stage_progress = |stage: BootStage| {
+        if last_stage != Some(stage) {
+            last_stage = Some(stage);
+            report_stage(stage);
+        }
+    };
     match attempt(
         broker.clone(),
         binding.clone(),
@@ -387,10 +441,17 @@ pub fn prepare(
         cancel,
         force,
         &mut progress,
+        &mut stage_progress,
     ) {
-        Err(failure) if failure.reopen && cancel.check().is_ok() => {
-            attempt(broker, binding, target, cancel, force, &mut progress)
-        }
+        Err(failure) if failure.reopen && cancel.check().is_ok() => attempt(
+            broker,
+            binding,
+            target,
+            cancel,
+            force,
+            &mut progress,
+            &mut stage_progress,
+        ),
         result => result,
     }
 }
@@ -407,13 +468,15 @@ fn attempt(
     cancel: &Cancellation,
     force: bool,
     progress: &mut impl FnMut(Phase),
+    stage_progress: &mut impl FnMut(BootStage),
 ) -> Result<Prepared, Failure> {
     progress(Phase::Checking);
+    stage_progress(BootStage::Checking);
     let scope = cancel.child();
     let context =
         super::authorize_target(&broker, &binding, &target, &scope).map_err(Failure::project)?;
     let project = target.project().map_err(Failure::provider)?;
-    let mut status = request(&broker, &binding, &scope, project, Method::GET, false)?;
+    let mut status = request(&broker, &binding, &scope, project, Method::GET, false, None)?;
     let status_entries = take_entries(&mut status);
     let current = if status["workspace"].is_null() {
         None
@@ -438,14 +501,16 @@ fn attempt(
             // Exactly one POST. Retries begin with GET so a running server is
             // not woken a second time.
             let mut row = decode(
-                request(&broker, &binding, &scope, project, Method::POST, false)?,
+                request(&broker, &binding, &scope, project, Method::POST, false, None)?,
                 project,
             )?;
+            stage_progress(boot_stage(&row));
             let mut entries = None;
             let deadline = deadline(&row)?;
             while !state(&row)? {
                 scope.check().map_err(Failure::auth)?;
                 progress(phase(&row));
+                stage_progress(boot_stage(&row));
                 if Instant::now() >= deadline {
                     // `504 workbench_start_timeout`: a connection timeout.
                     return Err(Failure::described(
@@ -454,8 +519,17 @@ fn attempt(
                         None,
                     ));
                 }
+                let prev_phase = row.operation.as_ref().and_then(|op| op.phase.clone());
                 let started = Instant::now();
-                let mut next = request(&broker, &binding, &scope, project, Method::GET, true)?;
+                let mut next = request(
+                    &broker,
+                    &binding,
+                    &scope,
+                    project,
+                    Method::GET,
+                    true,
+                    prev_phase.as_deref(),
+                )?;
                 if next["workspace"].is_null() {
                     return Err(Failure::described(Some(404), None, Some(false)));
                 }
@@ -469,9 +543,13 @@ fn attempt(
                         None,
                     ));
                 }
+                let next_phase = next.operation.as_ref().and_then(|op| op.phase.clone());
+                let phase_changed = prev_phase != next_phase;
                 row = next;
                 entries = next_entries;
-                if !state(&row)? {
+                progress(phase(&row));
+                stage_progress(boot_stage(&row));
+                if !state(&row)? && !phase_changed {
                     // Older servers may ignore wait_seconds. Poll at most once
                     // per second and remain responsive to cancellation.
                     while started.elapsed() < Duration::from_secs(1) && Instant::now() < deadline {
@@ -484,6 +562,7 @@ fn attempt(
         }
     };
     progress(Phase::Files);
+    stage_progress(BootStage::CheckingFiles);
     prepare_verified_opening(broker, binding, context, scope, row, opening_root).map_err(|error| {
         match error {
             VerifyError::Auth(failure) => {

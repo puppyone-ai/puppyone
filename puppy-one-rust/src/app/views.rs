@@ -36,6 +36,17 @@ pub(super) struct FilesShellHandles<'a> {
     pub footer: sidebar::SidebarFooter,
 }
 
+/// Shared per-frame Row-1 chrome snapshot read by `AgentBench`'s top-chrome
+/// provider (replaces the positional tuple with explicit `PanePhase`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::app) struct TopChromeState {
+    pub window_top: bool,
+    pub leading: bool,
+    pub captions: bool,
+    pub right_phase: panes::PanePhaseKind,
+    pub rail: f32,
+}
+
 /// Shared handles needed to render the Agent-first outer shell.
 pub(super) struct AgentShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
@@ -43,7 +54,7 @@ pub(super) struct AgentShellHandles<'a> {
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
-    pub bench_top_state: &'a Rc<Cell<(bool, bool, bool, f32)>>,
+    pub bench_top_state: &'a Rc<Cell<TopChromeState>>,
 }
 
 /// Installs or clears the Row-1 top-chrome provider on `AgentBench`.
@@ -51,7 +62,7 @@ pub(super) struct AgentShellHandles<'a> {
 pub(super) fn install_agent_bench_top_chrome(
     agent_bench: &Entity<AgentBench>,
     chrome: &Entity<chrome::WindowChrome>,
-    top_state: &Rc<Cell<(bool, bool, bool, f32)>>,
+    top_state: &Rc<Cell<TopChromeState>>,
     enabled: bool,
     cx: &mut App,
 ) {
@@ -64,19 +75,20 @@ pub(super) fn install_agent_bench_top_chrome(
     agent_bench.update(cx, |bench, cx| {
         bench.set_top_chrome(
             Some(Rc::new(move |window, cx| {
-                let (window_top, leading, captions, rail) = top_state.get();
-                if !window_top {
+                let top = top_state.get();
+                if !top.window_top {
                     return crate::features::agent_bench::WindowTopChrome::default();
                 }
-                let leading_el = leading
+                let leading_el = top
+                    .leading
                     .then(|| {
                         chrome_weak
-                            .read_with(cx, |c, cx| c.agent_main_leading(rail, cx))
+                            .read_with(cx, |c, cx| c.agent_main_leading(top.rail, cx))
                             .ok()
                     })
                     .flatten();
                 let trailing_el = chrome_weak
-                    .read_with(cx, |c, cx| c.agent_main_trailing(captions, window, cx))
+                    .read_with(cx, |c, cx| c.agent_main_trailing(top, window, cx))
                     .ok()
                     .flatten();
                 crate::features::agent_bench::WindowTopChrome {
@@ -179,12 +191,13 @@ pub(super) fn render_agent_view(
     }
     let agent_bench = handles.agent_bench.clone();
     let bench_has_header = agent_bench.read(cx).has_top_header();
-    let next_top_state = (
-        frame.headerless,
-        frame.plane.is_none(),
-        frame.panes.end.is_none(),
-        frame.rail,
-    );
+    let next_top_state = TopChromeState {
+        window_top: frame.headerless,
+        leading: frame.plane.is_none(),
+        captions: frame.panes.end.is_none(),
+        right_phase: frame.panes.end_phase.kind(),
+        rail: frame.rail,
+    };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let main = if top_changed && bench_has_header {
         div().size_full().child(agent_bench).into_any_element()

@@ -3,7 +3,6 @@
 use super::{
     CloudScreen, StreamPhase,
     keys::button_bit,
-    motion,
     rfb::{self, Frame, FrameSlot, RfbCommand},
 };
 use crate::{
@@ -13,8 +12,9 @@ use crate::{
     },
 };
 use gpui::{
-    Bounds, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, ScrollWheelEvent, Window, px,
+    Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, ScrollWheelEvent, Window,
+    px,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 use std::{
@@ -57,6 +57,7 @@ impl CloudScreen {
             return;
         }
         self.saving = true;
+        self.last_error = None;
         cx.notify();
         let project = target.project_id().to_owned();
         let cancel = Cancellation::default();
@@ -67,8 +68,18 @@ impl CloudScreen {
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.saving = false;
-                if let Ok(updated) = result {
-                    s.sync_sandbox(&project, updated, cx);
+                let auto_open = std::mem::take(&mut s.open_after_install);
+                match result {
+                    Ok(updated) => {
+                        s.last_error = None;
+                        s.sync_sandbox(&project, updated, cx);
+                        if auto_open && s.entry_available(cx) {
+                            s.show(cx);
+                        }
+                    }
+                    Err(err) => {
+                        s.last_error = Some(err);
+                    }
                 }
                 cx.notify();
             });
@@ -114,6 +125,22 @@ impl CloudScreen {
                     .await;
                 let socket = match opened {
                     Ok(socket) => socket,
+                    Err(ScreenConnectError::PlanRequired) => {
+                        let _ = this.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                let was_shown = s.is_shown(cx);
+                                s.teardown_active_handles(cx);
+                                s.sandbox.desktop_entitled = Some(false);
+                                s.last_error = Some(
+                                    crate::workspace::cloud::sandbox::SandboxError::PlanRequired,
+                                );
+                                s.phase = StreamPhase::Idle;
+                                s.settle_visibility(was_shown, cx);
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
                     Err(ScreenConnectError::Asleep) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
@@ -145,8 +172,8 @@ impl CloudScreen {
                         }
                         s.command_tx = Some(cmd_tx.clone());
                         s.phase = StreamPhase::Connecting;
-                        // One fixed desktop, whatever the window.
-                        Some(motion::DESKTOP)
+                        // Fixed until the user manually picks another preset.
+                        Some(s.requested_resolution)
                     })
                     .ok()
                     .flatten();
@@ -241,9 +268,62 @@ impl CloudScreen {
         let image = Arc::new(RenderImage::new(vec![ImageFrame::new(rgba)]));
         let old = self.frame_image.replace(image);
         self.frame_dims = Some((frame.width, frame.height));
+        self.last_frame_dims = Some((frame.width, frame.height));
         if let Some(old) = old {
             cx.drop_image(old, None);
         }
+        cx.notify();
+    }
+
+    /// Encodes the latest live desktop frame (GPUI native BGRA8) into a standard
+    /// RGBA PNG and copies it to the system clipboard with a brief camera shutter
+    /// flash and inline confirmation.
+    pub fn copy_screenshot(&mut self, cx: &mut Context<Self>) {
+        if self.display_sleeping {
+            return;
+        }
+        let (Some(image), Some((w, h))) = (self.frame_image.as_ref(), self.frame_dims) else {
+            return;
+        };
+        let Some(bgra) = image.as_bytes(0) else {
+            return;
+        };
+        let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if expected == 0 || bgra.len() < expected {
+            return;
+        }
+        let mut rgba = bgra[..expected].to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 0xff;
+        }
+        let Some(img) = RgbaImage::from_raw(w, h, rgba) else {
+            return;
+        };
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        if image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .is_err()
+        {
+            return;
+        }
+        let clip_img = gpui::Image::from_bytes(gpui::ImageFormat::Png, encoded.into_inner());
+        cx.write_to_clipboard(ClipboardItem::new_image(&clip_img));
+        self.screenshot_copied = true;
+        if !cfg!(test) && !cx.reduce_motion() {
+            self.shutter_flash = Some(std::time::Instant::now());
+        }
+        self.screenshot_feedback_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.screenshot_copied = false;
+                s.shutter_flash = None;
+                s.screenshot_feedback_task = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 

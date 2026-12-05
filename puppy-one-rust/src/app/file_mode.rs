@@ -548,11 +548,14 @@ pub fn file_mode_extensions() -> Vec<String> {
 
 /// `.file-mode-window__action`: a compact Header icon button (`28 × 24`).
 fn header_action(id: &'static str, icon: Icon, label: SharedString) -> Button {
+    header_action_no_tooltip(id, icon, label.clone()).tooltip(label)
+}
+
+fn header_action_no_tooltip(id: &'static str, icon: Icon, label: SharedString) -> Button {
     Button::new(id)
         .variant(ButtonVariant::Titlebar)
         .icon(icon)
-        .accessibility_label(label.clone())
-        .tooltip(label)
+        .accessibility_label(label)
         .w(px(theme::control_compact()))
         .px_0()
 }
@@ -870,8 +873,7 @@ impl FileWindow {
             bar = bar.leading(
                 Button::new("file-mode-js-error")
                     .variant(ButtonVariant::Titlebar)
-                    .accessibility_label(tip.clone())
-                    .tooltip(tip)
+                    .accessibility_label(tip)
                     .trailing(count)
                     .on_click(move |_, w, cx| {
                         let _ = host.update(cx, |s, cx| s.stage_js_errors_to_chat(w, cx));
@@ -973,8 +975,7 @@ impl FileWindow {
             let share = Button::new("html-tool-share")
                 .variant(ButtonVariant::Titlebar)
                 .label(tr("fileMode.html.share"))
-                .accessibility_label(share_tip.clone())
-                .tooltip(share_tip);
+                .accessibility_label(share_tip);
             bar = bar.action(self.share_popover(share, cx));
         }
 
@@ -983,7 +984,7 @@ impl FileWindow {
             &[("name", self.target.name.clone().into())],
         )
         .into();
-        let more_trigger = header_action("file-settings", icon("ellipsis"), more_label);
+        let more_trigger = header_action_no_tooltip("file-settings", icon("ellipsis"), more_label);
         let host_reload = self.weak.clone();
         let host_present = self.weak.clone();
         let host_capture = self.weak.clone();
@@ -1215,7 +1216,7 @@ impl FileWindow {
         if !controls.items.is_empty() {
             let label: SharedString =
                 tf("editor.panes.actionsFor", &[("name", name.into())]).into();
-            let trigger = header_action("file-settings", icon("ellipsis"), label);
+            let trigger = header_action_no_tooltip("file-settings", icon("ellipsis"), label);
             let items = setting_rows(&controls.items, action);
             bar = bar.action(self.file_menu(
                 FileMenu::Settings,

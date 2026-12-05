@@ -48,6 +48,7 @@ pub fn render(cx: &App) -> Option<AnyElement> {
         let trigger = IconButton::new("app-menu-trigger", "menu")
             .debug_selector(|| "app-menu-trigger".into())
             .label(tr("native.window.menu"))
+            .no_tooltip()
             .w(px(theme::control()))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS));
         let popover = PopoverMenu::new("app-menu-popover")

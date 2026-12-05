@@ -25,14 +25,14 @@ use super::{
     panes::PaneLayout,
     project::ProjectLifecycle,
     project_actions::ProjectActions,
-    right_sidebar::{RightSidebar, Surface},
+    right_sidebar::{ActiveComputerBadge, RightSidebar, Surface},
     session::{DocumentSession, SessionView},
     window_cloud::WindowCloud,
 };
 use crate::features::settings::{PreferencesStore, WorkspaceView, observe_slice};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
-use crate::ui::components::{Button, ButtonVariant, IconButton};
+use crate::ui::components::{Button, ButtonVariant, ComputerMark, Icon, IconButton, tooltip};
 use crate::workspace::cloud::catalog::Item;
 use gpui::{prelude::*, *};
 #[cfg(test)]
@@ -107,6 +107,13 @@ pub(super) struct WindowChrome {
     rail: bool,
     /// The rail's projects in the slots they were first shown in.
     rail_slots: std::cell::RefCell<Vec<std::path::PathBuf>>,
+    /// Cached collapsed-trigger computer badge to avoid redundant notify cycles.
+    last_computer_badge: Option<ActiveComputerBadge>,
+    /// Last committed `panes.right().open` observed by chrome, plus a monotone
+    /// collapse generation so the collapsed trigger fades in smoothly once after
+    /// each drawer close (while appearing immediately on cold window open).
+    last_right_open: bool,
+    right_collapse_gen: u64,
     weak: WeakEntity<Self>,
 }
 impl EventEmitter<ChromeEvent> for WindowChrome {}
@@ -126,7 +133,23 @@ impl WindowChrome {
         })
         .detach();
         cx.observe(&coachmarks, |_, _, cx| cx.notify()).detach();
-        cx.observe(&owners.panes, |_, _, cx| cx.notify()).detach();
+        cx.observe(&owners.panes, |s, panes, cx| {
+            let right_open = panes.read(cx).right().open;
+            if s.last_right_open && !right_open {
+                s.right_collapse_gen = s.right_collapse_gen.wrapping_add(1);
+            }
+            s.last_right_open = right_open;
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&owners.sidebar, |s, _, cx| {
+            let next = s.active_computer_badge(cx);
+            if s.last_computer_badge.as_ref() != Some(&next) {
+                s.last_computer_badge = Some(next);
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
         let cloud_screen = owners.cloud.read(cx).screen.clone();
         cx.observe(&cloud_screen, |_, _, cx| cx.notify()).detach();
@@ -156,6 +179,7 @@ impl WindowChrome {
         )
         .detach();
         let rail = owners.preferences.read(cx).state.project_switcher_rail;
+        let last_right_open = owners.panes.read(cx).right().open;
         Self {
             session: SessionView::default(),
             owners,
@@ -166,6 +190,9 @@ impl WindowChrome {
             copied_path: None,
             rail,
             rail_slots: Default::default(),
+            last_computer_badge: None,
+            last_right_open,
+            right_collapse_gen: 0,
             weak: cx.weak_entity(),
         }
     }
@@ -283,20 +310,36 @@ impl WindowChrome {
             .into_any_element()
     }
 
-    /// Agent-shell trailing button that toggles the right Computer drawer
-    /// (`Files | Screen | History`), adapting its emblem to the active machine
-    /// (`This Mac` vs `Cloud Computer`) and highlighting when open.
-    pub(super) fn toggle_right_sidebar_button(&self, open: bool, cx: &App) -> AnyElement {
-        let hosted = self.session.cloud_opening
-            || self.session.hosted.is_some()
-            || self.owners.cloud.read(cx).capture_hosted();
+    fn active_computer_badge(&self, cx: &App) -> ActiveComputerBadge {
+        let hosted_override = self.session.hosted.as_deref().or_else(|| {
+            self.session
+                .cloud_opening
+                .then(|| self.owners.project.read(cx).record.cloud.as_deref())
+                .flatten()
+        });
+        let hosted_fallback =
+            self.session.cloud_opening || self.owners.cloud.read(cx).capture_hosted();
+        self.owners.sidebar.read(cx).active_computer_badge(
+            hosted_override,
+            hosted_fallback,
+            cx,
+        )
+    }
+
+    /// Agent-shell trailing computer-logo trigger shown only while the right
+    /// Computer drawer is collapsed; hovering morphs the logo into `«`
+    /// (`sidebar-drawer-expand`) purely via GPUI `group_hover` with zero click
+    /// flicker, and once expanded, collapsing happens via the computer identity
+    /// chip inside the right drawer header.
+    pub(super) fn toggle_right_sidebar_button(&self, cx: &App) -> AnyElement {
+        let badge = self.active_computer_badge(cx);
         let screen = self.owners.cloud.read(cx).screen.read(cx);
         let screen_working = screen.entry_available(cx)
             && screen.operator().is_some()
             && screen.state(cx) == crate::features::cloud::ScreenState::Running;
         computer_toggle_button(
-            open,
-            hosted,
+            &badge,
+            self.right_collapse_gen,
             screen_working,
             self.listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)),
             cx,
@@ -478,16 +521,19 @@ impl WindowChrome {
             let mut bar = header::TitleBar::new().livery(livery);
             let panes = o.panes.read(cx);
             let left_open = panes.explorer().open;
-            let right_open = panes.right().open;
+            let right_closed = panes.right_phase().is_settled_closed();
             bar = bar.leading(self.toggle_sidebar_button(left_open));
             if self.shows_project() {
                 bar = bar.leading(self.project_context(self.rail, false, cx));
             }
-            return bar.action(self.toggle_right_sidebar_button(right_open, cx));
+            if right_closed {
+                bar = bar.action(self.toggle_right_sidebar_button(cx));
+            }
+            return bar;
         }
         let cloud = o.cloud.read(cx);
         let livery = self.titlebar_livery(cx);
-        let members = (!session.opening)
+        let members = (!session.opening || session.cloud_opening)
             .then(|| cloud.members_control(cx))
             .flatten();
         let mut bar = header::TitleBar::new().livery(livery).members(members);
@@ -560,34 +606,92 @@ impl Render for WindowChrome {
     }
 }
 
-/// Standard ADE View top-right toggle for the Computer drawer (`Files | Screen`):
-/// uses the quiet `panel-right` sidebar icon (mirroring `panel-left` on the
-/// left sidebar) with no permanent active fill and no cloud/laptop icon clutter,
-/// keeping a subtle live green dot only while collapsed with an active screen.
+/// Standard ADE View top-right computer trigger shown while the Computer drawer
+/// (`Files | Screen`) is collapsed: displays the active computer's `ComputerMark`
+/// logo at rest and swaps instantaneously to `«` (`sidebar-drawer-expand`) via
+/// GPUI `group_hover` (zero entity re-renders, zero click flash).
 pub(in crate::app) fn computer_toggle_button(
-    open: bool,
-    hosted: bool,
+    badge: &ActiveComputerBadge,
+    collapse_gen: u64,
     screen_working: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     use crate::localization::t as tr;
+    use gpui_kit::component::Sizable as _;
+    const GROUP: &str = "toggle-right-sidebar";
     let t = cx.palette();
-    let label = tr(match (open, hosted) {
-        (true, true) => "puppytwo.inspector.collapseCloud",
-        (false, true) => "puppytwo.inspector.expandCloud",
-        (true, false) => "puppytwo.inspector.collapse",
-        (false, false) => "puppytwo.inspector.expand",
+    let hosted = badge.hosted;
+    let label = tr(if hosted {
+        "puppytwo.inspector.expandCloud"
+    } else {
+        "puppytwo.inspector.expand"
     });
-    let button = IconButton::new("toggle-right-sidebar", "panel-right")
+    let hover_bg = t.hover;
+    let glyph = div()
+        .relative()
+        .size(px(18.))
+        .flex_none()
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .visible()
+                .group_hover(GROUP, |s| s.invisible())
+                .child(
+                    div()
+                        .debug_selector(|| "toggle-right-sidebar-mark".into())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            ComputerMark::from_identity(&badge.identity)
+                                .size(18.)
+                                .busy(badge.busy, format!("toggle-computer-{}", badge.key)),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .invisible()
+                .group_hover(GROUP, |s| s.visible())
+                .child(
+                    div()
+                        .debug_selector(|| "toggle-right-sidebar-expand-icon".into())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("sidebar-drawer-expand")
+                                .with_size(px(15.))
+                                .color(t.muted),
+                        ),
+                ),
+        );
+    let button = gpui_kit::base::Button::new("toggle-right-sidebar")
         .debug_selector(|| "toggle-right-sidebar".into())
-        .label(label)
+        .accessibility_label(label)
         .size(px(theme::control_compact()))
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
-        .on_click(on_click);
-    div()
+        .cursor(theme::clickable_cursor())
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(tooltip(label))
+        .on_click(on_click)
+        .child(glyph);
+    let wrapper = div()
         .relative()
         .flex_shrink_0()
+        .group(GROUP)
         .debug_selector(move || {
             if hosted {
                 "toggle-right-sidebar-cloud".into()
@@ -596,19 +700,36 @@ pub(in crate::app) fn computer_toggle_button(
             }
         })
         .child(button)
-        .when(!open && screen_working, |d| {
+        .when(screen_working, |d| {
             d.child(
                 div()
-                    .debug_selector(|| "toggle-right-sidebar-live-dot".into())
                     .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(t.agent())
-                    .bg(t.success),
+                    .top(px(2.))
+                    .right(px(2.))
+                    .size(px(6.))
+                    .visible()
+                    .group_hover(GROUP, |s| s.invisible())
+                    .child(
+                        div()
+                            .debug_selector(|| "toggle-right-sidebar-live-dot".into())
+                            .size_full()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(t.agent())
+                            .bg(t.success),
+                    ),
             )
-        })
-        .into_any_element()
+        });
+    if collapse_gen > 0 && !cx.reduce_motion() {
+        wrapper
+            .with_animation(
+                ElementId::NamedInteger("toggle-right-sidebar-enter".into(), collapse_gen),
+                Animation::new(std::time::Duration::from_millis(140))
+                    .with_easing(|t| crate::ui::motion::cubic_bezier(0., 0., 0.58, 1., t)),
+                |el, delta| el.opacity(delta),
+            )
+            .into_any_element()
+    } else {
+        wrapper.into_any_element()
+    }
 }

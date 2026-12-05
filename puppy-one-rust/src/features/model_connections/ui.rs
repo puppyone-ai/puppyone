@@ -10,7 +10,7 @@ use crate::{
         appearance::ActiveAppearance,
         components::{
             Button, ButtonVariant, Icon, MutedRow, Select, SelectOption, SettingsCategory,
-            SettingsCategoryList, SettingsSection, ValueRow, native_checkbox, tooltip,
+            SettingsCategoryList, SettingsSection, ValueRow, native_checkbox,
         },
         form_input::TextInput,
     },
@@ -579,10 +579,6 @@ impl ModelConnections {
                     14.,
                     tr("settings.modelConnections.add").into(),
                 )
-                .tooltip(tooltip(tr(&format!(
-                    "settings.modelConnections.add.{}",
-                    kind.key()
-                ))))
                 .on_click(
                     cx.listener(move |s, _, _, cx| s.navigate(PageState::Add(kind, None), cx)),
                 ),

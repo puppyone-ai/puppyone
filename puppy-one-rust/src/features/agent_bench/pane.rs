@@ -131,6 +131,7 @@ fn pane_action(
     IconButton::new((name, group), icon)
         .debug_selector(move || format!("workbench-pane-{name}-{group}"))
         .label(crate::localization::t(label))
+        .when(matches!(action, PaneAction::Close), |b| b.no_tooltip())
         .disabled(event.is_none())
         .on_click(cx.listener(move |_, _, _, cx| {
             if let Some(event) = event.clone() {

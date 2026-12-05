@@ -112,8 +112,8 @@ impl AgentChatTabPanel {
             return false;
         };
         let ws_root = std::path::Path::new(self.controller.workspace_root());
-        let admitted = same_root(root, ws_root)
-            || paths.iter().all(|path| path_inside_root(ws_root, path));
+        let admitted =
+            same_root(root, ws_root) || paths.iter().all(|path| path_inside_root(ws_root, path));
         if !admitted {
             self.announce(t("agent.reference.workspaceMismatch"), cx);
             return false;

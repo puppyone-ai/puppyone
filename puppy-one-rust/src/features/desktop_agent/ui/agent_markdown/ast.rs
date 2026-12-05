@@ -9,7 +9,10 @@ pub(super) enum Inline {
     Emphasis(Vec<Inline>),
     Strike(Vec<Inline>),
     Link(String, Vec<Inline>),
-    Image { src: String, alt: String },
+    Image {
+        src: String,
+        alt: String,
+    },
     /// A footnote reference: its label while parsing, then its number.
     FootnoteRef(String),
     SoftBreak,

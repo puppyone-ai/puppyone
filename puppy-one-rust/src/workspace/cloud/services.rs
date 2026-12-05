@@ -23,11 +23,16 @@ pub enum Error {
     Unavailable,
     /// Hosted subscriptions are switched off: readings stay, selling stops.
     BillingDisabled,
+    /// The selected organization/space reached its `projects.max` plan limit.
+    ProjectLimitReached,
 }
 impl Error {
     fn from_auth(error: auth::Error) -> Self {
         match error {
             auth::Error::Response(404, Some(auth::BILLING_DISABLED), _) => Self::BillingDisabled,
+            auth::Error::Response(403, Some(auth::PROJECT_LIMIT_EXCEEDED), _) => {
+                Self::ProjectLimitReached
+            }
             auth::Error::Http(s) | auth::Error::Service(s, _) | auth::Error::Response(s, _, _) => {
                 Self::Status(s)
             }
@@ -306,6 +311,18 @@ impl Client {
             return Err(Error::Invalid("project"));
         }
         Ok(project)
+    }
+    /// `addCloudProjectMember`: `POST /projects/{id}/members` adds an existing
+    /// teammate to a private Cloud Computer (`role`: `"admin" | "editor" | "viewer"`).
+    pub fn add_project_member(&self, project_id: &str, user_id: &str, role: &str) -> Result<()> {
+        let path = format!("/projects/{}/members", segment(project_id)?);
+        self.send(
+            Method::POST,
+            path,
+            Some(json!({ "user_id": segment(user_id)?, "role": role })),
+            None,
+        )
+        .map(|_| ())
     }
     /// `deleteCloudProject`: access ends when the server accepts this; it
     /// removes the stored objects afterwards.

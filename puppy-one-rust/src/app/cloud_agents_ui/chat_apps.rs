@@ -1044,7 +1044,8 @@ impl WindowCloud {
             .pb(px(7.5))
             .child(
                 IconButton::new("cloud-chat-back", Icon::new("arrow-left"))
-                    .tooltip(tr("native.chatApps.back"))
+                    .label(tr("native.chatApps.back"))
+                    .no_tooltip()
                     .on_click(move |_, _, cx| back.update(cx, |c, cx| c.manage(None, cx))),
             )
             .child(platform_mark(chat.platform, 26., t))

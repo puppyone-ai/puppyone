@@ -9,9 +9,9 @@ impl HistoryBrowser {
         icon: AnyElement,
         disabled: bool,
         a: AgentTheme,
-    ) -> Stateful<Div> {
-        div()
-            .id(id)
+    ) -> gpui_kit::base::Button {
+        gpui_kit::base::Button::new(id)
+            .accessibility_label(label)
             .debug_selector(move || id.to_string())
             .size(px(BUTTON))
             .flex_shrink_0()
@@ -26,7 +26,6 @@ impl HistoryBrowser {
             .when(!disabled, |d| {
                 d.hover(move |s| s.bg(a.row_hover).text_color(a.text))
             })
-            .tooltip(tooltip(label))
             .child(icon)
     }
 

@@ -361,6 +361,8 @@ pub struct Documents {
     pub copy: WorkingCopy,
     /// Cloud opening phase (`Waking up…` / `Taking out your files…`).
     pub cloud_phase: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::Phase>>>,
+    /// Fine-grained server boot stage observed during Cloud opening.
+    pub cloud_boot_stage: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::BootStage>>>,
     /// Why the last Cloud opening failed (`describeCloudOpeningFailure`).
     pub cloud_failure: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::Failure>>>,
     cloud_run: Arc<std::sync::atomic::AtomicU64>,
@@ -378,6 +380,7 @@ impl Default for Documents {
         Self {
             copy: WorkingCopy::default(),
             cloud_phase: Default::default(),
+            cloud_boot_stage: Default::default(),
             cloud_failure: Default::default(),
             cloud_run: Default::default(),
             cloud_cancel: None,
@@ -512,8 +515,11 @@ impl Documents {
         self.cloud_cancel = Some(cancel.clone());
         let phase = self.cloud_phase.clone();
         *phase.lock().unwrap() = Some(opening::Phase::Checking);
+        let boot_stage = self.cloud_boot_stage.clone();
+        *boot_stage.lock().unwrap() = Some(opening::BootStage::Checking);
         let run = self.cloud_run.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.cloud_run.clone();
+        let current_stage = self.cloud_run.clone();
         let failure_slot = self.cloud_failure.clone();
         *failure_slot.lock().unwrap() = None;
         let tx = self.folder_tx.clone();
@@ -521,7 +527,9 @@ impl Documents {
         io::submit_serialized(None, lane, move || {
             let progress_phase = phase.clone();
             let progress_ctx = ctx.clone();
-            let result = opening::prepare(
+            let stage_slot = boot_stage.clone();
+            let stage_ctx = ctx.clone();
+            let result = opening::prepare_with_stage(
                 broker,
                 binding,
                 Target::ProjectRoot { project_id },
@@ -532,6 +540,12 @@ impl Documents {
                         *progress_phase.lock().unwrap() = Some(p);
                     }
                     progress_ctx.notify();
+                },
+                move |stage| {
+                    if current_stage.load(Ordering::SeqCst) == run {
+                        *stage_slot.lock().unwrap() = Some(stage);
+                    }
+                    stage_ctx.notify();
                 },
             );
             if cancel.check().is_err() {
@@ -579,6 +593,7 @@ impl Documents {
         self.cloud_run
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *self.cloud_phase.lock().unwrap() = None;
+        *self.cloud_boot_stage.lock().unwrap() = None;
     }
 
     pub fn load_children(&mut self, path: PathBuf, ctx: &Wake) {
@@ -607,6 +622,7 @@ impl Documents {
             match message {
                 FolderCompleted::Root(Ok((ws, rows))) => {
                     *self.cloud_phase.lock().unwrap() = None;
+        *self.cloud_boot_stage.lock().unwrap() = None;
                     if let Some(previous) = self.copy.workspace.replace(ws) {
                         previous.revoke();
                     }
@@ -636,6 +652,7 @@ impl Documents {
                 }
                 FolderCompleted::Root(Err(error)) => {
                     *self.cloud_phase.lock().unwrap() = None;
+        *self.cloud_boot_stage.lock().unwrap() = None;
                     self.copy.fail(error.to_string());
                 }
                 FolderCompleted::Children(ws, path, result) => {

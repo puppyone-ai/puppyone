@@ -81,6 +81,7 @@ impl SessionPickers {
                         let _ = host.update(cx, |_, cx| cx.emit(PickerEvent::Select { id, value }));
                     }),
                     disabled,
+                    notice: None,
                 }
                 .build(menu, cx)
             })

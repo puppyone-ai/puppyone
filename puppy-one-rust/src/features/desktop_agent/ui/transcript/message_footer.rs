@@ -74,10 +74,7 @@ impl TranscriptView {
             let _ = this.update(cx, |s, cx| {
                 let cleared = {
                     let mut m = s.model.borrow_mut();
-                    if m.copied_part
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == &part_id)
-                    {
+                    if m.copied_part.as_ref().is_some_and(|(id, _)| id == &part_id) {
                         m.copied_part = None;
                         true
                     } else {
@@ -106,12 +103,7 @@ impl TranscriptModel {
                 return Some(ms);
             }
             if let Some(tid) = part.turn_id.as_deref()
-                && let Some(turn) = self
-                    .input
-                    .projection
-                    .turns
-                    .iter()
-                    .find(|t| t.id == tid)
+                && let Some(turn) = self.input.projection.turns.iter().find(|t| t.id == tid)
                 && let Some(started) = positive(turn.started_at_ms)
             {
                 let duration = turn
@@ -126,12 +118,7 @@ impl TranscriptModel {
                 return Some(ms);
             }
             if let Some(tid) = part.turn_id.as_deref()
-                && let Some(turn) = self
-                    .input
-                    .projection
-                    .turns
-                    .iter()
-                    .find(|t| t.id == tid)
+                && let Some(turn) = self.input.projection.turns.iter().find(|t| t.id == tid)
                 && let Some(started) = positive(turn.started_at_ms)
             {
                 return Some(started);
@@ -211,8 +198,8 @@ impl TranscriptModel {
             } else {
                 "agent.message.copy"
             });
-            div()
-                .id(btn_id)
+            gpui_kit::base::Button::new(btn_id)
+                .accessibility_label(tip)
                 .debug_selector(move || copy_selector)
                 .group(btn_group)
                 .size(px(MESSAGE_FOOTER_HEIGHT))
@@ -224,7 +211,6 @@ impl TranscriptModel {
                 .justify_center()
                 .cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(hover_bg))
-                .tooltip(crate::ui::components::tooltip(tip))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
                 })

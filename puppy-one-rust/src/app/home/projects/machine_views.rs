@@ -305,7 +305,7 @@ impl Homepage {
             )
             .debug_selector(|| "home-space-settings".into())
             .label(tr("home.menu.spaceSettings"))
-            .tooltip(tr("home.menu.spaceSettings"))
+            .no_tooltip()
             .color(t.subtle)
             .disabled(busy)
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -327,28 +327,21 @@ impl Homepage {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const HOVER_ID: &str = "__home_new_project__";
+        const GROUP: &str = "home-new-project";
         let t = self.home_palette(cx);
         let ty = theme::ty().ui;
         let computer_mode = crate::features::flags::computer_mode_enabled(&self.preferences, cx);
         let (_, label_key) = super::super::components::create_action(computer_mode);
         let label = tr(label_key);
         let group_id = group.id.clone();
-        let lit = !busy && self.hovered.as_deref() == Some(HOVER_ID);
         // One flat tone for back and front at rest, so it reads as the shape
         // of a folder still to come, never as a faded (unavailable) project.
-        let (back, front) = if lit {
-            let folder = super::super::folder::lit(t);
-            (folder.back, folder.front)
-        } else {
-            let flat = theme::mix(t.text, t.canvas, 0.065);
-            (flat, flat)
-        };
-        let plus_ink = if lit { t.text } else { t.subtle };
+        let flat = theme::mix(t.text, t.canvas, 0.065);
+        let lit_folder = super::super::folder::lit(t);
         // `(w, h)` is a folder glyph's stage; the `+` sits on the middle of
         // the folder's front (`y` 28–76 of the 78-unit artwork).
         let folder = |(w, h): (f32, f32), plus: f32| {
-            let layer = |path: &'static str, color: Rgba| {
+            let layer = |path: &'static str, hover_color: Rgba| {
                 svg()
                     .path(path)
                     .absolute()
@@ -356,44 +349,42 @@ impl Homepage {
                     .left_0()
                     .w(px(w))
                     .h(px(h))
-                    .text_color(color)
+                    .text_color(flat)
+                    .when(!busy, |s| {
+                        s.group_hover(GROUP, move |s| s.text_color(hover_color))
+                    })
             };
+            let plus_icon = Icon::new("plus")
+                .with_size(px(plus))
+                .stroke(2.)
+                .color(t.subtle)
+                .when(!busy, |i| i.group_hover_color(GROUP, t.text))
+                .absolute()
+                .left(px((w - plus) / 2.))
+                .top(px(h * 52. / 78. - plus / 2.));
             div()
                 .relative()
                 .flex_none()
                 .w(px(w))
                 .h(px(h))
-                .child(layer("home/folder-back.svg", back))
-                .child(layer("home/folder-front.svg", front))
-                .child(
-                    Icon::new("plus")
-                        .with_size(px(plus))
-                        .stroke(2.)
-                        .color(plus_ink)
-                        .absolute()
-                        .left(px((w - plus) / 2.))
-                        .top(px(h * 52. / 78. - plus / 2.)),
-                )
+                .child(layer("home/folder-back.svg", lit_folder.back))
+                .child(layer("home/folder-front.svg", lit_folder.front))
+                .child(plus_icon)
         };
         let base = div()
             .id("home-new-project")
             .debug_selector(|| "home-new-project".into())
+            .group(GROUP)
             .w_full()
             .min_w_0()
-            .text_color(if lit { t.text } else { t.subtle })
-            .when(lit, |d| d.bg(t.hover))
+            .text_color(t.subtle)
             .when(busy, |d| d.opacity(0.58))
-            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
-                let next = hovered.then(|| HOVER_ID.to_owned());
-                if s.hovered != next && (*hovered || s.hovered.as_deref() == Some(HOVER_ID)) {
-                    s.hovered = next;
-                    cx.notify();
-                }
-            }))
             .when(!busy, |d| {
-                d.cursor(theme::clickable_cursor()).on_click(
-                    cx.listener(move |s, _, w, cx| s.begin_new_project_in(group_id.clone(), w, cx)),
-                )
+                d.cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(t.hover).text_color(t.text))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.begin_new_project_in(group_id.clone(), w, cx)
+                    }))
             });
         if grid {
             base.rounded(px(metric::CARD_RADIUS))
@@ -738,7 +729,6 @@ impl Homepage {
                     .items_center()
                     .justify_center()
                     .text_color(t.subtle)
-                    .tooltip(crate::ui::components::tooltip(tr("settings.space.create")))
                     .when(!busy, |d| {
                         d.cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(t.hover).text_color(t.text))
@@ -772,9 +762,6 @@ impl Homepage {
                     .line_height(px(16.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(t.muted)
-                    .tooltip(crate::ui::components::tooltip(tr(
-                        "cloud.auth.signInToCloud",
-                    )))
                     .when(!busy, |d| {
                         d.cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(t.hover).text_color(t.text))

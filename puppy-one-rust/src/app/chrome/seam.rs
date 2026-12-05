@@ -153,7 +153,7 @@ impl WindowChrome {
             (None, doc_title)
         };
         let actions = self.project_actions(cx);
-        let members = (!self.session.opening)
+        let members = (!self.session.opening || self.session.cloud_opening)
             .then(|| self.owners.cloud.read(cx).members_control(cx))
             .flatten();
         let livery_strip = self.titlebar_livery(cx).map(|livery| {
@@ -282,25 +282,28 @@ impl WindowChrome {
     }
 
     /// Agent-shell trailing controls placed at the end of Row 1 in the main
-    /// chat column (both while the right Computer Drawer is closed and while it
-    /// is open): the quiet `panel-right` drawer toggle and optional
-    /// client-rendered window caption controls when this column reaches the
-    /// window's right edge (`captions == true`).
+    /// chat column while the right Computer Drawer is settled closed
+    /// (`top.right_phase.is_settled_closed()`): the active computer's logo
+    /// trigger and optional client-rendered window caption controls. On Frame 0
+    /// of opening (`PanePhase::Opening`), the trigger disappears immediately;
+    /// during `PanePhase::Closing`, it waits until the drawer settles `Closed`
+    /// before fading in.
     pub(in crate::app) fn agent_main_trailing(
         &self,
-        captions: bool,
+        top: crate::app::views::TopChromeState,
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let trailing_controls = captions
+        let trailing_controls = top
+            .captions
             .then(|| window_controls::render(window, cx))
             .flatten();
-        let has_trailing_controls = trailing_controls.is_some();
-        let right_open = !captions;
-        let pad_right = if has_trailing_controls {
+        let show_right_toggle = top.right_phase.is_settled_closed();
+        if !show_right_toggle && trailing_controls.is_none() {
+            return None;
+        }
+        let pad_right = if trailing_controls.is_some() {
             metric::TITLEBAR_CAPTION_ACTIONS_GAP
-        } else if right_open {
-            8.
         } else {
             metric::TITLEBAR_CONTENT_END
         };
@@ -309,14 +312,16 @@ impl WindowChrome {
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
-                .child(
-                    h_flex()
-                        .h_full()
-                        .items_center()
-                        .gap(px(6.))
-                        .pr(px(pad_right))
-                        .child(self.toggle_right_sidebar_button(right_open, cx)),
-                )
+                .when(show_right_toggle, |d| {
+                    d.child(
+                        h_flex()
+                            .h_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .pr(px(pad_right))
+                            .child(self.toggle_right_sidebar_button(cx)),
+                    )
+                })
                 .children(trailing_controls)
                 .into_any_element(),
         )
@@ -335,12 +340,9 @@ impl WindowChrome {
         let trailing_controls = captions
             .then(|| window_controls::render(window, cx))
             .flatten();
-        let has_trailing_controls = trailing_controls.is_some();
-        let right_open = !captions;
-        let pad_right = if has_trailing_controls {
+        let show_right_toggle = self.owners.panes.read(cx).right_phase().is_settled_closed();
+        let pad_right = if trailing_controls.is_some() {
             metric::TITLEBAR_CAPTION_ACTIONS_GAP
-        } else if right_open {
-            8.
         } else {
             metric::TITLEBAR_CONTENT_END
         };
@@ -367,14 +369,16 @@ impl WindowChrome {
                     .flex_1()
                     .min_w(px(metric::TITLEBAR_DRAG_MIN_WIDTH)),
             )
-            .child(
-                h_flex()
-                    .h_full()
-                    .items_center()
-                    .gap(px(6.))
-                    .pr(px(pad_right))
-                    .child(self.toggle_right_sidebar_button(right_open, cx)),
-            )
+            .when(show_right_toggle, |d| {
+                d.child(
+                    h_flex()
+                        .h_full()
+                        .items_center()
+                        .gap(px(6.))
+                        .pr(px(pad_right))
+                        .child(self.toggle_right_sidebar_button(cx)),
+                )
+            })
             .children(trailing_controls)
             .into_any_element()
     }
@@ -580,10 +584,11 @@ pub(in crate::app) fn end_drawer_body(
         0.
     };
     let top_inset = caption_h + drawer_header_h;
+    let left_inset = theme::metric::PEER_DIVIDER_WIDTH;
     Rect::new(
-        auxiliary.x,
+        auxiliary.x + left_inset,
         auxiliary.y + top_inset,
-        auxiliary.w,
+        (auxiliary.w - left_inset).max(0.),
         (auxiliary.h - top_inset).max(0.),
     )
 }
