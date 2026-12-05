@@ -34,6 +34,8 @@ pub use chat_apps::lab_client as lab_chats_client;
 pub use chat_apps::{
     AddFlow, CloudChats, FlowError, NAME_MAX as CHAT_NAME_MAX, Stage as ChatStage,
 };
+#[allow(unused_imports)]
+pub use clients::personal_agent_client;
 pub use clients::{agents_client, billing_client, services_client};
 pub use home_details_cache::{
     CachedFilePreview, CachedProjectAgent, DETAILS_CONCURRENCY, HomeDetailsCache,

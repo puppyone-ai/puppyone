@@ -97,7 +97,10 @@ impl WindowCloud {
                     && crate::features::flags::cloud_enabled(&self.preferences, cx)
                     && crate::features::flags::payments_enabled(&self.preferences, cx);
                 let (label_key, page) = if open_plan {
-                    ("settings.sidebar.seats", crate::features::settings::Page::Plan)
+                    (
+                        "settings.sidebar.seats",
+                        crate::features::settings::Page::Plan,
+                    )
                 } else {
                     (
                         "settings.sidebar.account",
