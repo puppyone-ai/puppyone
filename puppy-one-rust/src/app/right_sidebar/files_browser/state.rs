@@ -118,43 +118,27 @@ impl BrowserNav {
 
     /// Folder path segments beneath the workspace root as `(label, relative_path)`.
     pub fn breadcrumbs(&self) -> Vec<(String, PathBuf)> {
-        let mut out = Vec::new();
-        let mut acc = PathBuf::new();
-        for comp in self.current.components() {
-            if let std::path::Component::Normal(part) = comp {
-                acc.push(part);
-                out.push((part.to_string_lossy().into_owned(), acc.clone()));
-            }
-        }
-        out
+        path_breadcrumbs(&self.current)
     }
+}
 
-    /// Label shown on the `< {folder}` button in the Preview return bar.
-    pub fn preview_return_label(
-        &self,
-        opened_path: &Path,
-        root_name: &str,
-        tree_mode: bool,
-    ) -> String {
-        if tree_mode {
-            return root_name.to_owned();
+/// Breaks a workspace-relative path (folder or file) into cumulative
+/// `(segment_label, relative_path)` crumbs beneath the workspace root.
+pub(in crate::app::right_sidebar) fn path_breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut acc = PathBuf::new();
+    for comp in path.components() {
+        if let std::path::Component::Normal(part) = comp {
+            acc.push(part);
+            out.push((part.to_string_lossy().into_owned(), acc.clone()));
         }
-        if !self.current.as_os_str().is_empty() {
-            return self.folder_title(root_name, false);
-        }
-        opened_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| root_name.to_owned())
     }
+    out
 }
 
 /// Result of collapsing a deep breadcrumb trail (`v3.1.html` "路径太长").
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CollapsedBreadcrumbs {
+pub(in crate::app::right_sidebar) struct CollapsedBreadcrumbs {
     /// Leading ancestor segments collapsed into the clickable `…` menu
     /// (empty when the full trail fits).
     pub hidden: Vec<(String, PathBuf)>,
@@ -165,7 +149,7 @@ pub(super) struct CollapsedBreadcrumbs {
 
 /// Collapses `[root_name, ...crumbs]` into `… › parent › current` whenever the
 /// full trail exceeds `max_visible` segments (matching `v3.1.html` `C2`).
-pub(super) fn collapse_breadcrumbs(
+pub(in crate::app::right_sidebar) fn collapse_breadcrumbs(
     root_name: &str,
     crumbs: &[(String, PathBuf)],
     max_visible: usize,

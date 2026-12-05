@@ -10,9 +10,10 @@ decorations, boxes, selection, caret, IME, pointer, widgets — is ours.
 ```text
 src/file_bench/
 ├── workbench/        Open-document catalog, recursive pane layout, retained local
-│                     workspace/copy runtime, metadata restoration, chrome and find
+│                     workspace/copy runtime (`runtime/{mod,cloud,navigation,poll,retention,
+│                     drops,operations,persistence}.rs`), metadata restoration, chrome and find
 ├── host/             DocumentEditor: the shell's native provider (document protocol),
-│                     pane chrome and find routing for the open viewer
+│                     pane chrome, visibility gating (`ViewerSurface::set_visible`), and find routing
 ├── registry/         Format routing: preset viewer manifest, contributions validated
 │                     against it, the ViewerSurface contract, external viewer packs
 ├── document_session/ Persistence, autosave, external-change reconciliation, model leases
@@ -25,7 +26,8 @@ src/file_bench/
 │   ├── csv/          Structured CSV/TSV table editor on engines::table + engines::view
 │   ├── html/         Interactive / Visual / Source HTML viewer (mod, interact, page, preview, tools, visual)
 │   ├── media/        Video & audio player surface
-│   ├── image/        Raster & sanitized SVG image viewer
+│   ├── image/        Raster, animated (GIF / WebP / APNG via `po-platform::media` + `po-ui::media`),
+│   │                 and restricted SVG image viewer with zoom/pan and visibility pause/resume
 │   ├── pdf/          Tiled PDF reader surface
 │   ├── office/       Bundled Office document viewer/editor
 │   ├── database/     SQLite / tabular database inspector
@@ -72,6 +74,40 @@ Taffy engine runs in-process inside `EditorElement::prepaint`:
   `on_children_prepainted` height-measurement loops in Markdown, forbids no-op
   `window.refresh()` inside `on_children_prepainted`, and enforces that
   `engines/*` never depend upward on `viewers/*` or FileBench host modules.
+
+## Unified Media Pipeline (`po-platform::media` + `po-ui::media`)
+
+All three image consumers — Image Preview (`viewers/image/`), Markdown inline/block
+images (`viewers/markdown/platform/brokers/assets/`), and Agent Chat inline media
+(`features/desktop_agent/ui/agent_markdown/media.rs`) — share one two-layer media
+architecture:
+
+- **`src/platform/media/` (`po-platform::media`, pure codecs — zero GPUI)**:
+  - `sniff.rs`: single magic-byte + hint format sniffer (`PNG`, `APNG` via `acTL`
+    chunk scan, `JPEG`, `GIF`, `WebP`, `AVIF`, `HEIC`, `BMP`, `ICO`, `TIFF`, `SVG`).
+  - `static_decode.rs` + `imageio_mac.rs`: macOS `ImageIO` in-process display-size
+    decoding + EXIF orientation + sRGB conversion, `image` crate fallback, and
+    `/usr/bin/sips` last-resort fallback. All outputs are normalized to
+    **Straight-Alpha BGRA8888** (matching GPUI Metal's `SourceAlpha / OneMinusSourceAlpha`
+    sprite pipeline without double-premultiplication fringes).
+  - `animated_stream.rs`: constant-memory streaming composited decoder for **GIF**,
+    **Animated WebP**, and **APNG** (`try_open_animated`, `decode_animated_bounded`)
+    with browser-standard delay normalization (`<= 10ms -> 100ms`, floor `20ms`).
+  - `svg.rs`: restricted `resvg` / `usvg` rasterizer forbidding external file/network refs.
+  - `quicklook.rs`: timeout-bounded (`<= 400ms`) Quick Look / system icon thumbnails.
+- **`src/ui/media/` (`po-ui::media`, pure GPUI primitives — zero I/O)**:
+  - `playback.rs`: `MediaPlayback` & `MediaFrameSource` driving single-frame and
+    streaming animated playback with double-buffered Metal texture retirement
+    (preventing black flicker during rapid swaps), automatic pause on
+    `!visible || !window_active || reduce_motion`, and deterministic GPU release
+    (`cx.drop_image`) on replacement or drop.
+  - `cache.rs`: generic `ByteBudgetLru<K, V>` enforcing both entry-count and
+    accurate multi-frame resident byte caps.
+- **Visibility Lifecycle (`ViewerSurface::set_visible`)**:
+  - `DocumentEditor::apply_gate` dispatches `surface.set_visible(!self.blocked, cx)`
+    whenever the editor gate changes (Right Drawer close/tab switch, inactive split
+    tab, Homepage, modal dialog, or Cloud Screen), immediately pausing animated
+    playback when occluded and resuming seamlessly when visible again.
 
 ## Retained workbench (partial migration)
 

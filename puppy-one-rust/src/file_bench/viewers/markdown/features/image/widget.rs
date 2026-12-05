@@ -378,6 +378,7 @@ impl LineEmbed for ImageEmbed {
             };
             let content: AnyElement = match shown {
                 Shown::Image(image) => img(ImageSource::Render(image))
+                    .id(("md-image-media", self.line.start * 64 + k))
                     .w(px(b.width))
                     .h(px(b.height))
                     .rounded(px(self.radius))

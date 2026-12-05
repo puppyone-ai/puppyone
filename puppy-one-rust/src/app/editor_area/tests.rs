@@ -1,0 +1,318 @@
+use super::*;
+    use crate::{
+        app::{Shell, bind_keys},
+        documents::Intent,
+        file_bench::workbench::runtime::Runtime,
+        workspace::{Workspace, testing::Memory},
+    };
+    use core::prelude::v1::test;
+    use std::sync::Arc;
+
+    fn setup_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            bind_keys(cx);
+            crate::ui::input::bind_keys(cx);
+            crate::file_bench::engines::view::bind_keys(cx);
+            crate::file_bench::viewers::csv::bind_keys(cx);
+            crate::file_bench::host::bind_keys(cx);
+        });
+        let mut content = None;
+        let (_, cx) = cx.add_window_view(|w, cx| {
+            let view = cx.new(|cx| Shell::new(w, cx));
+            content = Some(view.clone());
+            gpui_kit::base::Root::new(view, w, cx)
+        });
+        let view = content.unwrap();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        (view, cx)
+    }
+
+    fn settle(
+        view: &Entity<Shell>,
+        cx: &mut VisualTestContext,
+        ready: impl Fn(&Shell, &App) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            view.update_in(cx, |s, w, cx| s.receive(w, cx));
+            cx.run_until_parked();
+            if view.read_with(cx, |s, cx| ready(s, cx)) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "shell did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn dp05_hosted_conflict_renders_four_exits_and_compare_modal_and_keep_mine(
+        cx: &mut TestAppContext,
+    ) {
+        let memory = Arc::new(Memory::new("memory://actor/project/"));
+        let ws = Workspace::from_provider(memory.clone()).unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update_in(cx, |s, w, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session.docs.update(cx, |d, _| {
+                let mut rt = Runtime::default();
+                rt.workspace = Some(ws);
+                d.replace(rt);
+                d.begin(Intent::OpenFile("note.md".into()));
+            });
+            s.receive(w, cx);
+        });
+        settle(&view, cx, |s, cx| s.files(cx).opened().is_some());
+
+        // Remote changes while user types locally and saves -> overlapping Cloud conflict!
+        *memory.text.lock().unwrap() = "remote version\n".into();
+        cx.simulate_input("my draft ");
+        view.update_in(cx, |s, w, cx| s.command(Command::Save, w, cx));
+        settle(&view, cx, |s, cx| s.files(cx).cloud_conflict());
+
+        // Verify EditorArea::notices builds the 4-exit notice cleanly.
+        view.read_with(cx, |s, cx| {
+            let rect = crate::geometry::Rect::new(0., 38., 800., 560.);
+            assert!(s.editor.read(cx).notices(rect, 0., cx).is_some());
+        });
+
+        // Exit 1: Compare opens the read-only conflict comparison dialog.
+        view.update_in(cx, |s, w, cx| {
+            s.command(Command::CompareCloudConflict, w, cx);
+        });
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        view.read_with(cx, |s, cx| {
+            assert!(s.editor.read(cx).comparing_conflict);
+            assert!(s.editor.read(cx).conflict_comparison_dialog(cx).is_some());
+        });
+
+        // Exit 2: Keep Mine closes comparison, rebases onto remote, and writes local draft!
+        view.update_in(cx, |s, w, cx| {
+            s.command(Command::KeepLocalCloudDraft, w, cx);
+        });
+        settle(&view, cx, |s, cx| {
+            !s.files(cx).cloud_conflict() && !s.files(cx).saving()
+        });
+        view.read_with(cx, |s, cx| {
+            assert!(!s.editor.read(cx).comparing_conflict);
+        });
+        assert!(memory.text.lock().unwrap().contains("my draft "));
+    }
+
+    #[gpui::test]
+    fn dp04_and_dp31_local_overwrite_undo_and_mixed_line_ending_normalize_in_shell(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("mixed.md"), b"one\r\ntwo\nthree\r").unwrap();
+        std::fs::write(folder.path().join("note.md"), b"alpha\nbeta\n").unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+
+        // 1. DP-31: Mixed line endings open read-only with banner; NormalizeLineEndings thaws & writes.
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("mixed.md".into())));
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("mixed.md"))
+        });
+        assert!(cx.debug_bounds("document-readonly-banner").is_some());
+        assert!(cx.debug_bounds("normalize-line-endings-button").is_some());
+        view.update(cx, |s, cx| {
+            let id = s.files(cx).document.as_ref().unwrap().id.clone();
+            let front = s.editor.read(cx).front.clone();
+            front.update(cx, |_, cx| {
+                cx.emit(ClientMessage::NormalizeLineEndings { id });
+            });
+        });
+        cx.run_until_parked();
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.flush_pending_auto_save());
+        });
+        settle(&view, cx, |s, cx| !s.files(cx).saving());
+        assert!(cx.debug_bounds("document-readonly-banner").is_none());
+        assert_eq!(
+            std::fs::read(folder.path().join("mixed.md")).unwrap(),
+            b"one\ntwo\nthree\n"
+        );
+        // TODO-48: ReferencesChanged refreshes open hosts cleanly without panicking or dropping state.
+        view.update_in(cx, |s, w, cx| {
+            s.explorer_session_event(
+                &crate::app::explorer::SessionEvent::ReferencesChanged,
+                w,
+                cx,
+            );
+        });
+
+        // 2. DP-04: Overlapping disk overwrite surfaces neutral notice and Command::Undo restores local draft.
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("note.md".into())));
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("note.md"))
+        });
+        cx.simulate_input("MINE ");
+        std::fs::write(folder.path().join("note.md"), "DISK\nbeta\n").unwrap();
+        view.update_in(cx, |s, w, cx| {
+            s.command(Command::Save, w, cx);
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx).local_overwrite_notice.is_some()
+        });
+        view.update_in(cx, |s, w, cx| {
+            s.command(Command::Undo, w, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |s, cx| {
+            assert!(s.files(cx).local_overwrite_notice.is_none());
+            assert!(
+                s.editor
+                    .read(cx)
+                    .front
+                    .read(cx)
+                    .text(cx)
+                    .unwrap_or_default()
+                    .contains("MINE ")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn wb21_external_finder_drop_prompts_and_executes_copy_to_workspace_and_open_file_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::file_bench::workbench::layout::{Direction, Placement};
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("inside.md"), "inside\n").unwrap();
+        let ext_a = outside.path().join("external_a.md");
+        let ext_b = outside.path().join("external_b.md");
+        std::fs::write(&ext_a, "outside alpha\n").unwrap();
+        std::fs::write(&ext_b, "outside beta\n").unwrap();
+
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("inside.md".into())));
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("inside.md"))
+        });
+
+        let active_pane = view.read_with(cx, |s, cx| {
+            s.files(cx).state().unwrap().layout.active.clone()
+        });
+
+        // 1. Drop outside file `external_a.md` -> opens WB-21 delivery prompt dialog.
+        view.update(cx, |s, cx| {
+            let paths = ExternalPaths(vec![ext_a.clone()].into());
+            let handled = s.editor.update(cx, |e, cx| {
+                e.handle_external_paths_drop(
+                    &paths,
+                    &active_pane,
+                    Direction::Horizontal,
+                    Placement::Second,
+                    cx,
+                )
+            });
+            assert!(handled);
+        });
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        view.read_with(cx, |s, cx| {
+            assert!(s.editor.read(cx).pending_external_drop.is_some());
+            assert!(s.editor.read(cx).external_drop_dialog(cx).is_some());
+        });
+        assert!(cx.debug_bounds("external-file-drop-body").is_some());
+
+        // Choice A: "Copy to Workspace" imports into workspace root and opens in pane!
+        view.update_in(cx, |s, w, cx| {
+            s.editor.update(cx, |e, cx| {
+                e.confirm_external_drop_copy_to_workspace(w, cx);
+            });
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("external_a.md"))
+        });
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join("external_a.md")).unwrap(),
+            "outside alpha\n"
+        );
+        view.read_with(cx, |s, cx| {
+            assert!(s.editor.read(cx).pending_external_drop.is_none());
+        });
+
+        // 2. Drop outside file `external_b.md` -> Choice B: "Open in File Window".
+        let initial_windows = cx.read(|app| app.windows().len());
+        view.update(cx, |s, cx| {
+            let paths = ExternalPaths(vec![ext_b.clone()].into());
+            let handled = s.editor.update(cx, |e, cx| {
+                e.handle_external_paths_drop(
+                    &paths,
+                    &active_pane,
+                    Direction::Horizontal,
+                    Placement::Second,
+                    cx,
+                )
+            });
+            assert!(handled);
+        });
+        view.update(cx, |s, cx| {
+            s.editor.update(cx, |e, cx| {
+                e.confirm_external_drop_open_file_window(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(!folder.path().join("external_b.md").exists());
+        assert_eq!(cx.read(|app| app.windows().len()), initial_windows + 1);
+    }

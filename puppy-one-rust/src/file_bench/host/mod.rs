@@ -1284,10 +1284,12 @@ impl DocumentEditor {
                     || s.read_only_large.is_some()
             });
         let (dark, scale) = (self.dark, self.scale);
+        let visible = !self.blocked;
         let mut panicked = None;
         if let Some(surface) = &self.surface
             && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
-                surface.apply(read_only, dark, scale, window, cx)
+                surface.apply(read_only, dark, scale, window, cx);
+                surface.set_visible(visible, cx);
             }))
         {
             panicked = Some(panic_payload_summary(payload));

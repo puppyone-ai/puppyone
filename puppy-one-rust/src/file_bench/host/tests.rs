@@ -1984,3 +1984,120 @@ fn html_pane_handle_wakes_over_webview_reports_cutout_and_switches_to_source(
         );
     }
 }
+
+#[gpui::test]
+fn image_surface_survives_host_gate_toggles_without_faulting(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([40, 120, 210, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(dir.path().join("logo.png"), png.into_inner()).unwrap();
+    let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+    let resource = ws.resource(std::path::Path::new("logo.png")).unwrap();
+
+    let (view, _messages, cx) = setup_with(cx, "doc-init", Some(ws.clone()), "init.txt", "");
+    let open_img = HostMessage::OpenResource {
+        id: "img-gate".into(),
+        name: "logo.png".into(),
+        path: resource,
+    };
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&open_img, w, cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |v, w, cx| {
+        assert_eq!(v.session.as_ref().unwrap().viewer.id, "image-preview");
+        v.gate(true, false, w, cx);
+        assert!(!v.is_faulted());
+        v.gate(false, true, w, cx);
+        assert!(!v.is_faulted());
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    view.read_with(cx, |v, _| assert!(!v.is_faulted()));
+}
+
+#[gpui::test]
+fn host_gate_toggles_pause_and_resume_animated_image_surface(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let mut gif = Vec::new();
+    {
+        let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
+        let f0 = image::Frame::from_parts(
+            image::RgbaImage::from_pixel(12, 12, image::Rgba([220, 40, 20, 255])),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(30, 1),
+        );
+        let f1 = image::Frame::from_parts(
+            image::RgbaImage::from_pixel(12, 12, image::Rgba([20, 60, 220, 255])),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(30, 1),
+        );
+        enc.encode_frames([f0, f1]).unwrap();
+    }
+    std::fs::write(dir.path().join("spin.gif"), &gif).unwrap();
+    let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+    let resource = ws.resource(std::path::Path::new("spin.gif")).unwrap();
+
+    let (view, _messages, cx) = setup_with(cx, "doc-init", Some(ws.clone()), "init.txt", "");
+    cx.update(|w, cx| {
+        w.activate_window();
+        cx.set_reduce_motion(false);
+    });
+    let open_gif = HostMessage::OpenResource {
+        id: "gif-gate".into(),
+        name: "spin.gif".into(),
+        path: resource,
+    };
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&open_gif, w, cx);
+        v.gate(false, false, w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let img_view = view.read_with(cx, |v, _| {
+        v.surface
+            .as_ref()
+            .unwrap()
+            .as_test_probe()
+            .unwrap()
+            .image_preview()
+            .unwrap()
+    });
+    while !img_view.read_with(cx, |v, _| v.playback_state_for_tests().0) {
+        cx.run_until_parked();
+        assert!(std::time::Instant::now() < deadline, "gif stream did not start");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    assert!(img_view.read_with(cx, |v, _| v.playback_state_for_tests().1));
+    cx.executor().advance_clock(std::time::Duration::from_millis(45));
+    cx.run_until_parked();
+    let ticks_before = img_view.read_with(cx, |v, _| v.playback_state_for_tests().2);
+    assert!(ticks_before >= 1, "active gated GIF should advance frames");
+
+    // Blocking the host (e.g. closing Right Drawer or switching tabs) pauses the GIF.
+    view.update_in(cx, |v, w, cx| v.gate(true, false, w, cx));
+    assert!(!img_view.read_with(cx, |v, _| v.playback_state_for_tests().1));
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(
+        img_view.read_with(cx, |v, _| v.playback_state_for_tests().2),
+        ticks_before,
+        "blocked host must pause animated surface playback"
+    );
+
+    // Unblocking resumes playback smoothly.
+    view.update_in(cx, |v, w, cx| v.gate(false, false, w, cx));
+    assert!(img_view.read_with(cx, |v, _| v.playback_state_for_tests().1));
+    cx.executor().advance_clock(std::time::Duration::from_millis(45));
+    cx.run_until_parked();
+    assert!(
+        img_view.read_with(cx, |v, _| v.playback_state_for_tests().2) > ticks_before,
+        "unblocked host must resume animated surface playback"
+    );
+}

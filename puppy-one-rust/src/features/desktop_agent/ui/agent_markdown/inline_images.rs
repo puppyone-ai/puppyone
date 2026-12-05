@@ -13,7 +13,6 @@ use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::SystemTime;
 
 /// Renders a standalone workspace image paragraph (`![alt](assets/img.png)`).
@@ -250,6 +249,7 @@ fn render_inline_image_card(
     let click_path = display_path.clone();
     let open_file = cx.on_open_file.clone();
     let id = SharedString::from(format!("{}:{path}:image", cx.key));
+    let img_id = SharedString::from(format!("{}:{path}:image-media", cx.key));
     let selector = format!(
         "agent-markdown-image:{}",
         if alt.is_empty() {
@@ -281,6 +281,7 @@ fn render_inline_image_card(
         })
         .child(
             img(source)
+                .id(img_id)
                 .max_w_full()
                 .max_h(px(300.))
                 .object_fit(ObjectFit::Contain),
@@ -318,22 +319,7 @@ fn load_cached_image(path: &Path, cx: &mut Context<'_>, node_path: &str) -> Opti
 }
 
 fn build_image_source(path: &Path) -> Option<ImageSource> {
-    let is_svg = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-    if is_svg {
-        let bytes = std::fs::read(path).ok()?;
-        let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-        let buf = image::RgbaImage::from_raw(
-            raster.pixel_width,
-            raster.pixel_height,
-            raster.bgra,
-        )?;
-        Some(ImageSource::Render(Arc::new(RenderImage::new(vec![
-            image::Frame::new(buf),
-        ]))))
-    } else {
-        Some(ImageSource::from(path.to_path_buf()))
-    }
+    let bytes = std::fs::read(path).ok()?;
+    let hint = path.to_string_lossy();
+    super::media::decode_image_bytes(&hint, &bytes)
 }

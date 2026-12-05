@@ -103,6 +103,10 @@ pub trait SurfaceTestProbe {
         None
     }
     #[cfg(test)]
+    fn image_preview(&self) -> Option<gpui::Entity<crate::file_bench::viewers::image::ImagePreview>> {
+        None
+    }
+    #[cfg(test)]
     fn html_visual_deliver(&self, _body: &str) -> bool {
         false
     }
@@ -207,6 +211,11 @@ pub trait ViewerSurface {
         _cx: &mut App,
     ) {
     }
+    /// Notifies the surface whether it is currently visible to the user
+    /// (active pane/tab, drawer open, not covered by Homepage or a modal),
+    /// allowing animated viewers to pause timers and background decoding
+    /// while hidden.
+    fn set_visible(&self, _visible: bool, _cx: &mut App) {}
     /// `--po-editor-chrome-inset-block-start`: the host's chrome floats over
     /// the top `top` points (a file window's title bar or a headerless pane).
     fn set_chrome_inset(&self, _top: f32, _cx: &mut App) {}

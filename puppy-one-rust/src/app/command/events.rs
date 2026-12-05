@@ -1780,6 +1780,7 @@ impl Shell {
                 self.constrain_window(window, cx);
                 self.push_explorer_host(window, cx);
                 self.guard_cloud_history(cx);
+                self.gate_editors(window, cx);
             }
             PaneEvent::PulledOut => self.sidebar.update(cx, |s, cx| s.pulled_out(cx)),
         }

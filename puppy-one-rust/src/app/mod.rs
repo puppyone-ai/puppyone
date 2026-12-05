@@ -309,6 +309,8 @@ impl Shell {
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
             .detach();
+        cx.observe_in(&s.sidebar, window, |s, _, w, cx| s.gate_editors(w, cx))
+            .detach();
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
@@ -766,26 +768,14 @@ impl Render for Shell {
             root = root.child(at(self.frame.layout.header).child(self.chrome.clone()));
         }
         if (!home && !file) || (file && !opening && html_chat_shown) {
-            root = root.children(panes::edges(
-                &self.panes,
-                &panes,
-                w,
-                rail,
-                !file && is_agent,
-                window,
-                cx,
-            ));
+            root = root.children(panes::edges(&self.panes, &panes, w, rail, !file && is_agent, window, cx));
         }
         root = root.children(flying);
         if !home && !opening {
             let end = w - self.frame.layout.editor.right();
             let folder = self.folder_notices(cx);
             let project = self.session.project.downgrade();
-            let proj_notices =
-                self.session
-                    .project
-                    .read(cx)
-                    .notices(editor_body, end, folder, project);
+            let proj_notices = self.session.project.read(cx).notices(editor_body, end, folder, project);
             let (ew, session) = (self.frame.layout.explorer.w, &self.explorer.session);
             root = root
                 .children(proj_notices)

@@ -17,6 +17,7 @@ pub mod input;
 pub mod layout;
 pub mod livery;
 pub mod loading;
+pub mod media;
 pub mod moments;
 pub mod motion;
 pub mod native_surface;

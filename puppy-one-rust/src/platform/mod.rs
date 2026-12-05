@@ -38,6 +38,7 @@ pub mod local_agent_setup;
 pub mod local_computers;
 pub mod local_ipc;
 pub mod locale_format;
+pub mod media;
 pub mod office;
 pub mod os;
 pub mod paths;

@@ -8,11 +8,14 @@
 //! Also decodes inline base64 [`ActivityMedia`] payloads returned directly by
 //! sandboxed/MCP tools (e.g. browser screenshots or generated plots).
 use super::reference::strip_file_line_anchor;
-use crate::agent::contract::dto::ActivityMedia;
-use crate::workspace::Workspace;
+use crate::{
+    agent::contract::dto::ActivityMedia,
+    platform::media::{self, MAX_ANIMATION_FRAMES, SniffedMediaFormat, sniff_format_with_hint},
+    ui::media::{ByteBudgetLru, render_image_from_bgra, render_image_from_frames},
+    workspace::Workspace,
+};
 use base64::Engine as _;
-use gpui::{App, Image, ImageFormat, ImageSource, RenderImage};
-use std::collections::{HashMap, VecDeque};
+use gpui::{App, ImageSource, RenderImage};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -22,8 +25,13 @@ pub const MAX_CHAT_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// Maximum HTML artifact source fetched across Channel 2 for Chat snapshot cards (256 KiB).
 pub const MAX_CHAT_HTML_BYTES: usize = 256 * 1024;
 const MAX_WORKSPACE_CACHE_ENTRIES: usize = 128;
+const MAX_WORKSPACE_CACHE_BYTES: usize = 48 * 1024 * 1024;
 const MAX_WORKSPACE_TEXT_CACHE_ENTRIES: usize = 64;
+const MAX_WORKSPACE_TEXT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_INLINE_CACHE_ENTRIES: usize = 64;
+const MAX_INLINE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SINGLE_CHAT_IMAGE_DECODED_BYTES: usize = 12 * 1024 * 1024;
+const CHAT_DISPLAY_MAX_PX: u32 = 1024;
 
 type AssetLoader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
@@ -101,21 +109,17 @@ impl WorkspaceMediaSource {
     }
 }
 
-/// Thread-safe decoded image stored in the bounded LRU caches and returned
-/// across `cx.background_executor()`, converted cheaply to [`ImageSource`] on
-/// the UI thread.
+/// Thread-safe decoded Straight-BGRA image stored in the byte-budgeted LRU
+/// caches and returned across `cx.background_executor()`.
 #[derive(Clone)]
-enum CachedImage {
-    Encoded(Arc<Image>),
-    Rendered(Arc<RenderImage>),
+struct CachedImage {
+    image: Arc<RenderImage>,
+    bytes: usize,
 }
 
 impl CachedImage {
     fn to_image_source(&self) -> ImageSource {
-        match self {
-            Self::Encoded(img) => ImageSource::from(img.clone()),
-            Self::Rendered(img) => ImageSource::Render(img.clone()),
-        }
+        ImageSource::Render(self.image.clone())
     }
 }
 
@@ -132,6 +136,20 @@ impl CachedLoadState {
             Self::Pending => MediaLoadState::Pending,
             Self::Ready(img) => MediaLoadState::Ready(img.to_image_source()),
             Self::Missing => MediaLoadState::Missing,
+        }
+    }
+
+    fn resident_bytes(&self) -> usize {
+        match self {
+            Self::Ready(img) => img.bytes.max(1),
+            Self::Pending | Self::Missing => 64,
+        }
+    }
+
+    fn into_render_image(self) -> Option<Arc<RenderImage>> {
+        match self {
+            Self::Ready(img) => Some(img.image),
+            Self::Pending | Self::Missing => None,
         }
     }
 }
@@ -265,7 +283,20 @@ fn extension_lower(path: &str) -> Option<String> {
 pub(crate) fn is_renderable_image_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
+        "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "heic"
+            | "heif"
+            | "bmp"
+            | "ico"
+            | "tif"
+            | "tiff"
+            | "svg"
     )
 }
 
@@ -273,9 +304,9 @@ pub(crate) fn is_renderable_html_ext(ext: &str) -> bool {
     matches!(ext, "html" | "htm")
 }
 
-/// Decodes raw image bytes into a GPUI [`ImageSource`], handling both raster
-/// formats (`png`, `jpeg`, `gif`, `webp`, `bmp`, `ico`, `tiff`) and vector SVG
-/// (rasterized at 2x scale via `platform::svg`).
+/// Decodes raw image bytes into a GPUI [`ImageSource`] through the unified
+/// `po-platform::media` + `po-ui::media` pipeline (PNG, JPEG, GIF, Animated
+/// WebP, APNG, AVIF, HEIC, BMP, ICO, TIFF, and restricted SVG).
 #[allow(dead_code)]
 pub fn decode_image_bytes(hint: &str, bytes: &[u8]) -> Option<ImageSource> {
     decode_cached_image(hint, bytes).map(|img| img.to_image_source())
@@ -285,77 +316,37 @@ fn decode_cached_image(hint: &str, bytes: &[u8]) -> Option<CachedImage> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES {
         return None;
     }
-    let format = detect_image_format(hint, bytes)?;
-    if format == ImageFormat::Svg {
-        let raster = crate::platform::svg::rasterize_svg(bytes, 2.0).ok()?;
-        let buf = image::RgbaImage::from_raw(
-            raster.pixel_width,
-            raster.pixel_height,
-            raster.bgra,
-        )?;
-        return Some(CachedImage::Rendered(Arc::new(RenderImage::new(vec![
-            image::Frame::new(buf),
-        ]))));
+    let format = sniff_format_with_hint(hint, bytes)?;
+    if format == SniffedMediaFormat::Svg {
+        let raster = media::svg::rasterize_svg(bytes, 2.0).ok()?;
+        let decoded_bytes = raster.bgra.len().max(1);
+        let image =
+            render_image_from_bgra(raster.pixel_width, raster.pixel_height, raster.bgra, 0)?;
+        return Some(CachedImage {
+            image,
+            bytes: decoded_bytes,
+        });
     }
-    Some(CachedImage::Encoded(Arc::new(Image::from_bytes(
-        format,
-        bytes.to_vec(),
-    ))))
-}
-
-fn detect_image_format(hint: &str, bytes: &[u8]) -> Option<ImageFormat> {
-    // 1. Magic byte sniffing takes precedence for raster formats so misnamed
-    //    files or generic hints still decode safely.
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        return Some(ImageFormat::Png);
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some(ImageFormat::Jpeg);
-    }
-    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return Some(ImageFormat::Gif);
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some(ImageFormat::Webp);
-    }
-    if bytes.starts_with(b"BM") {
-        return Some(ImageFormat::Bmp);
-    }
-    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
-        return Some(ImageFormat::Ico);
-    }
-
-    // 2. Hint-based detection (MIME type or filename extension).
-    let lower = hint.trim().to_ascii_lowercase();
-    if lower == "image/svg+xml" || lower.ends_with(".svg") || looks_like_svg(bytes) {
-        return Some(ImageFormat::Svg);
-    }
-    match lower.as_str() {
-        "image/png" => Some(ImageFormat::Png),
-        "image/jpeg" | "image/jpg" => Some(ImageFormat::Jpeg),
-        "image/gif" => Some(ImageFormat::Gif),
-        "image/webp" => Some(ImageFormat::Webp),
-        "image/bmp" => Some(ImageFormat::Bmp),
-        "image/x-icon" | "image/vnd.microsoft.icon" => Some(ImageFormat::Ico),
-        "image/tiff" => Some(ImageFormat::Tiff),
-        _ => match extension_lower(&lower).as_deref() {
-            Some("png") => Some(ImageFormat::Png),
-            Some("jpg" | "jpeg") => Some(ImageFormat::Jpeg),
-            Some("gif") => Some(ImageFormat::Gif),
-            Some("webp") => Some(ImageFormat::Webp),
-            Some("bmp") => Some(ImageFormat::Bmp),
-            Some("ico") => Some(ImageFormat::Ico),
-            Some("tif" | "tiff") => Some(ImageFormat::Tiff),
-            _ => None,
-        },
-    }
-}
-
-fn looks_like_svg(bytes: &[u8]) -> bool {
-    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(512)]).unwrap_or("");
-    let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
-    trimmed.starts_with("<svg")
-        || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
+    let decoded = media::decode_for_preview(
+        Arc::from(bytes.to_vec()),
+        Some(hint),
+        MAX_CHAT_IMAGE_BYTES,
+        CHAT_DISPLAY_MAX_PX,
+        MAX_ANIMATION_FRAMES,
+        MAX_SINGLE_CHAT_IMAGE_DECODED_BYTES,
+    )
+    .ok()?;
+    let decoded_bytes = decoded.total_bytes().max(1);
+    let image = render_image_from_frames(
+        decoded
+            .frames
+            .into_iter()
+            .map(|f| (f.width, f.height, f.bgra, f.delay_ms)),
+    )?;
+    Some(CachedImage {
+        image,
+        bytes: decoded_bytes,
+    })
 }
 
 /// Decodes an inline [`ActivityMedia`] base64 image block into a cached GPUI
@@ -372,7 +363,7 @@ pub fn decode_activity_media(media: &ActivityMedia) -> Option<ImageSource> {
     if let Ok(mut guard) = cache.lock()
         && let Some(hit) = guard.get(&key)
     {
-        return hit.map(|img| img.to_image_source());
+        return hit.as_ref().map(CachedImage::to_image_source);
     }
 
     let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
@@ -381,8 +372,9 @@ pub fn decode_activity_media(media: &ActivityMedia) -> Option<ImageSource> {
         .ok()
         .and_then(|bytes| decode_cached_image(&media.mime_type, &bytes));
 
+    let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, decoded.clone());
+        let _ = guard.insert(key, decoded.clone(), resident);
     }
     decoded.map(|img| img.to_image_source())
 }
@@ -410,12 +402,13 @@ pub fn decode_inline_svg(svg_source: &str) -> Option<ImageSource> {
     if let Ok(mut guard) = cache.lock()
         && let Some(hit) = guard.get(&key)
     {
-        return hit.map(|img| img.to_image_source());
+        return hit.as_ref().map(CachedImage::to_image_source);
     }
 
     let decoded = decode_cached_image("image/svg+xml", trimmed.as_bytes());
+    let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, decoded.clone());
+        let _ = guard.insert(key, decoded.clone(), resident);
     }
     decoded.map(|img| img.to_image_source())
 }
@@ -434,17 +427,7 @@ pub fn decode_activity_media_bytes(media: &ActivityMedia) -> Option<(&'static st
     if bytes.is_empty() || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES {
         return None;
     }
-    let ext = match detect_image_format(&media.mime_type, &bytes)? {
-        ImageFormat::Png => "png",
-        ImageFormat::Jpeg => "jpg",
-        ImageFormat::Gif => "gif",
-        ImageFormat::Webp => "webp",
-        ImageFormat::Bmp => "bmp",
-        ImageFormat::Ico => "ico",
-        ImageFormat::Svg => "svg",
-        ImageFormat::Tiff => "tiff",
-        _ => return None,
-    };
+    let ext = sniff_format_with_hint(&media.mime_type, &bytes)?.canonical_extension();
     Some((ext, bytes))
 }
 
@@ -456,7 +439,20 @@ pub fn materialize_inline_preview_file(extension: &str, bytes: &[u8]) -> Option<
     let ext = extension.trim().trim_start_matches('.').to_ascii_lowercase();
     if !matches!(
         ext.as_str(),
-        "html" | "htm" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tiff"
+        "html"
+            | "htm"
+            | "svg"
+            | "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "heic"
+            | "bmp"
+            | "ico"
+            | "tiff"
     ) || bytes.is_empty()
         || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES
     {
@@ -486,9 +482,9 @@ pub fn get_workspace_text(
             return TextLoadState::Missing;
         };
         if let Some(state) = guard.get(&cache_key) {
-            return state;
+            return state.clone();
         }
-        guard.insert(cache_key.clone(), TextLoadState::Pending);
+        let _ = guard.insert(cache_key.clone(), TextLoadState::Pending, 64);
     }
 
     let loader = source.loader.clone();
@@ -507,12 +503,15 @@ pub fn get_workspace_text(
             })
             .await;
 
-        let next_state = match loaded {
-            Some(text) => TextLoadState::Ready(text),
-            None => TextLoadState::Missing,
+        let (next_state, bytes) = match loaded {
+            Some(text) => {
+                let len = text.len().max(1);
+                (TextLoadState::Ready(text), len)
+            }
+            None => (TextLoadState::Missing, 64),
         };
         if let Ok(mut guard) = workspace_text_cache().lock() {
-            guard.insert(key_for_task, next_state);
+            let _ = guard.insert(key_for_task, next_state, bytes);
         }
         let _ = cx.update(|cx| cx.refresh_windows());
     })
@@ -537,9 +536,9 @@ pub fn get_workspace_image(
             return MediaLoadState::Missing;
         };
         if let Some(state) = guard.get(&cache_key) {
-            return state.into_public();
+            return state.clone().into_public();
         }
-        guard.insert(cache_key.clone(), CachedLoadState::Pending);
+        let _ = guard.insert(cache_key.clone(), CachedLoadState::Pending, 64);
     }
 
     let loader = source.loader.clone();
@@ -558,81 +557,54 @@ pub fn get_workspace_image(
             Some(img) => CachedLoadState::Ready(img),
             None => CachedLoadState::Missing,
         };
-        if let Ok(mut guard) = workspace_media_cache().lock() {
-            guard.insert(key_for_task, next_state);
-        }
-        let _ = cx.update(|cx| cx.refresh_windows());
+        let resident = next_state.resident_bytes();
+        let evicted = if let Ok(mut guard) = workspace_media_cache().lock() {
+            guard.insert(key_for_task, next_state, resident)
+        } else {
+            Vec::new()
+        };
+        let _ = cx.update(|cx| {
+            for state in evicted {
+                if let Some(img) = state.into_render_image() {
+                    cx.drop_image(img, None);
+                }
+            }
+            cx.refresh_windows();
+        });
     })
     .detach();
 
     MediaLoadState::Pending
 }
 
-/// Simple bounded LRU cache keyed by `String`.
-struct BoundedLru<V: Clone> {
-    capacity: usize,
-    map: HashMap<String, V>,
-    order: VecDeque<String>,
+fn workspace_media_cache() -> &'static Mutex<ByteBudgetLru<String, CachedLoadState>> {
+    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, CachedLoadState>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(ByteBudgetLru::new(
+            MAX_WORKSPACE_CACHE_ENTRIES,
+            MAX_WORKSPACE_CACHE_BYTES,
+        ))
+    })
 }
 
-impl<V: Clone> BoundedLru<V> {
-    fn new(capacity: usize) -> Self {
-        Self {
-            capacity: capacity.max(1),
-            map: HashMap::new(),
-            order: VecDeque::new(),
-        }
-    }
-
-    fn get(&mut self, key: &str) -> Option<V> {
-        let value = self.map.get(key).cloned()?;
-        self.touch(key);
-        Some(value)
-    }
-
-    fn insert(&mut self, key: String, value: V) {
-        if self.map.contains_key(&key) {
-            self.map.insert(key.clone(), value);
-            self.touch(&key);
-            return;
-        }
-        while self.map.len() >= self.capacity {
-            if let Some(oldest) = self.order.pop_front() {
-                self.map.remove(&oldest);
-            } else {
-                break;
-            }
-        }
-        self.order.push_back(key.clone());
-        self.map.insert(key, value);
-    }
-
-    fn touch(&mut self, key: &str) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
-        }
-        self.order.push_back(key.to_owned());
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.map.len()
-    }
+fn workspace_text_cache() -> &'static Mutex<ByteBudgetLru<String, TextLoadState>> {
+    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, TextLoadState>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(ByteBudgetLru::new(
+            MAX_WORKSPACE_TEXT_CACHE_ENTRIES,
+            MAX_WORKSPACE_TEXT_CACHE_BYTES,
+        ))
+    })
 }
 
-fn workspace_media_cache() -> &'static Mutex<BoundedLru<CachedLoadState>> {
-    static CACHE: OnceLock<Mutex<BoundedLru<CachedLoadState>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BoundedLru::new(MAX_WORKSPACE_CACHE_ENTRIES)))
-}
-
-fn workspace_text_cache() -> &'static Mutex<BoundedLru<TextLoadState>> {
-    static CACHE: OnceLock<Mutex<BoundedLru<TextLoadState>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BoundedLru::new(MAX_WORKSPACE_TEXT_CACHE_ENTRIES)))
-}
-
-fn inline_media_cache() -> &'static Mutex<BoundedLru<Option<CachedImage>>> {
-    static CACHE: OnceLock<Mutex<BoundedLru<Option<CachedImage>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BoundedLru::new(MAX_INLINE_CACHE_ENTRIES)))
+fn inline_media_cache() -> &'static Mutex<ByteBudgetLru<String, Option<CachedImage>>> {
+    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, Option<CachedImage>>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(ByteBudgetLru::new(
+            MAX_INLINE_CACHE_ENTRIES,
+            MAX_INLINE_CACHE_BYTES,
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -751,19 +723,43 @@ mod tests {
 
     #[test]
     fn bounded_lru_evicts_oldest_entries_beyond_capacity() {
-        let mut cache = BoundedLru::new(3);
-        cache.insert("a".into(), 1);
-        cache.insert("b".into(), 2);
-        cache.insert("c".into(), 3);
+        let mut cache = ByteBudgetLru::new(3, 1024);
+        cache.insert("a".to_owned(), 1, 10);
+        cache.insert("b".to_owned(), 2, 10);
+        cache.insert("c".to_owned(), 3, 10);
         // Touch `a` so `b` becomes least-recently-used.
-        assert_eq!(cache.get("a"), Some(1));
-        cache.insert("d".into(), 4);
+        assert_eq!(cache.get(&"a".to_owned()), Some(&1));
+        cache.insert("d".to_owned(), 4, 10);
 
         assert_eq!(cache.len(), 3);
-        assert_eq!(cache.get("b"), None);
-        assert_eq!(cache.get("a"), Some(1));
-        assert_eq!(cache.get("c"), Some(3));
-        assert_eq!(cache.get("d"), Some(4));
+        assert_eq!(cache.get(&"b".to_owned()), None);
+        assert_eq!(cache.get(&"a".to_owned()), Some(&1));
+        assert_eq!(cache.get(&"c".to_owned()), Some(&3));
+        assert_eq!(cache.get(&"d".to_owned()), Some(&4));
+    }
+
+    #[test]
+    fn decode_image_bytes_decodes_multiframe_gif_via_unified_pipeline() {
+        let mut raw = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut raw);
+            let f0 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([220, 40, 20, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            );
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([20, 40, 220, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            );
+            enc.encode_frames([f0, f1]).unwrap();
+        }
+        let decoded = decode_cached_image("anim.gif", &raw).expect("gif decodes");
+        assert_eq!(decoded.image.frame_count(), 2);
+        assert_eq!(decoded.bytes, 2 * 4 * 4 * 4);
     }
 
     #[test]

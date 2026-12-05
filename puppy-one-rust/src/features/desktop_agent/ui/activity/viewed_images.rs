@@ -297,6 +297,7 @@ pub fn render_viewed_images_strip(
             continue;
         };
         let id = SharedString::from(format!("{scope_key}:inline-media:{idx}:{media_key}"));
+        let img_id = SharedString::from(format!("{scope_key}:inline-media-img:{idx}:{media_key}"));
         let alt = media.alt.clone().unwrap_or_else(|| "image".into());
         let selector = format!("agent-activity-media:{alt}");
         let open = open_file.clone();
@@ -327,6 +328,7 @@ pub fn render_viewed_images_strip(
                 })
                 .child(
                     img(image_source)
+                        .id(img_id)
                         .max_w(px(THUMB_MAX_WIDTH))
                         .max_h(px(THUMB_MAX_HEIGHT))
                         .object_fit(ObjectFit::Contain),
@@ -364,6 +366,7 @@ fn render_workspace_image_card(
     a: &AgentTheme,
 ) -> AnyElement {
     let id = SharedString::from(format!("{scope_key}:viewed-img:{idx}"));
+    let img_id = SharedString::from(format!("{scope_key}:viewed-img-media:{idx}"));
     let selector = format!("agent-viewed-image:{rel_path}");
     let click_path = rel_path.clone();
     let tip = format!(
@@ -386,6 +389,7 @@ fn render_workspace_image_card(
         })
         .child(
             img(image_source)
+                .id(img_id)
                 .max_w(px(THUMB_MAX_WIDTH))
                 .max_h(px(THUMB_MAX_HEIGHT))
                 .object_fit(ObjectFit::Contain),

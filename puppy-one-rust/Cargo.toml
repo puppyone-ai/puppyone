@@ -89,7 +89,7 @@ regex = "1.13.1"
 similar = "2.7"
 notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
 # Feedback screenshots: sniffed, decoded and re-encoded (src/platform/feedback.rs).
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tempfile = "3"
 pdfium-render = { version = "=0.9.4", default-features = false, features = ["pdfium_latest", "thread_safe", "image_025"] }
 rusqlite = { version = "0.37", features = ["bundled"] }

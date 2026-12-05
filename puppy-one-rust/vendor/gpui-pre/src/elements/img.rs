@@ -323,14 +323,24 @@ impl Element for Img {
                                         let current_time = Instant::now();
                                         if let Some(last_frame_time) = state.last_frame_time {
                                             let elapsed = current_time - last_frame_time;
-                                            let frame_duration =
+                                            let raw_duration =
                                                 Duration::from(data.delay(state.frame_index));
+                                            // Normalize <=10ms delays to 100ms per browser GIF/APNG/WebP spec
+                                            // and enforce a 20ms floor to prevent 120fps strobe flicker.
+                                            let frame_duration =
+                                                if raw_duration <= Duration::from_millis(10) {
+                                                    Duration::from_millis(100)
+                                                } else {
+                                                    raw_duration.max(Duration::from_millis(20))
+                                                };
 
                                             if elapsed >= frame_duration {
                                                 state.frame_index =
                                                     (state.frame_index + 1) % frame_count;
+                                                let overshoot = (elapsed - frame_duration)
+                                                    .min(frame_duration / 2);
                                                 state.last_frame_time =
-                                                    Some(current_time - (elapsed - frame_duration));
+                                                    Some(current_time - overshoot);
                                             }
                                         } else {
                                             state.last_frame_time = Some(current_time);

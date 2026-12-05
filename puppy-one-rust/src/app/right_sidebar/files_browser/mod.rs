@@ -16,6 +16,7 @@ mod reflow;
 mod state;
 mod views;
 
+pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs};
 use self::{
     reflow::GridReflow,
     state::{BrowserNav, DirectoryCache, SearchCache},
@@ -76,6 +77,9 @@ pub(super) struct FilesBrowser {
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
+    /// Recently backed-out file preview so clicking `>` Forward in `Files`
+    /// jumps straight back into that opened document.
+    forward_file: Option<PathBuf>,
     hosted_project: Option<String>,
     dir_cache: DirectoryCache,
     search_cache: SearchCache,
@@ -114,6 +118,7 @@ impl FilesBrowser {
         cx.observe(&session, |s, session, cx| {
             let tree = session.read(cx).tree();
             if s.nav.sync_tree(tree) {
+                s.forward_file = None;
                 s.crumbs_menu_open = false;
                 s.search_open = false;
                 s.search_query.clear();
@@ -146,6 +151,7 @@ impl FilesBrowser {
             sessions: None,
             cloud_catalog: None,
             nav,
+            forward_file: None,
             hosted_project: None,
             dir_cache: DirectoryCache::default(),
             search_cache: SearchCache::default(),
@@ -245,12 +251,25 @@ impl FilesBrowser {
         cx.notify();
     }
 
-    /// Label shown on the `< {folder}` button when a document is open in Preview.
-    pub fn preview_return_label(&self, opened_path: &Path, cx: &App) -> String {
-        let root_name = self.root_name(cx);
-        let tree_mode = self.view_mode(cx) == AdeFilesView::Tree;
-        self.nav
-            .preview_return_label(opened_path, &root_name, tree_mode)
+    /// Display label for the workspace root segment in Row 2 breadcrumbs.
+    pub fn root_display_name(&self, cx: &App) -> String {
+        self.root_name(cx)
+    }
+
+    /// Records (or clears) a backed-out preview file so `>` Forward in `Files`
+    /// can return directly to it.
+    pub fn set_forward_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.forward_file != path {
+            self.forward_file = path;
+            cx.notify();
+        }
+    }
+
+    /// Jumps to a workspace-relative folder (used by ancestor breadcrumbs in
+    /// `Surface::Preview` when exiting preview into a parent folder).
+    pub fn navigate_to_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.forward_file = None;
+        self.navigate_to(path, cx);
     }
 
     fn root_name(&self, cx: &App) -> String {
@@ -277,17 +296,24 @@ impl FilesBrowser {
         let Some(target) = self.nav.go_back() else {
             return;
         };
+        self.forward_file = None;
         self.after_nav(target, cx);
     }
 
     pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.nav.go_forward() else {
+        if let Some(target) = self.nav.go_forward() {
+            self.forward_file = None;
+            self.after_nav(target, cx);
             return;
-        };
-        self.after_nav(target, cx);
+        }
+        if let Some(file) = self.forward_file.take() {
+            cx.emit(FilesBrowserEvent::OpenFile(file));
+            cx.notify();
+        }
     }
 
     pub(super) fn navigate_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.forward_file = None;
         if !self.nav.go(path.clone()) {
             return;
         }
@@ -385,6 +411,7 @@ impl FilesBrowser {
     }
 
     pub(super) fn activate_entry(&mut self, path: PathBuf, folder: bool, cx: &mut Context<Self>) {
+        self.forward_file = None;
         if folder {
             self.navigate_to(path, cx);
         } else {
