@@ -584,7 +584,7 @@ impl Tree {
         paths
     }
     pub fn is_folder(&self, path: &Path) -> bool {
-        self.rows.iter().any(|r| r.path == path && r.folder)
+        self.find(path).is_some_and(|n| n.folder)
     }
 }
 impl Default for Tree {
@@ -608,7 +608,15 @@ mod tests {
         );
         assert!(t.find_mut(Path::new("document")).is_some());
         assert!(t.is_folder(Path::new("document")));
+        assert!(t.is_folder(Path::new("document/puppyone-desktop/architecture")));
+        assert!(!t.is_folder(Path::new(nested)));
         assert!(t.find_mut(Path::new("missing.md")).is_none());
+        // Collapsing an ancestor removes descendants from `rows`, but `is_folder`
+        // must still recognize hydrated nested folders (e.g. for FilesBrowser).
+        t.toggle(Path::new("document"));
+        assert!(!t.rows.iter().any(|r| r.depth > 0));
+        assert!(t.is_folder(Path::new("document/puppyone-desktop/architecture")));
+        assert!(!t.is_folder(Path::new(nested)));
     }
     #[test]
     fn collapsed_children_are_not_in_projection() {

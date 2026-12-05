@@ -58,6 +58,28 @@ impl FilesBrowser {
         }
     }
 
+    /// Opens the shared Explorer node context menu at `at` for a file or
+    /// folder entry in Icons, List, or Search views.
+    fn open_entry_context_menu(
+        &mut self,
+        path: PathBuf,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.explorer.update(cx, |explorer, cx| {
+            explorer.open_node_menu_for_path(path, at, cx);
+        });
+    }
+
+    /// Opens the shared Explorer create menu at `at` for the currently browsed
+    /// folder when right-clicking empty canvas space.
+    fn open_folder_create_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let parent = self.nav.current.clone();
+        self.explorer.update(cx, |explorer, cx| {
+            explorer.open_create_menu(parent, crate::app::explorer::MenuAt::Pointer(at), cx);
+        });
+    }
+
     fn resolve_machine_label(&self, cx: &App) -> String {
         let mut cloud_entries: Vec<(String, String)> = self
             .cloud_catalog
@@ -532,6 +554,7 @@ impl FilesBrowser {
                         let hover_path = path.clone();
                         let down_path = path.clone();
                         let up_path = path.clone();
+                        let context_path = path.clone();
                         row = row.child(
                             v_flex()
                                 .id(("ade-files-tile", idx))
@@ -556,6 +579,17 @@ impl FilesBrowser {
                                     MouseButton::Left,
                                     cx.listener(move |s, _, _, cx| {
                                         s.on_tile_press(&down_path, true, cx);
+                                    }),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        s.open_entry_context_menu(
+                                            context_path.clone(),
+                                            e.position,
+                                            cx,
+                                        );
                                     }),
                                 )
                                 .on_mouse_up(
@@ -595,11 +629,22 @@ impl FilesBrowser {
             .debug_selector(|| "ade-files-grid".into())
             .relative()
             .size_full()
-            .child(list)
+            .child(
+                div()
+                    .size_full()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                            s.open_folder_create_menu(e.position, cx);
+                        }),
+                    )
+                    .child(list),
+            )
             .child(crate::ui::scrollbar::vertical(
                 "ade-files-grid-scrollbar",
                 &scroll,
             ))
+            .child(self.explorer.read(cx).context_menu_host())
             .into_any_element()
     }
 
@@ -645,6 +690,7 @@ impl FilesBrowser {
                     };
                     let size_text = entry.size_text.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
+                    let context_path = path.clone();
                     rows.push(
                         h_flex()
                             .id(("ade-files-row", idx))
@@ -660,6 +706,17 @@ impl FilesBrowser {
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.activate_entry(path.clone(), folder, cx);
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    s.open_entry_context_menu(
+                                        context_path.clone(),
+                                        e.position,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                             .child(
                                 h_flex()
@@ -732,11 +789,22 @@ impl FilesBrowser {
             .debug_selector(|| "ade-files-list".into())
             .relative()
             .size_full()
-            .child(list)
+            .child(
+                div()
+                    .size_full()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                            s.open_folder_create_menu(e.position, cx);
+                        }),
+                    )
+                    .child(list),
+            )
             .child(crate::ui::scrollbar::vertical(
                 "ade-files-list-scrollbar",
                 &scroll,
             ))
+            .child(self.explorer.read(cx).context_menu_host())
             .into_any_element()
     }
 
@@ -771,6 +839,7 @@ impl FilesBrowser {
                     let folder_empty = hit.folder_empty;
                     let location = hit.location.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
+                    let context_path = path.clone();
                     rows.push(
                         h_flex()
                             .id(("ade-files-search-row", idx))
@@ -786,6 +855,17 @@ impl FilesBrowser {
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.activate_entry(path.clone(), folder, cx);
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    s.open_entry_context_menu(
+                                        context_path.clone(),
+                                        e.position,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                             .child(
                                 h_flex()
@@ -854,6 +934,7 @@ impl FilesBrowser {
                 "ade-files-search-scrollbar",
                 &scroll,
             ))
+            .child(self.explorer.read(cx).context_menu_host())
             .into_any_element()
     }
 
@@ -974,18 +1055,35 @@ impl FilesBrowser {
         } else {
             tr("ade.files.emptyFolder")
         };
-        v_flex()
+        let empty_canvas = v_flex()
             .size_full()
             .items_center()
             .justify_center()
             .p(px(24.))
+            .when(!filtered, |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        s.open_folder_create_menu(e.position, cx);
+                    }),
+                )
+            })
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(t.subtle)
                     .child(message),
-            )
-            .into_any_element()
+            );
+        if filtered {
+            empty_canvas.into_any_element()
+        } else {
+            div()
+                .relative()
+                .size_full()
+                .child(empty_canvas)
+                .child(self.explorer.read(cx).context_menu_host())
+                .into_any_element()
+        }
     }
 }
 

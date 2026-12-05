@@ -41,7 +41,8 @@ pub use keyboard::bind_keys;
 use menus::ExplorerMenu;
 #[cfg(test)]
 pub(super) use menus::MenuKind;
-pub(super) use menus::{MenuAt, RowTrigger};
+pub(in crate::app) use menus::MenuAt;
+pub(super) use menus::RowTrigger;
 pub(in crate::app) use rows::DragNodes;
 pub(in crate::app) use session::SwitchingTarget;
 use session::FileOp;
@@ -139,6 +140,10 @@ pub(in crate::app) struct Explorer {
     focus: FocusHandle,
     /// The open create or node-action menu.
     menu: Option<ExplorerMenu>,
+    /// Lightweight overlay entity that paints the pointer context menu inside
+    /// sibling views (`FilesBrowser` Icons / List / Search) without triggering
+    /// full grid/list re-renders when the menu opens or dismisses.
+    context_menu_host: Entity<ExplorerContextMenuHost>,
     /// The tree the view last showed: a new one (another project) closes
     /// the menu.
     shown_tree: u64,
@@ -157,6 +162,27 @@ impl EventEmitter<ExplorerEvent> for Explorer {}
 impl Focusable for Explorer {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// Zero-footprint overlay view that paints the Explorer's pointer-anchored
+/// context menu for sibling file views (`FilesBrowser` Icons / List / Search).
+pub(in crate::app) struct ExplorerContextMenuHost {
+    explorer: WeakEntity<Explorer>,
+}
+
+impl Render for ExplorerContextMenuHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self
+            .explorer
+            .upgrade()
+            .and_then(|explorer| explorer.read(cx).context_menu(cx));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_0()
+            .children(menu)
     }
 }
 
@@ -191,6 +217,13 @@ impl Explorer {
             cx.observe(&presence, |_, _, cx| cx.notify()).detach();
         }
         let shown_tree = session.read(cx).tree().id;
+        let explorer_entity = cx.entity();
+        let context_menu_host = cx.new(|cx| {
+            cx.observe(&explorer_entity, |_, _, cx| cx.notify()).detach();
+            ExplorerContextMenuHost {
+                explorer: explorer_entity.downgrade(),
+            }
+        });
         Self {
             session,
             preferences,
@@ -199,6 +232,7 @@ impl Explorer {
             weak: cx.weak_entity(),
             focus: cx.focus_handle(),
             menu: None,
+            context_menu_host,
             shown_tree,
             motion: motion::TreeMotion::default(),
             embedded_under_header: false,
@@ -212,6 +246,11 @@ impl Explorer {
     /// tree, visibility filters, and directory watcher without duplicating state).
     pub(in crate::app) fn session(&self) -> &Entity<ExplorerSession> {
         &self.session
+    }
+    /// Overlay entity that paints the Explorer's pointer context menu when
+    /// hosted inside sibling views (e.g. `FilesBrowser` Icons / List / Search).
+    pub(in crate::app) fn context_menu_host(&self) -> Entity<ExplorerContextMenuHost> {
+        self.context_menu_host.clone()
     }
     /// The owner window (`agent_presence::owner`).
     pub fn with_presence_owner(mut self, owner: String) -> Self {

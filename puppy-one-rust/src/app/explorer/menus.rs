@@ -141,6 +141,25 @@ impl Explorer {
         });
         cx.notify();
     }
+    /// Opens the pointer-anchored node action menu for an arbitrary workspace
+    /// path (used by sibling views such as `FilesBrowser` Icons, List, and
+    /// Search where entries are not indexed by `tree.rows`).
+    pub(in crate::app) fn open_node_menu_for_path(
+        &mut self,
+        path: PathBuf,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(ExplorerMenu {
+            kind: MenuKind::Node {
+                paths: vec![path.clone()],
+                primary: path,
+            },
+            at: MenuAt::Pointer(at),
+            submenu_open: false,
+        });
+        cx.notify();
+    }
     /// Closes the menu if it is still the one at `at`.
     fn close_menu_at(&mut self, at: &MenuAt, cx: &mut Context<Self>) {
         if self.menu.as_ref().is_some_and(|m| m.at == *at) {

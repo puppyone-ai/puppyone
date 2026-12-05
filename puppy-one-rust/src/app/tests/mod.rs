@@ -6,6 +6,7 @@ use gpui::EntityInputHandler;
 
 mod across_windows;
 mod ade_files_browser;
+mod ade_files_browser_context_menu;
 mod agent_view;
 mod appearance_settings;
 mod autosave;
