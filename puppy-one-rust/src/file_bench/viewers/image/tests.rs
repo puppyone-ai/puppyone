@@ -41,10 +41,10 @@ fn decoded(resource: &PreviewResource) -> DecodedMedia {
     .unwrap()
 }
 fn bitmap(view: &ImagePreview) -> Arc<RenderImage> {
-    match &view.media {
-        Some(LoadedMedia::Bitmap(image)) => image.clone(),
-        _ => panic!("no decoded bitmap"),
-    }
+    view.playback
+        .current()
+        .cloned()
+        .expect("no decoded bitmap")
 }
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|w, cx| {
@@ -154,11 +154,11 @@ fn an_external_replacement_at_the_same_path_evicts_the_decoded_image(cx: &mut Te
     .unwrap();
     let replacement = ws.resource(Path::new("image.png")).unwrap();
     cx.update(|_, cx| ImageSurface { view: view.clone() }.rebind_resource(&replacement, cx));
-    assert!(view.read_with(cx, |v, _| v.media.is_none()));
+    assert!(view.read_with(cx, |v, _| !v.playback.has_media()));
     cx.run_until_parked();
     draw(cx);
     view.read_with(cx, |v, _| {
-        assert!(v.media.is_none() && v.failure.is_some());
+        assert!(!v.playback.has_media() && v.failure.is_some());
         assert_eq!(v.resource.as_ref(), Some(&replacement));
     });
     assert!(cx.debug_bounds("image-retry").is_some());
@@ -172,7 +172,7 @@ fn a_late_avif_transcode_cannot_replace_the_new_png_resource(cx: &mut TestAppCon
     let view = cx.new(|cx| preview(old, cx));
     let (send, receive) = async_channel::bounded(1);
     view.update(cx, |v, cx| {
-        v.start_load(cx, |_| async move { receive.recv().await.unwrap() })
+        v.start_load(false, cx, |_| async move { receive.recv().await.unwrap() })
     });
     cx.run_until_parked();
     let cancel = view.read_with(cx, |v, _| v.pending.as_ref().unwrap().0.clone());
@@ -202,7 +202,7 @@ fn revocation_discards_a_pending_image_and_retires_an_already_cached_image(
         let (view, cx) = cx.add_window_view(|_, cx| preview(resource, cx));
         let (send, receive) = async_channel::bounded(1);
         view.update(cx, |v, cx| {
-            v.start_load(cx, |_| async move { receive.recv().await.unwrap() })
+            v.start_load(false, cx, |_| async move { receive.recv().await.unwrap() })
         });
         cx.run_until_parked();
         if pending {
@@ -220,7 +220,7 @@ fn revocation_discards_a_pending_image_and_retires_an_already_cached_image(
             None
         };
         draw(cx);
-        view.read_with(cx, |v, _| assert!(v.media.is_none() && v.pending.is_none()));
+        view.read_with(cx, |v, _| assert!(!v.playback.has_media() && v.pending.is_none()));
         assert!(cx.debug_bounds("image-retry").is_some());
         drop(admitted);
     }
@@ -231,7 +231,7 @@ fn disposing_the_image_view_cancels_its_owned_worker_and_receiver(cx: &mut TestA
     let (send, receive) = async_channel::bounded(1);
     let (tokens, token_receiver) = async_channel::bounded(1);
     view.update(cx, |v, cx| {
-        v.start_load(cx, move |cancel| async move {
+        v.start_load(false, cx, move |cancel| async move {
             tokens.send(cancel).await.unwrap();
             receive.recv().await.unwrap()
         })

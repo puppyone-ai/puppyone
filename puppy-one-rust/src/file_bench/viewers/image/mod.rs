@@ -15,17 +15,29 @@ use crate::{
         },
     },
     localization::{t, tf},
-    platform::image_transcode::{
-        self, DEFAULT_DISPLAY_MAX_PX, DecodeError, DecodedFrame, DecodedImage, ImageInput,
+    platform::media::{
+        self, AnimatedStream, DEFAULT_DISPLAY_MAX_PX, DecodeError, DecodedFrame, DecodedImage,
+        ImageInput,
     },
     theme,
-    ui::appearance::ActiveAppearance,
+    ui::{
+        appearance::ActiveAppearance,
+        media::{
+            MediaFrame, MediaFrameSource, MediaPlayback, render_image_from_bgra,
+            render_image_from_frames,
+        },
+    },
 };
 use gpui::{prelude::*, *};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
+
+const LOADING_REVEAL_DELAY: Duration = Duration::from_millis(160);
 
 const VIEWPORT_PADDING: f32 = 24.;
 const MIN_ZOOM: f32 = 0.1;
@@ -116,12 +128,17 @@ fn decode_resource(
     let input = source(resource, name, cancel)
         .ok_or_else(|| DecodeError::Failed("Image resource is unavailable".into()))?;
     let result = if input.svg {
-        DecodedMedia::Bitmap(crate::platform::svg::decode_svg_for_viewer(
-            &input.bytes,
-            target_px,
-        )?)
+        DecodedMedia::Bitmap(media::decode_svg_for_viewer(&input.bytes, target_px)?)
+    } else if let Some((stream, first)) =
+        media::try_open_animated(Arc::from(input.bytes.clone()), target_px)?
+    {
+        DecodedMedia::Streaming {
+            natural_size: stream.natural_size(),
+            first,
+            stream,
+        }
     } else {
-        DecodedMedia::Bitmap(image_transcode::decode(
+        DecodedMedia::Bitmap(media::decode(
             ImageInput::Bytes {
                 mime: input.mime.as_deref(),
                 bytes: &input.bytes,
@@ -220,17 +237,55 @@ pub(crate) fn decode_resource_for_tests(
     name: &str,
     target_px: u32,
 ) -> Result<DecodedImage, DecodeError> {
-    let DecodedMedia::Bitmap(decoded) =
-        decode_resource(resource, name, target_px, &AtomicBool::new(false))?;
-    Ok(decoded)
+    match decode_resource(resource, name, target_px, &AtomicBool::new(false))? {
+        DecodedMedia::Bitmap(decoded) => Ok(decoded),
+        DecodedMedia::Streaming {
+            natural_size,
+            first,
+            mut stream,
+        } => {
+            let decoded_max_px = first.width.max(first.height);
+            let mut frames = vec![first];
+            if let Some(second) = stream.next_frame() {
+                frames.push(second);
+            }
+            Ok(DecodedImage {
+                natural_width: natural_size.0,
+                natural_height: natural_size.1,
+                decoded_max_px,
+                frames,
+            })
+        }
+    }
+}
+
+struct AnimatedStreamSource(AnimatedStream);
+
+impl MediaFrameSource for AnimatedStreamSource {
+    fn next_frame(&mut self) -> Option<MediaFrame> {
+        let frame = self.0.next_frame()?;
+        let decoded_max_px = frame.width.max(frame.height);
+        let delay = Duration::from_millis(u64::from(frame.delay_ms.max(20)));
+        let image = render_image_from_bgra(frame.width, frame.height, frame.bgra, frame.delay_ms)?;
+        Some(MediaFrame {
+            image,
+            delay,
+            decoded_max_px,
+        })
+    }
+
+    fn set_target_max_px(&mut self, target_max_px: u32) {
+        self.0.set_target_max_px(target_max_px);
+    }
 }
 
 enum DecodedMedia {
     Bitmap(DecodedImage),
-}
-#[derive(Clone)]
-enum LoadedMedia {
-    Bitmap(Arc<RenderImage>),
+    Streaming {
+        natural_size: (u32, u32),
+        first: DecodedFrame,
+        stream: AnimatedStream,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,11 +297,11 @@ enum FailureReason {
 pub struct ImagePreview {
     name: String,
     resource: Option<PreviewResource>,
-    media: Option<LoadedMedia>,
+    playback: MediaPlayback,
     natural_size: (u32, u32),
-    decoded_max_px: u32,
     pending_max_px: u32,
     loading: bool,
+    show_loading: bool,
     failure: Option<FailureReason>,
     zoom: ZoomMode,
     pan: (f32, f32),
@@ -256,6 +311,7 @@ pub struct ImagePreview {
     generation: u64,
     focus: FocusHandle,
     _task: Option<Task<()>>,
+    _loading_delay: Option<Task<()>>,
     pending: Option<Pending>,
 }
 
@@ -272,17 +328,18 @@ impl ImagePreview {
         cx.on_release(|view, cx| {
             view.pending = None;
             view._task = None;
+            view._loading_delay = None;
             view.release_media(cx);
         })
         .detach();
         Self {
             name,
             resource: None,
-            media: None,
+            playback: MediaPlayback::new(),
             natural_size: (0, 0),
-            decoded_max_px: 0,
             pending_max_px: 0,
             loading: false,
+            show_loading: false,
             failure: None,
             zoom: ZoomMode::Fit,
             pan: (0., 0.),
@@ -292,14 +349,19 @@ impl ImagePreview {
             generation: 0,
             focus: cx.focus_handle(),
             _task: None,
+            _loading_delay: None,
             pending: None,
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.playback
+            .set_visible(visible, cx, |v: &mut Self| &mut v.playback);
+    }
+
     fn release_media(&mut self, cx: &mut App) {
-        if let Some(LoadedMedia::Bitmap(img)) = self.media.take() {
-            cx.drop_image(img, None);
-        }
+        self.playback.clear(cx);
     }
 
     fn initial_target_px(&self) -> u32 {
@@ -318,9 +380,10 @@ impl ImagePreview {
         self.release_media(cx);
         self.resource = resource;
         self.natural_size = (0, 0);
-        self.decoded_max_px = 0;
         self.pending_max_px = 0;
         self.failure = None;
+        self.show_loading = false;
+        self._loading_delay = None;
         self.zoom = ZoomMode::Fit;
         self.pan = (0., 0.);
         self.drag_anchor = None;
@@ -336,28 +399,47 @@ impl ImagePreview {
         };
 
         let target_px = self.initial_target_px();
-        self.spawn_decode(resource, target_px, cx);
+        self.spawn_decode(resource, target_px, false, cx);
     }
 
-    fn spawn_decode(&mut self, resource: PreviewResource, target_px: u32, cx: &mut Context<Self>) {
+    fn spawn_decode(
+        &mut self,
+        resource: PreviewResource,
+        target_px: u32,
+        is_redecode: bool,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.name.clone();
         self.pending_max_px = target_px;
-        self.start_load(cx, move |cancel| async move {
+        self.start_load(is_redecode, cx, move |cancel| async move {
             decode_resource(&resource, &name, target_px, &cancel)
         });
     }
-    fn start_load<F, Fut>(&mut self, cx: &mut Context<Self>, prepare: F)
+    fn start_load<F, Fut>(&mut self, is_redecode: bool, cx: &mut Context<Self>, prepare: F)
     where
         F: FnOnce(Arc<AtomicBool>) -> Fut,
         Fut: std::future::Future<Output = Result<DecodedMedia, DecodeError>> + Send + 'static,
     {
         self.pending = None;
         self._task = None;
+        self._loading_delay = None;
         self.generation += 1;
         let generation = self.generation;
         let cancel = Arc::new(AtomicBool::new(false));
         self.pending = Some(Pending(cancel.clone()));
         self.loading = true;
+        self.show_loading = false;
+        if !self.playback.has_media() {
+            self._loading_delay = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LOADING_REVEAL_DELAY).await;
+                let _ = this.update(cx, |v, cx| {
+                    if v.generation == generation && v.loading && !v.playback.has_media() {
+                        v.show_loading = true;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         let task = cx.background_spawn(prepare(cancel));
         self._task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -368,12 +450,21 @@ impl ImagePreview {
                 v.pending = None;
                 v.pending_max_px = 0;
                 v.loading = false;
+                v.show_loading = false;
+                v._loading_delay = None;
                 if v.resource.as_ref().is_none_or(|r| r.data().is_err()) {
                     v.release_media(cx);
                     v.failure = Some(FailureReason::Unavailable);
                 } else {
                     match result {
-                        Ok(DecodedMedia::Bitmap(decoded)) => v.apply_decoded(decoded, cx),
+                        Ok(DecodedMedia::Bitmap(decoded)) => {
+                            v.apply_decoded(decoded, is_redecode, cx)
+                        }
+                        Ok(DecodedMedia::Streaming {
+                            natural_size,
+                            first,
+                            stream,
+                        }) => v.apply_streaming(natural_size, first, stream, cx),
                         Err(DecodeError::BudgetExceeded { limit, .. }) => {
                             v.failure = Some(FailureReason::Budget(limit))
                         }
@@ -388,33 +479,58 @@ impl ImagePreview {
         cx.notify();
     }
 
-    fn apply_decoded(&mut self, decoded: DecodedImage, cx: &mut Context<Self>) {
-        let frames: Vec<image::Frame> = decoded
-            .frames
-            .into_iter()
-            .filter_map(|f: DecodedFrame| {
-                let buf = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
-                Some(image::Frame::from_parts(
-                    buf,
-                    0,
-                    0,
-                    image::Delay::from_numer_denom_ms(f.delay_ms.max(10), 1),
-                ))
-            })
-            .collect();
-        if frames.is_empty() {
-            if self.media.is_none() {
+    fn apply_decoded(&mut self, decoded: DecodedImage, is_redecode: bool, cx: &mut Context<Self>) {
+        let Some(render_img) = render_image_from_frames(
+            decoded
+                .frames
+                .into_iter()
+                .map(|f| (f.width, f.height, f.bgra, f.delay_ms)),
+        ) else {
+            if !self.playback.has_media() {
                 self.failure = Some(FailureReason::Unavailable);
             }
             return;
-        }
-        let render_img = Arc::new(RenderImage::new(frames));
-        let prev = self.media.replace(LoadedMedia::Bitmap(render_img));
-        if let Some(LoadedMedia::Bitmap(old)) = prev {
-            cx.drop_image(old, None);
+        };
+        if is_redecode && self.playback.has_media() {
+            self.playback
+                .replace_static_resolution(render_img, decoded.decoded_max_px, cx);
+        } else {
+            self.playback
+                .set_static(render_img, decoded.decoded_max_px, cx);
         }
         self.natural_size = (decoded.natural_width.max(1), decoded.natural_height.max(1));
-        self.decoded_max_px = decoded.decoded_max_px;
+        self.failure = None;
+        self.clamp_pan();
+    }
+
+    fn apply_streaming(
+        &mut self,
+        natural_size: (u32, u32),
+        first: DecodedFrame,
+        stream: AnimatedStream,
+        cx: &mut Context<Self>,
+    ) {
+        let decoded_max_px = first.width.max(first.height);
+        let delay = Duration::from_millis(u64::from(first.delay_ms.max(20)));
+        let Some(image) = render_image_from_bgra(first.width, first.height, first.bgra, first.delay_ms)
+        else {
+            if !self.playback.has_media() {
+                self.failure = Some(FailureReason::Unavailable);
+            }
+            return;
+        };
+        let frame = MediaFrame {
+            image,
+            delay,
+            decoded_max_px,
+        };
+        self.playback.set_streaming(
+            frame,
+            Box::new(AnimatedStreamSource(stream)),
+            cx,
+            |v: &mut Self| &mut v.playback,
+        );
+        self.natural_size = (natural_size.0.max(1), natural_size.1.max(1));
         self.failure = None;
         self.clamp_pan();
     }
@@ -483,26 +599,30 @@ impl ImagePreview {
     }
 
     fn maybe_redecode_for_zoom(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.media, Some(LoadedMedia::Bitmap(_))) {
+        if !self.playback.has_media() {
             return;
         }
         let (nw, nh) = self.natural_size;
         let natural_max = nw.max(nh);
-        if natural_max == 0 || self.decoded_max_px >= natural_max {
+        if natural_max == 0 || self.playback.decoded_max_px() >= natural_max {
             return;
         }
         let desired = ((natural_max as f32) * self.effective_zoom() * self.scale_factor)
             .ceil()
             .max(1.) as u32;
         let bucket = desired.next_power_of_two().max(desired);
-        let clamped = image_transcode::clamp_decode_max_px(bucket, nw, nh);
-        if clamped <= self.decoded_max_px || clamped <= self.pending_max_px {
+        let clamped = media::clamp_decode_max_px(bucket, nw, nh);
+        if clamped <= self.playback.decoded_max_px() || clamped <= self.pending_max_px {
+            return;
+        }
+        if self.playback.is_streaming() {
+            self.playback.set_target_max_px(clamped);
             return;
         }
         let Some(resource) = self.resource.clone().filter(|r| r.data().is_ok()) else {
             return;
         };
-        self.spawn_decode(resource, clamped, cx);
+        self.spawn_decode(resource, clamped, true, cx);
     }
 
     pub fn set_zoom_fit(&mut self, cx: &mut Context<Self>) {
@@ -572,7 +692,7 @@ impl ImagePreview {
     }
 
     fn pane_entries(&self) -> PaneEntries {
-        let disabled = self.media.is_none();
+        let disabled = !self.playback.has_media();
         let current = self.effective_zoom();
         PaneEntries {
             segmented: None,
@@ -622,7 +742,7 @@ impl ImagePreview {
     }
 
     fn on_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
-        if self.media.is_none() {
+        if !self.playback.has_media() {
             return;
         }
         let delta = event.delta.pixel_delta(px(20.));
@@ -764,6 +884,12 @@ fn v_flex_centered() -> Div {
 
 impl Render for ImagePreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.playback.sync_render_state(
+            window.is_window_active(),
+            cx.reduce_motion(),
+            cx,
+            |v: &mut Self| &mut v.playback,
+        );
         let p = cx.palette();
         let data = theme::ty().editor.data;
         let weak = cx.entity().downgrade();
@@ -797,8 +923,10 @@ impl Render for ImagePreview {
         if !resource_valid {
             self.pending = None;
             self._task = None;
+            self._loading_delay = None;
             self.generation += 1;
             self.loading = false;
+            self.show_loading = false;
             self.release_media(cx);
         }
         let view_weak = cx.weak_entity();
@@ -817,29 +945,59 @@ impl Render for ImagePreview {
                 FailureReason::Unavailable => unavailable_msg,
             };
             (failure(msg, view_weak, p), false)
-        } else if let Some(media) = self.media.clone() {
-            let (sw, sh) = self.scaled_dimensions();
-            let (pan_x, pan_y) = self.pan;
-            let LoadedMedia::Bitmap(render_img) = media;
+        } else if let Some(render_img) = self.playback.current().cloned() {
+            let load_gen = self.playback.load_generation();
             let source = ImageSource::from(render_img);
-            let img_el = img(source)
-                .w(px(sw))
-                .h(px(sh))
-                .object_fit(ObjectFit::Fill)
-                .rounded(px(6.))
-                .with_loading(move || note(t("editor.preview.loading").into(), p.muted))
-                .with_fallback(move || failure(unavailable_msg.clone(), view_weak.clone(), p));
-            let stage = div()
-                .flex_none()
-                .w(px(sw))
-                .h(px(sh))
-                .ml(px(pan_x * 2.))
-                .mt(px(pan_y * 2.))
-                .child(img_el)
-                .into_any_element();
+            let viewport_measured =
+                f32::from(self.viewport.width) > 1. && f32::from(self.viewport.height) > 1.;
+            let stage = if !viewport_measured && self.zoom == ZoomMode::Fit {
+                // Before the first layout pass measures the container, use ObjectFit::Contain
+                // inside size_full so the image never pops at 100% raw pixel size on frame 0.
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(source)
+                            .id(("native-image-preview-img", load_gen))
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::Contain)
+                            .rounded(px(6.))
+                            .with_fallback(move || {
+                                failure(unavailable_msg.clone(), view_weak.clone(), p)
+                            }),
+                    )
+                    .into_any_element()
+            } else {
+                let (sw, sh) = self.scaled_dimensions();
+                let (pan_x, pan_y) = self.pan;
+                let img_el = img(source)
+                    .id(("native-image-preview-img", load_gen))
+                    .w(px(sw))
+                    .h(px(sh))
+                    .object_fit(ObjectFit::Fill)
+                    .rounded(px(6.))
+                    .with_fallback(move || {
+                        failure(unavailable_msg.clone(), view_weak.clone(), p)
+                    });
+                div()
+                    .flex_none()
+                    .w(px(sw))
+                    .h(px(sh))
+                    .ml(px(pan_x * 2.))
+                    .mt(px(pan_y * 2.))
+                    .child(img_el)
+                    .into_any_element()
+            };
             (stage, true)
         } else if self.loading {
-            (note(t("editor.preview.loading").into(), p.muted), false)
+            if self.show_loading {
+                (note(t("editor.preview.loading").into(), p.muted), false)
+            } else {
+                (div().into_any_element(), false)
+            }
         } else {
             (failure(unavailable_msg, view_weak, p), false)
         };
@@ -982,11 +1140,12 @@ mod interaction_tests {
         let initial_decoded = view.read_with(cx, |v, _| {
             assert_eq!(v.natural_size, (2400, 1600));
             // Display-size decode: initially decoded for ~448px viewport, well below 2400px!
-            assert!(v.decoded_max_px <= 512, "decoded={}", v.decoded_max_px);
+            let decoded_px = v.playback.decoded_max_px();
+            assert!(decoded_px <= 512, "decoded={decoded_px}");
             assert_eq!(v.zoom, ZoomMode::Fit);
             let entries = v.pane_entries();
             assert_eq!(entries.items.len(), 4);
-            v.decoded_max_px
+            decoded_px
         });
 
         // Switch to ActualSize 100%: triggers higher-resolution re-decode and allows panning.
@@ -1000,10 +1159,11 @@ mod interaction_tests {
 
         view.update(cx, |v, cx| {
             assert_eq!(v.zoom, ZoomMode::Manual(1.0));
+            let decoded_px = v.playback.decoded_max_px();
             assert!(
-                v.decoded_max_px > initial_decoded,
+                decoded_px > initial_decoded,
                 "expected higher-res redecode: {} > {}",
-                v.decoded_max_px,
+                decoded_px,
                 initial_decoded
             );
             assert!(v.can_pan());
@@ -1013,6 +1173,80 @@ mod interaction_tests {
             v.run_pane_item(ITEM_FIT, cx);
             assert_eq!(v.pan, (0., 0.));
         });
+    }
+
+    #[gpui::test]
+    fn animated_gif_streams_and_respects_set_visible_pause_and_resume(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let mut gif = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
+            let f0 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(16, 12, image::Rgba([220, 40, 20, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(30, 1),
+            );
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(16, 12, image::Rgba([20, 60, 220, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(30, 1),
+            );
+            enc.encode_frames([f0, f1]).unwrap();
+        }
+        std::fs::write(dir.path().join("anim.gif"), &gif).unwrap();
+        let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+        let resource = ws.resource(std::path::Path::new("anim.gif")).unwrap();
+
+        let (view, cx) = cx.add_window_view(|w, cx| {
+            w.activate_window();
+            cx.set_reduce_motion(false);
+            let mut v = ImagePreview::new("anim.gif".into(), 1.0, cx);
+            v.load(Some(resource), cx);
+            v
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while view.read_with(cx, |v, _| v.loading) {
+            cx.run_until_parked();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        view.read_with(cx, |v, _| {
+            assert!(v.playback.is_streaming(), "multi-frame GIF must stream");
+            assert!(
+                v.playback.is_playing(),
+                "visible GIF must play (visible={} paused={})",
+                v.playback.is_visible(),
+                v.playback.is_paused(),
+            );
+            assert_eq!(v.natural_size, (16, 12));
+        });
+
+        cx.executor().advance_clock(Duration::from_millis(45));
+        cx.run_until_parked();
+        let ticks_before = view.read_with(cx, |v, _| v.playback.frame_ticks());
+        assert!(ticks_before >= 1);
+
+        view.update(cx, |v, cx| v.set_visible(false, cx));
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| v.playback.frame_ticks()),
+            ticks_before,
+            "hidden GIF viewer must not tick"
+        );
+
+        view.update(cx, |v, cx| v.set_visible(true, cx));
+        cx.executor().advance_clock(Duration::from_millis(45));
+        cx.run_until_parked();
+        assert!(
+            view.read_with(cx, |v, _| v.playback.frame_ticks()) > ticks_before,
+            "re-shown GIF viewer must resume"
+        );
     }
 }
 
