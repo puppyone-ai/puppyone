@@ -1969,3 +1969,63 @@ fn resume_session_never_hijacks_live_or_retired_session_of_another_runtime() {
         harness.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn multiple_same_runtime_sessions_in_one_workspace_stay_independent_and_resumable_by_id() {
+    run(async {
+        let harness = crate::agent::application::tests::harness::create_multi_runtime_harness();
+        let (owner, _) = create_sender(88);
+
+        let first = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        let first_id = first["session"]["id"].as_str().unwrap().to_string();
+
+        let second = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        let second_id = second["session"]["id"].as_str().unwrap().to_string();
+
+        assert_ne!(first_id, second_id);
+        assert_eq!(harness.service.get_retained_session_count(), 2);
+
+        let resumed_first = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"sessionId": first_id, "runtimeId": "codex"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed_first["session"]["id"], first_id);
+
+        let resumed_second = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"sessionId": second_id, "runtimeId": "codex"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed_second["session"]["id"], second_id);
+
+        // Cross-runtime explicit resume with wrong runtimeId must be rejected.
+        let mismatch = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"sessionId": first_id, "runtimeId": "claude"}),
+                "/workspace",
+            )
+            .await;
+        assert!(mismatch.is_err());
+
+        harness.service.close_all().await.unwrap();
+    });
+}

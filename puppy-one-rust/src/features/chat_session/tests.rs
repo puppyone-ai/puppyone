@@ -606,3 +606,265 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
     }
     drop(hosts);
 }
+
+#[gpui::test]
+fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_media_upgrade(
+    cx: &mut TestAppContext,
+) {
+    use crate::agent::contract::session_port::{
+        DurableRun, RunEvent, SessionControlAction, SessionSummary, SessionVisibility, SubmitTurn,
+    };
+    use crate::features::agent_bench::{AgentBench, AgentBenchEvent, RetainedItem};
+    use gpui::AppContext as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct CollaborativeCloudPort {
+        caps: MachineCapabilities,
+        runs: Mutex<Vec<DurableRun>>,
+        approved_calls: Mutex<Vec<(String, bool)>>,
+        taken_over: AtomicBool,
+        submitted_visibility: Mutex<Option<SessionVisibility>>,
+    }
+
+    impl AgentSessionPort for CollaborativeCloudPort {
+        fn capabilities(&self) -> MachineCapabilities {
+            self.caps.clone()
+        }
+        fn list_sessions(&self, _: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+            Ok(Vec::new())
+        }
+        fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+            Ok(self.runs.lock().unwrap().clone())
+        }
+        fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+            *self.submitted_visibility.lock().unwrap() = turn.visibility;
+            let prompt = turn.prompt_text();
+            let run = DurableRun {
+                id: "run-collab-1".into(),
+                session_id: turn.session_id.unwrap_or_else(|| "sess-collab-1".into()),
+                request_id: turn.request_id,
+                provider_id: Some("cloud-pi".into()),
+                prompt,
+                state: DurableRunState::WaitingApproval,
+                sequence: 1,
+                assistant_text: "Ready to run command".into(),
+                tools: vec![DurableToolCall {
+                    call_id: "call-1".into(),
+                    name: "bash".into(),
+                    input: json!({ "command": "echo hi" }),
+                    state: "waiting".into(),
+                    output_text: String::new(),
+                    media: Vec::new(),
+                    is_error: false,
+                }],
+                sender_id: Some("user-me".into()),
+                sender_name: Some("Me".into()),
+                visibility: turn.visibility.unwrap_or(SessionVisibility::Private),
+                ..Default::default()
+            };
+            self.runs.lock().unwrap().push(run.clone());
+            Ok(run)
+        }
+        fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
+            Ok(None)
+        }
+        fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+            Ok(Vec::new())
+        }
+        fn control(
+            &self,
+            run_id: &str,
+            action: SessionControlAction,
+        ) -> Result<DurableRun, SessionPortError> {
+            match action {
+                SessionControlAction::ResolveApproval { call_id, allow, .. } => {
+                    self.approved_calls.lock().unwrap().push((call_id, allow));
+                    let mut runs = self.runs.lock().unwrap();
+                    let run = runs.iter_mut().find(|r| r.id == run_id).unwrap();
+                    run.state = DurableRunState::Succeeded;
+                    run.sequence += 1;
+                    run.tools[0].state = "completed".into();
+                    run.assistant_text.push_str(" — done");
+                    Ok(run.clone())
+                }
+                SessionControlAction::Takeover => {
+                    self.taken_over.store(true, Ordering::SeqCst);
+                    Ok(DurableRun {
+                        id: "run-teammate".into(),
+                        session_id: run_id.to_owned(),
+                        sender_id: Some("user-me".into()),
+                        sender_name: Some("Me".into()),
+                        visibility: SessionVisibility::Project,
+                        state: DurableRunState::Succeeded,
+                        ..Default::default()
+                    })
+                }
+                SessionControlAction::SetVisibility { visibility } => Ok(DurableRun {
+                    session_id: run_id.to_owned(),
+                    visibility,
+                    ..Default::default()
+                }),
+                _ => Err(SessionPortError::unsupported("unsupported")),
+            }
+        }
+    }
+
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+
+    // 1. Approval + Team visibility + AgentBench mount + dynamic Channel 2 media upgrade.
+    let port = Arc::new(CollaborativeCloudPort {
+        caps: MachineCapabilities::cloud_hosted(),
+        runs: Mutex::new(Vec::new()),
+        approved_calls: Mutex::new(Vec::new()),
+        taken_over: AtomicBool::new(false),
+        submitted_visibility: Mutex::new(None),
+    });
+    let (wake, rx) = Wake::channel();
+    let ctrl = UnifiedSessionController::new(port.clone(), None, Some("user-me".into()), wake);
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::write(root.join("shot.png"), b"\x89PNG\r\n\x1a\nLOCAL_OK").unwrap();
+
+    let (conv, vcx) = cx.add_window_view(|window, cx| {
+        UnifiedChatConversation::new(ctrl.clone(), rx, None, window, cx)
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Toggle shared visibility on empty draft and submit.
+    conv.update_in(vcx, |v, window, cx| {
+        v.controller().set_shared(true);
+        v.controller().set_draft("Run build".into());
+        v.submit(window, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ctrl.snapshot().waiting_approval() {
+        assert!(Instant::now() < deadline, "timed out waiting for approval");
+        vcx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        *port.submitted_visibility.lock().unwrap(),
+        Some(SessionVisibility::Project)
+    );
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let item = UnifiedChatItem::new(conv.clone(), root.clone());
+    vcx.read(|cx| {
+        let snap = item.snapshot(cx);
+        assert!(snap.waiting, "waiting approval must reflect in tab snapshot");
+        assert!(matches!(
+            item.retained(cx),
+            RetainedItem::Chat {
+                thread: Some(ref sid),
+                ..
+            } if sid == "sess-collab-1"
+        ));
+    });
+
+    // Resolve approval -> run completes cleanly.
+    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true);
+    wait_for_settled(&ctrl);
+    assert_eq!(
+        port.approved_calls.lock().unwrap().as_slice(),
+        &[("call-1".to_owned(), true)]
+    );
+    assert!(ctrl.snapshot().runs[0].assistant_text.ends_with("done"));
+
+    // Dynamic Channel 2 media upgrade after cold mount.
+    let ws = crate::workspace::Workspace::open_with(&root, false).expect("open local workspace");
+    conv.update(vcx, |v, cx| {
+        v.set_media_source(Some(WorkspaceMediaSource::from_workspace(ws)), cx);
+    });
+    let loaded = conv.read_with(vcx, |v, _| {
+        v.media_source().unwrap().load_bytes("shot.png")
+    });
+    assert_eq!(loaded.as_deref(), Some(b"\x89PNG\r\n\x1a\nLOCAL_OK".as_slice()));
+
+    // Verify OpenFile / OpenUrl events bridge into AgentBench.
+    let bench = vcx.update(|window, cx| cx.new(|cx| AgentBench::new(window, cx)));
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let events_sink = events.clone();
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&bench, move |_, event, _| match event {
+            AgentBenchEvent::OpenAgentFile { path, .. } => {
+                events_sink.lock().unwrap().push(format!("file:{path}"));
+            }
+            AgentBenchEvent::OpenAgentUrl(url) => {
+                events_sink.lock().unwrap().push(format!("url:{url}"));
+            }
+            _ => {}
+        })
+    });
+    vcx.update(|_, cx| {
+        bench.update(cx, |b, cx| {
+            b.show(root.clone(), cx);
+            let group = b.active_group_id().expect("active group after show");
+            b.place(group, None, std::rc::Rc::new(item.clone()), cx);
+        });
+    });
+    conv.update(vcx, |_, cx| {
+        cx.emit(super::conversation::UnifiedChatEvent::OpenFile(
+            "README.md".into(),
+        ));
+        cx.emit(super::conversation::UnifiedChatEvent::OpenUrl(
+            "https://puppyone.ai".into(),
+        ));
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        &["file:README.md", "url:https://puppyone.ai"]
+    );
+
+    // 2. Teammate-owned session starts read-only and unlocks via Takeover.
+    let teammate_port = Arc::new(CollaborativeCloudPort {
+        caps: MachineCapabilities::cloud_hosted(),
+        runs: Mutex::new(vec![DurableRun {
+            id: "run-teammate".into(),
+            session_id: "sess-team-2".into(),
+            request_id: "req-alice".into(),
+            provider_id: Some("cloud-pi".into()),
+            prompt: "Alice task".into(),
+            state: DurableRunState::Succeeded,
+            sequence: 2,
+            assistant_text: "Alice output".into(),
+            sender_id: Some("user-alice".into()),
+            sender_name: Some("Alice".into()),
+            visibility: SessionVisibility::Project,
+            ..Default::default()
+        }]),
+        approved_calls: Mutex::new(Vec::new()),
+        taken_over: AtomicBool::new(false),
+        submitted_visibility: Mutex::new(None),
+    });
+    let (wake2, rx2) = Wake::channel();
+    let ctrl2 = UnifiedSessionController::new(
+        teammate_port.clone(),
+        Some("sess-team-2".into()),
+        Some("user-me".into()),
+        wake2,
+    );
+    ctrl2.hydrate();
+    wait_for_settled(&ctrl2);
+    assert!(ctrl2.snapshot().is_teammate_readonly());
+    let (_conv2, vcx2) = cx.add_window_view(|window, cx| {
+        UnifiedChatConversation::new(ctrl2.clone(), rx2, None, window, cx)
+    });
+    vcx2.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx2.debug_bounds("hosted-readonly-dock").is_some());
+
+    ctrl2.takeover();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ctrl2.snapshot().is_teammate_readonly() {
+        assert!(Instant::now() < deadline, "takeover did not settle");
+        vcx2.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(teammate_port.taken_over.load(Ordering::SeqCst));
+    vcx2.run_until_parked();
+    vcx2.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx2.debug_bounds("hosted-readonly-dock").is_none());
+}

@@ -795,6 +795,64 @@ mod tests {
         drop(host);
     }
 
+    /// Staging HTML File Mode context (`@rel_path`, PNG bytes, and prompt) onto
+    /// a local chat panel preserves both references and prompt text cleanly.
+    #[gpui::test]
+    fn html_file_mode_context_stages_workspace_file_png_and_prompt(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let host = start_host();
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("index.html"), "<h1>Hello</h1>").unwrap();
+        cx.update(|cx| install_for_test(host.clone(), cx));
+        let chats = cx.new(|_| {
+            let mut chats = AgentChats::new(10);
+            chats.set_roots(vec![root.clone()]);
+            chats
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let item = cx.update(|window, cx| {
+            chats.update(cx, |c, cx| c.prepare(&root, "codex", None, window, cx).unwrap())
+        });
+        use crate::features::agent_bench::AgentBenchItem as _;
+        let panel = item
+            .view()
+            .downcast::<crate::features::desktop_agent::AgentChatTabPanel>()
+            .expect("local chat view");
+        settle(cx, |cx| {
+            panel.read_with(cx, |p, _| p.controller().get_snapshot().initialized)
+        });
+
+        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        cx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.stage_html_context(
+                    "index.html",
+                    Some(("capture.png".into(), png)),
+                    "Fix the header spacing",
+                    window,
+                    cx,
+                );
+            });
+        });
+        settle(cx, |cx| {
+            panel.read_with(cx, |p, _| {
+                let (draft, _) = p.debug_staged_summary();
+                draft.contains("Fix the header spacing")
+            })
+        });
+        panel.read_with(cx, |p, _| {
+            let (draft, refs) = p.debug_staged_summary();
+            assert!(draft.contains("Fix the header spacing"), "draft={draft:?}");
+            assert!(
+                refs.iter().any(|r| r.contains("capture.png")),
+                "refs={refs:?}"
+            );
+        });
+        cx.update(|_, cx| chats.update(cx, |c, _| c.shutdown()));
+        drop(host);
+    }
+
     #[test]
     fn open_failures_name_their_cause() {
         let key = |code: &str| {

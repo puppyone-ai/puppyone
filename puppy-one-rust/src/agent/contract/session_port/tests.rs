@@ -739,3 +739,82 @@ fn artifact_policy_preview_extractors_handle_html_markdown_and_csv() {
     assert_eq!(table.rows.len(), 2);
     assert_eq!(table.rows[0], vec!["Alice, A", "98", "ok"]);
 }
+
+#[test]
+fn project_durable_runs_handles_team_attribution_approvals_and_terminal_states() {
+    let run_waiting = DurableRun {
+        id: "run-wait".into(),
+        session_id: "sess-team".into(),
+        request_id: "req-1".into(),
+        provider_id: Some("cloud-pi".into()),
+        prompt: "Clean temp build dir".into(),
+        state: DurableRunState::WaitingApproval,
+        sequence: 3,
+        assistant_text: "Checking directory...".into(),
+        tools: vec![DurableToolCall {
+            call_id: "call-bash-1".into(),
+            name: "bash".into(),
+            input: json!({ "command": "rm -rf tmp-build" }),
+            state: "waiting".into(),
+            output_text: String::new(),
+            media: Vec::new(),
+            is_error: false,
+        }],
+        sender_id: Some("user-alice".into()),
+        sender_name: Some("Alice".into()),
+        visibility: SessionVisibility::Project,
+        ..Default::default()
+    };
+
+    let proj = project_durable_runs(&[run_waiting], Some("user-bob"));
+    assert_eq!(proj.approvals.len(), 1);
+    assert_eq!(proj.approvals[0].request_id, "call-bash-1");
+    assert_eq!(proj.approvals[0].command.as_deref(), Some("rm -rf tmp-build"));
+    assert_eq!(proj.presentation.as_ref().map(|p| p.phase.as_str()), Some("waiting"));
+    let user_msg = proj.messages.iter().find(|m| m.role == "user").unwrap();
+    assert_eq!(user_msg.sender_id.as_deref(), Some("user-alice"));
+    assert_eq!(user_msg.sender_name.as_deref(), Some("Alice"));
+    assert_eq!(user_msg.sender_is_self, Some(false));
+
+    for (state, expected) in [
+        (DurableRunState::Stopped, "interrupted"),
+        (DurableRunState::Failed, "failed"),
+        (DurableRunState::Conflict, "failed"),
+        (DurableRunState::OutcomeUnknown, "outcome-unknown"),
+    ] {
+        let terminal_run = DurableRun {
+            id: format!("run-{}", state.as_str()),
+            session_id: "sess-term".into(),
+            request_id: "req-term".into(),
+            prompt: "Run job".into(),
+            state,
+            sequence: 2,
+            assistant_text: "Partial".into(),
+            ..Default::default()
+        };
+        let p = project_durable_runs(&[terminal_run], None);
+        assert_eq!(
+            p.presentation.as_ref().map(|v| v.terminal_state.as_str()),
+            Some(expected),
+            "terminal presentation for {state:?}"
+        );
+    }
+}
+
+#[test]
+fn submit_turn_rejects_team_visibility_on_local_and_accepts_on_cloud() {
+    let local_caps = MachineCapabilities::local(vec![], true, true);
+    let cloud_caps = MachineCapabilities::cloud_hosted();
+    let shared_turn = SubmitTurn {
+        request_id: "req-vis".into(),
+        visibility: Some(SessionVisibility::Project),
+        parts: vec![InputPart::Text {
+            text: "Hello team".into(),
+        }],
+        ..Default::default()
+    };
+
+    let err = shared_turn.validate_for(&local_caps).unwrap_err();
+    assert_eq!(err.code, SessionPortErrorCode::Unsupported);
+    assert!(shared_turn.validate_for(&cloud_caps).is_ok());
+}
