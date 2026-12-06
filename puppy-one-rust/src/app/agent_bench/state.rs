@@ -326,7 +326,7 @@ pub(super) fn resolve_runtime_controls(
 }
 
 /// Computes the [`AgentRoutePatch`] to persist when the user picks `value` for
-/// parameter control `id` on the L1 launcher (matching `AgentChatTabPanel`'s
+/// parameter control `id` on the L1 launcher (matching `UnifiedChatConversation`'s
 /// `select_routed_control` semantics: switching models preserves a compatible
 /// effort or resets to the new model's default variant).
 pub(super) fn route_patch_for_control(

@@ -1,5 +1,5 @@
-//! Single canonical outer layout (`ChatSessionShell`) shared by Local
-//! (`AgentChatTabPanel`) and Cloud (`CloudAgentConversation`) chat sessions.
+//! Single canonical outer layout (`ChatSessionShell`) rendered by
+//! [`super::UnifiedChatConversation`] across Local, Remote, and Cloud sessions.
 //!
 //! Enforces one column width (`CHAT_COLUMN_MAX`), one horizontal gutter
 //! (`CHAT_GUTTER`), one dock bottom padding (`DOCK_BOTTOM_PADDING`), and one

@@ -423,7 +423,7 @@ fn file_window_html_dom_picker_and_js_error_self_heal_stage_into_local_agent_cha
 
 /// Interactive screenshot copies Retina-cropped PNG bytes to the clipboard,
 /// surfaces the in-flow toast banner (`贴入 Chat`), and annotation send-to-Agent
-/// stages the PNG attachment directly into `AgentChatTabPanel`.
+/// stages the PNG attachment directly into `UnifiedChatConversation`.
 #[gpui::test]
 fn file_window_html_screenshot_and_annotations_copy_png_and_stage_to_chat(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();

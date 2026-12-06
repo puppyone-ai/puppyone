@@ -873,7 +873,7 @@ impl Inner {
         let already_bound = self.read(|state| {
             state.initialized || state.inspection.is_some() || state.session.is_some()
         });
-        // Leave `Idle` synchronously so a newly mounted `AgentChatTabPanel`
+        // Leave `Idle` synchronously so a newly mounted `UnifiedChatConversation`
         // does not fire a racing `initialize(false)` (`restore_latest = true`)
         // before this task takes its first poll.
         if pending.is_none() && !already_bound {
@@ -1107,7 +1107,7 @@ impl Inner {
             session_id: session_id.clone(),
             runtime_id: runtime_id.clone(),
         };
-        // Enter `Restoring` synchronously so mounting `AgentChatTabPanel`
+        // Enter `Restoring` synchronously so mounting `UnifiedChatConversation`
         // right after `open_saved_session` shows loading instead of firing a
         // competing `initialize(false)` that flashes an empty or different chat.
         self.patch(

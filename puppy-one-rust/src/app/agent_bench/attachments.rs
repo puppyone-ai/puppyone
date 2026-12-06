@@ -686,7 +686,7 @@ impl AgentBenchLauncher {
 
     /// Snapshots the launcher page's current text, inline mention positions,
     /// and staged attachments into a [`SeededSubmission`] for handoff to a new
-    /// [`crate::features::desktop_agent::AgentChatTabPanel`].
+    /// [`crate::features::chat_session::UnifiedChatConversation`].
     pub(super) fn build_seeded_submission(&self, slot: LauncherSlot, cx: &App) -> SeededSubmission {
         let Some(page) = self.pages.get(&slot) else {
             return SeededSubmission::default();

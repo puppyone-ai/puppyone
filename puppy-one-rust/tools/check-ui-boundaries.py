@@ -462,6 +462,24 @@ for name, crates in sorted(mounted.items()):
     if parent and re.search(rf'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+{child}\s*;',
                             (root / 'src' / parent / 'mod.rs').read_text(encoding="utf-8"), re.M):
         errors.append(f'src/{name}: declared again by src/{parent}/mod.rs')
+# Unified Chat Session anti-regression guard: retired duplicate Chat UI and
+# legacy in-panel launcher stacks must never be reintroduced.
+retired_chat_files = [
+    'src/features/cloud/agent/conversation.rs',
+    'src/features/cloud/agent/item.rs',
+    'src/features/cloud/agent/attachments.rs',
+    'src/features/desktop_agent/ui/panel/mod.rs',
+    'src/features/desktop_agent/ui/panel/launcher.rs',
+    'src/features/desktop_agent/workbench/item.rs',
+]
+for rel in retired_chat_files:
+    if (root / rel).exists():
+        errors.append(f'{rel}: retired duplicate chat UI; use features/chat_session (UnifiedChatConversation / UnifiedChatItem)')
+retired_chat_symbols = re.compile(r'\b(?:CloudAgentConversation|CloudAgentItem|AgentChatTabPanel|AgentChatItem)\b')
+for path in (root / 'src').rglob('*.rs'):
+    if retired_chat_symbols.search(code(path)):
+        errors.append(f'{path.relative_to(root)}: references retired duplicate chat UI type; use UnifiedChatConversation / UnifiedChatItem')
+
 # Views stay readable: a view file over 500 lines (its tests aside) is
 # reported, not refused; split it along the product's components.
 large_views = []

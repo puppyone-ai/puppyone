@@ -223,14 +223,14 @@ deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project
   any saved Cloud Card — whether from the left sidebar, **Homepage**
   (`HomeEvent::OpenCloud`), Header Place menu (`open_item`), Audience actions,
   or Cloud popovers (`Shell::open_cloud_entry`) — immediately dismisses Homepage
-  and mounts the real `CloudAgentConversation` tab over the Control Plane at
+  and mounts the real `UnifiedChatConversation` tab over the Control Plane at
   `0ms` (or opens a blank Cloud composer if no saved card exists yet).
   `PendingCard` (`src/app/agent_bench/pending.rs`) is reserved strictly for
   fallback states where no authenticated Cloud Control Plane is available yet.
 - **Zero-flash delayed loading & immediate drafting**: On an uncached Control-Plane
-  `/runs` fetch, `CloudAgentConversation` delays revealing `startup_loading` by
-  `150ms` (`LOADING_REVEAL_DELAY`) so fast responses never flash a spinner, and
-  keeps the composer interactive (`composer_disabled = chat.submitting`) so the
+  `/runs` fetch, `UnifiedChatConversation` delays revealing `startup_loading` by
+  `150ms` (`delayed_loading_reveal_ms`) so fast responses never flash a spinner, and
+  keeps the composer interactive (`composer_disabled = snapshot.submitting`) so the
   user can draft immediately while initial history arrives.
 
 ### Plane 2: Compute / Sandbox Plane (`ComputeState` — Intent-Based Tiered Wake)
@@ -360,17 +360,19 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
                                              |
                                              v
 +======================================================================================+
-|  Layer 2: Unified Chat Presentation Shell + Runtime-Locked Session Controllers        |
-|    ChatSessionShell (TranscriptView.cached() + ComposerView + StatusCard + Docks)    |
-|    ├── Local Adapter: AgentChatTabPanel + AgentSessionController                     |
-|    │     · Explicit SessionBindingMode:                                               |
-|    │         BoundNew { runtime_id }           -> Retry re-discovers & prepares NEW   |
-|    │         BoundSaved { session_id, runtime }-> Retry reopens ONLY this session_id  |
-|    │         Unbound (standalone/test only)    -> Full catalog discovery              |
-|    │     · Runtime-locked & active-session tabs NEVER render legacy panel/launcher.rs |
-|    ├── Cloud Adapter: CloudAgentConversation (Control Plane + Compute Plane + BYO)   |
-|    └── Convergence Target: UnifiedChatItem / UnifiedChatConversation over             |
-|        Arc<dyn AgentSessionPort> (Local / Remote russh / Cloud via Capabilities)      |
+|  Layer 2: Unified Chat Session Core (features/chat_session — SINGLE UI & TAB)        |
+|    UnifiedChatItem (ONE AgentBenchItem for Local / Remote / Cloud Hosted / BYO)      |
+|      └── UnifiedChatConversation (ONE GPUI View over ChatSessionShell)               |
+|            · ChatSessionShell (TranscriptView.cached() + ComposerView + StatusCard   |
+|              + TaskBar + DocksView + ReadOnlyTaskDock; ZERO legacy panel/launcher)   |
+|            · Mode A — UnifiedSessionController over Arc<dyn AgentSessionPort>:       |
+|                ├── CloudHostedSessionPort (cloud-pi: Hub + SWR + SSE + Team)         |
+|                ├── CloudByoSessionPort    (Personal BYO VM: byo_store + remote_byo)  |
+|                └── RemoteAgentSessionPort (Other Computer over russh Channel 1)      |
+|            · Mode B — LocalHostState over AgentSessionController (po-agent):         |
+|                · Explicit SessionBindingMode (BoundNew / BoundSaved / Unbound)       |
+|                · Tab-level `item_id` exclusive lease enforced inside po-agent        |
+|                · ModelConnections / ManagedCompute / DegradedRecovery / Seeded       |
 +========================+======================================+======================+
                          | Channel 1: Session / Run Lifecycle   | Channel 2: Workspace
           +--------------+-------------------+------------------+
@@ -388,17 +390,20 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
 
 ### Hard Invariants for Local & Multi-Card Chat Sessions
 
-1. **Strict Backend Runtime Isolation (`po-agent`)**:
+1. **Strict Backend Runtime & Tab-Lease Isolation (`po-agent`)**:
    - `AgentSessionStore::find_owned`, `take_retired`, and `discard_retired`
      (`src/agent/application/agent_session_store.rs`) accept
-     `runtime_id: Option<&str>` and **never** return or discard a session
-     belonging to a different runtime.
+     `runtime_id: Option<&str>` and `lease_owner: Option<&str>` (`itemId` /
+     `controllerId`) and **never** return or discard a session belonging to a
+     different runtime or leased by another live tab.
    - `AgentSessionLifecycle::resume_session`
-     (`src/agent/application/session/agent_session_lifecycle.rs`) validates
-     `requested_runtime` before consulting live (`find_owned`), retired
-     (`take_retired`), or persisted (`cache`) records — eliminating cross-runtime
-     session hijacking (e.g., a Codex tab inheriting another card's live Claude
-     Code session in `$HOME`).
+     (`src/agent/application/session/agent_session_lifecycle.rs`) validates both
+     `requested_runtime` and `lease_owner` before consulting live (`find_owned`),
+     retired (`take_retired`), or persisted (`cache`) records — eliminating both
+     cross-runtime hijacking AND same-runtime multi-tab hijacking in `$HOME`.
+   - `AgentControllerRegistry` injects each tab's unique `item_id` into
+     `AgentSessionController::new_for_item`, which forwards `itemId` on
+     `CreateSession`, `ResumeSession`, and `OpenSession`.
    - Creating a new session on `runtime_id` only discards retired sessions of
      that same `runtime_id`, never evicting another runtime's retired session.
 2. **Explicit `SessionBindingMode` & Deterministic Retry (`AgentSessionController`)**:
@@ -416,16 +421,19 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
      `inspection.selected_runtime_id` + `inspection.runtimes` consistent with the
      bound runtime so a scoped single-runtime inspection can never contradict the
      active session.
-3. **Single Launcher Contract (No Legacy In-Panel `"Start with an Agent"` Hijack)**:
+3. **Single Chat UI & Single Launcher Contract (Zero Retired Duplicate Stacks)**:
    - `AgentBenchLauncher` is the sole user-facing Agent/Computer selector in
      both ADE View and IDE View.
-   - `AgentChatViewModel::show_runtime_launcher` requires
-     `!options.runtime_locked && state.session.is_none() && !runtime.agent_runtime_selected`,
-     structurally preventing any bound or active conversation tab from degrading
-     into `features/desktop_agent/ui/panel/launcher.rs`.
-   - If a standalone `Unbound` controller ever invokes launcher refresh, it
-     queries the full runtime catalog (`runtime_id: None`) rather than a scoped
-     single-runtime cache.
+   - `UnifiedChatConversation` + `UnifiedChatItem` (`src/features/chat_session/`)
+     are the sole chat view and workbench tab across Local, Remote Host, Cloud
+     Hosted, and Cloud Personal BYO (including IDE View & HTML File Mode via
+     `AgentCore::ensure_active_chat` -> `Entity<UnifiedChatConversation>`).
+   - Legacy `features/desktop_agent/ui/panel/` (including `launcher.rs`
+     `"Start with an Agent"`), `features/desktop_agent/workbench/item.rs`, and
+     `features/cloud/agent/{conversation.rs, item.rs, attachments.rs}` are
+     **permanently retired** and guarded against reintroduction by
+     `tools/check-ui-boundaries.py`.
+   - `AgentChatViewModel::show_runtime_launcher` is unconditionally `false`.
 4. **1:1 Card-to-Thread Ownership (`Sessions`)**:
    - `Sessions` enforces that no two cards on the same `Machine` claim the same
      persisted `thread_id`, both during live tab synchronization (`sync`) and
@@ -472,7 +480,7 @@ pub struct ActiveContext {
      an abandoned untouched draft on the previous card so no ghost empty tab is
      ever created mid-transition.
    - Selecting a saved card on a signed-in Cloud Machine immediately mounts its
-     real `CloudAgentConversation` over the Control Plane without waiting for
+     real `UnifiedChatConversation` over the Control Plane without waiting for
      Compute; `Sessions.shown` stays locked on that card across every refresh.
 
 ---
@@ -557,6 +565,10 @@ All changes under `src/app/`, `src/documents/`, and `src/features/` must satisfy
   `features::cloud` or `features::desktop_agent`; pending-card UI is rendered
   through the `AgentBenchHost` trait, and compute-intent signals pass only a
   neutral `root: PathBuf`).
+- `tools/check-ui-boundaries.py` enforces that retired chat UI modules
+  (`features/cloud/agent/{conversation.rs, item.rs, attachments.rs}`,
+  `features/desktop_agent/ui/panel/`, `features/desktop_agent/workbench/item.rs`)
+  cannot be reintroduced.
 - `src/documents/` and `src/app/explorer/` never touch `std::fs` or
   `workspace::local` directly — all storage flows through `Workspace` ports.
 - No colour literals outside `theme.rs`; all chrome and status surfaces derive

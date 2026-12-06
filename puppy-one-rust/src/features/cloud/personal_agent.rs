@@ -2188,7 +2188,7 @@ pub fn cloud_pinned_byo_session_menu(
 }
 
 /// Builds the complete [`SessionMenu`] for a Cloud Computer (shared between the
-/// L1 Hero Composer and active [`crate::features::cloud::agent::CloudAgentConversation`]s).
+/// L1 Hero Composer and active [`crate::features::chat_session::UnifiedChatConversation`]s).
 #[allow(clippy::too_many_arguments)]
 pub fn cloud_session_menu(
     prefix: &'static str,
