@@ -84,6 +84,9 @@ pub(super) struct WindowProject {
     /// hosted workspace connects quietly in the background without a blocking
     /// full-window preparation overlay.
     pub silent_cloud_switch: Option<String>,
+    /// File/folder creation clicked while an optimistic ADE switch or quiet
+    /// Cloud lease recovery was still entering the target workspace.
+    pub pending_create: Option<(crate::features::create_new::Entry, PathBuf)>,
 }
 
 /// What the picker found, later, and what the notices ask.
@@ -282,12 +285,14 @@ impl ProjectLifecycle {
             self.record.restoring_open = false;
             self.record.silent_local_switch = None;
             self.record.silent_cloud_switch = None;
+            self.record.pending_create = None;
         }
         if self.record.restoring_open && self.files(cx).workspace.is_some() {
             self.record.restoring_open = false;
         }
         if let Some(failure) = self.docs.update(cx, |d, _| d.take_cloud_failure()) {
             self.record.silent_cloud_switch = None;
+            self.record.pending_create = None;
             pumped.cloud_failure = Some((self.record.cloud.clone().unwrap_or_default(), failure));
         }
         if pumped.close_refused {
@@ -463,6 +468,7 @@ impl ProjectLifecycle {
         self.record.silent_cloud_switch = None;
         self.record.pending_agent_session = None;
         self.record.pending_new_hosted_chat = None;
+        self.record.pending_create = None;
         if self.files(cx).cloud_opening().is_some() {
             self.docs.update(cx, |d, _| d.cancel_cloud());
         }
@@ -474,6 +480,9 @@ impl ProjectLifecycle {
         self.record.silent_cloud_switch = None;
         self.record.pending_agent_session = None;
         self.record.pending_new_hosted_chat = None;
+        if !silent {
+            self.record.pending_create = None;
+        }
         if self.files(cx).cloud_opening().is_some() {
             self.docs.update(cx, |d, _| d.cancel_cloud());
         }

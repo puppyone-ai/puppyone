@@ -23,7 +23,7 @@ use crate::{
     features::{
         agent_bench::{CardDrag, Id, PaneDrag},
         cloud::{CatalogState, CloudCatalog},
-        settings::{Page, PreferencesStore},
+        settings::{LeftSidebarLayout, Page, PreferencesStore},
     },
     localization::{Arg, t as tr, tf},
     theme::{self, Theme, metric},
@@ -46,14 +46,18 @@ use gpui_kit::{
     base::{Selectable as _, h_flex, v_flex},
     component::Sizable as _,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod card_mark;
+mod card_row;
 mod customize;
 mod drag;
 mod layout;
 mod list;
+mod model;
 mod motion;
+mod rail;
+mod strategies;
 
 /// Which computer resource surface to open when inspecting a computer from the left sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +110,14 @@ const MACHINE_MARK: f32 = 16.;
 /// From a heading's edge to its avatar, and from the avatar to the name.
 const AVATAR_INSET: f32 = 2.;
 const AVATAR_GAP: f32 = 7.;
+/// Inner indent for single-line cards in `MachineSections` so their 16px
+/// Provider logo (`22..38px`, center `30px`) and title (`47px`) align
+/// pixel-for-pixel with `ComputerMark` and `New chat`.
+const SECTION_ICON_ALIGN_INSET: f32 = AVATAR_INSET + (AVATAR - ROW_MARK) / 2.;
+/// Compact leading dot slot & gap for `TwoLine` rows when computer logos are
+/// hidden or inside `ComputerRail`.
+const TWO_LINE_COMPACT_DOT_SLOT: f32 = 10.;
+const TWO_LINE_COMPACT_GAP: f32 = 5.;
 /// How far a computer's Spaces and cards sit in, so that their content
 /// lines up with the computer's name (rows keep their own content inset).
 const BODY_INSET: f32 = AVATAR_INSET + AVATAR + AVATAR_GAP;
@@ -172,6 +184,15 @@ pub(super) struct AgentSidebar {
     cloud_folded: HashMap<String, bool>,
     /// Whether the user folded This Mac's block.
     local_folded: bool,
+    /// Selected computer filter in `LeftSidebarLayout::ComputerRail` / `ComputerGrid`.
+    rail_filter: Option<Machine>,
+    /// Last observed `sessions.active_machine()` so external machine switches
+    /// (⌘K, notifications, right-drawer switcher) keep `ComputerRail` /
+    /// `ComputerGrid` in lockstep.
+    last_active_machine: Machine,
+    /// Machine keys (`"local"` or Cloud project id) whose "More (N)" preview cap
+    /// has been expanded in `MachineSections` / `TwoLine`.
+    section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
     menu: Option<SidebarMenu>,
@@ -212,7 +233,15 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&sessions, |s, _, cx| s.mark_dirty(cx)).detach();
+        cx.observe(&sessions, |s, sessions, cx| {
+            let active = sessions.read(cx).active_machine();
+            if active != s.last_active_machine {
+                s.last_active_machine = active.clone();
+                s.rail_filter = Some(active);
+            }
+            s.mark_dirty(cx);
+        })
+        .detach();
         cx.observe(&catalog, |s, _, cx| s.mark_dirty(cx)).detach();
         cx.observe(&preferences, |s, _, cx| {
             s.ensure_cloud_loaded(cx);
@@ -231,6 +260,7 @@ impl AgentSidebar {
             s.mark_dirty(cx);
         })
         .detach();
+        let initial_machine = sessions.read(cx).active_machine();
         let sidebar = Self {
             sessions,
             catalog,
@@ -239,6 +269,9 @@ impl AgentSidebar {
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
             local_folded: false,
+            rail_filter: None,
+            last_active_machine: initial_machine,
+            section_expanded: HashSet::new(),
             account_menu_open: false,
             menu: None,
             unlock_confirm: None,
@@ -258,6 +291,46 @@ impl AgentSidebar {
         };
         sidebar.ensure_cloud_loaded(cx);
         sidebar
+    }
+
+    pub(super) fn active_layout_mode(&self, cx: &App) -> LeftSidebarLayout {
+        self.preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_layout
+    }
+
+    pub(super) fn hide_computer_logo(&self, cx: &App) -> bool {
+        self.preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_hide_computer_logo
+    }
+
+    pub(super) fn section_preview_cap(&self, cx: &App) -> bool {
+        self.preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_section_preview_cap
+    }
+
+    pub(super) fn rail_two_line(&self, cx: &App) -> bool {
+        self.preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_rail_two_line
+    }
+
+    pub(super) fn grid_two_line(&self, cx: &App) -> bool {
+        self.preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_grid_two_line
     }
 
     pub(super) fn mark_dirty(&mut self, cx: &mut Context<Self>) {
@@ -686,7 +759,7 @@ impl AgentSidebar {
 
     // ------------------------------------------------------------ drawing
 
-    fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
+    pub(super) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
         let kind = match mark {
             Mark::Running => SidebarStatusKind::Running,
             Mark::Waiting => SidebarStatusKind::Waiting,
@@ -698,277 +771,22 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_row(
-        &self,
-        s: &Sessions,
-        card: &Card,
-        _place: &Place,
-        index: usize,
-        ghost: bool,
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let id = card.id.clone();
-        let draft = card.is_draft();
-        let title: SharedString = card
-            .title()
-            .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
-            .into();
-        let shown = s.shown() == Some(id.as_str());
-        let menu_open = !ghost
-            && self
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.target == MenuTarget::Card(id.clone()));
-        let renaming = (!ghost)
-            .then(|| {
-                self.renaming
-                    .as_ref()
-                    .filter(|(n, _)| *n == Naming::Card(id.clone()))
-                    .map(|(_, input)| input.clone())
-            })
-            .flatten();
-        let row_id = if ghost {
-            SharedString::from(format!("agent-sidebar-ghost-card-{id}"))
-        } else {
-            SharedString::from(format!("agent-sidebar-card-{id}"))
-        };
-        let card_mark = s.card_mark(card);
-        let unread = !draft && card_mark == Some(Mark::Unread);
-        let card_mark_style = self
-            .preferences
-            .read(cx)
-            .state
-            .experimental
-            .left_sidebar_card_mark;
-        let row_group = SharedString::from(format!("sidebar-row-{row_id}"));
-        let leading_mark = card_mark::render_card_mark(
-            s,
-            card,
-            card_mark_style,
-            shown,
-            row_group,
-            ghost,
-            t,
-            cx,
-        );
-        let mut row = SidebarRow::new(row_id)
-            .variant(RowVariant::Nav)
-            .selected(shown)
-            .open(menu_open)
-            .leading(div().mr(px(3.)).child(leading_mark))
-            .text_color(if draft {
-                t.subtle
-            } else if unread {
-                t.text
-            } else {
-                t.sidebar_text
-            })
-            .when(unread, |r| r.font_weight(FontWeight::SEMIBOLD));
-        if !ghost {
-            let selector = format!("agent-sidebar-row-{index}");
-            let drag = CardDrag {
-                card: id.clone(),
-                title: title.clone(),
-                icon: card.sessions.first().and_then(|c| s.icon_key(c, cx)),
-                grab: Point::default(),
-            };
-            let (click, right_id) = (id.clone(), id.clone());
-            row = row
-                .debug_selector(move || selector.clone())
-                .on_click(
-                    cx.listener(move |s, _, window, cx| s.show_card(&click, None, window, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        s.open_menu(MenuTarget::Card(right_id.clone()), e.position, cx);
-                    }),
-                )
-                .on_drag(drag, |drag, grab, _, cx| {
-                    cx.new(|_| CardDrag {
-                        grab,
-                        ..drag.clone()
-                    })
-                });
-        }
-        let front = s.focused(card).or(card.sessions.first());
-        let cloud_pid = front.and_then(|c| c.cloud_project.as_deref());
-        let is_team_cloud = cloud_pid.is_some_and(|pid| s.is_team_cloud(pid, cx));
-        let current_user = cloud_pid.and_then(|pid| s.current_cloud_user(pid, cx));
-        let is_teammate = front.is_some_and(|c| {
-            c.owner_user_id.as_deref().is_some_and(|uid| {
-                !uid.is_empty()
-                    && current_user
-                        .as_deref()
-                        .is_some_and(|me| !me.is_empty() && uid != me)
-            })
-        });
-        let is_locked_own =
-            is_team_cloud && !is_teammate && !draft && front.is_some_and(|c| !c.shared);
-
-        row = match renaming {
-            Some(input) => row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(input),
-            ),
-            None if is_locked_own => {
-                let lock_selector = format!("agent-sidebar-lock-{id}");
-                row.child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(div().min_w_0().truncate().child(title))
-                        .child(
-                            div()
-                                .when(!ghost, |d| {
-                                    d.debug_selector(move || lock_selector.clone())
-                                })
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    Icon::new("lock-keyhole")
-                                        .with_size(px(11.))
-                                        .stroke(1.8)
-                                        .color(t.subtle),
-                                ),
-                        ),
-                )
-            }
-            None => row.label(title),
-        };
-        // Mark exceptions only: teammate tasks carry the owner's small circular
-        // avatar on the right (before the status indicator); own unlocked tasks
-        // stay completely clean.
-        if is_teammate
-            && let Some(session) = front
-        {
-            let owner_name = session
-                .owner_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    session
-                        .owner_user_id
-                        .as_deref()
-                        .filter(|uid| !uid.is_empty())
-                        .map(|uid| uid.chars().take(8).collect())
-                })
-                .unwrap_or_else(|| tr("cloud.agent.sender.teammate").to_owned());
-            let tone_key = session
-                .owner_user_id
-                .as_deref()
-                .unwrap_or(&owner_name);
-            let owner_selector = format!("agent-sidebar-owner-{id}");
-            let tip = tf(
-                "cloud.agent.task.ownerTag",
-                &[("name", Arg::Text(owner_name.clone()))],
-            );
-            let owner_el_id = if ghost {
-                SharedString::from(format!("agent-sidebar-ghost-owner-{id}"))
-            } else {
-                SharedString::from(format!("agent-sidebar-owner-{id}"))
-            };
-            row = row.child(
-                div()
-                    .id(owner_el_id)
-                    .when(!ghost, |d| {
-                        d.debug_selector(move || owner_selector.clone())
-                            .tooltip(tooltip(tip))
-                    })
-                    .flex_shrink_0()
-                    .child(
-                        PersonMark::new(
-                            mark_tone(tone_key) as usize,
-                            mark_initial(&owner_name),
-                        )
-                        .side(16.),
-                    ),
-            );
-        }
-        // The status sits after the name (and optional teammate avatar), in the
-        // row's flow: the name truncates before it, and the hover actions push
-        // it aside.
-        if let Some(mark) = card_mark {
-            let status_id = if ghost {
-                format!("ghost-{id}")
-            } else {
-                id.clone()
-            };
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(18.))
-                    .h(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Self::status_mark(mark, &status_id, 16.)),
-            );
-        }
-        if !draft && !ghost {
-            let menu_id = id.clone();
-            row = row.action(
-                RowActionButton::more(SharedString::from(format!("agent-sidebar-more-{id}")))
-                    .label(tr("puppytwo.sidebar.more"))
-                    .no_tooltip()
-                    .open(menu_open)
-                    .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        s.open_menu(MenuTarget::Card(menu_id.clone()), e.position(), cx);
-                    })),
-            );
-        }
-        if ghost {
-            return row.into_any_element();
-        }
-        // Restrained, borderless neutral surface feedback only when a chat pane
-        // is dwelling / double-pulsing to spring-load into this card.
-        if let Some(spring) = self.drag.spring_visual_for(&id) {
-            let spring_fill = match spring {
-                drag::SpringVisual::Hover => Some(t.hover),
-                drag::SpringVisual::PulseOn => Some(if t.dark {
-                    theme::alpha(t.text, 0.13)
-                } else {
-                    theme::alpha(t.text, 0.085)
-                }),
-                drag::SpringVisual::PulseOff | drag::SpringVisual::Fired => None,
-            };
-            if let Some(fill_color) = spring_fill {
-                row = row.bg(fill_color);
-            }
-            let spring_sel = format!("agent-sidebar-spring-{id}");
-            row = row.child(
-                div()
-                    .debug_selector(move || spring_sel.clone())
-                    .absolute()
-                    .size_0(),
-            );
-        }
-        if self.drag.hides_card(&id) {
-            return div().w_full().min_w_0().invisible().child(row).into_any_element();
-        }
-        row.into_any_element()
-    }
-
     /// Opens a fresh blank chat on the computer holding the currently selected
-    /// card, defaulting to `This Mac` when nothing is selected.
+    /// card (or the computer focused in `ComputerRail` when active), defaulting
+    /// to `This Mac` when nothing is selected.
     pub(in crate::app) fn new_chat_in_active_machine(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine = self.sessions.read(cx).active_machine();
+        let machine = if matches!(
+            self.active_layout_mode(cx),
+            LeftSidebarLayout::ComputerRail | LeftSidebarLayout::ComputerGrid
+        ) {
+            self.effective_rail_machine(&self.layout.rail_machines)
+        } else {
+            self.sessions.read(cx).active_machine()
+        };
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             _ => self.new_local_chat(window, cx),
@@ -976,7 +794,7 @@ impl AgentSidebar {
     }
 
     /// Opens a fresh blank chat page on `This Mac` (triggered by the heading's `+` action).
-    fn new_local_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn new_local_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.customizing = None;
         self.account_menu_open = false;
@@ -986,7 +804,7 @@ impl AgentSidebar {
     }
 
     /// Opens a fresh blank chat page on a Cloud Computer (triggered by the heading's `+` action).
-    fn new_cloud_chat(
+    pub(super) fn new_cloud_chat(
         &mut self,
         project_id: String,
         window: &mut Window,
@@ -1027,7 +845,7 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    fn sync_cloud_sessions_if_needed(&self, project_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn sync_cloud_sessions_if_needed(&self, project_id: &str, cx: &mut Context<Self>) {
         if !self.sessions.read(cx).is_cloud_live(project_id, cx) {
             cx.emit(AgentSidebarEvent::SyncCloudSessions(project_id.to_owned()));
         }
@@ -1776,6 +1594,74 @@ impl Render for AgentSidebar {
         let menu = self.render_menu(s, cx);
         let customize_sheet = self.render_customize_sheet(cx);
         let unlock_dialog = self.render_unlock_dialog(cx);
+        let mode = self.layout.mode;
+        let scroll_frame = div()
+            .id("agent-sidebar-scroll-frame")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .on_drag_move::<CardDrag>(cx.listener(
+                |s, e: &DragMoveEvent<CardDrag>, _, cx| {
+                    let card_id = e.drag(cx).card.clone();
+                    s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
+                },
+            ))
+            .on_drag_move::<PaneDrag>(cx.listener(
+                |s, e: &DragMoveEvent<PaneDrag>, window, cx| {
+                    let tab = e.drag(cx).tab;
+                    s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
+                },
+            ))
+            .on_drop(cx.listener(|s, drag: &CardDrag, _, cx| {
+                s.handle_card_drop(drag, cx);
+            }))
+            .on_drop(cx.listener(|s, drag: &PaneDrag, window, cx| {
+                s.handle_pane_drop(drag, window, cx);
+            }))
+            .child(list_el)
+            .children(pinned)
+            .child(crate::ui::scrollbar::vertical(
+                "agent-sidebar-scrollbar",
+                &self.list_state,
+            ));
+
+        let body: AnyElement = match mode {
+            LeftSidebarLayout::ComputerRail => h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(self.render_computer_rail(&t, cx))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.render_rail_list_header(&t, true, cx))
+                        .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
+                        .child(scroll_frame),
+                )
+                .into_any_element(),
+            LeftSidebarLayout::ComputerGrid => v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(self.render_computer_grid(&t, cx))
+                .child(self.render_rail_list_header(&t, false, cx))
+                .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
+                .child(scroll_frame)
+                .into_any_element(),
+            LeftSidebarLayout::Default
+            | LeftSidebarLayout::MachineSections
+            | LeftSidebarLayout::TwoLine => v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(self.render_new_chat_row(&t, cx))
+                .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
+                .child(scroll_frame)
+                .into_any_element(),
+        };
+
         v_flex()
             .id("agent-sidebar")
             .debug_selector(|| "agent-sidebar".into())
@@ -1783,39 +1669,7 @@ impl Render for AgentSidebar {
             .size_full()
             .bg(t.sidebar)
             .text_color(t.sidebar_text)
-            .child(self.render_new_chat_row(&t, cx))
-            .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
-            .child(
-                div()
-                    .id("agent-sidebar-scroll-frame")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .on_drag_move::<CardDrag>(cx.listener(
-                        |s, e: &DragMoveEvent<CardDrag>, _, cx| {
-                            let card_id = e.drag(cx).card.clone();
-                            s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
-                        },
-                    ))
-                    .on_drag_move::<PaneDrag>(cx.listener(
-                        |s, e: &DragMoveEvent<PaneDrag>, window, cx| {
-                            let tab = e.drag(cx).tab;
-                            s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
-                        },
-                    ))
-                    .on_drop(cx.listener(|s, drag: &CardDrag, _, cx| {
-                        s.handle_card_drop(drag, cx);
-                    }))
-                    .on_drop(cx.listener(|s, drag: &PaneDrag, window, cx| {
-                        s.handle_pane_drop(drag, window, cx);
-                    }))
-                    .child(list_el)
-                    .children(pinned)
-                    .child(crate::ui::scrollbar::vertical(
-                        "agent-sidebar-scrollbar",
-                        &self.list_state,
-                    )),
-            )
+            .child(body)
             .children(account_footer)
             .children(menu)
             .children(customize_sheet)

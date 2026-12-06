@@ -58,6 +58,10 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
+    /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
+    /// session metadata, imported history, and live local turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
     /// What it reopens as, once it has run. A new conversation has none and is
     /// never saved.
     #[serde(default)]
@@ -73,6 +77,7 @@ impl Session {
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            updated_at_ms: None,
             saved: None,
         }
     }
@@ -85,6 +90,7 @@ impl Session {
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            updated_at_ms: None,
             saved: None,
         }
     }
@@ -237,6 +243,10 @@ impl Card {
     }
     pub fn is_draft(&self) -> bool {
         self.sessions.iter().all(Session::is_draft)
+    }
+    /// Latest recorded activity timestamp (Unix ms) across this card's sessions.
+    pub fn updated_at_ms(&self) -> Option<i64> {
+        self.sessions.iter().filter_map(|s| s.updated_at_ms).max()
     }
     pub fn place(&self) -> Place {
         Place {
@@ -539,6 +549,9 @@ impl Library {
                 .filter(|t| !t.is_empty())
                 .map(str::to_owned);
             let is_shared = remote.is_shared();
+            let remote_updated = (!remote.updated_at.is_empty())
+                .then(|| crate::clock::date_parse(&remote.updated_at))
+                .flatten();
             // 1. Update any existing active session in place without disturbing its Card/Space.
             if let Some(existing) = self
                 .cards
@@ -560,6 +573,10 @@ impl Library {
                 }
                 if remote.owner_name.is_some() && existing.owner_name != remote.owner_name {
                     existing.owner_name = remote.owner_name.clone();
+                    changed = true;
+                }
+                if remote_updated.is_some() && existing.updated_at_ms != remote_updated {
+                    existing.updated_at_ms = remote_updated;
                     changed = true;
                 }
                 if let Some(title) = remote_title
@@ -589,6 +606,7 @@ impl Library {
             session.owner_user_id = remote.owner_user_id.clone();
             session.owner_name = remote.owner_name.clone();
             session.title = title.clone();
+            session.updated_at_ms = remote_updated;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Runtime::PuppyOne,
                 thread: Some(remote.id.clone()),
@@ -600,6 +618,126 @@ impl Library {
             changed = true;
         }
         changed
+    }
+
+    /// Reconciles locally catalogued Cloud **Personal BYO** sessions for
+    /// `project_id` into `Library`, preserving each session's real CLI runtime
+    /// (`Codex` / `Claude` / `OpenCode` / `Pi`), user-arranged Cards/Spaces,
+    /// and deletion tombstones (`dismissed_cloud`).
+    pub fn reconcile_cloud_byo_sessions(
+        &mut self,
+        project_id: &str,
+        byo_sessions: &[crate::features::cloud::ByoSessionSummary],
+    ) -> bool {
+        let mut changed = false;
+        let machine = Machine::cloud(project_id);
+        for summary in byo_sessions {
+            if summary.session_id.trim().is_empty() {
+                continue;
+            }
+            let title = summary.title.trim();
+            let runtime = crate::features::cloud::cli_runtime(summary.cli);
+            let updated_ms = (summary.updated_at_ms > 0).then_some(summary.updated_at_ms);
+            // 1. Update existing session in place without disturbing Card/Space order.
+            if let Some(existing) = self
+                .cards
+                .iter_mut()
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| {
+                    s.cloud_project.as_deref() == Some(project_id)
+                        && s.thread_id() == Some(summary.session_id.as_str())
+                })
+            {
+                if let Some(ms) = updated_ms
+                    && existing.updated_at_ms.is_none_or(|prev| ms > prev)
+                {
+                    existing.updated_at_ms = Some(ms);
+                    changed = true;
+                }
+                if !title.is_empty() && existing.title != title {
+                    existing.title = title.to_owned();
+                    if let Some(RetainedItem::Chat {
+                        title: saved_title,
+                        runtime: saved_runtime,
+                        runtime_id: saved_runtime_id,
+                        ..
+                    }) = &mut existing.saved
+                    {
+                        *saved_title = title.to_owned();
+                        *saved_runtime = runtime;
+                        *saved_runtime_id = Some(summary.runtime_id.clone());
+                    }
+                    changed = true;
+                }
+                continue;
+            }
+            // 2. Respect user deletion decisions.
+            let dismissed = self.dismissed_cloud.iter().any(|entry| {
+                entry.project_id == project_id && entry.thread_id == summary.session_id
+            });
+            if dismissed {
+                continue;
+            }
+            // 3. Insert newly recovered Personal BYO session as a sleeping Card.
+            let mut session = Session::cloud_draft(project_id);
+            session.title = title.to_owned();
+            session.updated_at_ms = updated_ms;
+            session.saved = Some(RetainedItem::Chat {
+                runtime,
+                thread: Some(summary.session_id.clone()),
+                title: title.to_owned(),
+                runtime_id: Some(summary.runtime_id.clone()),
+            });
+            self.cards
+                .push(Card::of(machine.clone(), None, session));
+            changed = true;
+        }
+        changed
+    }
+
+    /// Returns `true` if a different session on `machine` already owns
+    /// `thread_id` (`src/app/ARCHITECTURE.md` §1.6: 1:1 Card-to-thread
+    /// ownership invariant).
+    pub fn thread_owned_by_other(
+        &self,
+        session_id: &str,
+        machine: &Machine,
+        thread_id: &str,
+    ) -> bool {
+        if thread_id.trim().is_empty() {
+            return false;
+        }
+        self.cards
+            .iter()
+            .filter(|c| &c.machine == machine)
+            .flat_map(|c| &c.sessions)
+            .any(|s| s.id != session_id && s.thread_id() == Some(thread_id))
+    }
+
+    /// Removes duplicate saved sessions sharing the exact same
+    /// `(Machine, thread_id)` across cards, keeping the first occurrence (most
+    /// recently ordered card) and pruning any card left empty.
+    pub fn deduplicate_threads(&mut self) -> bool {
+        let mut seen: HashSet<(Machine, String)> = HashSet::new();
+        let mut duplicates: Vec<String> = Vec::new();
+        for card in &self.cards {
+            for session in &card.sessions {
+                let Some(thread) = session.thread_id().filter(|t| !t.trim().is_empty()) else {
+                    continue;
+                };
+                let key = (card.machine.clone(), thread.to_owned());
+                if !seen.insert(key) {
+                    duplicates.push(session.id.clone());
+                }
+            }
+        }
+        if duplicates.is_empty() {
+            return false;
+        }
+        for id in duplicates {
+            self.remove_session(&id);
+        }
+        true
     }
 
     /// Updates the `shared` visibility flag for a tracked Cloud task in place.
@@ -943,6 +1081,7 @@ pub(super) mod legacy {
                     owner_user_id: None,
                     owner_name: None,
                     title: self.title,
+                    updated_at_ms: None,
                     saved: self.chat,
                 },
             );
@@ -1026,6 +1165,26 @@ mod tests {
             space: Some(space),
         };
         assert_eq!(titles(&l, &in_space), ["c"]);
+    }
+
+    #[test]
+    fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
+        let mut l = Library::default();
+        let c = card("?");
+        let card_id = c.id.clone();
+        l.insert_first(c);
+        assert_eq!(l.card(&card_id).unwrap().title(), Some("?"));
+
+        // Async auto-summary updates session.title -> sidebar card title updates live.
+        l.card_mut(&card_id).unwrap().sessions[0].title = "排查 OAuth 刷新死锁".into();
+        assert_eq!(l.card(&card_id).unwrap().title(), Some("排查 OAuth 刷新死锁"));
+
+        // Once the user renames the card manually, subsequent session title changes
+        // never override the manual card name.
+        assert!(l.rename_card(&card_id, "登录死锁专项"));
+        assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
+        l.card_mut(&card_id).unwrap().sessions[0].title = "Another auto title".into();
+        assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
     }
 
     #[test]
@@ -1415,5 +1574,137 @@ mod tests {
         assert_eq!(pruned.len(), 1);
         assert_eq!(l.cards.len(), 1);
         assert_eq!(l.cards[0].sessions[0].thread_id(), Some("bob-task"));
+    }
+
+    #[test]
+    fn reconcile_cloud_byo_sessions_preserves_codex_runtime_survives_persistence_and_respects_dismissal()
+    {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::features::cloud::ByoSessionSummary;
+        use crate::workspace::cloud::personal_agent::CliAgentId;
+
+        let mut l = Library::default();
+        let byo = vec![ByoSessionSummary {
+            session_id: "byo-session-abc".into(),
+            project_id: "proj-bondi".into(),
+            cli: CliAgentId::Codex,
+            runtime_id: "cloud-byo-codex".into(),
+            title: "你能操纵电脑吗?".into(),
+            created_at: "2026-12-07T01:00:00Z".into(),
+            updated_at: "2026-12-07T01:00:05Z".into(),
+            updated_at_ms: 1_765_000_005_000,
+            provider_session_id: Some("codex-thread-1".into()),
+            terminal_state: "completed".into(),
+        }];
+        assert!(l.reconcile_cloud_byo_sessions("proj-bondi", &byo));
+        assert_eq!(l.cards.len(), 1);
+        let session = &l.cards[0].sessions[0];
+        assert!(!session.is_draft());
+        assert_eq!(session.updated_at_ms, Some(1_765_000_005_000));
+        assert_eq!(
+            session.saved,
+            Some(RetainedItem::Chat {
+                runtime: Runtime::Codex,
+                thread: Some("byo-session-abc".into()),
+                title: "你能操纵电脑吗?".into(),
+                runtime_id: Some("cloud-byo-codex".into()),
+            })
+        );
+
+        // Hosted server reconciliation never overwrites or removes the BYO card.
+        let hosted = vec![crate::workspace::cloud::agent::Session {
+            id: "hosted-1".into(),
+            agent_id: "agent-1".into(),
+            title: Some("Hosted task".into()),
+            mode: "cloud_pi".into(),
+            visibility: Some("private".into()),
+            owner_user_id: Some("user-me".into()),
+            owner_name: None,
+            updated_at: "2026-12-07T01:01:00Z".into(),
+        }];
+        assert!(l.reconcile_cloud_sessions("proj-bondi", &hosted));
+        let present: HashSet<&str> = ["hosted-1"].into_iter().collect();
+        assert!(
+            l.prune_absent_teammate_cloud_sessions("proj-bondi", "user-me", &present)
+                .is_empty()
+        );
+        assert_eq!(l.cards.len(), 2);
+
+        // Persisting and reloading workbench library retains the Codex BYO card intact.
+        let saved_json = super::super::persistence::to_saved(&l).expect("serializes");
+        let reloaded = super::super::persistence::read_library(saved_json).expect("deserializes");
+        let reloaded_byo = reloaded
+            .cards
+            .iter()
+            .flat_map(|c| &c.sessions)
+            .find(|s| s.thread_id() == Some("byo-session-abc"))
+            .expect("BYO card survives library persistence");
+        assert_eq!(
+            reloaded_byo.saved,
+            Some(RetainedItem::Chat {
+                runtime: Runtime::Codex,
+                thread: Some("byo-session-abc".into()),
+                title: "你能操纵电脑吗?".into(),
+                runtime_id: Some("cloud-byo-codex".into()),
+            })
+        );
+
+        // Deleting the card records a tombstone so future reconciliation never resurrects it.
+        let card_id = l
+            .cards
+            .iter()
+            .find(|c| c.sessions[0].thread_id() == Some("byo-session-abc"))
+            .unwrap()
+            .id
+            .clone();
+        assert!(l.remove_card(&card_id));
+        assert!(!l.reconcile_cloud_byo_sessions("proj-bondi", &byo));
+        assert!(
+            l.cards
+                .iter()
+                .all(|c| c.sessions[0].thread_id() != Some("byo-session-abc"))
+        );
+    }
+
+    #[test]
+    fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
+        let mut l = Library::default();
+        let mut s1 = Session::draft(None);
+        s1.title = "再换一个稍微大点的题".into();
+        s1.saved = Some(RetainedItem::Chat {
+            runtime: Runtime::Claude,
+            thread: Some("48738ca3".into()),
+            title: "再换一个稍微大点的题".into(),
+            runtime_id: Some("claude".into()),
+        });
+        let mut s2 = Session::draft(None);
+        s2.title = "再换一个稍微大点的题".into();
+        s2.saved = Some(RetainedItem::Chat {
+            runtime: Runtime::Claude,
+            thread: Some("48738ca3".into()),
+            title: "再换一个稍微大点的题".into(),
+            runtime_id: Some("claude".into()),
+        });
+        let mut s3 = Session::draft(None);
+        s3.title = "质因数分解".into();
+        s3.saved = Some(RetainedItem::Chat {
+            runtime: Runtime::Codex,
+            thread: Some("dfe2f495".into()),
+            title: "质因数分解".into(),
+            runtime_id: Some("codex".into()),
+        });
+        let id1 = s1.id.clone();
+        let id2 = s2.id.clone();
+        l.cards.push(Card::of(Machine::Local, None, s1));
+        l.cards.push(Card::of(Machine::Local, None, s2));
+        l.cards.push(Card::of(Machine::Local, None, s3));
+
+        assert!(l.thread_owned_by_other(&id2, &Machine::Local, "48738ca3"));
+        assert!(!l.thread_owned_by_other(&id1, &Machine::Local, "nonexistent"));
+        assert!(l.deduplicate_threads());
+        assert_eq!(l.cards.len(), 2);
+        assert_eq!(l.cards[0].sessions[0].id, id1);
+        assert_eq!(l.cards[1].sessions[0].thread_id(), Some("dfe2f495"));
+        assert!(!l.deduplicate_threads());
     }
 }

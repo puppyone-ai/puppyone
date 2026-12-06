@@ -4,11 +4,12 @@
 //! `ListState::logical_scroll_top()` in the exact same frame (zero `canvas`
 //! probes, zero 1-frame lag, zero top flicker).
 use super::layout::{
-    BOTTOM_PAD, GuideCap, GuideLine, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
-    SidebarLayout, SidebarRow, SidebarRowKind, Summary, TOP_PAD,
+    BOTTOM_PAD, CardRowStyle, GuideCap, GuideLine, LayoutBuilder, MachineMeta, SHOW_MORE_HEIGHT,
+    SidebarRow, SidebarRowKind, Summary,
 };
 use super::*;
 use crate::app::command::Escape;
+use crate::features::settings::LeftSidebarLayout;
 
 impl AgentSidebar {
     // ------------------------------------------------------------ search
@@ -58,7 +59,7 @@ impl AgentSidebar {
         (!text.is_empty()).then_some(text)
     }
 
-    fn card_matches(s: &Sessions, card: &Card, query: &str) -> bool {
+    pub(super) fn card_matches(s: &Sessions, card: &Card, query: &str) -> bool {
         let hit = |text: &str| text.to_lowercase().contains(query);
         card.title().is_some_and(hit)
             || card.sessions.iter().any(|session| hit(&session.title))
@@ -213,7 +214,7 @@ impl AgentSidebar {
     // ------------------------------------------------------------ headings
 
     /// `cards`' total count, most pressing mark, and per-status counts of those listed.
-    fn summary<'a>(s: &Sessions, cards: impl IntoIterator<Item = &'a Card>) -> Summary {
+    pub(super) fn summary<'a>(s: &Sessions, cards: impl IntoIterator<Item = &'a Card>) -> Summary {
         cards
             .into_iter()
             .filter(|c| s.listed(c))
@@ -261,7 +262,7 @@ impl AgentSidebar {
             .collect()
     }
 
-    fn machine_summary(s: &Sessions, machine: &Machine) -> Summary {
+    pub(super) fn machine_summary(s: &Sessions, machine: &Machine) -> Summary {
         Self::summary(
             s,
             s.library().cards.iter().filter(|c| &c.machine == machine),
@@ -287,7 +288,7 @@ impl AgentSidebar {
     #[allow(clippy::too_many_arguments)]
     fn machine_heading(
         key: &str,
-        mark: AnyElement,
+        mark: Option<AnyElement>,
         name: SharedString,
         ink: Rgba,
         count: Option<AnyElement>,
@@ -299,40 +300,122 @@ impl AgentSidebar {
     ) -> Stateful<Div> {
         let group = SharedString::from(format!("agent-sidebar-machine-{key}"));
         let has_actions = !actions.is_empty();
-        let chevron = disclosure.map(|(is_folded, frame)| {
+        let has_mark = mark.is_some();
+        let morph = has_mark && disclosure.is_some();
+
+        let (mark_slot, chevron) = if morph {
+            let (_, frame) = disclosure.expect("checked above");
+            let mark = mark.expect("checked above");
             let selector = format!("agent-sidebar-machine-chevron-{key}");
+            let mark_sel = format!("agent-sidebar-machine-mark-{key}");
             let chevron_hover = t.selected;
-            div()
-                .id(SharedString::from(format!(
-                    "agent-sidebar-machine-chevron-btn-{key}"
-                )))
-                .debug_selector(move || selector.clone())
+            let overhang = (metric::TREE_ROW_ACTION_SIZE - AVATAR) / 2.;
+            let slot = div()
+                .relative()
+                .size(px(AVATAR))
                 .flex_shrink_0()
-                .size(px(20.))
-                .rounded(px(5.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(theme::clickable_cursor())
-                .when(!is_folded && !frame.animating, |d| {
-                    d.opacity(0.45)
-                        .group_hover(group.clone(), |s| s.opacity(1.0))
-                })
-                .hover(move |s| s.bg(chevron_hover))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_toggle(event, window, cx);
-                })
                 .child(
-                    Icon::new("chevron-right")
-                        .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
-                        .with_size(px(11.))
-                        .stroke(2.)
-                        .color(t.subtle)
-                        .group_hover_color(group.clone(), t.muted),
+                    div()
+                        .debug_selector(move || mark_sel.clone())
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), |s| s.invisible())
+                        .child(mark),
                 )
-        });
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "agent-sidebar-machine-chevron-btn-{key}"
+                        )))
+                        .debug_selector(move || selector.clone())
+                        .absolute()
+                        .left(px(-overhang))
+                        .top(px(-overhang))
+                        .size(px(metric::TREE_ROW_ACTION_SIZE))
+                        .rounded(px(metric::CONTROL_RADIUS))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor(theme::clickable_cursor())
+                        .hover(move |s| s.bg(chevron_hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |event, window, cx| {
+                            cx.stop_propagation();
+                            on_toggle(event, window, cx);
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .invisible()
+                                .group_hover(group.clone(), |s| s.visible())
+                                .child(
+                                    Icon::new("chevron-right")
+                                        .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
+                                        .small()
+                                        .stroke(1.8)
+                                        .color(t.muted)
+                                        .group_hover_color(group.clone(), t.text),
+                                ),
+                        ),
+                )
+                .into_any_element();
+            (Some(slot), None)
+        } else {
+            let slot = mark.map(|mark| {
+                let mark_sel = format!("agent-sidebar-machine-mark-{key}");
+                div()
+                    .debug_selector(move || mark_sel.clone())
+                    .size(px(AVATAR))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(mark)
+                    .into_any_element()
+            });
+            let chevron = disclosure.map(|(is_folded, frame)| {
+                let selector = format!("agent-sidebar-machine-chevron-{key}");
+                let chevron_hover = t.selected;
+                div()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-machine-chevron-btn-{key}"
+                    )))
+                    .debug_selector(move || selector.clone())
+                    .flex_shrink_0()
+                    .size(px(metric::TREE_ROW_ACTION_SIZE))
+                    .rounded(px(metric::CONTROL_RADIUS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .when(!is_folded && !frame.animating, |d| {
+                        d.opacity(0.45)
+                            .group_hover(group.clone(), |s| s.opacity(1.0))
+                    })
+                    .hover(move |s| s.bg(chevron_hover))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_toggle(event, window, cx);
+                    })
+                    .child(
+                        Icon::new("chevron-right")
+                            .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
+                            .small()
+                            .stroke(1.8)
+                            .color(t.subtle)
+                            .group_hover_color(group.clone(), t.muted),
+                    )
+            });
+            (slot, chevron)
+        };
+
+        let action_reserve = actions.len() as f32 * metric::TREE_ROW_ACTION_SIZE
+            + actions.len().saturating_sub(1) as f32 * metric::TREE_ROW_ACTION_GAP;
         let row_hover = t.hover;
         h_flex()
             .id(group.clone())
@@ -340,7 +423,12 @@ impl AgentSidebar {
             .relative()
             .flex_shrink_0()
             .h(px(theme::control()))
-            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT
+                + if has_mark {
+                    AVATAR_INSET
+                } else {
+                    SECTION_ICON_ALIGN_INSET
+                }))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
             .gap(px(AVATAR_GAP))
             .items_center()
@@ -349,15 +437,7 @@ impl AgentSidebar {
             .text_size(px(theme::ty().left.content))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
-            .child(
-                div()
-                    .size(px(AVATAR))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(mark),
-            )
+            .children(mark_slot)
             .child(
                 h_flex()
                     .flex_1()
@@ -365,9 +445,7 @@ impl AgentSidebar {
                     .items_center()
                     .gap(px(4.))
                     .when(has_actions && trailing.is_empty(), |d| {
-                        d.group_hover(group.clone(), |s| {
-                            s.pr(px(metric::TREE_ROW_ACTION_SIZE))
-                        })
+                        d.group_hover(group.clone(), move |s| s.pr(px(action_reserve)))
                     })
                     .child(div().min_w_0().truncate().child(name))
                     .children(count)
@@ -398,7 +476,7 @@ impl AgentSidebar {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .right(px(2.))
+                        .right(px(metric::TREE_ROW_ACTION_INSET))
                         .items_center()
                         .gap(px(metric::TREE_ROW_ACTION_GAP))
                         .invisible()
@@ -774,7 +852,17 @@ impl AgentSidebar {
             children_h += SPACE_EMPTY_HEIGHT;
         }
         for card in &all {
-            children.push(self.render_row(s, card, &place, *index, ghost, t, cx));
+            children.push(self.render_card_row(
+                s,
+                card,
+                &place,
+                *index,
+                CardRowStyle::Standard,
+                None,
+                ghost,
+                t,
+                cx,
+            ));
             if !ghost {
                 *index += 1;
             }
@@ -863,7 +951,17 @@ impl AgentSidebar {
         }
         let row_stride = theme::sidebar_stride();
         for card in &cards {
-            body.push(self.render_row(s, card, &loose, *index, ghost, t, cx));
+            body.push(self.render_card_row(
+                s,
+                card,
+                &loose,
+                *index,
+                CardRowStyle::Standard,
+                None,
+                ghost,
+                t,
+                cx,
+            ));
             if !ghost {
                 *index += 1;
             }
@@ -938,7 +1036,7 @@ impl AgentSidebar {
         });
         Self::machine_heading(
             key,
-            mark,
+            Some(mark),
             display_name,
             theme::sidebar_machine_name(identity.color, t.dark),
             count,
@@ -1063,7 +1161,7 @@ impl AgentSidebar {
         });
         Self::machine_heading(
             &key,
-            mark,
+            Some(mark),
             display_name,
             theme::sidebar_machine_name(identity.color, t.dark),
             count,
@@ -1117,6 +1215,232 @@ impl AgentSidebar {
                 frame,
             } => self.cloud_heading(s, entry, identity, *folded, *frame, pinned, t, cx),
         }
+    }
+
+    /// Clean computer section heading for `MachineSections` (E) and
+    /// `TwoLine` (E2): reuses the exact existing `ComputerMark`, color,
+    /// context menu, inspect click, and hover `+` action without tree guide
+    /// lines or sleeping/live text badges.
+    fn render_section_machine_heading(
+        &self,
+        s: &Sessions,
+        meta: &MachineMeta,
+        connecting: bool,
+        pinned: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let (key_base, machine, identity, display_name, folded, frame) = match meta {
+            MachineMeta::Local {
+                identity,
+                folded,
+                frame,
+            } => {
+                let name: SharedString = identity
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
+                    .into();
+                ("local".to_owned(), Machine::Local, identity, name, *folded, *frame)
+            }
+            MachineMeta::Cloud {
+                entry,
+                identity,
+                folded,
+                frame,
+            } => {
+                let name: SharedString = identity
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| entry.name.clone())
+                    .into();
+                (
+                    entry.id.clone(),
+                    Machine::Cloud(entry.id.clone()),
+                    identity,
+                    name,
+                    *folded,
+                    *frame,
+                )
+            }
+        };
+        let key = if pinned {
+            format!("pinned-section-{key_base}")
+        } else {
+            format!("section-{key_base}")
+        };
+        let is_folded = folded.is_some();
+        let summary = Self::machine_summary(s, &machine);
+        let is_working = summary.running > 0;
+        let count = folded.and_then(|sum| {
+            Self::count(
+                sum.count,
+                (!pinned).then(|| format!("agent-sidebar-machine-count-{key}")),
+                t,
+            )
+        });
+
+        let mut trailing: Vec<AnyElement> = Vec::new();
+        if connecting {
+            trailing.push(
+                Spinner::new(
+                    SharedString::from(format!("agent-sidebar-section-opening-{key}")),
+                    theme::alpha(t.muted, 0.35),
+                    t.text,
+                )
+                .into_any_element(),
+            );
+        } else if let Some(sum) = folded {
+            trailing.extend(Self::folded_status_marks(
+                sum,
+                &format!("section-{key}"),
+                t,
+            ));
+        }
+
+        let new_machine = machine.clone();
+        let menu_target = match &machine {
+            Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
+            _ => MenuTarget::LocalMachine,
+        };
+        let more_target = menu_target.clone();
+        let more_action = RowActionButton::more(SharedString::from(format!(
+            "agent-sidebar-section-more-{key}"
+        )))
+        .label(tr("puppytwo.sidebar.more"))
+        .no_tooltip()
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            s.open_menu(more_target.clone(), e.position(), cx);
+        }))
+        .into_any_element();
+        let new_chat = RowActionButton::new(
+            SharedString::from(format!("agent-sidebar-section-new-{key}")),
+            Icon::new("plus").small().stroke(1.8),
+        )
+        .label(tr("puppytwo.sidebar.newChat"))
+        .no_tooltip()
+        .on_click(cx.listener(move |s, _, window, cx| {
+            cx.stop_propagation();
+            match &new_machine {
+                Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
+                _ => s.new_local_chat(window, cx),
+            }
+        }))
+        .into_any_element();
+
+        let mark = (!self.hide_computer_logo(cx)).then(|| {
+            ComputerMark::from_identity(identity)
+                .size(MACHINE_MARK)
+                .busy(is_working, format!("computer-busy-{key}"))
+                .into_any_element()
+        });
+        let toggle_machine = machine.clone();
+        let on_toggle = cx.listener(move |s, _, _, cx| match &toggle_machine {
+            Machine::Cloud(pid) => s.toggle_cloud_project_folded(pid.clone(), !is_folded, cx),
+            _ => {
+                s.local_folded = !s.local_folded;
+                s.mark_dirty(cx);
+            }
+        });
+        let inspect_machine = machine.clone();
+        let selector = format!("agent-sidebar-section-heading-{key_base}");
+        let arrive_alpha = match &machine {
+            Machine::Cloud(pid) if !pinned => self.arrival_alpha(pid),
+            _ => 0.,
+        };
+        Self::machine_heading(
+            &key,
+            mark,
+            display_name,
+            theme::sidebar_machine_name_soft(identity.color, t.dark),
+            count,
+            Some((is_folded, frame)),
+            on_toggle,
+            trailing,
+            vec![more_action, new_chat],
+            t,
+        )
+        .h(px(layout::section_heading_height()))
+        .font_weight(FontWeight::MEDIUM)
+        .when(arrive_alpha > 0.005, |d| {
+            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+        })
+        .when(!pinned, |d| d.debug_selector(move || selector.clone()))
+        .cursor(theme::clickable_cursor())
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                s.open_menu(menu_target.clone(), e.position, cx);
+            }),
+        )
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.menu = None;
+            s.customizing = None;
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine: inspect_machine.clone(),
+                surface: InspectComputerSurface::Files,
+                new_chat: true,
+            });
+        }))
+    }
+
+    fn render_show_more_row(
+        &self,
+        machine_key: &str,
+        expanded: bool,
+        hidden_count: usize,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let label = if expanded {
+            tr("puppytwo.sidebar.showLess").to_owned()
+        } else {
+            tf(
+                "puppytwo.sidebar.showMoreCount",
+                &[("count", Arg::Number(hidden_count as i64))],
+            )
+        };
+        let toggle_key = machine_key.to_owned();
+        let selector = format!("agent-sidebar-show-more-{machine_key}");
+        let hover_bg = t.hover;
+        let hover_fg = t.text;
+        let text_inset = if self.layout.mode == LeftSidebarLayout::TwoLine
+            && self.hide_computer_logo(cx)
+        {
+            metric::SIDEBAR_ROW_CONTENT_LEFT
+                + SECTION_ICON_ALIGN_INSET
+                + TWO_LINE_COMPACT_DOT_SLOT
+                + TWO_LINE_COMPACT_GAP
+        } else {
+            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
+        };
+        div()
+            .id(SharedString::from(format!(
+                "agent-sidebar-show-more-{machine_key}"
+            )))
+            .debug_selector(move || selector.clone())
+            .w_full()
+            .min_w_0()
+            .h(px(SHOW_MORE_HEIGHT))
+            .pl(px(text_inset))
+            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .flex()
+            .items_center()
+            .text_size(px(theme::ty().left.meta))
+            .text_color(t.subtle)
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if !s.section_expanded.remove(&toggle_key) {
+                    s.section_expanded.insert(toggle_key.clone());
+                }
+                s.mark_dirty(cx);
+            }))
+            .child(label)
+            .into_any_element()
     }
 
     pub(super) fn is_cloud_expanded(
@@ -1196,11 +1520,28 @@ impl AgentSidebar {
     /// are up to date. Skips all work while scrolling when nothing structural
     /// or animated changed.
     pub(super) fn ensure_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.active_layout_mode(cx);
         let row_stride = theme::sidebar_stride();
-        let heading_height = theme::control();
+        let heading_height = match mode {
+            LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
+                layout::section_heading_height()
+            }
+            _ => theme::control(),
+        };
+        let expected_stride = match mode {
+            LeftSidebarLayout::TwoLine => layout::two_line_row_height(),
+            LeftSidebarLayout::ComputerRail if self.rail_two_line(cx) => {
+                layout::two_line_row_height()
+            }
+            LeftSidebarLayout::ComputerGrid if self.grid_two_line(cx) => {
+                layout::two_line_row_height()
+            }
+            _ => row_stride,
+        };
         if !self.layout_dirty
+            && self.layout.mode == mode
             && !self.motion.is_running()
-            && (self.layout.row_stride - row_stride).abs() < 0.01
+            && (self.layout.row_stride - expected_stride).abs() < 0.01
             && (self.layout.heading_height - heading_height).abs() < 0.01
         {
             return;
@@ -1210,7 +1551,7 @@ impl AgentSidebar {
         let query_owned = self.query(cx);
         let query = query_owned.as_deref();
         let searching = query.is_some();
-        let animate = !cx.reduce_motion();
+        let animate = !cx.reduce_motion() && mode == LeftSidebarLayout::Default;
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);
@@ -1238,9 +1579,11 @@ impl AgentSidebar {
 
         let next_layout = {
             let s = self.sessions.read(cx);
-            self.build_layout(
+            let machines = self.resolve_machines(s, &cloud_entries, cx);
+            self.build_layout_for_mode(
+                mode,
                 s,
-                &cloud_entries,
+                &machines,
                 active_hosted.as_deref(),
                 query,
                 row_stride,
@@ -1252,179 +1595,7 @@ impl AgentSidebar {
         self.layout = next_layout;
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn build_layout(
-        &self,
-        s: &Sessions,
-        cloud_entries: &[CloudEntry],
-        active_hosted: Option<&str>,
-        query: Option<&str>,
-        row_stride: f32,
-        heading_height: f32,
-        cx: &Context<Self>,
-    ) -> SidebarLayout {
-        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
-        let identities = s.library().resolve_computer_identities(&cloud_ids);
-        let local_identity = identities
-            .get("local")
-            .cloned()
-            .unwrap_or_else(ComputerIdentity::local_default);
-
-        let mut builder = LayoutBuilder::new(row_stride, heading_height);
-        let mut display_index = 0usize;
-        let mut has_prev_block = false;
-
-        // 1. This Mac block.
-        {
-            let machine = Machine::Local;
-            let expanded = query.is_some() || !self.local_folded;
-            let frame = self.motion.frame("machine:local", expanded);
-            let matches_query = query.is_none()
-                || self.machine_has_matching_content(s, &machine, query);
-            if matches_query {
-                let folded = (!expanded).then(|| Self::machine_summary(s, &machine));
-                let machine_idx = builder.push_machine(MachineMeta::Local {
-                    identity: local_identity,
-                    folded,
-                    frame,
-                });
-                let top_pad = TOP_PAD;
-                let heading_top = builder.cursor_y() + top_pad;
-                builder.push_row(
-                    "machine:local".into(),
-                    top_pad + heading_height,
-                    SidebarRowKind::MachineHeading {
-                        machine_idx,
-                        top_pad,
-                        first_cloud_section: false,
-                    },
-                );
-                let open = self.append_machine_body(
-                    &mut builder,
-                    s,
-                    &machine,
-                    "local",
-                    "chats",
-                    expanded,
-                    frame,
-                    query,
-                    &mut display_index,
-                    row_stride,
-                );
-                builder.push_block(MachineBlockSpan {
-                    machine_idx,
-                    heading_top,
-                    bottom: builder.cursor_y(),
-                    open,
-                });
-                has_prev_block = true;
-            }
-        }
-
-        // 2. Cloud Machines (or Loading / Retry status banner).
-        let cloud_visible = {
-            #[cfg(feature = "dev-capture")]
-            let lab = self.lab_cloud.is_some();
-            #[cfg(not(feature = "dev-capture"))]
-            let lab = false;
-            lab || active_hosted.is_some()
-                || (crate::features::flags::cloud_enabled(&self.preferences, cx)
-                    && matches!(user_account::state(cx), UserAccountState::SignedIn { .. }))
-        };
-        if cloud_visible {
-            if cloud_entries.is_empty() {
-                if query.is_none() {
-                    let catalog = self.catalog.read(cx);
-                    match &catalog.state {
-                        CatalogState::Loading | CatalogState::Failed => {
-                            let top_pad = if has_prev_block { MACHINE_GAP } else { TOP_PAD };
-                            let failed = matches!(catalog.state, CatalogState::Failed);
-                            builder.push_row(
-                                if failed {
-                                    "cloud:failed".into()
-                                } else {
-                                    "cloud:loading".into()
-                                },
-                                top_pad + heading_height,
-                                SidebarRowKind::CloudStatusBanner { failed, top_pad },
-                            );
-                        }
-                        CatalogState::Idle | CatalogState::Ready(_) => {}
-                    }
-                }
-            } else {
-                let mut first_cloud = true;
-                for entry in cloud_entries {
-                    let machine = Machine::Cloud(entry.id.clone());
-                    let expanded = query.is_some()
-                        || self.is_cloud_expanded(s, &entry.id, active_hosted);
-                    let frame = self.motion.frame(&format!("machine:{}", entry.id), expanded);
-                    let matches_query = query.is_none()
-                        || self.machine_has_matching_content(s, &machine, query);
-                    if !matches_query {
-                        continue;
-                    }
-                    let fallback = ComputerIdentity::local_default();
-                    let identity = identities.get(&entry.id).unwrap_or(&fallback).clone();
-                    let folded = (!expanded).then(|| Self::machine_summary(s, &machine));
-                    let machine_idx = builder.push_machine(MachineMeta::Cloud {
-                        entry: entry.clone(),
-                        identity,
-                        folded,
-                        frame,
-                    });
-                    let top_pad = if has_prev_block { MACHINE_GAP } else { TOP_PAD };
-                    let heading_top = builder.cursor_y() + top_pad;
-                    builder.push_row(
-                        format!("machine:{}", entry.id),
-                        top_pad + heading_height,
-                        SidebarRowKind::MachineHeading {
-                            machine_idx,
-                            top_pad,
-                            first_cloud_section: first_cloud,
-                        },
-                    );
-                    first_cloud = false;
-                    let chats_key = format!("cloud-chats-{}", entry.id);
-                    let open = self.append_machine_body(
-                        &mut builder,
-                        s,
-                        &machine,
-                        &entry.id,
-                        &chats_key,
-                        expanded,
-                        frame,
-                        query,
-                        &mut display_index,
-                        row_stride,
-                    );
-                    builder.push_block(MachineBlockSpan {
-                        machine_idx,
-                        heading_top,
-                        bottom: builder.cursor_y(),
-                        open,
-                    });
-                    has_prev_block = true;
-                }
-            }
-        }
-
-        // 3. No-matches placeholder during search.
-        if query.is_some() && display_index == 0 {
-            builder.push_row(
-                "search:no-matches".into(),
-                SEARCH_HEIGHT,
-                SidebarRowKind::NoMatches,
-            );
-        }
-
-        // 4. Bottom breathing room.
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
-
-        builder.finish()
-    }
-
-    fn machine_has_matching_content(
+    pub(super) fn machine_has_matching_content(
         &self,
         s: &Sessions,
         machine: &Machine,
@@ -1494,7 +1665,7 @@ impl AgentSidebar {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn append_machine_body(
+    pub(super) fn append_tree_machine_body(
         &self,
         builder: &mut LayoutBuilder,
         s: &Sessions,
@@ -1568,6 +1739,7 @@ impl AgentSidebar {
                     folded,
                     summary: Self::summary(s, &all),
                     frame: space_frame,
+                    indent: BODY_INSET,
                 },
             );
             let show_body = !folded || space_frame.closing_ghost;
@@ -1607,6 +1779,7 @@ impl AgentSidebar {
                         SidebarRowKind::EmptySpace {
                             place: place.clone(),
                             space_id: space.id.clone(),
+                            indent: BODY_INSET + SPACE_BODY_INSET,
                         },
                     );
                 }
@@ -1620,7 +1793,9 @@ impl AgentSidebar {
                             card_id: card.id.clone(),
                             place: place.clone(),
                             display_index: idx,
-                            in_space: true,
+                            style: CardRowStyle::Standard,
+                            indent: BODY_INSET + SPACE_BODY_INSET,
+                            subtitle: None,
                         },
                     );
                 }
@@ -1646,6 +1821,7 @@ impl AgentSidebar {
                 SidebarRowKind::ChatsHeading {
                     machine: machine.clone(),
                     key: chats_key.to_owned(),
+                    indent: BODY_INSET,
                 },
             );
         }
@@ -1659,7 +1835,9 @@ impl AgentSidebar {
                     card_id: card.id.clone(),
                     place: loose.clone(),
                     display_index: idx,
-                    in_space: false,
+                    style: CardRowStyle::Standard,
+                    indent: BODY_INSET,
+                    subtitle: None,
                 },
             );
         }
@@ -1671,6 +1849,7 @@ impl AgentSidebar {
                 SidebarRowKind::EmptyMachine {
                     machine: machine.clone(),
                     key: machine_key.to_owned(),
+                    indent: BODY_INSET,
                 },
             );
         }
@@ -1749,6 +1928,54 @@ impl AgentSidebar {
                     .child(self.render_machine_heading_from_meta(s, meta, false, t, cx))
                     .into_any_element()
             }
+            SidebarRowKind::SectionMachineHeading {
+                machine_idx,
+                top_pad,
+                first_cloud_section,
+                show_divider,
+                connecting,
+            } => {
+                let Some(meta) = self.layout.machines.get(*machine_idx) else {
+                    return div().into_any_element();
+                };
+                let divider_key = match meta {
+                    MachineMeta::Local { .. } => "local".to_owned(),
+                    MachineMeta::Cloud { entry, .. } => entry.id.clone(),
+                };
+                if *show_divider {
+                    let above = ((*top_pad - 1.) / 2.).max(0.).floor();
+                    let below = (*top_pad - 1. - above).max(0.);
+                    let divider_sel = format!("agent-sidebar-section-divider-{divider_key}");
+                    h_pad(div())
+                        .when(*first_cloud_section, |d| {
+                            d.debug_selector(|| "agent-sidebar-cloud-projects".into())
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .pt(px(above))
+                                .pb(px(below))
+                                .px(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+                                .child(
+                                    div()
+                                        .debug_selector(move || divider_sel.clone())
+                                        .w_full()
+                                        .h(px(1.))
+                                        .bg(t.sidebar_divider),
+                                ),
+                        )
+                        .child(self.render_section_machine_heading(s, meta, *connecting, false, t, cx))
+                        .into_any_element()
+                } else {
+                    h_pad(div())
+                        .pt(px(*top_pad))
+                        .when(*first_cloud_section, |d| {
+                            d.debug_selector(|| "agent-sidebar-cloud-projects".into())
+                        })
+                        .child(self.render_section_machine_heading(s, meta, *connecting, false, t, cx))
+                        .into_any_element()
+                }
+            }
             SidebarRowKind::CloudStatusBanner { failed, top_pad } => {
                 let cloud_mark = Icon::product(ProductIcon::Cloud)
                     .with_size(px(HEADING_GLYPH))
@@ -1758,7 +1985,7 @@ impl AgentSidebar {
                 let heading = if *failed {
                     Self::machine_heading(
                         "cloud-retry",
-                        cloud_mark,
+                        Some(cloud_mark),
                         format!(
                             "{} · {}",
                             tr("cloud.home.location.cloud"),
@@ -1782,7 +2009,7 @@ impl AgentSidebar {
                 } else {
                     Self::machine_heading(
                         "cloud-loading",
-                        cloud_mark,
+                        Some(cloud_mark),
                         tr("cloud.home.loading").into(),
                         theme::sidebar_machine_ink(t.dark),
                         None,
@@ -1814,18 +2041,23 @@ impl AgentSidebar {
                 folded,
                 summary,
                 frame,
+                indent,
             } => h_pad(div())
                 .child(
-                    div().w_full().min_w_0().pl(px(BODY_INSET)).child(
+                    div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
                         ),
                     ),
                 )
                 .into_any_element(),
-            SidebarRowKind::ChatsHeading { machine, key } => h_pad(div())
+            SidebarRowKind::ChatsHeading {
+                machine,
+                key,
+                indent,
+            } => h_pad(div())
                 .child(
-                    div().w_full().min_w_0().pl(px(BODY_INSET)).child(
+                    div().w_full().min_w_0().pl(px(*indent)).child(
                         self.render_heading(
                             key,
                             tr("puppytwo.sidebar.chats").into(),
@@ -1843,37 +2075,62 @@ impl AgentSidebar {
                 card_id,
                 place,
                 display_index,
-                in_space,
+                style,
+                indent,
+                subtitle,
             } => {
                 let Some(card) = s.library().card(card_id) else {
                     return div().into_any_element();
                 };
-                let indent = if *in_space {
-                    BODY_INSET + SPACE_BODY_INSET
-                } else {
-                    BODY_INSET
-                };
                 h_pad(div())
-                    .child(div().w_full().min_w_0().pl(px(indent)).child(
-                        self.render_row(s, card, place, *display_index, false, t, cx),
+                    .child(div().w_full().min_w_0().pl(px(*indent)).child(
+                        self.render_card_row(
+                            s,
+                            card,
+                            place,
+                            *display_index,
+                            *style,
+                            subtitle.as_ref(),
+                            false,
+                            t,
+                            cx,
+                        ),
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::EmptySpace { place, space_id } => h_pad(div())
+            SidebarRowKind::ShowMore {
+                machine_key,
+                expanded,
+                hidden_count,
+                indent,
+            } => h_pad(div())
+                .child(div().w_full().min_w_0().pl(px(*indent)).child(
+                    self.render_show_more_row(machine_key, *expanded, *hidden_count, t, cx),
+                ))
+                .into_any_element(),
+            SidebarRowKind::EmptySpace {
+                place,
+                space_id,
+                indent,
+            } => h_pad(div())
                 .child(
                     div()
                         .w_full()
                         .min_w_0()
-                        .pl(px(BODY_INSET + SPACE_BODY_INSET))
+                        .pl(px(*indent))
                         .child(self.empty_space_element(place, space_id, false, t, cx)),
                 )
                 .into_any_element(),
-            SidebarRowKind::EmptyMachine { machine, key } => h_pad(div())
+            SidebarRowKind::EmptyMachine {
+                machine,
+                key,
+                indent,
+            } => h_pad(div())
                 .child(
                     div()
                         .w_full()
                         .min_w_0()
-                        .pl(px(BODY_INSET))
+                        .pl(px(*indent))
                         .child(self.empty_machine_element(machine, key, false, t, cx)),
                 )
                 .into_any_element(),
@@ -1960,7 +2217,18 @@ impl AgentSidebar {
             .pinned_machine(self.list_state.logical_scroll_top())?;
         let meta = self.layout.machines.get(machine_idx)?;
         let s = self.sessions.read(cx);
-        let heading = self.render_machine_heading_from_meta(s, meta, true, t, cx);
+        let heading = match self.layout.mode {
+            LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
+                let connecting = match meta {
+                    MachineMeta::Local { .. } => false,
+                    MachineMeta::Cloud { entry, .. } => {
+                        self.is_cloud_connecting(s, &entry.id, cx)
+                    }
+                };
+                self.render_section_machine_heading(s, meta, connecting, true, t, cx)
+            }
+            _ => self.render_machine_heading_from_meta(s, meta, true, t, cx),
+        };
         Some(
             div()
                 .absolute()

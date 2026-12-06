@@ -1,0 +1,567 @@
+//! Computer Rail chrome for `LeftSidebarLayout::ComputerRail` (Scheme H):
+//! a minimal vertical strip of bare [`ComputerMark`] logos on the left (`This Mac`,
+//! subtle divider, Cloud Computers, quiet `+`), paired with the selected
+//! computer's header and chat list on the right.
+use super::model::MachineDescriptor;
+use super::*;
+
+/// Width of the vertical computer rail strip in `ComputerRail` layout.
+pub(super) const RAIL_WIDTH: f32 = 48.;
+const RAIL_TILE_SIZE: f32 = 32.;
+const RAIL_MARK_SIZE: f32 = 18.;
+/// Borderless icon-only square tile dimensions in `ComputerGrid` layout:
+/// `pl (14) + GRID_TILE_SIZE / 2 (16) = 30px`, aligning the first tile's center
+/// directly on the shared `x = 30px` sidebar icon axis (`6` tiles per row at 256px).
+const GRID_TILE_SIZE: f32 = 32.;
+const GRID_MARK_SIZE: f32 = 18.;
+
+impl AgentSidebar {
+    /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
+    /// switches both the center Chat (`Sessions::open_machine`) and the right
+    /// computer context (`ActiveContext` / `RightSidebar` / top-right badge).
+    pub(super) fn select_rail_machine(
+        &mut self,
+        machine: Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.customizing = None;
+        if let Machine::Cloud(ref project_id) = machine {
+            self.sync_cloud_sessions_if_needed(project_id, cx);
+        }
+        let next = Some(machine.clone());
+        if self.rail_filter != next {
+            self.rail_filter = next;
+            self.mark_dirty(cx);
+        }
+        if self.sessions.read(cx).active_machine() != machine {
+            self.sessions
+                .update(cx, |s, cx| s.open_machine(machine, window, cx));
+        }
+    }
+
+    /// Resolves the selected computer in `ComputerRail` / `ComputerGrid` mode,
+    /// preferring `rail_filter`, then the active session's machine, then the
+    /// first visible computer (`This Mac`).
+    pub(super) fn effective_rail_machine(&self, machines: &[MachineDescriptor]) -> Machine {
+        self.rail_filter
+            .as_ref()
+            .filter(|m| machines.iter().any(|d| &d.machine == *m))
+            .cloned()
+            .or_else(|| {
+                machines
+                    .iter()
+                    .find(|d| d.machine == self.last_active_machine)
+                    .map(|d| d.machine.clone())
+            })
+            .or_else(|| machines.first().map(|m| m.machine.clone()))
+            .unwrap_or(Machine::Local)
+    }
+
+    /// Renders the minimal 48px vertical computer logo rail on the left side of
+    /// the sidebar in `ComputerRail` mode: bare logos at rest, quiet selected
+    /// background only (no box borders, shadows, or side indicator bars), and a
+    /// subtle horizontal divider separating `This Mac` from Cloud Computers.
+    pub(super) fn render_computer_rail(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let machines = &self.layout.rail_machines;
+        let active_machine = self.effective_rail_machine(machines);
+
+        let build_tile = |m: &MachineDescriptor| -> AnyElement {
+            let selected = active_machine == m.machine;
+            let is_working = m.summary.running > 0;
+            let status_dot = Self::rail_status_dot(m, t);
+            let tip = m.display_name.to_string();
+            let mark = ComputerMark::from_identity(&m.identity)
+                .size(RAIL_MARK_SIZE)
+                .busy(is_working, format!("computer-busy-rail-{}", m.key))
+                .into_any_element();
+            let click_machine = m.machine.clone();
+            let menu_target = match &m.machine {
+                Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
+                _ => MenuTarget::LocalMachine,
+            };
+            Self::rail_tile(
+                format!("agent-sidebar-rail-machine-{}", m.key),
+                format!("agent-sidebar-rail-machine-{}", m.key),
+                selected,
+                tip,
+                mark,
+                status_dot,
+                t,
+            )
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.select_rail_machine(click_machine.clone(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_menu(menu_target.clone(), e.position, cx);
+                }),
+            )
+            .into_any_element()
+        };
+
+        let local_tiles: Vec<AnyElement> = machines
+            .iter()
+            .filter(|m| m.is_local())
+            .map(build_tile)
+            .collect();
+        let cloud_tiles: Vec<AnyElement> = machines
+            .iter()
+            .filter(|m| !m.is_local())
+            .map(build_tile)
+            .collect();
+
+        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
+            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let add_tile = cloud_ready.then(|| {
+            let hover_bg = t.hover;
+            div()
+                .id("agent-sidebar-rail-add")
+                .debug_selector(|| "agent-sidebar-rail-add".into())
+                .size(px(RAIL_TILE_SIZE))
+                .flex_shrink_0()
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                }))
+                .child(
+                    Icon::new("plus")
+                        .with_size(px(15.))
+                        .stroke(1.8)
+                        .color(t.subtle),
+                )
+        });
+
+        let show_divider = !local_tiles.is_empty() && (!cloud_tiles.is_empty() || add_tile.is_some());
+        let divider = show_divider.then(|| {
+            div()
+                .debug_selector(|| "agent-sidebar-rail-divider".into())
+                .w(px(20.))
+                .h(px(1.))
+                .my(px(2.))
+                .flex_shrink_0()
+                .bg(t.divider)
+        });
+
+        v_flex()
+            .id("agent-sidebar-computer-rail")
+            .debug_selector(|| "agent-sidebar-computer-rail".into())
+            .w(px(RAIL_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(t.divider)
+            .py(px(6.))
+            .gap(px(4.))
+            .items_center()
+            .children(local_tiles)
+            .children(divider)
+            .child(
+                v_flex()
+                    .id("agent-sidebar-rail-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .gap(px(4.))
+                    .items_center()
+                    .children(cloud_tiles)
+                    .children(add_tile),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rail_tile(
+        id: impl Into<SharedString>,
+        selector: impl Into<String>,
+        selected: bool,
+        tip: String,
+        content: AnyElement,
+        status_dot: Option<Rgba>,
+        t: &Theme,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let selector = selector.into();
+        let hover_bg = if selected { t.selected } else { t.hover };
+        let mut tile = div()
+            .id(id)
+            .debug_selector(move || selector.clone())
+            .relative()
+            .size(px(RAIL_TILE_SIZE))
+            .flex_shrink_0()
+            .rounded(px(7.))
+            .when(selected, |d| d.bg(t.selected))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(hover_bg))
+            .tooltip(tooltip(tip))
+            .child(content);
+
+        if let Some(dot) = status_dot {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .right(px(2.))
+                    .bottom(px(2.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(t.sidebar)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(4.5)).rounded_full().bg(dot)),
+            );
+        }
+        tile
+    }
+
+    fn rail_status_dot(m: &MachineDescriptor, t: &Theme) -> Option<Rgba> {
+        if m.summary.waiting > 0 {
+            Some(t.accent)
+        } else if m.summary.failed > 0 {
+            Some(t.danger)
+        } else if m.summary.running > 0 {
+            Some(theme::sidebar_status_running(t.dark))
+        } else {
+            None
+        }
+    }
+
+    /// Renders the top borderless square icon-only computer grid for
+    /// `LeftSidebarLayout::ComputerGrid` (Scheme I): transparent `32×32`
+    /// squares at rest (`18px` [`ComputerMark`] at 80% opacity, lifting to
+    /// 100% + hover/selected surface), top-right `6px` status dot with sidebar
+    /// cutout halo, and a matching quiet `+` tile at the end.
+    pub(super) fn render_computer_grid(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let machines = &self.layout.rail_machines;
+        let active_machine = self.effective_rail_machine(machines);
+
+        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
+            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let add_tile = cloud_ready.then(|| {
+            let group: SharedString = "agent-sidebar-grid-add".into();
+            let hover_bg = t.hover;
+            div()
+                .id("agent-sidebar-grid-add")
+                .debug_selector(|| "agent-sidebar-grid-add".into())
+                .group(group.clone())
+                .size(px(GRID_TILE_SIZE))
+                .flex_shrink_0()
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                }))
+                .child(
+                    Icon::new("plus")
+                        .with_size(px(15.))
+                        .stroke(1.8)
+                        .color(t.subtle)
+                        .group_hover_color(group, t.text),
+                )
+        });
+
+        let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
+            let selected = active_machine == m.machine;
+            let is_working = m.summary.running > 0;
+            let status_dot = Self::rail_status_dot(m, t);
+            let hover_bg = if selected { t.selected } else { t.hover };
+            let tip = m.display_name.to_string();
+            let mark = ComputerMark::from_identity(&m.identity)
+                .size(GRID_MARK_SIZE)
+                .busy(is_working, format!("computer-busy-grid-{}", m.key))
+                .into_any_element();
+            let click_machine = m.machine.clone();
+            let menu_target = match &m.machine {
+                Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
+                _ => MenuTarget::LocalMachine,
+            };
+            let tile_group: SharedString = format!("agent-sidebar-grid-tile-{}", m.key).into();
+            let selector = format!("agent-sidebar-grid-machine-{}", m.key);
+            div()
+                .id(SharedString::from(format!(
+                    "agent-sidebar-grid-machine-{}",
+                    m.key
+                )))
+                .debug_selector(move || selector.clone())
+                .group(tile_group.clone())
+                .relative()
+                .size(px(GRID_TILE_SIZE))
+                .flex_shrink_0()
+                .rounded(px(8.))
+                .when(selected, |d| d.bg(t.selected))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(tooltip(tip))
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    s.select_rail_machine(click_machine.clone(), window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.open_menu(menu_target.clone(), e.position, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!selected, |d| {
+                            d.opacity(0.80)
+                                .group_hover(tile_group, |s| s.opacity(1.0))
+                        })
+                        .child(mark),
+                )
+                .when_some(status_dot, |d, dot| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(1.))
+                            .right(px(1.))
+                            .size(px(10.))
+                            .rounded_full()
+                            .bg(t.sidebar)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().size(px(6.)).rounded_full().bg(dot)),
+                    )
+                })
+                .into_any_element()
+        };
+
+        let tiles: Vec<AnyElement> = machines.iter().map(build_grid_tile).collect();
+
+        v_flex()
+            .id("agent-sidebar-computer-grid")
+            .debug_selector(|| "agent-sidebar-computer-grid".into())
+            .flex_shrink_0()
+            .w_full()
+            .min_w_0()
+            .child(
+                v_flex()
+                    .id("agent-sidebar-grid-scroll")
+                    .w_full()
+                    .min_w_0()
+                    .max_h(px(124.))
+                    .overflow_y_scroll()
+                    .pl(px(metric::SIDEBAR_ROW_LEFT_GAP + 2.))
+                    .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                    .pt(px(4.))
+                    .pb(px(8.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .children(tiles)
+                            .children(add_tile),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(px(
+                        metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT,
+                    ))
+                    .pb(px(2.))
+                    .child(div().w_full().h(px(1.)).bg(t.sidebar_divider)),
+            )
+            .into_any_element()
+    }
+
+    /// Renders the focused computer header above the chat list in `ComputerRail`
+    /// and `ComputerGrid` modes: the selected computer's name in its own soft
+    /// tone + chat count + quiet adjacent `⋮` (brightening on row hover), and
+    /// the primary `✎` New chat button on the far right aligned with the chat
+    /// rows' hover `⋮` column (`ComputerRail` also keeps its search trigger;
+    /// `ComputerGrid` relies on `⌘K` so the header stays focused on one primary action).
+    pub(super) fn render_rail_list_header(
+        &self,
+        t: &Theme,
+        show_search: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let machines = &self.layout.rail_machines;
+        let active_machine = self.effective_rail_machine(machines);
+        let selected_machine = machines.iter().find(|d| d.machine == active_machine);
+
+        let Some(m) = selected_machine else {
+            return div().h(px(32.)).flex_shrink_0().into_any_element();
+        };
+
+        let header_group: SharedString = format!("agent-sidebar-rail-header-group-{}", m.key).into();
+        let search_btn = show_search.then(|| {
+            div()
+                .flex_shrink_0()
+                .opacity(0.55)
+                .group_hover(header_group.clone(), |s| s.opacity(1.0))
+                .debug_selector(|| "agent-sidebar-rail-search-wrap".into())
+                .child(
+                    RowActionButton::new(
+                        "agent-sidebar-rail-search",
+                        Icon::new("search").small().stroke(1.8),
+                    )
+                    .label(tr("puppytwo.sidebar.search"))
+                    .no_tooltip()
+                    .on_click(cx.listener(|s, _, window, cx| s.focus_search(window, cx))),
+                )
+        });
+
+        let inspect_machine = m.machine.clone();
+        let new_machine = m.machine.clone();
+        let menu_target = match &m.machine {
+            Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
+            _ => MenuTarget::LocalMachine,
+        };
+        let name_color = theme::sidebar_machine_name_soft(m.identity.color, t.dark);
+        let new_shortcut = format!(
+            "{}  {}T",
+            tr("puppytwo.sidebar.newChat"),
+            crate::platform::conventions::Conventions::current().primary_modifier_symbol
+        );
+        let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
+        let new_hover_bg = t.hover;
+        let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
+        let new_btn = div()
+            .id(SharedString::from(format!("agent-sidebar-rail-new-{}", m.key)))
+            .debug_selector(move || new_sel.clone())
+            .group(new_btn_group.clone())
+            .flex_shrink_0()
+            .size(px(metric::TREE_ROW_ACTION_SIZE))
+            .rounded(px(metric::CONTROL_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(new_hover_bg))
+            .tooltip(tooltip(new_shortcut))
+            .on_click(cx.listener(move |s, _, window, cx| match &new_machine {
+                Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
+                _ => s.new_local_chat(window, cx),
+            }))
+            .child(
+                Icon::new("square-pen")
+                    .with_size(px(15.))
+                    .stroke(1.8)
+                    .color(t.sidebar_text)
+                    .group_hover_color(new_btn_group, t.text),
+            );
+
+        let more_sel = format!("agent-sidebar-rail-more-wrap-{}", m.key);
+        let more_btn = div()
+            .flex_shrink_0()
+            .opacity(0.55)
+            .group_hover(header_group.clone(), |s| s.opacity(1.0))
+            .debug_selector(move || more_sel.clone())
+            .child(
+                RowActionButton::more(SharedString::from(format!(
+                    "agent-sidebar-rail-more-{}",
+                    m.key
+                )))
+                .label(tr("puppytwo.sidebar.more"))
+                .no_tooltip()
+                .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_menu(menu_target.clone(), e.position(), cx);
+                })),
+            );
+        let count_el = (m.summary.count > 0).then(|| {
+            let count_sel = format!("agent-sidebar-rail-header-count-{}", m.key);
+            div()
+                .debug_selector(move || count_sel.clone())
+                .flex_shrink_0()
+                .ml(px(4.))
+                .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
+                .text_color(t.subtle)
+                .child(m.summary.count.to_string())
+        });
+        let header_pl = if show_search {
+            metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
+        } else {
+            metric::SIDEBAR_ROW_LEFT_GAP
+                + metric::SIDEBAR_ROW_CONTENT_LEFT
+                + SECTION_ICON_ALIGN_INSET
+        };
+        let selector = format!("agent-sidebar-rail-header-{}", m.key);
+        h_flex()
+            .id("agent-sidebar-rail-header")
+            .group(header_group)
+            .debug_selector(move || selector.clone())
+            .flex_shrink_0()
+            .w_full()
+            .min_w_0()
+            .h(px(32.))
+            .mt(px(4.))
+            .mb(px(2.))
+            .pl(px(header_pl))
+            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET))
+            .gap(px(6.))
+            .items_center()
+            .justify_between()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .id("agent-sidebar-rail-header-inspect")
+                            .debug_selector(|| "agent-sidebar-rail-header-title".into())
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px((theme::ty().left.content - 0.5).max(11.5)))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(name_color)
+                            .cursor(theme::clickable_cursor())
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.menu = None;
+                                s.customizing = None;
+                                cx.emit(AgentSidebarEvent::InspectComputer {
+                                    machine: inspect_machine.clone(),
+                                    surface: InspectComputerSurface::Files,
+                                    new_chat: false,
+                                });
+                            }))
+                            .child(m.display_name.clone()),
+                    )
+                    .children(count_el)
+                    .child(more_btn),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(search_btn)
+                    .child(new_btn),
+            )
+            .into_any_element()
+    }
+}

@@ -1,0 +1,659 @@
+//! Unified card row rendering for [`AgentSidebar`].
+//!
+//! All presentation styles share the exact same interaction contract
+//! (selection, click-to-show, right-click context menu, drag-and-drop,
+//! spring-load feedback, inline rename, teammate owner avatar, private-task
+//! lock icon, and hover `...` menu button) and reuse existing Agent brand
+//! marks (`card_mark`), status marks (`SidebarStatusMark`), and theme tokens
+//! unchanged:
+//! - [`CardRowStyle::Standard`]: existing single-line row (`Default`, `MachineSections`, and single-line `ComputerRail`).
+//! - [`CardRowStyle::TwoLine`]: two-line view row (`TwoLine` & two-line `ComputerRail`) — subtle tiny
+//!   leading dot + title on line 1; left-aligned relative time / date tightly
+//!   followed by icon-only provider logo(s) on line 2.
+use super::layout::{CardRowStyle, two_line_row_height};
+use super::model::{CardPresentation, format_compact_time};
+use super::*;
+
+impl AgentSidebar {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_card_row(
+        &self,
+        s: &Sessions,
+        card: &Card,
+        _place: &Place,
+        index: usize,
+        style: CardRowStyle,
+        subtitle: Option<&SharedString>,
+        ghost: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let info = self.card_presentation(s, card, cx);
+        let id = card.id.clone();
+        let menu_open = !ghost
+            && self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.target == MenuTarget::Card(id.clone()));
+        let renaming = (!ghost)
+            .then(|| {
+                self.renaming
+                    .as_ref()
+                    .filter(|(n, _)| *n == Naming::Card(id.clone()))
+                    .map(|(_, input)| input.clone())
+            })
+            .flatten();
+        let row_id = if ghost {
+            SharedString::from(format!("agent-sidebar-ghost-card-{id}"))
+        } else {
+            SharedString::from(format!("agent-sidebar-card-{id}"))
+        };
+        let row_group = SharedString::from(format!("sidebar-row-{row_id}"));
+
+        let element = match style {
+            CardRowStyle::Standard => self.render_standard_card_row(
+                s, card, &info, index, row_id, row_group, menu_open, renaming, ghost, t, cx,
+            ),
+            CardRowStyle::TwoLine => self.render_two_line_card_row(
+                card, &info, index, row_id, row_group, menu_open, renaming, subtitle, ghost, t, cx,
+            ),
+        };
+
+        if !ghost && self.drag.hides_card(&id) {
+            return div()
+                .w_full()
+                .min_w_0()
+                .invisible()
+                .child(element)
+                .into_any_element();
+        }
+        element
+    }
+
+    /// Exact existing single-line [`SidebarRow`] layout (zero visual changes
+    /// to existing logos, spacing, or selectors).
+    #[allow(clippy::too_many_arguments)]
+    fn render_standard_card_row(
+        &self,
+        s: &Sessions,
+        card: &Card,
+        info: &CardPresentation,
+        index: usize,
+        row_id: SharedString,
+        row_group: SharedString,
+        menu_open: bool,
+        renaming: Option<Entity<TextInput>>,
+        ghost: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = card.id.clone();
+        let card_mark_style = self
+            .preferences
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_card_mark;
+        let leading_mark = card_mark::render_card_mark(
+            s,
+            card,
+            card_mark_style,
+            info.shown,
+            row_group,
+            ghost,
+            t,
+            cx,
+        );
+        let align_to_machine = matches!(
+            self.layout.mode,
+            crate::features::settings::LeftSidebarLayout::MachineSections
+                | crate::features::settings::LeftSidebarLayout::ComputerGrid
+        );
+        let leading_selector = format!("agent-sidebar-card-mark-{id}");
+        let mut row = SidebarRow::new(row_id)
+            .variant(RowVariant::Nav)
+            .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
+            .selected(info.shown)
+            .open(menu_open)
+            .leading(
+                div()
+                    .mr(px(3.))
+                    .when(!ghost, |d| {
+                        d.debug_selector(move || leading_selector.clone())
+                    })
+                    .child(leading_mark),
+            )
+            .text_color(if info.draft {
+                t.subtle
+            } else if info.shown || menu_open || info.unread {
+                t.text
+            } else {
+                t.sidebar_text
+            })
+            .when(info.unread, |r| r.font_weight(FontWeight::SEMIBOLD));
+
+        if !ghost {
+            let selector = format!("agent-sidebar-row-{index}");
+            let drag = CardDrag {
+                card: id.clone(),
+                title: info.title.clone(),
+                icon: info.agent_icon_key.clone(),
+                grab: Point::default(),
+            };
+            let (click, right_id) = (id.clone(), id.clone());
+            row = row
+                .debug_selector(move || selector.clone())
+                .on_click(
+                    cx.listener(move |s, _, window, cx| s.show_card(&click, None, window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.open_menu(MenuTarget::Card(right_id.clone()), e.position, cx);
+                    }),
+                )
+                .on_drag(drag, |drag, grab, _, cx| {
+                    cx.new(|_| CardDrag {
+                        grab,
+                        ..drag.clone()
+                    })
+                });
+        }
+
+        row = match renaming {
+            Some(input) => row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(input),
+            ),
+            None if info.is_locked_own => {
+                let lock_selector = format!("agent-sidebar-lock-{id}");
+                row.child(Self::locked_title_element(
+                    info.title.clone(),
+                    lock_selector,
+                    ghost,
+                    t,
+                ))
+            }
+            None => row.label(info.title.clone()),
+        };
+
+        if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
+            row = row.child(owner_el);
+        }
+        if let Some(mark) = info.mark {
+            let status_id = if ghost {
+                format!("ghost-{id}")
+            } else {
+                id.clone()
+            };
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(18.))
+                    .h(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::status_mark(mark, &status_id, 16.)),
+            );
+        }
+        if !info.draft && !ghost {
+            row = row.action(self.card_more_action(&id, menu_open, cx));
+        }
+        if !ghost && let Some(spring) = self.drag.spring_visual_for(&id) {
+            if let Some(fill_color) = Self::spring_fill_color(spring, t) {
+                row = row.bg(fill_color);
+            }
+            let spring_sel = format!("agent-sidebar-spring-{id}");
+            row = row.child(
+                div()
+                    .debug_selector(move || spring_sel.clone())
+                    .absolute()
+                    .size_0(),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// Clean two-line interactive card row for `LeftSidebarLayout::TwoLine`
+    /// (and `ComputerRail` two-line mode), reusing exact existing Agent marks,
+    /// hover/selected fills, and context menus.
+    #[allow(clippy::too_many_arguments)]
+    fn render_two_line_card_row(
+        &self,
+        card: &Card,
+        info: &CardPresentation,
+        index: usize,
+        row_id: SharedString,
+        row_group: SharedString,
+        menu_open: bool,
+        renaming: Option<Entity<TextInput>>,
+        subtitle: Option<&SharedString>,
+        ghost: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = card.id.clone();
+        let lit = info.shown || menu_open;
+        let rest_bg = theme::sidebar_nav_row_bg(lit, false, t);
+        let hover_bg = theme::sidebar_nav_row_bg(lit, true, t);
+        let title_color = if info.draft {
+            t.subtle
+        } else if lit || info.unread {
+            t.text
+        } else {
+            t.sidebar_text
+        };
+
+        let in_rail = self.layout.mode == crate::features::settings::LeftSidebarLayout::ComputerRail;
+        let compact_two_line = self.hide_computer_logo(cx) || in_rail;
+        let leading = Self::two_line_leading_dot(&id, info.mark, compact_two_line, ghost, t);
+
+        let title_el: AnyElement = match renaming {
+            Some(input) => div()
+                .flex_1()
+                .min_w_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(input)
+                .into_any_element(),
+            None if info.is_locked_own => {
+                let lock_selector = format!("agent-sidebar-lock-{id}");
+                Self::locked_title_element(info.title.clone(), lock_selector, ghost, t)
+                    .into_any_element()
+            }
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(info.title.clone())
+                .into_any_element(),
+        };
+
+        let meta_line = Self::two_line_meta_line(&id, info, subtitle, ghost, t);
+
+        let has_more = !info.draft && !ghost;
+        let line1_unread: Option<AnyElement> = (info.mark == Some(Mark::Unread)).then(|| {
+            let unread_sel = format!("agent-sidebar-two-line-unread-{id}");
+            div()
+                .when(!ghost, |d| {
+                    d.debug_selector(move || unread_sel.clone())
+                })
+                .flex_shrink_0()
+                .when(has_more && !menu_open, |d| {
+                    d.group_hover(row_group.clone(), |s| s.invisible())
+                })
+                .when(has_more && menu_open, |d| d.invisible())
+                .size(px(6.))
+                .rounded_full()
+                .bg(t.accent)
+                .into_any_element()
+        });
+
+        let two_line_pl = if in_rail {
+            metric::SIDEBAR_ROW_CONTENT_LEFT
+        } else if compact_two_line {
+            metric::SIDEBAR_ROW_CONTENT_LEFT + SECTION_ICON_ALIGN_INSET
+        } else {
+            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET
+        };
+        let two_line_gap = if compact_two_line {
+            TWO_LINE_COMPACT_GAP
+        } else {
+            AVATAR_GAP
+        };
+        let row_h = two_line_row_height() - 2.;
+        let mut row = h_flex()
+            .id(row_id)
+            .group(row_group.clone())
+            .relative()
+            .w_full()
+            .min_w_0()
+            .h(px(row_h))
+            .pl(px(two_line_pl))
+            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
+            .py(px(6.))
+            .gap(px(two_line_gap))
+            .items_start()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .bg(rest_bg)
+            .text_color(title_color)
+            .cursor(theme::clickable_cursor())
+            .hover({
+                let hover_fg = t.text;
+                move |s| s.bg(hover_bg).text_color(hover_fg)
+            })
+            .child(leading)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(5.))
+                            .text_size(px(theme::ty().left.content))
+                            .line_height(px(theme::ty().left.line_height))
+                            .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(title_el)
+                            .children(Self::teammate_owner_element(&id, info, ghost))
+                            .children(line1_unread),
+                    )
+                    .child(meta_line),
+            )
+            .when(has_more, |d| {
+                let more = self.card_more_action(&id, menu_open, cx);
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(5.))
+                        .right(px(metric::TREE_ROW_ACTION_INSET))
+                        .when(!menu_open, |d| {
+                            d.invisible()
+                                .group_hover(row_group.clone(), |s| s.visible())
+                        })
+                        .child(more),
+                )
+            });
+
+        if !ghost {
+            let selector = format!("agent-sidebar-row-{index}");
+            let style_selector = format!("agent-sidebar-two-line-row-{id}");
+            let drag = CardDrag {
+                card: id.clone(),
+                title: info.title.clone(),
+                icon: info.agent_icon_key.clone(),
+                grab: Point::default(),
+            };
+            let (click, right_id) = (id.clone(), id.clone());
+            row = row
+                .debug_selector(move || selector.clone())
+                .child(
+                    div()
+                        .debug_selector(move || style_selector.clone())
+                        .absolute()
+                        .size_0(),
+                )
+                .on_click(
+                    cx.listener(move |s, _, window, cx| s.show_card(&click, None, window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.open_menu(MenuTarget::Card(right_id.clone()), e.position, cx);
+                    }),
+                )
+                .on_drag(drag, |drag, grab, _, cx| {
+                    cx.new(|_| CardDrag {
+                        grab,
+                        ..drag.clone()
+                    })
+                });
+            if let Some(spring) = self.drag.spring_visual_for(&id) {
+                if let Some(fill_color) = Self::spring_fill_color(spring, t) {
+                    row = row.bg(fill_color);
+                }
+                let spring_sel = format!("agent-sidebar-spring-{id}");
+                row = row.child(
+                    div()
+                        .debug_selector(move || spring_sel.clone())
+                        .absolute()
+                        .size_0(),
+                );
+            }
+        }
+        div()
+            .w_full()
+            .min_w_0()
+            .py(px(1.))
+            .child(row)
+            .into_any_element()
+    }
+
+    fn two_line_leading_dot(
+        card_id: &str,
+        mark: Option<Mark>,
+        compact: bool,
+        ghost: bool,
+        t: &Theme,
+    ) -> AnyElement {
+        // Idle and unread rows stay visually clean (no bullet dot); only active
+        // attention states draw a crisp 6px status dot on the leading icon axis.
+        let active_dot = match mark {
+            Some(Mark::Running) => Some(theme::sidebar_status_running(t.dark)),
+            Some(Mark::Waiting) => Some(t.accent),
+            Some(Mark::Failed) => Some(t.danger),
+            Some(Mark::Unread) | None => None,
+        };
+        let slot_w = if compact {
+            TWO_LINE_COMPACT_DOT_SLOT
+        } else {
+            AVATAR
+        };
+        let dot_selector = format!("agent-sidebar-two-line-dot-{card_id}");
+        let active_selector = format!("agent-sidebar-two-line-active-dot-{card_id}");
+        div()
+            .w(px(slot_w))
+            .h(px(theme::ty().left.line_height))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!ghost, |d| {
+                d.debug_selector(move || dot_selector.clone())
+            })
+            .when_some(active_dot, |d, color| {
+                d.child(
+                    div()
+                        .when(!ghost, |dot| {
+                            dot.debug_selector(move || active_selector.clone())
+                        })
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(color),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn two_line_meta_line(
+        card_id: &str,
+        info: &CardPresentation,
+        subtitle: Option<&SharedString>,
+        ghost: bool,
+        t: &Theme,
+    ) -> AnyElement {
+        let sep = |t: &Theme| {
+            div()
+                .flex_shrink_0()
+                .text_color(theme::alpha(t.subtle, 0.55))
+                .child("·")
+        };
+
+        let mut line = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(5.))
+            .overflow_hidden()
+            .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
+            .line_height(px(theme::ty().left.meta + 4.))
+            .text_color(t.subtle);
+
+        // 1. Relative time / date leading line 2.
+        let mut has_prev = false;
+        if let Some(time_text) = format_compact_time(info.updated_at_ms) {
+            let time_sel = format!("agent-sidebar-two-line-time-{card_id}");
+            line = line.child(
+                div()
+                    .flex_shrink_0()
+                    .when(!ghost, |d| d.debug_selector(move || time_sel.clone()))
+                    .child(time_text),
+            );
+            has_prev = true;
+        }
+
+        // 2. Icon-only provider/Agent logo(s), left-aligned tightly to the right
+        // of the relative time / date (no provider name text).
+        if !info.agent_icon_keys.is_empty() {
+            let logo_selector = format!("agent-sidebar-two-line-provider-logo-{card_id}");
+            let mut logos = h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(3.))
+                .when(!ghost, |d| {
+                    d.debug_selector(move || logo_selector.clone())
+                });
+            for key in &info.agent_icon_keys {
+                logos = logos.child(card_mark::inline_agent_glyph(key.as_deref(), 12., t));
+            }
+            line = line.child(logos);
+            has_prev = true;
+        }
+
+        // 3. Optional active status (Working / Needs approval / Failed).
+        let status_label = match info.mark {
+            Some(Mark::Running) => Some((
+                tr("puppytwo.sidebar.statusRunning"),
+                theme::sidebar_status_running(t.dark),
+            )),
+            Some(Mark::Waiting) => Some((tr("puppytwo.sidebar.statusWaiting"), t.accent)),
+            Some(Mark::Failed) => Some((tr("puppytwo.sidebar.statusFailed"), t.danger)),
+            Some(Mark::Unread) | None => None,
+        };
+        if let Some((text, color)) = status_label {
+            if has_prev {
+                line = line.child(sep(t));
+            }
+            line = line.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(color)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(text),
+            );
+            has_prev = true;
+        }
+
+        // 4. Optional shared team / space indicator.
+        if info.is_shared_team {
+            if has_prev {
+                line = line.child(sep(t));
+            }
+            line = line.child(
+                Icon::new("users")
+                    .with_size(px(11.))
+                    .stroke(1.7)
+                    .color(t.subtle),
+            );
+        } else if let Some(sub) = subtitle {
+            if has_prev {
+                line = line.child(sep(t));
+            }
+            line = line.child(div().min_w_0().truncate().child(sub.clone()));
+        }
+
+        line.into_any_element()
+    }
+
+    fn locked_title_element(
+        title: SharedString,
+        lock_selector: String,
+        ghost: bool,
+        t: &Theme,
+    ) -> Div {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(4.))
+            .child(div().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .when(!ghost, |d| {
+                        d.debug_selector(move || lock_selector.clone())
+                    })
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .child(
+                        Icon::new("lock-keyhole")
+                            .with_size(px(11.))
+                            .stroke(1.8)
+                            .color(t.subtle),
+                    ),
+            )
+    }
+
+    fn teammate_owner_element(
+        id: &str,
+        info: &CardPresentation,
+        ghost: bool,
+    ) -> Option<AnyElement> {
+        if !info.is_teammate {
+            return None;
+        }
+        let owner_name = info.owner_name.as_ref()?;
+        let tone_key = info.owner_tone_key.as_deref().unwrap_or(owner_name);
+        let owner_selector = format!("agent-sidebar-owner-{id}");
+        let tip = tf(
+            "cloud.agent.task.ownerTag",
+            &[("name", Arg::Text(owner_name.clone()))],
+        );
+        let owner_el_id = if ghost {
+            SharedString::from(format!("agent-sidebar-ghost-owner-{id}"))
+        } else {
+            SharedString::from(format!("agent-sidebar-owner-{id}"))
+        };
+        Some(
+            div()
+                .id(owner_el_id)
+                .when(!ghost, |d| {
+                    d.debug_selector(move || owner_selector.clone())
+                        .tooltip(tooltip(tip))
+                })
+                .flex_shrink_0()
+                .child(
+                    PersonMark::new(mark_tone(tone_key) as usize, mark_initial(owner_name))
+                        .side(16.),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn card_more_action(
+        &self,
+        id: &str,
+        menu_open: bool,
+        cx: &Context<Self>,
+    ) -> RowActionButton {
+        let menu_id = id.to_owned();
+        RowActionButton::more(SharedString::from(format!("agent-sidebar-more-{id}")))
+            .label(tr("puppytwo.sidebar.more"))
+            .no_tooltip()
+            .open(menu_open)
+            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                s.open_menu(MenuTarget::Card(menu_id.clone()), e.position(), cx);
+            }))
+    }
+
+    fn spring_fill_color(spring: drag::SpringVisual, t: &Theme) -> Option<Rgba> {
+        match spring {
+            drag::SpringVisual::Hover => Some(t.hover),
+            drag::SpringVisual::PulseOn => Some(if t.dark {
+                theme::alpha(t.text, 0.13)
+            } else {
+                theme::alpha(t.text, 0.085)
+            }),
+            drag::SpringVisual::PulseOff | drag::SpringVisual::Fired => None,
+        }
+    }
+}

@@ -292,6 +292,39 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
+        if crate::features::cloud::is_byo_retained(
+            Some(target.payload.runtime_id.as_str()),
+            Some(target.id.as_str()),
+        ) {
+            let fallback_cli = crate::features::cloud::cloud_byo_agent_from_installation_id(
+                &target.payload.runtime_id,
+            );
+            match self.pool.personal_byo_chat_for_project(
+                &project_id,
+                &root,
+                Some(target.id.as_str()),
+                fallback_cli,
+                Some(target.title.as_str()),
+                false,
+                window,
+                cx,
+            ) {
+                Ok(item) => {
+                    self.history.remove(&tab);
+                    self.remove_page(LauncherSlot::Tab(tab));
+                    workbench.update(cx, |w, cx| w.commit_creation(permit, Rc::new(item), cx));
+                }
+                Err(error) => {
+                    workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
+                    if let Some(browser) = self.history.get(&tab) {
+                        browser.update(cx, |browser, _| browser.opening = None);
+                    }
+                    self.set_launch_error(LauncherSlot::Tab(tab), error, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         let Some(session) = self.pool.session_for_project(&project_id, &target.id) else {
             workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
             // Cache absence is not proof of deletion, and never means "new chat".

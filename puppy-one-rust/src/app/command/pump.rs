@@ -235,6 +235,13 @@ impl Shell {
             if !self.file_mode() && self.is_agent_view(cx) && self.files(cx).opened().is_some() {
                 self.sidebar.update(cx, |s, cx| s.open_preview(cx));
             }
+            if let Some((kind, parent)) = self
+                .session
+                .project
+                .update(cx, |p, _| p.record.pending_create.take())
+            {
+                self.start_create(kind, parent, window, cx);
+            }
         }
         if let Some((path, result)) = pumped.children {
             explorer.update(cx, |e, cx| e.children_loaded(&path, result, cx));
@@ -252,6 +259,23 @@ impl Shell {
         let status = status.map(|error| self.home.update(cx, |h, cx| h.file_error(error, cx)));
         self.dialogs
             .update(cx, |d, cx| d.set_status(status, can_retry, cx));
+        let creating = self
+            .dialogs
+            .read(cx)
+            .creating_entry()
+            .map(|(parent, entry)| (parent.to_path_buf(), entry))
+            .or_else(|| {
+                self.session
+                    .project
+                    .read(cx)
+                    .record
+                    .pending_create
+                    .as_ref()
+                    .map(|(entry, parent)| (parent.clone(), *entry))
+            });
+        self.explorer
+            .session
+            .update(cx, |e, cx| e.set_creating(creating, cx));
     }
     /// A close in flight finishes once no entry is being created, the
     /// preferences drained and the account can let go; the window then
@@ -414,13 +438,17 @@ impl Shell {
             .map(|_| view.name.clone())
             .filter(|n| !n.trim().is_empty());
         self.agent.sidebar.update(cx, |s, cx| {
-            s.set_cloud_context(opening_cloud, active_cloud_name, cx)
+            s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
         });
-        let sidebar_hosted = if self.is_agent_view(cx) && self.session.active_context.workspace().is_some() {
-            self.session
-                .active_context
-                .hosted_project()
-                .map(str::to_owned)
+        let sidebar_hosted = if self.is_agent_view(cx) {
+            if self.session.active_context.workspace().is_some() {
+                self.session
+                    .active_context
+                    .hosted_project()
+                    .map(str::to_owned)
+            } else {
+                hosted_id.or_else(|| opening_cloud.clone())
+            }
         } else {
             hosted_id
         };

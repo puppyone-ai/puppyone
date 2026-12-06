@@ -704,11 +704,12 @@ pub(super) fn card_can_combine(card: &crate::app::sessions::Card) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::agent_sidebar::layout::{LayoutBuilder, SidebarRowKind};
+    use crate::app::agent_sidebar::layout::{CardRowStyle, LayoutBuilder, SidebarRowKind};
+    use crate::features::settings::LeftSidebarLayout;
     use core::prelude::v1::test;
 
     fn sample_layout() -> SidebarLayout {
-        let mut b = LayoutBuilder::new(30., 28.);
+        let mut b = LayoutBuilder::new(LeftSidebarLayout::Default, 30., 28.);
         let loose = Place::loose(Machine::Local);
         for (idx, id) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
             b.push_row(
@@ -718,7 +719,9 @@ mod tests {
                     card_id: (*id).into(),
                     place: loose.clone(),
                     display_index: idx,
-                    in_space: false,
+                    style: CardRowStyle::Standard,
+                    indent: 0.,
+                    subtitle: None,
                 },
             );
         }

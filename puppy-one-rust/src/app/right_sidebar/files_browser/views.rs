@@ -27,7 +27,7 @@ use crate::{
         appearance::ActiveAppearance as _,
         components::{
             ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
-            TilePose, spin_period_secs, tooltip,
+            TilePose, overflow_tooltip, spin_period_secs,
         },
         loading::{LoaderSize, LoadingMark, Tone},
         resource_drag::ResourceDrag,
@@ -148,6 +148,7 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         let tree_mode = view_mode == AdeFilesView::Tree;
         let hover_bg = if t.agent_stage {
             theme::alpha(t.hover, 0.65)
@@ -252,7 +253,8 @@ impl FilesBrowser {
                         .px(px(4.))
                         .py(px(1.))
                         .rounded(px(4.))
-                        .text_size(px(11.5))
+                        .text_size(px(ty.right.micro))
+                        .line_height(px(ty.right.micro_line_height))
                         .text_color(t.muted)
                         .cursor(theme::clickable_cursor())
                         .hover(move |s| s.bg(hover_bg).text_color(t.text))
@@ -293,7 +295,8 @@ impl FilesBrowser {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(px(ty.left.content))
+                .line_height(px(ty.left.line_height))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .when(self.crumbs_menu_open, |d| d.bg(hover_bg).text_color(t.text))
@@ -347,7 +350,8 @@ impl FilesBrowser {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.))
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
                         .text_color(sep_color)
                         .child("›"),
                 );
@@ -359,7 +363,8 @@ impl FilesBrowser {
                 trail = trail.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.))
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
                         .text_color(sep_color)
                         .child("›"),
                 );
@@ -387,7 +392,8 @@ impl FilesBrowser {
                     .px(px(5.))
                     .py(px(1.))
                     .rounded(px(5.))
-                    .text_size(px(13.))
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
                     .font_weight(if is_here {
                         FontWeight::MEDIUM
                     } else {
@@ -569,7 +575,11 @@ impl FilesBrowser {
                                 .px(px(2.))
                                 .rounded(px(8.))
                                 .cursor(theme::clickable_cursor())
-                                .tooltip(tooltip(name))
+                                .maybe_tooltip(overflow_tooltip(
+                                    name,
+                                    theme::ty().left.meta,
+                                    GRID_TILE_WIDTH - 8.,
+                                ))
                                 .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
                                     s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
                                 }))
@@ -674,6 +684,7 @@ impl FilesBrowser {
                     s.painted_list_rows += range.len();
                 }
                 let t = cx.palette();
+                let ty = theme::ty();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let now = Local::now();
                 let today = tr("ade.files.today");
@@ -759,7 +770,8 @@ impl FilesBrowser {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(13.))
+                                            .text_size(px(ty.left.content))
+                                            .line_height(px(ty.left.line_height))
                                             .text_color(t.text)
                                             .child(name),
                                     ),
@@ -769,7 +781,8 @@ impl FilesBrowser {
                                     .w(px(96.))
                                     .flex_none()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(px(ty.left.meta))
+                                    .line_height(px(ty.right.caption_line_height))
                                     .text_color(t.muted)
                                     .child(date_text),
                             )
@@ -778,7 +791,8 @@ impl FilesBrowser {
                                     .w(px(60.))
                                     .flex_none()
                                     .text_right()
-                                    .text_size(px(12.))
+                                    .text_size(px(ty.left.meta))
+                                    .line_height(px(ty.right.caption_line_height))
                                     .text_color(t.muted)
                                     .child(size_text),
                             )
@@ -846,6 +860,7 @@ impl FilesBrowser {
                     s.painted_search_rows += range.len();
                 }
                 let t = cx.palette();
+                let ty = theme::ty();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let hits = &s.search_cache.hits;
                 let mut rows = Vec::with_capacity(range.len());
@@ -920,7 +935,8 @@ impl FilesBrowser {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(13.))
+                                            .text_size(px(ty.left.content))
+                                            .line_height(px(ty.left.line_height))
                                             .text_color(t.text)
                                             .child(name),
                                     ),
@@ -930,7 +946,8 @@ impl FilesBrowser {
                                     .flex_shrink_0()
                                     .max_w(px(170.))
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(px(ty.right.micro))
+                                    .line_height(px(ty.right.micro_line_height))
                                     .text_color(t.muted)
                                     .child(location),
                             )
@@ -996,6 +1013,7 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         v_flex()
             .id("ade-files-switching-error")
             .debug_selector(|| "ade-files-switching-error".into())
@@ -1008,7 +1026,8 @@ impl FilesBrowser {
                 div()
                     .max_w(px(280.))
                     .text_center()
-                    .text_size(px(12.5))
+                    .text_size(px(ty.right.meta))
+                    .line_height(px(ty.right.meta_line_height))
                     .text_color(t.danger)
                     .child(err),
             )
@@ -1024,6 +1043,7 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         if loading {
             return v_flex()
                 .size_full()
@@ -1033,7 +1053,8 @@ impl FilesBrowser {
                 .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(ty.left.meta))
+                        .line_height(px(ty.right.caption_line_height))
                         .text_color(t.muted)
                         .child(tr("ade.files.loading")),
                 )
@@ -1051,7 +1072,8 @@ impl FilesBrowser {
                     div()
                         .max_w(px(280.))
                         .text_center()
-                        .text_size(px(12.5))
+                        .text_size(px(ty.right.meta))
+                        .line_height(px(ty.right.meta_line_height))
                         .text_color(t.danger)
                         .child(err),
                 )
@@ -1062,7 +1084,8 @@ impl FilesBrowser {
                         .py(px(4.))
                         .rounded(px(6.))
                         .bg(t.hover)
-                        .text_size(px(12.))
+                        .text_size(px(ty.right.caption))
+                        .line_height(px(ty.right.caption_line_height))
                         .text_color(t.text)
                         .cursor(theme::clickable_cursor())
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -1082,7 +1105,8 @@ impl FilesBrowser {
             .p(px(24.))
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(ty.right.meta))
+                    .line_height(px(ty.right.meta_line_height))
                     .text_color(t.subtle)
                     .child(tr("ade.files.noMatches")),
             )
@@ -1119,13 +1143,14 @@ fn grid_tile_visuals(
         .justify_center()
         .child(art)
         .into_any_element();
+    let ty = theme::ty();
     let label = div()
         .w_full()
         .px(px(2.))
         .truncate()
         .text_center()
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .text_size(px(ty.left.meta))
+        .line_height(px(ty.right.caption_line_height))
         .text_color(text_color)
         .opacity(label_opacity)
         .child(name)

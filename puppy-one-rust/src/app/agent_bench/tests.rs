@@ -685,6 +685,7 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
                         id: "gpt-5.4".into(),
                         label: "GPT-5.4".into(),
                         reasoning: vec!["low".into(), "medium".into(), "high".into()],
+                        ..Default::default()
                     }],
                     ..Default::default()
                 }],
@@ -2661,4 +2662,126 @@ fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppConte
         "image-only Cloud launcher submit must dispatch POST /agents/runs"
     );
     assert_eq!(bodies[0]["attachments"].as_array().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn reopen_cloud_personal_byo_card_restores_codex_session_and_icon_at_0ms(cx: &mut TestAppContext) {
+    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::features::cloud::ByoSessionRecord;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Run, RunSnapshot, Transport};
+    use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct ZeroCallTransport(AtomicUsize);
+    impl Transport for ZeroCallTransport {
+        fn request(&self, _: crate::cloud::auth::model::ApiRequest) -> Result<serde_json::Value, Error> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(Error {
+                status: Some(404),
+                code: Some("not_found"),
+                request_id: None,
+                unknown: false,
+                message: "unexpected hosted call".into(),
+            })
+        }
+        fn events(
+            &self,
+            _: &str,
+            _: u64,
+            _: &crate::cloud::auth::Cancellation,
+        ) -> Result<Vec<Event>, Error> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+
+    let (workbench, launcher, cx) = compose(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let storage = "cloud-byo-reopen-test";
+    let transport = Arc::new(ZeroCallTransport(AtomicUsize::new(0)));
+    let hub = crate::features::cloud::Hub::new(
+        Client::new_optional(transport.clone(), "proj-bondi".into(), None),
+        storage.into(),
+        dir.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+
+    let mut provider_sessions = HashMap::new();
+    provider_sessions.insert(CliAgentId::Codex, "codex-thread-e2e".into());
+    let record = ByoSessionRecord {
+        version: 1,
+        session_id: "byo-session-e2e".into(),
+        project_id: "proj-bondi".into(),
+        cli: CliAgentId::Codex,
+        runtime_id: "cloud-byo-codex".into(),
+        model: Some("gpt-5.4".into()),
+        reasoning_effort: Some(ReasoningEffort::High),
+        title: "你能操纵电脑吗?".into(),
+        created_at: "2026-12-07T01:00:00Z".into(),
+        updated_at: "2026-12-07T01:00:05Z".into(),
+        updated_at_ms: 1_765_000_005_000,
+        next_seq: 2,
+        provider_sessions,
+        runs: vec![Run {
+            id: "byo-run-1".into(),
+            project_id: "proj-bondi".into(),
+            workbench_id: None,
+            agent_id: "codex".into(),
+            session_id: "byo-session-e2e".into(),
+            user_id: None,
+            sender_name: None,
+            sender_avatar_url: None,
+            session_visibility: None,
+            session_owner_user_id: None,
+            session_owner_name: None,
+            request_id: "byo-run-1".into(),
+            prompt: "你能操纵电脑吗?".into(),
+            state: "succeeded".into(),
+            sequence: 1,
+            stop_requested: false,
+            snapshot: RunSnapshot {
+                text: Some("可以操作云端终端。".into()),
+                code: None,
+            },
+            publication: None,
+            tools: Some(Vec::new()),
+            created_at: "2026-12-07T01:00:00Z".into(),
+            updated_at: "2026-12-07T01:00:05Z".into(),
+        }],
+    };
+    crate::features::cloud::byo_store_save_for_test(dir.path(), storage, &record);
+    crate::features::cloud::byo_store_clear_memory_for_test();
+
+    let cloud_root = MachineId::cloud_tab_root("proj-bondi");
+    workbench.update(cx, |w, _| w.set_global_tabs(true));
+    launcher.update(cx, |l, cx| {
+        l.open_hub_for_test(hub);
+        cx.notify();
+    });
+
+    let retained_in = RetainedItem::Chat {
+        runtime: Runtime::Codex,
+        thread: Some("byo-session-e2e".into()),
+        title: "你能操纵电脑吗?".into(),
+        runtime_id: Some("cloud-byo-codex".into()),
+    };
+    let opened = workbench.update_in(cx, |w, window, cx| {
+        w.open_retained(cloud_root.clone(), retained_in.clone(), window, cx)
+    });
+    assert!(opened.is_some(), "reopening Cloud BYO card must succeed at 0ms");
+    cx.run_until_parked();
+
+    assert_eq!(
+        transport.0.load(Ordering::SeqCst),
+        0,
+        "reopening a persisted Cloud Personal BYO card must never hit Hosted Control Plane"
+    );
+
+    let tabs = workbench.read_with(cx, |w, cx| w.global_tabs(cx));
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].title, "你能操纵电脑吗?");
+    assert_eq!(tabs[0].icon_key.as_deref(), Some("codex"));
+    assert_eq!(tabs[0].retained.as_ref(), Some(&retained_in));
 }

@@ -30,6 +30,31 @@ pub(super) fn to_saved(library: &Library) -> Option<Value> {
     serde_json::to_value(saved).ok()
 }
 
+/// Reads a `sessionId -> updated_at_ms` map from `agent-runtime/conversations.json`
+/// so already-saved local libraries that predate `updated_at_ms` get their real
+/// timestamps backfilled off the main thread.
+pub(super) fn read_conversation_timestamps_bytes(
+    bytes: &[u8],
+) -> std::collections::HashMap<String, i64> {
+    let Ok(records) = serde_json::from_slice::<Value>(bytes) else {
+        return std::collections::HashMap::new();
+    };
+    records
+        .get("records")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let thread = r.get("sessionId").and_then(|v| v.as_str())?;
+            let at = r
+                .get("updatedAt")
+                .and_then(|v| v.as_str())
+                .and_then(crate::clock::date_parse)?;
+            Some((thread.to_owned(), at))
+        })
+        .collect()
+}
+
 /// Imports earlier conversations from raw JSON bytes of
 /// `agent-runtime/conversations.json`.
 pub(super) fn import_conversations_bytes(bytes: &[u8], home: &Path) -> Option<Vec<Card>> {
@@ -81,6 +106,7 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
             }
             let mut session = Session::draft(folder);
             session.title = title.clone();
+            session.updated_at_ms = text("updatedAt").and_then(crate::clock::date_parse);
             session.saved = Some(RetainedItem::Chat {
                 runtime,
                 thread: Some(thread.to_owned()),

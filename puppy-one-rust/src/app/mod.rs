@@ -642,18 +642,23 @@ impl Render for Shell {
             && self.opening(cx)
             && (!is_agent || !self.session.project.read(cx).silent_opening(cx));
         let editor_body = chrome::seam::editor_body(self.frame.layout.editor, headerless);
+        let screen_expanded = self.cloud.read(cx).screen_expanded(cx);
         let screen = (!home && !file && !opening)
             .then(|| {
-                let stage = chrome::seam::screen_stage(
-                    is_agent,
-                    panes.end.is_some() && self.right_shows(Surface::Screen, cx),
-                    editor_body,
-                    self.frame.layout.auxiliary,
-                    headerless,
-                    right_sidebar::INSPECTOR_HEADER_HEIGHT,
-                    window,
-                    cx,
-                )?;
+                let stage = if screen_expanded {
+                    crate::geometry::Rect::new(0., 0., w, h)
+                } else {
+                    chrome::seam::screen_stage(
+                        is_agent,
+                        panes.end.is_some() && self.right_shows(Surface::Screen, cx),
+                        editor_body,
+                        self.frame.layout.auxiliary,
+                        headerless,
+                        right_sidebar::INSPECTOR_HEADER_HEIGHT,
+                        window,
+                        cx,
+                    )?
+                };
                 let animate = !cfg!(test) && !cx.reduce_motion();
                 Some(self.cloud.read(cx).screen_layout(stage, animate, cx))
             })
@@ -705,7 +710,7 @@ impl Render for Shell {
         let live = screen
             .as_ref()
             .and_then(|s| self.cloud.read(cx).screen_live(s, cx));
-        let screens = if crossing {
+        let screens = if crossing || screen_expanded {
             views::ScreenLayers {
                 live: None,
                 flying: live,

@@ -7,14 +7,50 @@
 //! rows and [`SidebarLayout::pinned_machine`] resolves the sticky machine
 //! header and push-out offset in O(machines) on the exact same frame with zero
 //! `canvas` probes and zero 1-frame lag.
+use super::model::MachineDescriptor;
 use super::*;
+use crate::features::settings::LeftSidebarLayout;
 
-/// Vertical breathing room above the first computer heading.
+/// Vertical breathing room above the first computer heading in `Default`.
 pub(super) const TOP_PAD: f32 = 8.;
+/// Tighter vertical breathing room below `New chat` in `MachineSections` and `TwoLine`.
+pub(super) const SECTION_TOP_PAD: f32 = 4.;
 /// Vertical breathing room below the last row.
 pub(super) const BOTTOM_PAD: f32 = 12.;
 /// Vertical breathing room between consecutive computer blocks.
 pub(super) const MACHINE_GAP: f32 = 14.;
+/// Compact vertical breathing room between computer sections in experimental
+/// section modes (`4px` above + `1px` faint hairline divider + `4px` below).
+pub(super) const SECTION_GAP: f32 = 9.;
+/// Maximum loose cards shown per computer section before "N more" in
+/// `MachineSections` and `TwoLine`.
+pub(super) const SECTION_PREVIEW_LIMIT: usize = 3;
+/// Height of the inline "N more" / "Show less" toggle row.
+pub(super) const SHOW_MORE_HEIGHT: f32 = 26.;
+
+/// Compact heading height for computer section headings (`30px` at Medium scale)
+/// so collapsed computers stay tight and avoid the tall ladder feel.
+pub(super) fn section_heading_height() -> f32 {
+    (theme::control() - 2.).max(26.)
+}
+
+/// Height of one two-line card row (`TwoLine`), scaling cleanly with the active
+/// typography scale (`18 + 16 + 1 + 12 = 47px` inner + `2px` outer margin at Medium).
+pub(super) fn two_line_row_height() -> f32 {
+    (theme::ty().left.line_height + (theme::ty().left.meta + 4.) + 1. + 12. + 2.).round()
+}
+
+/// Visual layout style of one sidebar card row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CardRowStyle {
+    /// Existing single-line row: leading 16px `card_mark` + title + status.
+    #[default]
+    Standard,
+    /// Two-line row for `TwoLine` view (and `ComputerRail` two-line sub-option):
+    /// subtle leading status dot + title on line 1; icon-only provider logo(s)
+    /// followed immediately by relative time / date on line 2.
+    TwoLine,
+}
 
 /// Which ends of a 1px vertical indent guide are inset on a flat virtualized
 /// row so consecutive rows join into one continuous tree guide.
@@ -97,6 +133,15 @@ pub(super) enum SidebarRowKind {
         top_pad: f32,
         first_cloud_section: bool,
     },
+    /// Clean section heading for `MachineSections` and `TwoLine`
+    /// (same `ComputerMark` & name tone, without tree guides or sleeping/live text).
+    SectionMachineHeading {
+        machine_idx: usize,
+        top_pad: f32,
+        first_cloud_section: bool,
+        show_divider: bool,
+        connecting: bool,
+    },
     CloudStatusBanner {
         failed: bool,
         top_pad: f32,
@@ -108,24 +153,37 @@ pub(super) enum SidebarRowKind {
         folded: bool,
         summary: Summary,
         frame: motion::DisclosureFrame,
+        indent: f32,
     },
     ChatsHeading {
         machine: Machine,
         key: String,
+        indent: f32,
     },
     Card {
         card_id: String,
         place: Place,
         display_index: usize,
-        in_space: bool,
+        style: CardRowStyle,
+        indent: f32,
+        subtitle: Option<SharedString>,
+    },
+    /// Inline "More (N)" / "Show less" toggle at the bottom of a capped machine section.
+    ShowMore {
+        machine_key: String,
+        expanded: bool,
+        hidden_count: usize,
+        indent: f32,
     },
     EmptySpace {
         place: Place,
         space_id: String,
+        indent: f32,
     },
     EmptyMachine {
         machine: Machine,
         key: String,
+        indent: f32,
     },
     /// Temporary clipped wrapper used strictly during a computer's 220ms
     /// expand/collapse transition; flattens into virtualized rows once settled.
@@ -153,8 +211,12 @@ pub(super) enum SidebarRowKind {
 /// Complete cached flat snapshot of the sidebar list.
 #[derive(Default)]
 pub(super) struct SidebarLayout {
+    pub mode: LeftSidebarLayout,
     pub rows: Vec<SidebarRow>,
     pub machines: Vec<MachineMeta>,
+    /// Resolved computers in sidebar display order (used by `ComputerRail` and
+    /// section status rendering without re-resolving on every paint).
+    pub rail_machines: Vec<MachineDescriptor>,
     pub blocks: Vec<MachineBlockSpan>,
     pub row_keys: Vec<(String, u32)>,
     pub total_height: f32,
@@ -226,8 +288,10 @@ pub(super) fn sync_list_state(
 /// Helper for assembling rows with monotonic `top` coordinates and post-pass
 /// continuous vertical guide caps.
 pub(super) struct LayoutBuilder {
+    mode: LeftSidebarLayout,
     rows: Vec<SidebarRow>,
     machines: Vec<MachineMeta>,
+    rail_machines: Vec<MachineDescriptor>,
     blocks: Vec<MachineBlockSpan>,
     cursor_y: f32,
     row_stride: f32,
@@ -235,15 +299,22 @@ pub(super) struct LayoutBuilder {
 }
 
 impl LayoutBuilder {
-    pub(super) fn new(row_stride: f32, heading_height: f32) -> Self {
+    pub(super) fn new(mode: LeftSidebarLayout, row_stride: f32, heading_height: f32) -> Self {
         Self {
+            mode,
             rows: Vec::new(),
             machines: Vec::new(),
+            rail_machines: Vec::new(),
             blocks: Vec::new(),
             cursor_y: 0.,
             row_stride,
             heading_height,
         }
+    }
+
+    pub(super) fn with_rail_machines(mut self, rail_machines: Vec<MachineDescriptor>) -> Self {
+        self.rail_machines = rail_machines;
+        self
     }
 
     pub(super) fn cursor_y(&self) -> f32 {
@@ -316,8 +387,10 @@ impl LayoutBuilder {
             .map(|row| (row.key.clone(), (row.height * 10.).round().max(0.) as u32))
             .collect();
         SidebarLayout {
+            mode: self.mode,
             rows: self.rows,
             machines: self.machines,
+            rail_machines: self.rail_machines,
             blocks: self.blocks,
             row_keys,
             total_height: self.cursor_y,
@@ -343,7 +416,7 @@ mod tests {
 
     fn sample_layout() -> SidebarLayout {
         const TEST_HEADING_HEIGHT: f32 = 28.;
-        let mut b = LayoutBuilder::new(30., TEST_HEADING_HEIGHT);
+        let mut b = LayoutBuilder::new(LeftSidebarLayout::Default, 30., TEST_HEADING_HEIGHT);
         let m0 = b.push_machine(MachineMeta::Local {
             identity: ComputerIdentity::local_default(),
             folded: None,
@@ -371,7 +444,9 @@ mod tests {
                     card_id: format!("card-{i}"),
                     place: Place::loose(Machine::Local),
                     display_index: i,
-                    in_space: false,
+                    style: CardRowStyle::Standard,
+                    indent: BODY_INSET,
+                    subtitle: None,
                 },
             );
         }
@@ -409,7 +484,9 @@ mod tests {
                     card_id: format!("card2-{i}"),
                     place: Place::loose(Machine::Local),
                     display_index: 4 + i,
-                    in_space: false,
+                    style: CardRowStyle::Standard,
+                    indent: BODY_INSET,
+                    subtitle: None,
                 },
             );
         }

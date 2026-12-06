@@ -16,7 +16,7 @@ use crate::{
     ui::{
         agent_brands::{self, Brand},
         appearance::ActiveAppearance as _,
-        components::{FileIcon, Icon},
+        components::{FileIcon, Icon, Spinner},
     },
 };
 use gpui::{prelude::*, *};
@@ -73,7 +73,7 @@ fn empty_menu_row(id: impl Into<ElementId>, selector: String, t: Theme) -> State
         .items_center()
         .rounded(px(metric::CONTROL_RADIUS))
         .text_size(px(theme::ty().ui.control))
-        .line_height(px(18.))
+        .line_height(px(theme::ty().left.line_height))
         .text_color(t.text)
         .cursor(theme::clickable_cursor())
         .hover(move |d| d.bg(t.hover))
@@ -210,7 +210,8 @@ impl FilesBrowser {
     /// Outline views.
     pub(super) fn render_empty_state(&self, parent: PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
-        let ty = theme::ty().ui;
+        let m = theme::ty();
+        let ty = m.ui;
         let is_root = parent.as_os_str().is_empty();
         let hosted = self.host.read(cx).project.is_some();
         let caps = self.session.read(cx).capabilities();
@@ -240,7 +241,7 @@ impl FilesBrowser {
                         div()
                             .px(px(metric::MENU_ITEM_PADDING_INLINE))
                             .text_size(px(ty.control))
-                            .line_height(px(18.))
+                            .line_height(px(m.left.line_height))
                             .text_color(t.subtle)
                             .child(tr("ade.files.emptyFolder")),
                     ),
@@ -253,6 +254,13 @@ impl FilesBrowser {
         } else {
             Vec::new()
         };
+        let creating_entry = self
+            .session
+            .read(cx)
+            .creating()
+            .filter(|(p, _)| *p == parent.as_path())
+            .map(|(_, entry)| entry);
+        let any_creating = creating_entry.is_some();
         let show_connect_agents = hosted && is_root && can_create;
         let has_create_rows = !create_entries.is_empty();
         let has_secondary_rows = takes_files || show_connect_agents;
@@ -262,14 +270,18 @@ impl FilesBrowser {
             .enumerate()
             .map(|(idx, entry)| {
                 let target = parent.clone();
+                let is_creating_this = creating_entry == Some(entry);
                 let glyph: AnyElement = if entry == Entry::Folder {
                     FileIcon::folder(icon_theme.clone()).into_any_element()
                 } else {
                     FileIcon::file(format!("x{}", entry.extension()), icon_theme.clone())
                         .into_any_element()
                 };
-                let selector = format!("ade-files-empty-create:{}", kind_selector(entry));
+                let kind_key = kind_selector(entry);
+                let selector = format!("ade-files-empty-create:{kind_key}");
                 empty_menu_row(("ade-files-empty-create", idx), selector, t)
+                    .when(is_creating_this, |d| d.bg(t.hover))
+                    .when(any_creating && !is_creating_this, |d| d.opacity(0.55))
                     .child(icon_slot(glyph))
                     .child(
                         div()
@@ -278,10 +290,28 @@ impl FilesBrowser {
                             .truncate()
                             .child(concise_entry_label(entry)),
                     )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.explorer
-                            .update(cx, |e, cx| e.emit_create(entry, target.clone(), cx));
-                    }))
+                    .when(is_creating_this, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "ade-files-empty-creating".into())
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Spinner::new(
+                                    SharedString::from(format!("ade-files-empty-creating-{kind_key}")),
+                                    t.divider,
+                                    t.muted,
+                                )),
+                        )
+                    })
+                    .when(!any_creating, |d| {
+                        d.on_click(cx.listener(move |s, _, _, cx| {
+                            cx.stop_propagation();
+                            s.explorer
+                                .update(cx, |e, cx| e.emit_create(entry, target.clone(), cx));
+                        }))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -303,6 +333,7 @@ impl FilesBrowser {
             ))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |s, _, _, cx| {
+                cx.stop_propagation();
                 s.prompt_import_files(target.clone(), cx);
             }))
             .into_any_element()
@@ -326,6 +357,7 @@ impl FilesBrowser {
             )
             .child(trailing_agent_faces(t.canvas, t, cx))
             .on_click(cx.listener(|s, _, _, cx| {
+                cx.stop_propagation();
                 s.explorer.update(cx, |e, cx| e.emit_connect_agents(cx));
             }))
             .into_any_element()
@@ -343,7 +375,7 @@ impl FilesBrowser {
                     .px(px(metric::MENU_ITEM_PADDING_INLINE))
                     .pb(px(10.))
                     .text_size(px(ty.control))
-                    .line_height(px(18.))
+                    .line_height(px(m.left.line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
                     .child(tr("ade.files.emptyFolder")),
@@ -368,7 +400,7 @@ impl FilesBrowser {
                         .mt(px(12.))
                         .px(px(metric::MENU_ITEM_PADDING_INLINE))
                         .text_size(px(ty.meta))
-                        .line_height(px(17.))
+                        .line_height(px(m.right.caption_line_height))
                         .text_color(t.subtle)
                         .child(tr("ade.files.dropHint")),
                 )

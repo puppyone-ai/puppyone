@@ -246,7 +246,7 @@ impl Shell {
                 return self.open_project(path.clone(), window, cx);
             }
             CloudEvent::OpenCloud(project) => {
-                self.open_cloud_entry(project.clone(), window, cx)
+                self.open_cloud_entry(project.clone(), window, cx);
             }
             CloudEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             CloudEvent::Popover(popover) => return self.set_popover(*popover, cx),
@@ -726,12 +726,17 @@ impl Shell {
                 nodes,
             } => {
                 self.frame.focus.focus(window, cx);
-                if !self
-                    .files(cx)
-                    .workspace
-                    .as_ref()
-                    .is_some_and(|ws| std::sync::Arc::ptr_eq(ws, workspace))
-                {
+                let same_ws = self.files(cx).workspace.as_ref().is_some_and(|ws| {
+                    std::sync::Arc::ptr_eq(ws, workspace)
+                        || matches!(
+                            (
+                                ws.resource_id(std::path::Path::new("")),
+                                workspace.resource_id(std::path::Path::new("")),
+                            ),
+                            (Ok(a), Ok(b)) if a == b
+                        )
+                });
+                if !same_ws {
                     return;
                 }
                 if let Err(error) = nodes {
@@ -748,6 +753,11 @@ impl Shell {
                 self.explorer
                     .session
                     .update(cx, |e, cx| e.entry_created(&parent, listing, &path, cx));
+                if workspace.local_root().is_none() {
+                    self.explorer
+                        .session
+                        .update(cx, |e, cx| e.refresh_published(cx));
+                }
                 if parent.as_os_str().is_empty() {
                     self.sync_cloud_home_previews(cx);
                 }
@@ -773,21 +783,83 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ws) = self.files(cx).workspace.clone() else {
-            return;
-        };
-        if self.files(cx).busy() || self.modal(cx) || !kind.available() {
+        if self.files(cx).is_quitting() || self.modal(cx) || !kind.available() {
+            crate::platform::diagnostics::note(
+                "[create-entry] blocked",
+                &[
+                    ("quitting", if self.files(cx).is_quitting() { "true" } else { "false" }),
+                    ("modal", if self.modal(cx) { "true" } else { "false" }),
+                    ("available", if kind.available() { "true" } else { "false" }),
+                ],
+            );
             return;
         }
+        // In ADE View, `ExplorerSession::begin_switch` can render a cached empty
+        // tree before the backing workspace has entered; wake/connect the target
+        // machine and run the create automatically as soon as it lands.
+        if let Some(target) = self.explorer.session.read(cx).preview_target().cloned() {
+            let already_active = match &target {
+                explorer::SwitchingTarget::Cloud { project_id, .. } => {
+                    self.hosted_project(cx).as_deref() == Some(project_id.as_str())
+                        && self.files(cx).cloud_opening().is_none()
+                }
+                explorer::SwitchingTarget::Local(root) => {
+                    self.workspace_root(cx).as_deref() == Some(root.as_path())
+                }
+            };
+            if !already_active {
+                self.session.project.update(cx, |p, _| {
+                    p.record.pending_create = Some((kind, parent.clone()));
+                });
+                match target {
+                    explorer::SwitchingTarget::Cloud { project_id, .. } => {
+                        self.sync_cloud_workspace_silently(project_id, true, window, cx);
+                    }
+                    explorer::SwitchingTarget::Local(root) => {
+                        self.sync_local_workspace_silently(root, window, cx);
+                    }
+                }
+                self.sync_dialog_status(cx);
+                return;
+            }
+        }
+        if self.files(cx).is_preparing() {
+            if self.is_agent_view(cx) && self.session.project.read(cx).silent_opening(cx) {
+                self.session.project.update(cx, |p, _| {
+                    p.record.pending_create = Some((kind, parent.clone()));
+                });
+                self.sync_dialog_status(cx);
+            }
+            return;
+        }
+        let Some(ws) = self.files(cx).workspace.clone() else {
+            crate::platform::diagnostics::note("[create-entry] blocked", &[("reason", "no_workspace")]);
+            return;
+        };
+        if ws.lost() {
+            self.session.project.update(cx, |p, cx| {
+                p.record.pending_create = Some((kind, parent.clone()));
+                p.reopen_lost(cx);
+            });
+            if self.files(cx).recovering() || self.opening(cx) {
+                self.sync_dialog_status(cx);
+                return;
+            }
+            self.session.project.update(cx, |p, _| {
+                p.record.pending_create = None;
+            });
+        }
+        let known_children = self.explorer.session.read(cx).known_children(&parent);
         // A file is made at once as `Untitled` and opened, to be renamed
         // whenever; a folder still asks for its name.
         self.dialogs.update(cx, |d, cx| {
             if kind == crate::features::create_new::Entry::Folder {
                 d.create_entry(ws, parent, kind, window, cx)
             } else {
-                d.create_untitled(ws, parent, kind, window, cx)
+                d.create_untitled(ws, parent, kind, known_children, window, cx)
             }
         });
+        self.sync_dialog_status(cx);
     }
     /// Quietly syncs the window's file workspace (Explorer / Git / right drawer)
     /// to local `root` in the background without blocking the live Agent canvas
@@ -1039,9 +1111,10 @@ impl Shell {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 let ws_target = match target {
                     ActivationTarget::Local(Some(folder)) => WorkspaceTarget::Local(folder.clone()),
-                    ActivationTarget::Local(None) => {
-                        WorkspaceTarget::Local(crate::platform::paths::home_dir())
-                    }
+                    ActivationTarget::Local(None) => WorkspaceTarget::Local(
+                        self.workspace_root(cx)
+                            .unwrap_or_else(crate::platform::paths::home_dir),
+                    ),
                     ActivationTarget::Cloud(project_id) => {
                         WorkspaceTarget::Cloud(project_id.clone())
                     }
@@ -1063,14 +1136,14 @@ impl Shell {
                     }
                     ActivationTarget::Local(None) => {
                         if self.hosted_project(cx).is_some()
+                            || self.sidebar.read(cx).hosted_project(cx).is_some()
                             || self.files(cx).cloud_opening().is_some()
                             || self.session.project.read(cx).awaiting_session.is_some()
                         {
-                            self.sync_local_workspace_silently(
-                                crate::platform::paths::home_dir(),
-                                window,
-                                cx,
-                            );
+                            let root = self
+                                .workspace_root(cx)
+                                .unwrap_or_else(crate::platform::paths::home_dir);
+                            self.sync_local_workspace_silently(root, window, cx);
                         }
                     }
                     ActivationTarget::Cloud(project_id) => {

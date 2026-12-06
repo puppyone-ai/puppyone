@@ -245,6 +245,12 @@ fn render_split_tree(
     }
 }
 
+/// Renders an inline Agent brand glyph at `size` (used by two-line metadata
+/// rows without changing any existing brand asset or style).
+pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
+    row_glyph(key, size, t)
+}
+
 /// A row's Agent glyph at `size`, quiet and without a tile, so the names lead
 /// within the computer that holds them.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {

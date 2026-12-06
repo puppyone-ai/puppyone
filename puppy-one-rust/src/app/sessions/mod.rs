@@ -221,7 +221,12 @@ impl Sessions {
                                     saved.insert_first(card);
                                 }
                                 self.library = saved;
+                                let deduped = self.library.deduplicate_threads();
                                 self.launcher.update(cx, |_, cx| cx.notify());
+                                self.backfill_local_timestamps(cx);
+                                if deduped {
+                                    self.persist();
+                                }
                             }
                         }
                         // The first run brings in the app's earlier conversations.
@@ -237,6 +242,57 @@ impl Sessions {
                 _ => {}
             }
         }
+    }
+
+    /// Backfills missing `updated_at_ms` on already-saved local sessions from
+    /// `agent-runtime/conversations.json` off the main thread so existing local
+    /// chats display their real relative time / date immediately.
+    fn backfill_local_timestamps(&mut self, cx: &mut Context<Self>) {
+        let needs_backfill = self.library.cards.iter().any(|card| {
+            card.machine == Machine::Local
+                && card
+                    .sessions
+                    .iter()
+                    .any(|s| !s.is_draft() && s.updated_at_ms.is_none() && s.thread_id().is_some())
+        });
+        if !needs_backfill {
+            return;
+        }
+        let path = crate::platform::data_dir().join("agent-runtime/conversations.json");
+        let read = cx.background_executor().spawn(async move {
+            let bytes = std::fs::read(path).ok()?;
+            Some(persistence::read_conversation_timestamps_bytes(&bytes))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(timestamps) = read.await else {
+                return;
+            };
+            if timestamps.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |s, cx| {
+                let mut changed = false;
+                for card in &mut s.library.cards {
+                    if card.machine != Machine::Local {
+                        continue;
+                    }
+                    for session in &mut card.sessions {
+                        if session.updated_at_ms.is_none()
+                            && let Some(thread) = session.thread_id()
+                            && let Some(&at) = timestamps.get(thread)
+                        {
+                            session.updated_at_ms = Some(at);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    s.persist();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Reads the app's earlier conversations off the main thread; they join
@@ -403,6 +459,12 @@ impl Sessions {
                 }
             }
         }
+        let live_byo_sessions = self.launcher.read(cx).all_live_cloud_byo_sessions();
+        for (project_id, byo_sessions) in live_byo_sessions {
+            changed |= self
+                .library
+                .reconcile_cloud_byo_sessions(&project_id, &byo_sessions);
+        }
         for tab in tabs_to_close {
             self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
         }
@@ -485,28 +547,39 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target_machine = Machine::cloud(project_id.to_owned());
-        // Prefer the most recently visited listed card on this Cloud Machine,
-        // falling back to the top listed card in library order.
+        self.open_machine(Machine::cloud(project_id.to_owned()), window, cx);
+    }
+
+    /// Activates `machine` (Local or Cloud) by opening its most recently visited
+    /// listed card at `0ms` (falling back to the top listed card in library
+    /// order), or starting a fresh blank composer on `machine` when it has no
+    /// saved cards yet. Emits [`SessionsEvent::Activated`] so `ActiveContext`,
+    /// `RightSidebar`, and the top-right computer badge switch atomically.
+    pub fn open_machine(
+        &mut self,
+        machine: Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let latest_card = self
             .recent
             .iter()
             .rev()
             .find_map(|session_id| {
                 let card = self.library.card_of(session_id)?;
-                (card.machine == target_machine && self.listed(card)).then(|| card.id.clone())
+                (card.machine == machine && self.listed(card)).then(|| card.id.clone())
             })
             .or_else(|| {
                 self.library
                     .cards
                     .iter()
-                    .find(|card| card.machine == target_machine && self.listed(card))
+                    .find(|card| card.machine == machine && self.listed(card))
                     .map(|card| card.id.clone())
             });
         if let Some(card_id) = latest_card {
             self.show_card(&card_id, None, window, cx);
         } else {
-            self.new_session_on(target_machine, None, window, cx);
+            self.new_session_on(machine, None, window, cx);
         }
     }
 
@@ -648,7 +721,16 @@ impl Sessions {
                 Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
                 _ => Session::draft(None),
             };
-            follow_tab(&mut session, tab, &home);
+            let duplicate_thread = match tab.retained.as_ref() {
+                Some(RetainedItem::Chat {
+                    thread: Some(thread),
+                    ..
+                }) => self
+                    .library
+                    .thread_owned_by_other(&session.id, &machine, thread),
+                _ => false,
+            };
+            follow_tab(&mut session, tab, &home, !duplicate_thread);
             let id = session.id.clone();
             let beside = self.shown.clone().filter(|card| {
                 self.library.card(card).is_some_and(|c| {
@@ -684,8 +766,18 @@ impl Sessions {
             let Some(tab) = self.live.get(&id).and_then(|l| by_tab.get(&l.tab)).copied() else {
                 continue;
             };
+            let duplicate_thread = match tab.retained.as_ref() {
+                Some(RetainedItem::Chat {
+                    thread: Some(thread),
+                    ..
+                }) => {
+                    let machine = Machine::from_tab_root(&tab.root);
+                    self.library.thread_owned_by_other(&id, &machine, thread)
+                }
+                _ => false,
+            };
             if let Some(session) = self.library.session_mut(&id) {
-                changed |= follow_tab(session, tab, &home);
+                changed |= follow_tab(session, tab, &home, !duplicate_thread);
             }
             if tab.active {
                 focused = Some(id.clone());
@@ -696,11 +788,19 @@ impl Sessions {
                 .as_ref()
                 .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == *c));
             let live = self.live.get_mut(&id).expect("listed above");
+            let activity_changed = live.state.busy() != state.busy();
             if live.state.busy() && !state.busy() && !seen {
                 self.unread.insert(id.clone());
             }
             live.state = state;
             live.seen = Some(tab.clone());
+            if activity_changed
+                && !state.is_draft()
+                && let Some(session) = self.library.session_mut(&id)
+            {
+                session.updated_at_ms = Some(crate::clock::now_ms());
+                changed = true;
+            }
         }
         // Keep unsent blank draft cards homed on whatever Machine the user
         // targeted in place via the Place picker (This Mac <-> Cloud A <-> Cloud B).
@@ -735,6 +835,15 @@ impl Sessions {
             })
             .collect();
         for (card, target_machine, place) in started {
+            if let Some(c) = self.library.card_mut(&card) {
+                let now = crate::clock::now_ms();
+                for session in &mut c.sessions {
+                    if session.updated_at_ms.is_none() {
+                        session.updated_at_ms = Some(now);
+                        changed = true;
+                    }
+                }
+            }
             if place.machine != target_machine {
                 changed |= self.library.rehome_card(&card, target_machine, None);
             } else {
@@ -1397,6 +1506,23 @@ impl Sessions {
         if self.card_busy(card) {
             return;
         }
+        let byo_to_forget: Vec<(String, String)> = card
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                let project_id = s.cloud_project.as_deref()?;
+                let (runtime_id, thread) = match s.saved.as_ref()? {
+                    RetainedItem::Chat {
+                        runtime_id,
+                        thread: Some(thread),
+                        ..
+                    } => (runtime_id.as_deref(), thread),
+                    _ => return None,
+                };
+                crate::features::cloud::is_byo_retained(runtime_id, Some(thread.as_str()))
+                    .then(|| (project_id.to_owned(), thread.clone()))
+            })
+            .collect();
         let tabs: Vec<Id> = card
             .sessions
             .iter()
@@ -1404,6 +1530,11 @@ impl Sessions {
             .collect();
         if !self.library.remove_card(id) {
             return;
+        }
+        for (project_id, session_id) in byo_to_forget {
+            self.launcher
+                .read(cx)
+                .forget_byo_session(&project_id, &session_id);
         }
         for tab in tabs {
             self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
@@ -1427,6 +1558,19 @@ impl Sessions {
             return;
         }
         for session in cards.iter().flat_map(|c| &c.sessions) {
+            if let Some(project_id) = session.cloud_project.as_deref()
+                && let Some(RetainedItem::Chat {
+                    runtime_id,
+                    thread: Some(thread),
+                    ..
+                }) = session.saved.as_ref()
+                && crate::features::cloud::is_byo_retained(
+                    runtime_id.as_deref(),
+                    Some(thread.as_str()),
+                )
+            {
+                self.launcher.read(cx).forget_byo_session(project_id, thread);
+            }
             if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
             }
@@ -1729,6 +1873,13 @@ impl Sessions {
         self.library.insert_first(card);
         id
     }
+    pub(in crate::app) fn set_card_updated_at_for_test(&mut self, card_id: &str, ms: i64) {
+        if let Some(card) = self.library.card_mut(card_id) {
+            for session in &mut card.sessions {
+                session.updated_at_ms = Some(ms);
+            }
+        }
+    }
     pub(in crate::app) fn card_for_test(&self, title: &str) -> Option<String> {
         self.library
             .cards
@@ -1815,7 +1966,12 @@ impl Sessions {
 
 /// The session follows its tab: the Machine / local folder it works in, its
 /// title and what it reopens as. Returns whether the session changed.
-fn follow_tab(session: &mut Session, tab: &GlobalTab, home: &Path) -> bool {
+fn follow_tab(
+    session: &mut Session,
+    tab: &GlobalTab,
+    home: &Path,
+    allow_save_retained: bool,
+) -> bool {
     let mut changed = false;
     let cloud_project = Machine::cloud_project_from_tab_root(&tab.root).map(str::to_owned);
     if session.cloud_project != cloud_project {
@@ -1827,15 +1983,22 @@ fn follow_tab(session: &mut Session, tab: &GlobalTab, home: &Path) -> bool {
         session.folder = folder;
         changed = true;
     }
-    if tab.own_title && !tab.title.trim().is_empty() && session.title != tab.title {
+    if allow_save_retained
+        && tab.own_title
+        && !tab.title.trim().is_empty()
+        && session.title != tab.title
+    {
         session.title = tab.title.clone();
         changed = true;
     }
-    let saved = tab.retained.as_ref().filter(|item| match item {
-        RetainedItem::Chat { thread, .. } => thread.is_some(),
-        RetainedItem::Terminal { .. } => true,
-        RetainedItem::Launcher => false,
-    });
+    let saved = allow_save_retained
+        .then_some(tab.retained.as_ref())
+        .flatten()
+        .filter(|item| match item {
+            RetainedItem::Chat { thread, .. } => thread.is_some(),
+            RetainedItem::Terminal { .. } => true,
+            RetainedItem::Launcher => false,
+        });
     if let Some(item) = saved
         && session.saved.as_ref() != Some(item)
     {

@@ -2037,13 +2037,12 @@ impl AgentBenchLauncher {
                 w.set_tab_root(id, tab_root.clone(), cx);
             });
         }
-        match self.pool.chat_for_project_with_attachments(
+        match self.pool.personal_byo_chat_for_project(
             project_id,
             &tab_root,
-            &format!("tab:{id}"),
             None,
+            Some(selection.agent_id),
             None,
-            Vec::new(),
             shared,
             window,
             cx,
@@ -2252,6 +2251,16 @@ impl AgentBenchLauncher {
         &self,
     ) -> Vec<(String, Vec<crate::workspace::cloud::agent::Session>)> {
         self.pool.all_live_sessions()
+    }
+    /// All locally catalogued Personal BYO sessions across warm Cloud Hubs.
+    pub(crate) fn all_live_cloud_byo_sessions(
+        &self,
+    ) -> Vec<(String, Vec<crate::features::cloud::ByoSessionSummary>)> {
+        self.pool.all_live_byo_sessions()
+    }
+    /// Cleans up a deleted Personal BYO conversation's on-disk snapshot/index.
+    pub(crate) fn forget_byo_session(&self, project_id: &str, session_id: &str) {
+        self.pool.remove_byo_session(project_id, session_id);
     }
     /// Opens a fresh empty hosted Team Channel tab on `project_id` in the workbench.
     pub(crate) fn new_hosted_team_chat(
@@ -2626,8 +2635,41 @@ impl AgentBenchLauncher {
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());
         match item {
-            RetainedItem::Chat { title, thread, .. } if cloud_project.is_some() => {
+            RetainedItem::Chat {
+                runtime,
+                title,
+                thread,
+                runtime_id,
+            } if cloud_project.is_some() => {
                 let project_id = cloud_project.unwrap();
+                if crate::features::cloud::is_byo_retained(
+                    runtime_id.as_deref(),
+                    thread.as_deref(),
+                ) {
+                    use crate::agent::connections::legacy_runtime_registry::Runtime;
+                    use crate::workspace::cloud::personal_agent::CliAgentId;
+                    let fallback_cli = runtime_id
+                        .as_deref()
+                        .and_then(crate::features::cloud::cloud_byo_agent_from_installation_id)
+                        .or_else(|| match runtime {
+                            Runtime::Codex => Some(CliAgentId::Codex),
+                            Runtime::Claude => Some(CliAgentId::Claude),
+                            Runtime::OpenCode => Some(CliAgentId::Opencode),
+                            Runtime::Pi => Some(CliAgentId::Pi),
+                            _ => None,
+                        });
+                    let item = self.pool.personal_byo_chat_for_project(
+                        &project_id,
+                        root,
+                        thread.as_deref(),
+                        fallback_cli,
+                        Some(title.as_str()),
+                        false,
+                        window,
+                        cx,
+                    )?;
+                    return Ok(Rc::new(item));
+                }
                 let session = thread.as_deref().map(|id| {
                     self.pool
                         .session_for_project(&project_id, id)

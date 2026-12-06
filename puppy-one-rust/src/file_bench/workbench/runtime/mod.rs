@@ -357,6 +357,14 @@ impl Runtime {
             .chain(self.hosts.values().flat_map(|h| h.slots.keys().copied()))
             .collect()
     }
+    /// Whether the window is shutting down and must not start new mutations.
+    pub fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+    /// Whether another workspace is currently being prepared to replace the active one.
+    pub fn is_preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
     pub fn busy(&self) -> bool {
         // A held resource barrier blocks its own paths and editor input, not
         // unrelated Explorer navigation or another retained project.

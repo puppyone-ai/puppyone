@@ -148,6 +148,9 @@ pub(in crate::app) struct ExplorerSession {
     notice: Option<Notice>,
     notice_generation: u64,
     clipboard_op: Option<(Mode, usize, Option<PathBuf>)>,
+    /// `(parent, entry)` currently being created by `Shell::start_create` /
+    /// `DialogLayer::create_untitled` so `FilesBrowser` shows immediate feedback.
+    creating: Option<(PathBuf, crate::features::create_new::Entry)>,
 }
 impl EventEmitter<SessionEvent> for ExplorerSession {}
 
@@ -200,6 +203,7 @@ impl ExplorerSession {
             notice: None,
             notice_generation: 0,
             clipboard_op: None,
+            creating: None,
         };
         let files = preferences.read(cx).state.files.clone();
         session.apply_visibility(&files, cx);
@@ -234,6 +238,33 @@ impl ExplorerSession {
     }
     pub fn preview_target(&self) -> Option<&SwitchingTarget> {
         self.preview_target.as_ref()
+    }
+    /// The `(parent, entry)` currently being created via instant create or
+    /// queued while the target workspace finishes connecting.
+    pub fn creating(&self) -> Option<(&Path, crate::features::create_new::Entry)> {
+        self.creating
+            .as_ref()
+            .map(|(parent, entry)| (parent.as_path(), *entry))
+    }
+    pub fn set_creating(
+        &mut self,
+        next: Option<(PathBuf, crate::features::create_new::Entry)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.creating != next {
+            self.creating = next;
+            cx.notify();
+        }
+    }
+    /// Already-loaded children of `parent` (`""` for workspace root) so instant
+    /// file creation can avoid a redundant remote `list` round-trip.
+    pub fn known_children(&self, parent: &Path) -> Option<Vec<Node>> {
+        self.workspace.as_ref()?;
+        if parent.as_os_str().is_empty() {
+            Some(self.tree.roots.clone())
+        } else {
+            self.tree.loaded_children(parent).map(|nodes| nodes.to_vec())
+        }
     }
     #[cfg(test)]
     pub fn clear_workspace(&mut self, cx: &mut Context<Self>) {

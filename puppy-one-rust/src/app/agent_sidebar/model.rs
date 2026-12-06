@@ -1,0 +1,243 @@
+//! Pure presentation view-model for [`AgentSidebar`]: resolves visible
+//! computers (`This Mac` + Cloud Computers) and per-card display metadata once
+//! so every experimental layout strategy (`Default`, `ComputerRail`,
+//! `MachineSections`, `TwoLine`) renders the exact same authoritative data
+//! with zero duplication.
+use super::layout::Summary;
+use super::*;
+
+/// Resolved presentation descriptor for one computer in the sidebar.
+#[derive(Clone)]
+pub(super) struct MachineDescriptor {
+    pub machine: Machine,
+    /// `"local"` for This Mac, or the Cloud project id.
+    pub key: String,
+    pub display_name: SharedString,
+    pub identity: ComputerIdentity,
+    /// Whether this Cloud Computer is currently opening/connecting (for the
+    /// quiet heading spinner only).
+    pub connecting: bool,
+    pub summary: Summary,
+    pub entry: Option<CloudEntry>,
+}
+
+impl MachineDescriptor {
+    pub(super) fn is_local(&self) -> bool {
+        self.entry.is_none()
+    }
+}
+
+/// Resolved presentation data for one sidebar card row across all layouts.
+pub(super) struct CardPresentation {
+    pub title: SharedString,
+    pub draft: bool,
+    pub shown: bool,
+    pub mark: Option<Mark>,
+    pub unread: bool,
+    pub agent_icon_key: Option<String>,
+    /// Distinct provider/agent icon keys for this card (focused session first)
+    /// so two-line rows render icon-only provider marks at the far right of line 2.
+    pub agent_icon_keys: Vec<Option<String>>,
+    pub is_teammate: bool,
+    pub owner_name: Option<String>,
+    pub owner_tone_key: Option<String>,
+    pub is_locked_own: bool,
+    pub is_shared_team: bool,
+    pub updated_at_ms: Option<i64>,
+}
+
+/// Formats an optional Unix-millisecond timestamp as a compact localized
+/// relative time for recent activity (< 7 days: "Now", "5m ago", "4h ago",
+/// "Yesterday", "3d ago", "4小时前", "昨天") and a compact date for older
+/// sessions ("Nov 29", "11月29日", etc.). Returns `None` when no real timestamp
+/// has been recorded.
+pub(super) fn format_compact_time(updated_at_ms: Option<i64>) -> Option<String> {
+    let ms = updated_at_ms.filter(|&v| v > 0)?;
+    let now_ms = crate::clock::now_ms();
+    let delta_secs = ((now_ms - ms) / 1_000).max(0);
+    let round = |unit: i64| (delta_secs + unit / 2) / unit;
+    let cap_ascii = |raw: String| -> String {
+        let mut chars = raw.chars();
+        match chars.next() {
+            Some(c) if c.is_ascii_lowercase() => {
+                let mut out = String::with_capacity(raw.len());
+                out.push(c.to_ascii_uppercase());
+                out.push_str(chars.as_str());
+                out
+            }
+            _ => raw,
+        }
+    };
+    let formatted = match delta_secs {
+        d if d < 60 => cap_ascii(crate::localization::relative_now().to_owned()),
+        d if d < 3_600 => crate::localization::relative_past_short(
+            round(60).max(1),
+            crate::localization::TimeUnit::Minute,
+        ),
+        d if d < 86_400 => crate::localization::relative_past_short(
+            round(3_600).max(1),
+            crate::localization::TimeUnit::Hour,
+        ),
+        d if d < 604_800 => match round(86_400).max(1) {
+            1 => cap_ascii(crate::localization::relative_day(-1)),
+            n => crate::localization::relative_past_short(n, crate::localization::TimeUnit::Day),
+        },
+        _ => crate::platform::locale_format::compact_date(ms),
+    };
+    (!formatted.is_empty()).then_some(formatted)
+}
+
+impl AgentSidebar {
+    /// Whether Cloud Computer `project_id` is currently opening/connecting.
+    pub(super) fn is_cloud_connecting(&self, s: &Sessions, project_id: &str, cx: &App) -> bool {
+        !s.is_cloud_live(project_id, cx)
+            && (self.opening_cloud.as_deref() == Some(project_id)
+                || matches!(
+                    s.cloud_state(project_id, cx),
+                    CloudConnectionState::Connecting { .. }
+                ))
+    }
+
+    /// Resolves `This Mac` plus every visible Cloud Computer into a unified
+    /// list of [`MachineDescriptor`]s shared by all sidebar layouts.
+    pub(super) fn resolve_machines(
+        &self,
+        s: &Sessions,
+        cloud_entries: &[CloudEntry],
+        cx: &App,
+    ) -> Vec<MachineDescriptor> {
+        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
+        let identities = s.library().resolve_computer_identities(&cloud_ids);
+        let local_identity = identities
+            .get("local")
+            .cloned()
+            .unwrap_or_else(ComputerIdentity::local_default);
+        let local_name: SharedString = local_identity
+            .name
+            .clone()
+            .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
+            .into();
+
+        let mut out = Vec::with_capacity(1 + cloud_entries.len());
+        out.push(MachineDescriptor {
+            machine: Machine::Local,
+            key: "local".into(),
+            display_name: local_name,
+            identity: local_identity,
+            connecting: false,
+            summary: Self::machine_summary(s, &Machine::Local),
+            entry: None,
+        });
+
+        let fallback = ComputerIdentity::local_default();
+        for entry in cloud_entries {
+            let identity = identities.get(&entry.id).unwrap_or(&fallback).clone();
+            let display_name: SharedString = identity
+                .name
+                .clone()
+                .unwrap_or_else(|| entry.name.clone())
+                .into();
+            let machine = Machine::Cloud(entry.id.clone());
+            let connecting = self.is_cloud_connecting(s, &entry.id, cx);
+            out.push(MachineDescriptor {
+                summary: Self::machine_summary(s, &machine),
+                machine,
+                key: entry.id.clone(),
+                display_name,
+                identity,
+                connecting,
+                entry: Some(entry.clone()),
+            });
+        }
+        out
+    }
+
+    /// Projects one [`Card`] into its display-ready [`CardPresentation`].
+    pub(super) fn card_presentation(
+        &self,
+        s: &Sessions,
+        card: &Card,
+        cx: &App,
+    ) -> CardPresentation {
+        // A card is only an unsent draft while none of its sessions has started
+        // (`!s.listed(card)`). Cloud/remote chats can already be live and listed
+        // before their server `thread` id lands in `session.saved`; checking
+        // `card.is_draft()` alone wrongly painted those active titles in `t.subtle`.
+        let draft = !s.listed(card);
+        let title: SharedString = card
+            .title()
+            .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
+            .into();
+        let shown = s.shown() == Some(card.id.as_str());
+        let mark = s.card_mark(card);
+        let unread = !draft && mark == Some(Mark::Unread);
+        let front = s.focused(card).or(card.sessions.first());
+        let agent_icon_key = front.and_then(|c| s.icon_key(c, cx));
+        let mut agent_icon_keys = Vec::with_capacity(card.sessions.len().max(1));
+        agent_icon_keys.push(agent_icon_key.clone());
+        for session in &card.sessions {
+            let key = s.icon_key(session, cx);
+            if !agent_icon_keys.contains(&key) {
+                agent_icon_keys.push(key);
+            }
+        }
+
+        let cloud_pid = front.and_then(|c| c.cloud_project.as_deref());
+        let is_team_cloud = cloud_pid.is_some_and(|pid| s.is_team_cloud(pid, cx));
+        let current_user = cloud_pid.and_then(|pid| s.current_cloud_user(pid, cx));
+        let is_teammate = front.is_some_and(|c| {
+            c.owner_user_id.as_deref().is_some_and(|uid| {
+                !uid.is_empty()
+                    && current_user
+                        .as_deref()
+                        .is_some_and(|me| !me.is_empty() && uid != me)
+            })
+        });
+        let is_locked_own =
+            is_team_cloud && !is_teammate && !draft && front.is_some_and(|c| !c.shared);
+        let is_shared_team = is_team_cloud && !draft && front.is_some_and(|c| c.shared);
+
+        let (owner_name, owner_tone_key) = if is_teammate
+            && let Some(session) = front
+        {
+            let name = session
+                .owner_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    session
+                        .owner_user_id
+                        .as_deref()
+                        .filter(|uid| !uid.is_empty())
+                        .map(|uid| uid.chars().take(8).collect())
+                })
+                .unwrap_or_else(|| tr("cloud.agent.sender.teammate").to_owned());
+            let tone = session
+                .owner_user_id
+                .as_deref()
+                .unwrap_or(&name)
+                .to_owned();
+            (Some(name), Some(tone))
+        } else {
+            (None, None)
+        };
+
+        CardPresentation {
+            title,
+            draft,
+            shown,
+            mark,
+            unread,
+            agent_icon_key,
+            agent_icon_keys,
+            is_teammate,
+            owner_name,
+            owner_tone_key,
+            is_locked_own,
+            is_shared_team,
+            updated_at_ms: card.updated_at_ms(),
+        }
+    }
+}

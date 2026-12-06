@@ -1691,6 +1691,97 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
     );
 }
 
+/// Pane header controls stay steady without hovering or flickering on keyboard
+/// input, stay compact (`22×22px`) with a divider before the collapsed Computer
+/// drawer button, and hide split directions immediately on frame 0 when the
+/// pane becomes too narrow to halve.
+#[gpui::test]
+fn pane_header_actions_stay_steady_on_typing_and_react_to_narrow_width_immediately(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(820.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Design review", None);
+        cx.notify();
+        id
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let group = workbench
+        .read_with(cx, |w, cx| w.global_tabs(cx))
+        .into_iter()
+        .find(|t| t.tab == tab)
+        .and_then(|t| t.group)
+        .expect("started chat shows in pane");
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("workbench-pane-{name}-{group}").into_boxed_str())
+    };
+
+    // Visible immediately without hovering, and stays visible after keyboard input.
+    cx.simulate_keystrokes("a");
+    draw(cx);
+    let right = cx
+        .debug_bounds(selector("split-right"))
+        .expect("split-right stays steady without hover or keyboard flicker");
+    let down = cx
+        .debug_bounds(selector("split-down"))
+        .expect("split-down stays steady without hover or keyboard flicker");
+    let close = cx
+        .debug_bounds(selector("close"))
+        .expect("close stays steady without hover or keyboard flicker");
+    assert!(
+        f32::from(right.size.width) <= 22.5 && f32::from(close.size.width) <= 22.5,
+        "pane actions stay compact (22px): right={right:?} close={close:?}"
+    );
+    assert!(right.origin.x < down.origin.x && down.origin.x < close.origin.x);
+
+    // When the right Computer drawer is collapsed, a subtle hairline separates
+    // secondary pane actions from the primary top-right Computer trigger.
+    if let Some(computer) = cx.debug_bounds("toggle-right-sidebar") {
+        let divider = cx
+            .debug_bounds(selector("trailing-divider"))
+            .expect("divider separates pane actions from collapsed Computer trigger");
+        assert!(
+            close.right() < divider.left() && divider.right() < computer.left(),
+            "order: close ({close:?}) < divider ({divider:?}) < computer ({computer:?})"
+        );
+    }
+
+    // Narrow the window so the pane cannot fit two 280px horizontal halves:
+    // split-right hides on the very first draw frame (no stale-bounds lag),
+    // while split-down and close stay available.
+    cx.simulate_resize(size(px(640.), px(820.)));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds(selector("split-right")).is_none(),
+        "narrow pane hides split-right immediately on frame 0"
+    );
+    assert!(
+        cx.debug_bounds(selector("split-down")).is_some(),
+        "tall narrow pane keeps split-down available"
+    );
+    assert!(cx.debug_bounds(selector("close")).is_some());
+
+    // Widening restores split-right immediately on frame 0.
+    cx.simulate_resize(size(px(1200.), px(820.)));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds(selector("split-right")).is_some(),
+        "widening pane restores split-right immediately"
+    );
+}
+
 /// When a tab goes, its session's kind says what that means: a chat that
 /// ran sleeps (still listed, reopened when its card shows again), while a
 /// terminal goes with its tab.
@@ -3083,14 +3174,14 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
         .expect("folded machine shows its conversation count inline beside the name");
     let folded_chevron = cx
         .debug_bounds("agent-sidebar-machine-chevron-local")
-        .expect("folded machine shows its disclosure chevron");
+        .expect("folded machine exposes its disclosure toggle in the computer logo slot");
     assert!(
-        folded_count.right() <= folded_chevron.left(),
-        "conversation count sits immediately beside the machine name before the chevron ({folded_count:?} vs {folded_chevron:?})"
+        folded_chevron.right() <= folded_count.left(),
+        "disclosure toggle sits in the leading computer logo slot before the name and count ({folded_chevron:?} vs {folded_count:?})"
     );
     assert!(
-        folded_chevron.right() < folded_heading.right() - px(40.),
-        "conversation count stays tucked next to the machine name instead of the far right edge ({folded_chevron:?} inside {folded_heading:?})"
+        folded_count.right() < folded_heading.right() - px(40.),
+        "conversation count stays tucked next to the machine name instead of the far right edge ({folded_count:?} inside {folded_heading:?})"
     );
     if started.elapsed() < std::time::Duration::from_millis(180) {
         sidebar.read_with(cx, |s, _| {
@@ -4494,6 +4585,332 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
     });
 }
 
+/// Experimental left-sidebar layout routing (`LeftSidebarLayout`): switches
+/// live via Settings → Experimental Features → Left Sidebar Features across
+/// `Default` (existing tree with vertical guides), `ComputerRail` (Scheme H),
+/// `MachineSections` (Scheme E, 3-card preview cap + More toggle), and
+/// `TwoLine` (two-line view with icon-only provider logos) while keeping all
+/// existing logos, marks, and card selection intact.
+#[gpui::test]
+fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_experimental_flag(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::{LeftSidebarLayout, Page};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let cards: Vec<String> = sessions.update(cx, |s, cx| {
+        let out = vec![
+            s.add_saved_session_for_test("Alpha task", None),
+            s.add_saved_session_for_test("Beta task", None),
+            s.add_saved_session_for_test("Gamma task", None),
+            s.add_saved_session_for_test("Delta task", None),
+        ];
+        s.set_card_updated_at_for_test(&out[3], crate::clock::now_ms() - 5 * 60 * 1_000);
+        cx.notify();
+        out
+    });
+    // Select the first card (newest loose card is `Delta task` at index 0) so
+    // `Alpha task` sits in the tail past the 3-card preview cap.
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&cards[3], w, cx));
+    cx.run_until_parked();
+    draw(cx);
+
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let switch_layout = |view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str| {
+        view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        let seg = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("expected experimental layout button `{selector}`"));
+        cx.simulate_click(seg.center(), Modifiers::none());
+        cx.run_until_parked();
+        command(view, cx, Command::Escape);
+        cx.run_until_parked();
+        draw(cx);
+    };
+
+    // 1. Default mode: existing computer tree with vertical guide line.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::Default
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_none());
+
+    // 2. Computer Rail (Scheme H): minimal vertical logo rail (no "All chats"),
+    // defaults directly to This Mac with clean single-line rows.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-computer-rail");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::ComputerRail
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-rail-all").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-rail-header-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-rail-machine-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
+
+    // 3. Machine Sections (Scheme E): no vertical guides, 3-card preview cap + More toggle.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-machine-sections");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::MachineSections
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_some());
+    // Computer logo (20px avatar slot centered on 16px ComputerMark) and Provider
+    // logo (16px card_mark) align on the exact same vertical column axis.
+    let machine_mark = cx
+        .debug_bounds("agent-sidebar-machine-mark-section-local")
+        .expect("This Mac computer mark slot in MachineSections");
+    let card_mark = cx
+        .debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[3])))
+        .expect("Provider logo in MachineSections");
+    assert!(
+        (machine_mark.center().x - card_mark.center().x).abs() < px(0.5),
+        "computer logo and provider logo centers align in MachineSections: machine={machine_mark:?}, card={card_mark:?}"
+    );
+    // In MachineSections (with computer logo shown), the computer logo slot IS
+    // the expand/collapse toggle (no separate right-side chevron): clicking it
+    // folds/unfolds the computer directly in place.
+    let morphed_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-section-local")
+        .expect("computer logo morphs into expand/collapse button in place");
+    assert!(
+        (morphed_chevron.center().x - machine_mark.center().x).abs() < px(0.5),
+        "expand/collapse toggle occupies the computer logo slot: chevron={morphed_chevron:?}, mark={machine_mark:?}"
+    );
+    assert_eq!(
+        morphed_chevron.size,
+        size(
+            px(crate::theme::metric::TREE_ROW_ACTION_SIZE),
+            px(crate::theme::metric::TREE_ROW_ACTION_SIZE),
+        ),
+        "expand/collapse button matches the 24x24 RowActionButton size"
+    );
+    cx.simulate_click(morphed_chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-0").is_none(),
+        "clicking computer logo toggle folds the computer's chats"
+    );
+    let morphed_chevron = cx
+        .debug_bounds("agent-sidebar-machine-chevron-section-local")
+        .expect("folded computer logo toggle stays clickable");
+    cx.simulate_click(morphed_chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-0").is_some(),
+        "clicking computer logo toggle again unfolds the computer's chats"
+    );
+    let show_more = cx
+        .debug_bounds("agent-sidebar-show-more-local")
+        .expect("More (1) button appears when >3 loose cards exist");
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-3").is_none(),
+        "4th card starts hidden behind More (1)"
+    );
+    cx.simulate_click(show_more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-row-3").is_some(),
+        "Clicking More expands the remaining cards"
+    );
+
+    // 4. Two-line view: tiny leading dot, provider logo followed directly by
+    // relative time/date, and contextual sub-options (hide computer logo, section cap).
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-two-line");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::TwoLine
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_some());
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-two-line-row-{}", cards[3])))
+            .is_some(),
+        "TwoLine renders two-line card rows"
+    );
+    let logo_bounds = cx
+        .debug_bounds(leak(format!(
+            "agent-sidebar-two-line-provider-logo-{}",
+            cards[3]
+        )))
+        .expect("TwoLine renders the provider logo on the left of line 2");
+    let dot_bounds = cx
+        .debug_bounds(leak(format!("agent-sidebar-two-line-dot-{}", cards[3])))
+        .expect("TwoLine renders the leading dot slot aligned under the computer logo");
+    assert!(
+        cx.debug_bounds(leak(format!(
+            "agent-sidebar-two-line-active-dot-{}",
+            cards[3]
+        )))
+        .is_none(),
+        "idle rows in TwoLine draw no bullet dot (only running/waiting/failed draw an active dot)"
+    );
+    let two_line_machine_mark = cx
+        .debug_bounds("agent-sidebar-machine-mark-section-local")
+        .expect("This Mac computer mark slot in TwoLine");
+    assert!(
+        (two_line_machine_mark.center().x - dot_bounds.center().x).abs() < px(0.5),
+        "two-line leading dot centers under computer logo: machine={two_line_machine_mark:?}, dot={dot_bounds:?}"
+    );
+    let time_bounds = cx
+        .debug_bounds(leak(format!("agent-sidebar-two-line-time-{}", cards[3])))
+        .expect("TwoLine renders the relative time / date at the start of line 2");
+    assert!(
+        time_bounds.right() < logo_bounds.left()
+            && logo_bounds.left() - time_bounds.right() <= px(10.),
+        "relative time/date sits on the left with icon-only provider logo tightly right next to it: time={time_bounds:?}, logo={logo_bounds:?}"
+    );
+    assert!(
+        (logo_bounds.center().y - time_bounds.center().y).abs() < px(6.),
+        "provider logo and relative time/date sit on the same second line: logo={logo_bounds:?}, time={time_bounds:?}"
+    );
+    assert!(
+        cx.debug_bounds(leak(format!(
+            "agent-sidebar-two-line-provider-name-{}",
+            cards[3]
+        )))
+        .is_none(),
+        "TwoLine shows only the icon-only provider logo next to relative time, with no provider name text"
+    );
+
+    // Sub-option: hide computer logo in TwoLine view.
+    switch_layout(&view, cx, "experimental-left-sidebar-computer-logo-hide");
+    view.read_with(cx, |s, cx| {
+        assert!(s.prefs.store.read(cx).state.experimental.left_sidebar_hide_computer_logo);
+    });
+    assert!(
+        cx.debug_bounds("agent-sidebar-machine-mark-section-local").is_none(),
+        "hiding computer logo removes ComputerMark from section heading"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-section-heading-local").is_some(),
+        "section heading text remains visible when computer logo is hidden"
+    );
+
+    // Restore computer logo = Show so subsequent assertions stay clean.
+    switch_layout(&view, cx, "experimental-left-sidebar-computer-logo-show");
+    assert!(cx.debug_bounds("agent-sidebar-machine-mark-section-local").is_some());
+
+    // Sub-option: toggle ComputerRail single-computer rows to Two-line.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-computer-rail");
+    switch_layout(&view, cx, "experimental-left-sidebar-rail-row-two-line");
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-two-line-row-{}", cards[3])))
+            .is_some(),
+        "ComputerRail single-computer view supports Two-line sub-option"
+    );
+
+    // 5. Computer Grid (Scheme I): top transparent 32×32 square icon-only
+    // computer grid (no "Computers" label), selected computer header
+    // `This Mac <count> ⋮ ··· ✎` (no search icon, no separate New chat row),
+    // and chats directly underneath aligned on the shared x=30 icon axis.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-computer-grid");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::ComputerGrid
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_none());
+    assert!(
+        cx.debug_bounds("agent-sidebar-new-thread").is_none(),
+        "ComputerGrid puts New chat (✎) on the right of the computer header instead of a separate row"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-search-wrap").is_none(),
+        "ComputerGrid omits the header search icon (keeping ⌘K)"
+    );
+    let grid_bounds = cx
+        .debug_bounds("agent-sidebar-computer-grid")
+        .expect("ComputerGrid renders top computer tile grid");
+    let grid_local = cx
+        .debug_bounds("agent-sidebar-grid-machine-local")
+        .expect("This Mac square tile appears in ComputerGrid");
+    let grid_header = cx
+        .debug_bounds("agent-sidebar-rail-header-local")
+        .expect("Selected computer header renders below ComputerGrid");
+    let grid_title = cx
+        .debug_bounds("agent-sidebar-rail-header-title")
+        .expect("Selected computer title renders inside header");
+    let grid_count = cx
+        .debug_bounds("agent-sidebar-rail-header-count-local")
+        .expect("Selected computer chat count renders next to title");
+    let grid_more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .expect("Three-dot menu renders inside header");
+    let grid_new = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .expect("Primary ✎ New chat button renders on right of header");
+    let grid_card_mark = cx
+        .debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[3])))
+        .expect("First chat row Provider logo renders directly under header");
+    assert!(
+        (f32::from(grid_local.size.width) - f32::from(grid_local.size.height)).abs() <= 0.5
+            && (f32::from(grid_local.size.width) - 32.).abs() <= 0.5,
+        "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
+    );
+    assert!(
+        (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
+        "First ComputerGrid square and chat Provider logo align on the shared x=30 icon axis: tile={grid_local:?}, card={grid_card_mark:?}"
+    );
+    assert!(
+        grid_local.top() - grid_bounds.top() <= px(8.),
+        "ComputerGrid starts directly with square tiles (no Computers header row): grid={grid_bounds:?}, tile={grid_local:?}"
+    );
+    assert!(
+        grid_bounds.bottom() <= grid_header.top() + px(6.)
+            && grid_header.bottom() <= grid_card_mark.top() + px(12.),
+        "Vertical order is Grid -> This Mac header -> chats immediately below: grid={grid_bounds:?}, header={grid_header:?}, card={grid_card_mark:?}"
+    );
+    assert!(
+        grid_count.left() >= grid_title.right()
+            && grid_more.left() >= grid_count.right() - px(1.)
+            && grid_more.left() - grid_count.right() <= px(8.)
+            && grid_more.right() + px(10.) < grid_new.left(),
+        "Header order is Title -> count -> adjacent ⋮ ... far-right ✎: title={grid_title:?}, count={grid_count:?}, more={grid_more:?}, new={grid_new:?}"
+    );
+    switch_layout(&view, cx, "experimental-left-sidebar-grid-row-two-line");
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-two-line-row-{}", cards[3])))
+            .is_some(),
+        "ComputerGrid supports Two-line row style sub-option"
+    );
+
+    // 5. Switch back to Default: vertical tree guides return live.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-default");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::Default
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_none());
+}
+
 #[gpui::test]
 fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_coachmarks(
     cx: &mut TestAppContext,
@@ -4686,4 +5103,114 @@ fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_
     });
     assert!(cx.debug_bounds("header-project").is_none());
     assert!(cx.debug_bounds(rail_selector).is_none());
+}
+
+#[gpui::test]
+fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::sessions::Machine;
+    use crate::features::cloud::{CatalogState, account};
+    use crate::features::settings::LeftSidebarLayout;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    // Initially on This Mac.
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.sessions.read(cx).active_machine(), Machine::Local);
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+    assert!(cx.debug_bounds("toggle-right-sidebar-local").is_some());
+
+    // 1. Clicking the Cloud Computer tile in ComputerGrid switches left list,
+    //    center Chat, AND right computer badge/context together.
+    let cloud_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .expect("Cloud Computer tile in ComputerGrid");
+    cx.simulate_click(cloud_tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-header-project-a").is_some(),
+        "left sidebar header switches to clicked Cloud Computer"
+    );
+    if let (Some(header_title), Some(empty_row)) = (
+        cx.debug_bounds("agent-sidebar-rail-header-title"),
+        cx.debug_bounds("agent-sidebar-machine-empty-project-a"),
+    ) {
+        // In ComputerGrid, Empty aligns flush-left with the selected computer
+        // header (empty_row includes SIDEBAR_ROW_CONTENT_LEFT=8px inner padding).
+        let empty_text_x = empty_row.origin.x + px(crate::theme::metric::SIDEBAR_ROW_CONTENT_LEFT);
+        assert!(
+            (empty_text_x - header_title.origin.x).abs() <= px(1.),
+            "ComputerGrid Empty must align flush-left with computer header (no extra tab indent): header={header_title:?} empty={empty_row:?}"
+        );
+    }
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::cloud("project-a"),
+            "center Chat switches to clicked Cloud Computer"
+        );
+        assert_eq!(
+            s.sidebar.read(cx).hosted_project(cx),
+            Some("project-a"),
+            "right Computer context switches to clicked Cloud Computer"
+        );
+    });
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-cloud").is_some(),
+        "top-right Computer badge switches to Cloud emblem"
+    );
+
+    // 2. Clicking This Mac tile in ComputerGrid switches ALL THREE back cleanly.
+    let local_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-local")
+        .expect("This Mac tile in ComputerGrid");
+    cx.simulate_click(local_tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-header-local").is_some(),
+        "left sidebar header switches back to This Mac"
+    );
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "center Chat switches back to This Mac"
+        );
+        assert_eq!(
+            s.sidebar.read(cx).hosted_project(cx),
+            None,
+            "right Computer context switches back to This Mac"
+        );
+    });
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-local").is_some(),
+        "top-right Computer badge switches back to Local emblem"
+    );
 }

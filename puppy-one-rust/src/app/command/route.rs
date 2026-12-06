@@ -411,6 +411,9 @@ impl Shell {
                         focus.focus(window, cx);
                     } else if !closed && self.cloud.read(cx).screen_interactive(cx) {
                         self.cloud.update(cx, |c, cx| c.release_screen_control(cx));
+                    } else if !closed && self.cloud.read(cx).screen_expanded(cx) {
+                        self.cloud
+                            .update(cx, |c, cx| c.set_screen_expanded(false, cx));
                     }
                 }
             }

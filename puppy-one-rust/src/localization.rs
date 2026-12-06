@@ -504,7 +504,8 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.inspector.activateScreenTitle": "Activate Screen",
     "puppytwo.inspector.activateScreenDetail": "Activate this Cloud Computer's live desktop to browse, preview, and work visually alongside your agents. Your workspace files stay intact.",
     "puppytwo.inspector.activateScreenPlanDetail": "Your Cloud Computer includes a built-in Linux desktop. Upgrade your plan or top up credits to view and control it live, and let your agents use it visually.",
-    "puppytwo.inspector.connectingScreenTitle": "Connecting to Cloud Computer…",
+    "puppytwo.inspector.connectingScreenTitle": "Connecting to this computer",
+    "puppytwo.inspector.connectingThisComputer": "Connecting to this computer",
     "puppytwo.inspector.connectingScreenDetail": "Waiting for this Cloud Computer to finish starting before opening Screen.",
     "puppytwo.inspector.upgradeToEnableScreen": "Upgrade / Top up",
     "cloud.settings.computer.installing": "Activating Screen for this Cloud Computer (~15s). All workspace files are preserved.",
@@ -534,18 +535,34 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.picker.effortMax": "Max",
     "cloud.personalAgent.personalQuota": "Personal quota",
     "cloud.personalAgent.managedCloud": "Managed cloud",
-    "cloud.personalAgent.waking": "Starting your Personal Agent VM…",
-    "cloud.personalAgent.checking": "Checking Personal Agent VM…",
-    "cloud.personalAgent.discovering": "Checking installed CLIs…",
-    "cloud.personalAgent.signInHint": "Sign in to {agent} in your browser to use your personal subscription on this Cloud Computer.",
+    "cloud.personalAgent.waking": "Step 1/2 · Starting Personal Agent VM ({phase})… Will check if {agent} is installed next.",
+    "cloud.personalAgent.wakingPhase.queueing": "Queueing VM",
+    "cloud.personalAgent.wakingPhase.allocating": "Allocating VM & booting image",
+    "cloud.personalAgent.wakingPhase.mounting": "Mounting workspace",
+    "cloud.personalAgent.wakingPhase.verifying": "Finalizing connection",
+    "cloud.personalAgent.checking": "Checking Personal Agent VM status…",
+    "cloud.personalAgent.discovering": "Step 2/2 · VM ready. Checking whether {agent} is installed…",
+    "cloud.personalAgent.signInHint": "Authorize this Cloud Computer with its own independent {agent} OAuth session (separate from your local machine).",
+    "cloud.personalAgent.expiredHint": "{agent} authorization on this Cloud Computer expired or was revoked. Sign in again to issue a fresh cloud session.",
     "cloud.personalAgent.signInButton": "Sign in with Browser",
-    "cloud.personalAgent.waitingAuth": "Complete sign-in in your browser. Credentials stay inside your Personal Agent VM.",
+    "cloud.personalAgent.signInDeviceButton": "Sign in with Device Code",
+    "cloud.personalAgent.signInBrowserFallbackButton": "Sign in with Browser (PKCE)",
+    "cloud.personalAgent.waitingAuth": "Complete sign-in in your browser. Credentials stay isolated inside this Cloud Computer.",
+    "cloud.personalAgent.waitingDeviceCode": "Enter this one-time code on the verification page to explicitly approve this Cloud Computer:",
+    "cloud.personalAgent.openVerifyPage": "Open Verification Page",
+    "cloud.personalAgent.copyCode": "Copy",
+    "cloud.personalAgent.signOut": "Sign out",
+    "cloud.personalAgent.signingOut": "Signing out {agent} from this Cloud Computer…",
+    "cloud.personalAgent.cloudAccountFallback": "Cloud VM · Independent OAuth",
     "cloud.personalAgent.cancelAuth": "Cancel",
-    "cloud.personalAgent.notInstalledHint": "{agent} is not installed on your Personal Agent VM yet.",
+    "cloud.personalAgent.notInstalledHint": "{agent} is not installed yet. Click below to install only {agent} on your Personal Agent VM.",
     "cloud.personalAgent.installButton": "Install {agent}",
-    "cloud.personalAgent.installing": "Installing {agent}…",
+    "cloud.personalAgent.installing": "Installing {agent} into your Personal Agent VM{elapsed}… Usually takes 15–45s.",
     "cloud.personalAgent.unavailable": "Personal BYO Agents are not enabled on this server.",
     "cloud.personalAgent.retry": "Retry",
+    "cloud.personalAgent.startingVmNotice": "Personal Agent VM is starting — wait for {agent} status check before sending.",
+    "cloud.personalAgent.startingVmChip": "Starting VM…",
+    "cloud.personalAgent.checkingChip": "Checking…",
     "cloud.personalAgent.installRequiredNotice": "Install {agent} in the model menu before sending.",
     "cloud.personalAgent.notInstalledChip": "Not installed",
     "cloud.personalAgent.installingChip": "Installing…",
@@ -759,7 +776,8 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.inspector.activateScreenTitle": "激活云端屏幕",
     "puppytwo.inspector.activateScreenDetail": "激活这台云电脑的实时桌面，方便你与 Agent 并排浏览和操作。激活过程会完整保留所有项目文件。",
     "puppytwo.inspector.activateScreenPlanDetail": "这台云电脑已内置实时 Linux 桌面。升级付费方案或充值额度后，即可随时查看和操控屏幕，并让 Agent 可视化使用桌面。",
-    "puppytwo.inspector.connectingScreenTitle": "正在连接云电脑…",
+    "puppytwo.inspector.connectingScreenTitle": "正在连接这台电脑",
+    "puppytwo.inspector.connectingThisComputer": "正在连接这台电脑",
     "puppytwo.inspector.connectingScreenDetail": "请稍候，云电脑就绪后即可激活或打开屏幕。",
     "puppytwo.inspector.upgradeToEnableScreen": "升级 / 充值解锁",
     "cloud.settings.computer.installing": "正在为这台云电脑激活屏幕（约 15 秒），所有项目文件都会完整保留。",
@@ -789,18 +807,34 @@ const PUPPY_TWO_AGENT_VIEW_MESSAGES: &str = r#"{
     "puppytwo.picker.effortMax": "最高",
     "cloud.personalAgent.personalQuota": "个人订阅额度",
     "cloud.personalAgent.managedCloud": "云端托管额度",
-    "cloud.personalAgent.waking": "正在启动你的个人 Agent VM…",
-    "cloud.personalAgent.checking": "正在检查个人 Agent VM…",
-    "cloud.personalAgent.discovering": "正在检查云端 CLI 状态…",
-    "cloud.personalAgent.signInHint": "在浏览器中登录 {agent}，即可在这台云电脑上使用你自己的订阅额度。",
+    "cloud.personalAgent.waking": "第 1/2 步 · 正在启动个人 Agent VM（{phase}）… 启动后将检查 {agent} 是否已安装。",
+    "cloud.personalAgent.wakingPhase.queueing": "排队分配中",
+    "cloud.personalAgent.wakingPhase.allocating": "分配虚拟机并启动镜像",
+    "cloud.personalAgent.wakingPhase.mounting": "挂载工作区",
+    "cloud.personalAgent.wakingPhase.verifying": "校验连接",
+    "cloud.personalAgent.checking": "正在检查个人 Agent VM 状态…",
+    "cloud.personalAgent.discovering": "第 2/2 步 · VM 已就绪，正在检查 {agent} 是否已安装…",
+    "cloud.personalAgent.signInHint": "为这台云电脑单独申请独立的 {agent} OAuth 授权（与本机凭据完全隔离）。",
+    "cloud.personalAgent.expiredHint": "这台云电脑上的 {agent} 授权已过期或被撤销，请重新授权以获取新的云端凭据。",
     "cloud.personalAgent.signInButton": "在浏览器中登录",
-    "cloud.personalAgent.waitingAuth": "请在浏览器中完成登录。凭证仅保存在你的个人云端 VM 内。",
+    "cloud.personalAgent.signInDeviceButton": "使用设备码独立授权",
+    "cloud.personalAgent.signInBrowserFallbackButton": "浏览器一键登录 (PKCE)",
+    "cloud.personalAgent.waitingAuth": "请在浏览器中完成登录。凭据仅独立保存在这台云电脑内。",
+    "cloud.personalAgent.waitingDeviceCode": "请在浏览器验证页输入下方一次性设备码，明确确认授权给这台云电脑：",
+    "cloud.personalAgent.openVerifyPage": "打开授权验证页",
+    "cloud.personalAgent.copyCode": "复制",
+    "cloud.personalAgent.signOut": "退出登录",
+    "cloud.personalAgent.signingOut": "正在从这台云电脑退出 {agent}…",
+    "cloud.personalAgent.cloudAccountFallback": "云电脑 · 独立 OAuth",
     "cloud.personalAgent.cancelAuth": "取消",
-    "cloud.personalAgent.notInstalledHint": "你的个人 Agent VM 尚未安装 {agent}。",
+    "cloud.personalAgent.notInstalledHint": "{agent} 尚未安装。点击下方按钮将仅单独安装 {agent} 到你的个人 Agent VM。",
     "cloud.personalAgent.installButton": "安装 {agent}",
-    "cloud.personalAgent.installing": "正在安装 {agent}…",
+    "cloud.personalAgent.installing": "正在安装 {agent} 到个人 Agent VM{elapsed}… 首次安装约需 15–45 秒。",
     "cloud.personalAgent.unavailable": "当前服务器暂未开启云端自备 Agent。",
     "cloud.personalAgent.retry": "重试",
+    "cloud.personalAgent.startingVmNotice": "个人 Agent VM 正在启动并检查 {agent} 状态，请稍候再发送。",
+    "cloud.personalAgent.startingVmChip": "启动 VM 中…",
+    "cloud.personalAgent.checkingChip": "检查中…",
     "cloud.personalAgent.installRequiredNotice": "发送前请先在模型菜单中安装 {agent}。",
     "cloud.personalAgent.notInstalledChip": "未安装",
     "cloud.personalAgent.installingChip": "安装中…",
@@ -1765,59 +1799,227 @@ const HOME_SPACE_LAYOUT_MESSAGES: &str = r#"{
 const LEFT_SIDEBAR_FEATURE_MESSAGES: &str = r#"{
   "en": {
     "settings.experimental.groups.leftSidebar": "Left Sidebar Features",
+    "settings.experimental.leftSidebarLayout.title": "Sidebar layout",
+    "settings.experimental.leftSidebarLayout.default": "Default",
+    "settings.experimental.leftSidebarLayout.computerRail": "Rail",
+    "settings.experimental.leftSidebarLayout.computerGrid": "Grid",
+    "settings.experimental.leftSidebarLayout.machineSections": "Sections",
+    "settings.experimental.leftSidebarLayout.twoLine": "Two-line",
+    "settings.experimental.leftSidebarComputerLogo.title": "Computer logo",
+    "settings.experimental.leftSidebarComputerLogo.show": "Show",
+    "settings.experimental.leftSidebarComputerLogo.hide": "Hide",
+    "settings.experimental.leftSidebarSectionCap.title": "Chats per computer",
+    "settings.experimental.leftSidebarSectionCap.preview": "Top 3",
+    "settings.experimental.leftSidebarSectionCap.all": "All",
+    "settings.experimental.leftSidebarRailRowStyle.title": "Single-computer rows",
+    "settings.experimental.leftSidebarRailRowStyle.single": "Single-line",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "Two-line",
     "settings.experimental.leftSidebarCardMark.title": "Multi-session card mark",
     "settings.experimental.leftSidebarCardMark.detail": "How a left-sidebar card holding multiple split chats draws its leading mark: a color-coded split minimap (Default), or a corner split badge on the active Agent mark.",
     "settings.experimental.leftSidebarCardMark.minimap": "Split minimap (Default)",
-    "settings.experimental.leftSidebarCardMark.badge": "Badge"
+    "settings.experimental.leftSidebarCardMark.badge": "Badge",
+    "puppytwo.sidebar.showMoreCount": "{count} more",
+    "puppytwo.sidebar.computers": "Computers",
+    "puppytwo.sidebar.showLess": "Show less",
+    "puppytwo.sidebar.statusRunning": "Working",
+    "puppytwo.sidebar.statusWaiting": "Needs approval",
+    "puppytwo.sidebar.statusFailed": "Failed"
   },
   "zh-Hans": {
     "settings.experimental.groups.leftSidebar": "左侧栏功能",
+    "settings.experimental.leftSidebarLayout.title": "左侧栏排版",
+    "settings.experimental.leftSidebarLayout.default": "默认",
+    "settings.experimental.leftSidebarLayout.computerRail": "电脑竖栏",
+    "settings.experimental.leftSidebarLayout.computerGrid": "电脑格",
+    "settings.experimental.leftSidebarLayout.machineSections": "电脑分区",
+    "settings.experimental.leftSidebarLayout.twoLine": "双行视图",
+    "settings.experimental.leftSidebarComputerLogo.title": "电脑图标",
+    "settings.experimental.leftSidebarComputerLogo.show": "显示",
+    "settings.experimental.leftSidebarComputerLogo.hide": "隐藏",
+    "settings.experimental.leftSidebarSectionCap.title": "每台电脑显示数量",
+    "settings.experimental.leftSidebarSectionCap.preview": "默认 3 条",
+    "settings.experimental.leftSidebarSectionCap.all": "全部",
+    "settings.experimental.leftSidebarRailRowStyle.title": "单机列表样式",
+    "settings.experimental.leftSidebarRailRowStyle.single": "单行",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "双行",
     "settings.experimental.leftSidebarCardMark.title": "多对话卡片标记",
     "settings.experimental.leftSidebarCardMark.detail": "左侧栏中一张卡片包含多个分屏对话时的前置标记样式：显示按 Agent 品牌着色的分屏小地图（默认），或在当前 Agent 标记右下角贴分屏小牌。",
     "settings.experimental.leftSidebarCardMark.minimap": "分屏小地图（默认）",
-    "settings.experimental.leftSidebarCardMark.badge": "角标小牌"
+    "settings.experimental.leftSidebarCardMark.badge": "角标小牌",
+    "puppytwo.sidebar.showMoreCount": "还有 {count} 条",
+    "puppytwo.sidebar.computers": "电脑",
+    "puppytwo.sidebar.showLess": "收起",
+    "puppytwo.sidebar.statusRunning": "进行中",
+    "puppytwo.sidebar.statusWaiting": "等你批准",
+    "puppytwo.sidebar.statusFailed": "失败"
   },
   "ja": {
     "settings.experimental.groups.leftSidebar": "左サイドバー機能",
+    "settings.experimental.leftSidebarLayout.title": "サイドバーのレイアウト",
+    "settings.experimental.leftSidebarLayout.default": "デフォルト",
+    "settings.experimental.leftSidebarLayout.computerRail": "レール",
+    "settings.experimental.leftSidebarLayout.computerGrid": "グリッド",
+    "settings.experimental.leftSidebarLayout.machineSections": "セクション",
+    "settings.experimental.leftSidebarLayout.twoLine": "2行ビュー",
+    "settings.experimental.leftSidebarComputerLogo.title": "コンピューターアイコン",
+    "settings.experimental.leftSidebarComputerLogo.show": "表示",
+    "settings.experimental.leftSidebarComputerLogo.hide": "非表示",
+    "settings.experimental.leftSidebarSectionCap.title": "コンピューターごとの表示件数",
+    "settings.experimental.leftSidebarSectionCap.preview": "最新 3 件",
+    "settings.experimental.leftSidebarSectionCap.all": "すべて",
+    "settings.experimental.leftSidebarRailRowStyle.title": "単一コンピューター行スタイル",
+    "settings.experimental.leftSidebarRailRowStyle.single": "1行",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "2行",
     "settings.experimental.leftSidebarCardMark.title": "複数会話カードのマーク",
     "settings.experimental.leftSidebarCardMark.detail": "複数の分割チャットを含む左サイドバーカードの先頭マーク表示：ブランド色分けの分割ミニマップ（デフォルト）または Agent マーク右下の分割バッジ。",
     "settings.experimental.leftSidebarCardMark.minimap": "分割ミニマップ（デフォルト）",
-    "settings.experimental.leftSidebarCardMark.badge": "バッジ"
+    "settings.experimental.leftSidebarCardMark.badge": "バッジ",
+    "puppytwo.sidebar.showMoreCount": "他 {count} 件",
+    "puppytwo.sidebar.computers": "コンピューター",
+    "puppytwo.sidebar.showLess": "折りたたむ",
+    "puppytwo.sidebar.statusRunning": "実行中",
+    "puppytwo.sidebar.statusWaiting": "承認待ち",
+    "puppytwo.sidebar.statusFailed": "失敗"
   },
   "ko": {
     "settings.experimental.groups.leftSidebar": "왼쪽 사이드바 기능",
+    "settings.experimental.leftSidebarLayout.title": "사이드바 레이아웃",
+    "settings.experimental.leftSidebarLayout.default": "기본",
+    "settings.experimental.leftSidebarLayout.computerRail": "레일",
+    "settings.experimental.leftSidebarLayout.computerGrid": "그리드",
+    "settings.experimental.leftSidebarLayout.machineSections": "섹션",
+    "settings.experimental.leftSidebarLayout.twoLine": "두 줄 보기",
+    "settings.experimental.leftSidebarComputerLogo.title": "컴퓨터 아이콘",
+    "settings.experimental.leftSidebarComputerLogo.show": "표시",
+    "settings.experimental.leftSidebarComputerLogo.hide": "숨기기",
+    "settings.experimental.leftSidebarSectionCap.title": "컴퓨터별 표시 개수",
+    "settings.experimental.leftSidebarSectionCap.preview": "최근 3개",
+    "settings.experimental.leftSidebarSectionCap.all": "전체",
+    "settings.experimental.leftSidebarRailRowStyle.title": "단일 컴퓨터 행 스타일",
+    "settings.experimental.leftSidebarRailRowStyle.single": "한 줄",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "두 줄",
     "settings.experimental.leftSidebarCardMark.title": "다중 대화 카드 마크",
     "settings.experimental.leftSidebarCardMark.detail": "여러 분할 대화가 담긴 왼쪽 사이드바 카드의 앞쪽 마크 스타일: 브랜드 색상의 분할 미니맵(기본) 또는 활성 Agent 마크 모서리의 분할 배지.",
     "settings.experimental.leftSidebarCardMark.minimap": "분할 미니맵 (기본)",
-    "settings.experimental.leftSidebarCardMark.badge": "배지"
+    "settings.experimental.leftSidebarCardMark.badge": "배지",
+    "puppytwo.sidebar.showMoreCount": "{count}개 더 보기",
+    "puppytwo.sidebar.computers": "컴퓨터",
+    "puppytwo.sidebar.showLess": "접기",
+    "puppytwo.sidebar.statusRunning": "진행 중",
+    "puppytwo.sidebar.statusWaiting": "승인 대기",
+    "puppytwo.sidebar.statusFailed": "실패"
   },
   "es": {
     "settings.experimental.groups.leftSidebar": "Funciones de la barra lateral izquierda",
+    "settings.experimental.leftSidebarLayout.title": "Diseño de la barra lateral",
+    "settings.experimental.leftSidebarLayout.default": "Predeterminado",
+    "settings.experimental.leftSidebarLayout.computerRail": "Barra",
+    "settings.experimental.leftSidebarLayout.computerGrid": "Cuadrícula",
+    "settings.experimental.leftSidebarLayout.machineSections": "Secciones",
+    "settings.experimental.leftSidebarLayout.twoLine": "Vista de dos líneas",
+    "settings.experimental.leftSidebarComputerLogo.title": "Icono de equipo",
+    "settings.experimental.leftSidebarComputerLogo.show": "Mostrar",
+    "settings.experimental.leftSidebarComputerLogo.hide": "Ocultar",
+    "settings.experimental.leftSidebarSectionCap.title": "Chats por equipo",
+    "settings.experimental.leftSidebarSectionCap.preview": "3 recientes",
+    "settings.experimental.leftSidebarSectionCap.all": "Todos",
+    "settings.experimental.leftSidebarRailRowStyle.title": "Filas por equipo",
+    "settings.experimental.leftSidebarRailRowStyle.single": "Una línea",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "Dos líneas",
     "settings.experimental.leftSidebarCardMark.title": "Marca de tarjeta multisesión",
     "settings.experimental.leftSidebarCardMark.detail": "Cómo se dibuja la marca inicial de una tarjeta con varios chats divididos: minimapa de división por color (predeterminado) o insignia de división en la esquina del Agent activo.",
     "settings.experimental.leftSidebarCardMark.minimap": "Minimapa (Predet.)",
-    "settings.experimental.leftSidebarCardMark.badge": "Insignia"
+    "settings.experimental.leftSidebarCardMark.badge": "Insignia",
+    "puppytwo.sidebar.showMoreCount": "{count} más",
+    "puppytwo.sidebar.computers": "Equipos",
+    "puppytwo.sidebar.showLess": "Mostrar menos",
+    "puppytwo.sidebar.statusRunning": "En curso",
+    "puppytwo.sidebar.statusWaiting": "Requiere aprobación",
+    "puppytwo.sidebar.statusFailed": "Error"
   },
   "pt-BR": {
     "settings.experimental.groups.leftSidebar": "Recursos da barra lateral esquerda",
+    "settings.experimental.leftSidebarLayout.title": "Layout da barra lateral",
+    "settings.experimental.leftSidebarLayout.default": "Padrão",
+    "settings.experimental.leftSidebarLayout.computerRail": "Trilho",
+    "settings.experimental.leftSidebarLayout.computerGrid": "Grade",
+    "settings.experimental.leftSidebarLayout.machineSections": "Seções",
+    "settings.experimental.leftSidebarLayout.twoLine": "Visualização em duas linhas",
+    "settings.experimental.leftSidebarComputerLogo.title": "Ícone do computador",
+    "settings.experimental.leftSidebarComputerLogo.show": "Mostrar",
+    "settings.experimental.leftSidebarComputerLogo.hide": "Ocultar",
+    "settings.experimental.leftSidebarSectionCap.title": "Chats por computador",
+    "settings.experimental.leftSidebarSectionCap.preview": "3 recentes",
+    "settings.experimental.leftSidebarSectionCap.all": "Todos",
+    "settings.experimental.leftSidebarRailRowStyle.title": "Linhas por computador",
+    "settings.experimental.leftSidebarRailRowStyle.single": "Uma linha",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "Duas linhas",
     "settings.experimental.leftSidebarCardMark.title": "Marca de cartão multissessão",
     "settings.experimental.leftSidebarCardMark.detail": "Como um cartão da barra lateral esquerda com vários chats divididos exibe sua marca: minimapa colorido da divisão (padrão) ou selo de divisão no canto do Agent ativo.",
     "settings.experimental.leftSidebarCardMark.minimap": "Minimapa (Padrão)",
-    "settings.experimental.leftSidebarCardMark.badge": "Selo"
+    "settings.experimental.leftSidebarCardMark.badge": "Selo",
+    "puppytwo.sidebar.showMoreCount": "{count} mais",
+    "puppytwo.sidebar.computers": "Computadores",
+    "puppytwo.sidebar.showLess": "Mostrar menos",
+    "puppytwo.sidebar.statusRunning": "Em andamento",
+    "puppytwo.sidebar.statusWaiting": "Aguardando aprovação",
+    "puppytwo.sidebar.statusFailed": "Falhou"
   },
   "fr": {
     "settings.experimental.groups.leftSidebar": "Fonctions de la barre latérale gauche",
+    "settings.experimental.leftSidebarLayout.title": "Disposition de la barre latérale",
+    "settings.experimental.leftSidebarLayout.default": "Par défaut",
+    "settings.experimental.leftSidebarLayout.computerRail": "Rail",
+    "settings.experimental.leftSidebarLayout.computerGrid": "Grille",
+    "settings.experimental.leftSidebarLayout.machineSections": "Sections",
+    "settings.experimental.leftSidebarLayout.twoLine": "Vue sur deux lignes",
+    "settings.experimental.leftSidebarComputerLogo.title": "Icône d’ordinateur",
+    "settings.experimental.leftSidebarComputerLogo.show": "Afficher",
+    "settings.experimental.leftSidebarComputerLogo.hide": "Masquer",
+    "settings.experimental.leftSidebarSectionCap.title": "Discussions par ordinateur",
+    "settings.experimental.leftSidebarSectionCap.preview": "3 récentes",
+    "settings.experimental.leftSidebarSectionCap.all": "Toutes",
+    "settings.experimental.leftSidebarRailRowStyle.title": "Style des lignes",
+    "settings.experimental.leftSidebarRailRowStyle.single": "Une ligne",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "Deux lignes",
     "settings.experimental.leftSidebarCardMark.title": "Marque des cartes multisessions",
     "settings.experimental.leftSidebarCardMark.detail": "Style de marque pour une carte contenant plusieurs discussions scindées : mini-carte colorée par Agent (défaut) ou badge de division dans le coin de l’Agent actif.",
     "settings.experimental.leftSidebarCardMark.minimap": "Mini-carte (Défaut)",
-    "settings.experimental.leftSidebarCardMark.badge": "Badge"
+    "settings.experimental.leftSidebarCardMark.badge": "Badge",
+    "puppytwo.sidebar.showMoreCount": "{count} de plus",
+    "puppytwo.sidebar.computers": "Ordinateurs",
+    "puppytwo.sidebar.showLess": "Réduire",
+    "puppytwo.sidebar.statusRunning": "En cours",
+    "puppytwo.sidebar.statusWaiting": "Validation requise",
+    "puppytwo.sidebar.statusFailed": "Échec"
   },
   "de": {
     "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",
+    "settings.experimental.leftSidebarLayout.title": "Seitenleisten-Layout",
+    "settings.experimental.leftSidebarLayout.default": "Standard",
+    "settings.experimental.leftSidebarLayout.computerRail": "Leiste",
+    "settings.experimental.leftSidebarLayout.computerGrid": "Raster",
+    "settings.experimental.leftSidebarLayout.machineSections": "Abschnitte",
+    "settings.experimental.leftSidebarLayout.twoLine": "Zweizeilige Ansicht",
+    "settings.experimental.leftSidebarComputerLogo.title": "Computer-Symbol",
+    "settings.experimental.leftSidebarComputerLogo.show": "Anzeigen",
+    "settings.experimental.leftSidebarComputerLogo.hide": "Ausblenden",
+    "settings.experimental.leftSidebarSectionCap.title": "Chats pro Computer",
+    "settings.experimental.leftSidebarSectionCap.preview": "Top 3",
+    "settings.experimental.leftSidebarSectionCap.all": "Alle",
+    "settings.experimental.leftSidebarRailRowStyle.title": "Zeilenstil",
+    "settings.experimental.leftSidebarRailRowStyle.single": "Einzeilig",
+    "settings.experimental.leftSidebarRailRowStyle.twoLine": "Zweizeilig",
     "settings.experimental.leftSidebarCardMark.title": "Mehrfach-Chat-Kartenmarkierung",
     "settings.experimental.leftSidebarCardMark.detail": "Darstellung einer Karte mit mehreren geteilten Chats in der linken Seitenleiste: farbcodierte Split-Minimap (Standard) oder Split-Badge in der Ecke des aktiven Agents.",
     "settings.experimental.leftSidebarCardMark.minimap": "Split-Minimap (Standard)",
-    "settings.experimental.leftSidebarCardMark.badge": "Badge"
+    "settings.experimental.leftSidebarCardMark.badge": "Badge",
+    "puppytwo.sidebar.showMoreCount": "{count} weitere",
+    "puppytwo.sidebar.computers": "Computer",
+    "puppytwo.sidebar.showLess": "Weniger",
+    "puppytwo.sidebar.statusRunning": "Läuft",
+    "puppytwo.sidebar.statusWaiting": "Freigabe nötig",
+    "puppytwo.sidebar.statusFailed": "Fehlgeschlagen"
   }
 }"#;
 
@@ -2923,6 +3125,82 @@ fn relative_past_in(code: &str, n: i64, unit: TimeUnit) -> String {
     }
 }
 
+/// Compact localized past relative time for narrow sidebar metadata lines
+/// ("5m ago", "4h ago", "3d ago", "4小时前", "4時間前").
+pub fn relative_past_short(n: i64, unit: TimeUnit) -> String {
+    let code = CURRENT.with(|c| c.borrow().clone());
+    relative_past_short_in(&code, n, unit)
+}
+fn relative_past_short_in(code: &str, n: i64, unit: TimeUnit) -> String {
+    use TimeUnit::*;
+    match code {
+        "zh-Hans" => format!(
+            "{n}{}前",
+            match unit {
+                Minute => "分钟",
+                Hour => "小时",
+                Day => "天",
+            }
+        ),
+        "ja" => format!(
+            "{n}{}前",
+            match unit {
+                Minute => "分",
+                Hour => "時間",
+                Day => "日",
+            }
+        ),
+        "ko" => format!(
+            "{n}{} 전",
+            match unit {
+                Minute => "분",
+                Hour => "시간",
+                Day => "일",
+            }
+        ),
+        "de" => format!(
+            "vor {n} {}",
+            match unit {
+                Minute => "Min.",
+                Hour => "Std.",
+                Day => "T.",
+            }
+        ),
+        "fr" => format!(
+            "il y a {n} {}",
+            match unit {
+                Minute => "min",
+                Hour => "h",
+                Day => "j",
+            }
+        ),
+        "es" => format!(
+            "hace {n} {}",
+            match unit {
+                Minute => "min",
+                Hour => "h",
+                Day => "d",
+            }
+        ),
+        "pt-BR" => format!(
+            "há {n} {}",
+            match unit {
+                Minute => "min",
+                Hour => "h",
+                Day => "d",
+            }
+        ),
+        _ => format!(
+            "{n}{} ago",
+            match unit {
+                Minute => "m",
+                Hour => "h",
+                Day => "d",
+            }
+        ),
+    }
+}
+
 /// `Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "second")`.
 pub fn relative_now() -> &'static str {
     let code = CURRENT.with(|c| c.borrow().clone());
@@ -3099,13 +3377,19 @@ mod tests {
     }
     #[test]
     fn relative_past_follows_intl_relative_time_format() {
-        use super::{TimeUnit::*, relative_past_in};
+        use super::{TimeUnit::*, relative_past_in, relative_past_short_in};
         assert_eq!(relative_past_in("en", 1, Day), "1 day ago");
         assert_eq!(relative_past_in("en", 2, Minute), "2 minutes ago");
         assert_eq!(relative_past_in("zh-Hans", 3, Hour), "3小时前");
         assert_eq!(relative_past_in("de", 1, Day), "vor 1 Tag");
         assert_eq!(relative_past_in("fr", 1, Minute), "il y a 1 minute");
         assert_eq!(relative_past_in("ja", 5, Day), "5 日前");
+        assert_eq!(relative_past_short_in("en", 4, Hour), "4h ago");
+        assert_eq!(relative_past_short_in("en", 12, Minute), "12m ago");
+        assert_eq!(relative_past_short_in("en", 3, Day), "3d ago");
+        assert_eq!(relative_past_short_in("zh-Hans", 4, Hour), "4小时前");
+        assert_eq!(relative_past_short_in("ja", 5, Day), "5日前");
+        assert_eq!(relative_past_short_in("ko", 2, Hour), "2시간 전");
     }
     use super::*;
 
