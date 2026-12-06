@@ -26,7 +26,10 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let snap = self.controller.snapshot();
+        let Some(ctrl) = self.port_controller().cloned() else {
+            return;
+        };
+        let snap = ctrl.snapshot();
         if !snap.capabilities.supports_compute_wake {
             self.typing_wake_task = None;
             return;
@@ -37,7 +40,7 @@ impl UnifiedChatConversation {
             self.typing_wake_task = None;
             return;
         }
-        if self.controller.has_live_compute() {
+        if ctrl.has_live_compute() {
             self.typing_wake_task = None;
             self.typing_wake_emitted = false;
             return;
@@ -53,10 +56,13 @@ impl UnifiedChatConversation {
             cx.background_executor().timer(TYPING_WAKE_DEBOUNCE).await;
             let _ = this.update(cx, |s, cx| {
                 s.typing_wake_task = None;
-                let draft = s.controller.snapshot().draft;
+                let Some(ctrl) = s.port_controller() else {
+                    return;
+                };
+                let draft = ctrl.snapshot().draft;
                 if !draft.trim().is_empty()
-                    && s.controller.capabilities().supports_compute_wake
-                    && !s.controller.has_live_compute()
+                    && ctrl.capabilities().supports_compute_wake
+                    && !ctrl.has_live_compute()
                 {
                     s.typing_wake_emitted = true;
                     cx.emit(UnifiedChatEvent::ComputeIntent { submit: false });
@@ -87,7 +93,7 @@ impl UnifiedChatConversation {
                     }
                 }
                 self.drop_notice = None;
-                self.controller.set_draft(text.clone());
+                self.controller().set_draft(text.clone());
                 self.schedule_typing_wake(text, window, cx);
             }
             ComposerEvent::RemoveReference(id) => {
@@ -98,11 +104,11 @@ impl UnifiedChatConversation {
                 self.on_state_change(window, cx);
             }
             ComposerEvent::Submit => self.submit(window, cx),
-            ComposerEvent::Stop => self.controller.stop(),
+            ComposerEvent::Stop => self.controller().stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
             ComposerEvent::PickFiles => self.pick_images(window, cx),
-            ComposerEvent::SetShared(shared) => self.controller.set_shared(*shared),
-            ComposerEvent::Command(name) => self.controller.set_draft(format!("/{name} ")),
+            ComposerEvent::SetShared(shared) => self.controller().set_shared(*shared),
+            ComposerEvent::Command(name) => self.controller().set_draft(format!("/{name} ")),
             ComposerEvent::RetryReference(_) => {}
         }
     }
@@ -113,7 +119,7 @@ impl UnifiedChatConversation {
                 request_id,
                 decision,
             } => {
-                self.controller.resolve_approval(
+                self.controller().resolve_approval(
                     request_id.clone(),
                     uuid::Uuid::new_v4().to_string(),
                     *decision == "accept",
@@ -131,13 +137,13 @@ impl UnifiedChatConversation {
                     })
                     .collect();
                 let request_id = self
-                    .controller
+                    .controller()
                     .projection()
                     .questions
                     .first()
                     .map(|q| q.request_id.clone())
                     .unwrap_or_default();
-                self.controller.resolve_question(request_id, entries);
+                self.controller().resolve_question(request_id, entries);
             }
         }
         cx.notify();
@@ -170,7 +176,7 @@ impl UnifiedChatConversation {
             .unwrap_or_else(|| t("agent.header.newChat").to_owned());
         let fork_owner = owner_name.clone();
         let weak_fork = cx.weak_entity();
-        let ctrl = self.controller.clone();
+        let ctrl = self.controller().clone();
         ReadOnlyTaskDock::new(
             owner_name,
             tone_key,
@@ -233,7 +239,11 @@ impl UnifiedChatConversation {
                     false,
                     &a,
                 )
-                .on_click(cx.listener(|s, _, _, _| s.controller.retry()));
+                .on_click(cx.listener(|s, _, _, _| {
+                    if let Some(ctrl) = s.port_controller() {
+                        ctrl.retry();
+                    }
+                }));
                 actions.push(retry.into_any_element());
             } else {
                 let dismiss = agent_button(
@@ -244,7 +254,9 @@ impl UnifiedChatConversation {
                     &a,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
-                    s.controller.dismiss_error();
+                    if let Some(ctrl) = s.port_controller() {
+                        ctrl.dismiss_error();
+                    }
                     cx.notify();
                 }));
                 actions.push(dismiss.into_any_element());
@@ -266,7 +278,11 @@ impl UnifiedChatConversation {
                     false,
                     &a,
                 )
-                .on_click(cx.listener(|s, _, _, _| s.controller.retry()));
+                .on_click(cx.listener(|s, _, _, _| {
+                    if let Some(ctrl) = s.port_controller() {
+                        ctrl.retry();
+                    }
+                }));
                 card = card.actions(vec![retry.into_any_element()]);
             }
             items.push(card.into_any_element());

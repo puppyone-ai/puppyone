@@ -199,6 +199,8 @@ pub struct ResumeSession {
     pub runtime_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
 }
 
 /// `AgentSessionOpenRequest`.
@@ -208,6 +210,8 @@ pub struct OpenSession {
     pub root_path: String,
     pub session_id: String,
     pub runtime_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
 }
 
 /// `AgentSessionAttachRequest`: one session (and its live instance).

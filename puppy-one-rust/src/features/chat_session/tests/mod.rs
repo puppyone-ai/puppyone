@@ -3,6 +3,8 @@
 //! **Cloud** execute through the **EXACT SAME** [`UnifiedSessionController`],
 //! [`UnifiedChatConversation`], and [`UnifiedChatItem`] with zero machine
 //! conditionals.
+#[cfg(feature = "dev-capture")]
+mod local_panel;
 use super::{UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController};
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{

@@ -209,7 +209,7 @@ fn keeps_hidden_sessions_bound_while_hiding_unused_runtimes() {
     let model = view_with(&state, options(), &["opencode"]);
     assert!(
         !model.runtime.agent_runtime_selected
-            && model.show_runtime_launcher
+            && !model.show_runtime_launcher
             && model.runtime.runtime_models.is_empty()
     );
     assert_eq!(

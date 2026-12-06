@@ -1,72 +1,43 @@
-//! `useAgentReferenceIngestion`: files dropped, pasted or picked from this
-//! computer, and Explorer entries, become the draft's references; a status
-//! says how many a batch added and how many could not be, and a drag from
-//! another workspace is refused.
-use super::super::composer::can_submit;
-use super::AgentChatTabPanel;
+//! Local reference ingestion (drag-and-drop workspace paths, external files,
+//! pasted clipboard images, HTML File Mode context staging, and L1
+//! [`SeededSubmission`] auto-submit) for [`UnifiedChatConversation`].
+use super::conversation::UnifiedChatConversation;
 use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceStatus};
-use crate::features::desktop_agent::application::agent_client_port::{AgentFile, AgentFileSource};
-use crate::features::desktop_agent::application::agent_controller_state::AgentControllerPhase;
-use crate::features::desktop_agent::application::agent_reference_preview_store::create_agent_file_visual_preview;
-use crate::features::desktop_agent::domain::agent_prompt_mentions::{
-    agent_prompt_mention_text, is_agent_media_reference,
+use crate::features::desktop_agent::{
+    AgentControllerPhase, AgentFile, AgentFileSource, SeededAttachment, SeededPromptSegment,
+    SeededSubmission, agent_prompt_mention_text, can_submit, create_agent_file_visual_preview,
+    is_agent_media_reference, mime_for,
 };
-use crate::features::desktop_agent::ui::composer::mime_for;
 use crate::localization::{t, tf};
+use crate::ui::form_input::PastedFiles;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui::*;
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::collections::HashSet;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 
-/// One pre-staged launcher attachment handed off to a freshly created chat tab.
-#[derive(Clone, Debug)]
-pub enum SeededAttachment {
-    WorkspacePath {
-        path: PathBuf,
-        relative_path: String,
-    },
-    ExternalFile {
-        path: PathBuf,
-        display_name: String,
-        mime: String,
-    },
-    PastedImage {
-        name: String,
-        mime: String,
-        bytes: Arc<Vec<u8>>,
-    },
-}
-
-/// Ordered piece of a seeded prompt preserving exact inline `@mention` placement.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SeededPromptSegment {
-    Text(String),
-    /// Index into [`SeededSubmission::attachments`].
-    Mention(usize),
-}
-
-/// Initial prompt + pre-staged attachments handed off from the L1 launcher into
-/// a newly created [`AgentChatTabPanel`].
-#[derive(Clone, Debug, Default)]
-pub struct SeededSubmission {
-    pub text: String,
-    pub segments: Vec<SeededPromptSegment>,
-    pub attachments: Vec<SeededAttachment>,
-}
-
-impl AgentChatTabPanel {
-    /// The draft's references now, to tell a batch's own failures apart.
-    fn reference_ids(&self) -> HashSet<String> {
-        self.controller
-            .get_snapshot()
-            .references
-            .iter()
-            .map(|r| r.id.clone())
-            .collect()
+impl UnifiedChatConversation {
+    fn local_reference_ids(&self) -> HashSet<String> {
+        self.local()
+            .map(|l| {
+                l.controller
+                    .get_snapshot()
+                    .references
+                    .iter()
+                    .map(|r| r.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
-    /// `announceBatchResult`: once `batch` ends, how many it added and how
-    /// many of its own references could not be added.
-    fn announce_batch<E>(
+    fn announce_local(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        if let Some(local) = self.local_mut() {
+            local.announcement = Some(text.into());
+        }
+        cx.notify();
+    }
+
+    fn announce_local_batch<E>(
         &mut self,
         before: HashSet<String>,
         batch: impl Future<Output = Result<usize, E>> + 'static,
@@ -78,12 +49,18 @@ impl AgentChatTabPanel {
             };
             let _ = this.update(cx, |s, cx| {
                 let failed = s
-                    .controller
-                    .get_snapshot()
-                    .references
-                    .iter()
-                    .filter(|r| r.status == ReferenceStatus::Error && !before.contains(&r.id))
-                    .count();
+                    .local()
+                    .map(|l| {
+                        l.controller
+                            .get_snapshot()
+                            .references
+                            .iter()
+                            .filter(|r| {
+                                r.status == ReferenceStatus::Error && !before.contains(&r.id)
+                            })
+                            .count()
+                    })
+                    .unwrap_or(0);
                 let text = if failed > 0 {
                     tf(
                         "agent.reference.batchPartial",
@@ -92,50 +69,52 @@ impl AgentChatTabPanel {
                 } else {
                     tf("agent.reference.batchResult", &[("count", count.into())])
                 };
-                s.announce(text, cx);
+                s.announce_local(text, cx);
             });
         })
         .detach();
     }
 
-    /// Workspace entries dropped on the chat: only paths inside this chat's
-    /// workspace root are admitted; an entry from another workspace is refused
-    /// with a status notice. Returns `true` when accepted so the caller can
-    /// focus the composer immediately.
-    pub(super) fn drop_resources(&mut self, drag: &ResourceDrag, cx: &mut Context<Self>) -> bool {
+    pub(super) fn drop_local_resources(
+        &mut self,
+        drag: &ResourceDrag,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(root) = drag.workspace.as_ref().and_then(|w| w.local_root()) else {
-            self.announce(t("agent.reference.resourceUnavailable"), cx);
+            self.announce_local(t("agent.reference.resourceUnavailable"), cx);
             return false;
         };
         let Some(paths) = drag.local_paths().filter(|paths| !paths.is_empty()) else {
-            self.announce(t("agent.reference.resourceUnavailable"), cx);
+            self.announce_local(t("agent.reference.resourceUnavailable"), cx);
             return false;
         };
-        let ws_root = std::path::Path::new(self.controller.workspace_root());
+        let ws_root_str = self
+            .local()
+            .map(|l| l.controller.workspace_root().to_owned())
+            .unwrap_or_default();
+        let ws_root = Path::new(&ws_root_str);
         let admitted =
             same_root(root, ws_root) || paths.iter().all(|path| path_inside_root(ws_root, path));
         if !admitted {
-            self.announce(t("agent.reference.workspaceMismatch"), cx);
+            self.announce_local(t("agent.reference.workspaceMismatch"), cx);
             return false;
         }
-        self.add_workspace_paths(paths, cx);
+        self.add_local_workspace_paths(paths, cx);
         true
     }
 
-    fn announce(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.announcement = Some(text.into());
-        cx.notify();
-    }
-
-    /// Files dropped from outside the workspace (`useAgentReferenceIngestion`).
-    pub(super) fn add_external_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn add_local_external_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+            return;
+        };
         let mut files = Vec::new();
         for path in paths {
             if path.is_dir() {
-                drop(
-                    self.controller
-                        .add_path_text_or_draft(&path.to_string_lossy()),
-                );
+                drop(controller.add_path_text_or_draft(&path.to_string_lossy()));
                 continue;
             }
             let name = path
@@ -153,19 +132,17 @@ impl AgentChatTabPanel {
             });
         }
         if !files.is_empty() {
-            let before = self.reference_ids();
-            let batch = self.controller.stage_external_files(files);
-            self.announce_batch(before, batch, cx);
+            let before = self.local_reference_ids();
+            let batch = controller.stage_external_files(files);
+            self.announce_local_batch(before, batch, cx);
         }
         cx.notify();
     }
 
-    /// `onPaste`: images and files from the clipboard (`stageExternalFiles`).
-    pub(super) fn paste_files(
-        &mut self,
-        pasted: &crate::ui::form_input::PastedFiles,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn paste_local_files(&mut self, pasted: &PastedFiles, cx: &mut Context<Self>) {
+        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+            return;
+        };
         let files: Vec<AgentFile> = pasted
             .images
             .iter()
@@ -189,20 +166,24 @@ impl AgentChatTabPanel {
             })
             .collect();
         if !files.is_empty() {
-            let before = self.reference_ids();
-            let batch = self.controller.stage_external_files(files);
-            self.announce_batch(before, batch, cx);
+            let before = self.local_reference_ids();
+            let batch = controller.stage_external_files(files);
+            self.announce_local_batch(before, batch, cx);
         }
         if !pasted.paths.is_empty() {
-            self.add_external_paths(pasted.paths.clone(), cx);
+            self.add_local_external_paths(pasted.paths.clone(), cx);
         }
         cx.notify();
     }
 
-    /// Explorer entries: their local paths, and for a raster image its
-    /// file as the preview its card shows (`loadVisualPreview`), apart from
-    /// the path the runtime is asked to resolve.
-    pub(super) fn add_workspace_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn add_local_workspace_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+            return;
+        };
         let paths: Vec<String> = paths
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -210,10 +191,7 @@ impl AgentChatTabPanel {
         let previews = paths
             .iter()
             .filter_map(|path| {
-                let name = std::path::Path::new(path)
-                    .file_name()?
-                    .to_string_lossy()
-                    .into_owned();
+                let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
                 let file = AgentFile {
                     mime: mime_for(&name).into(),
                     name,
@@ -223,13 +201,17 @@ impl AgentChatTabPanel {
                 Some((path.clone(), create_agent_file_visual_preview(&file)?))
             })
             .collect();
-        let before = self.reference_ids();
-        let batch = self.controller.add_workspace_paths(paths, previews);
-        self.announce_batch(before, batch, cx);
+        let before = self.local_reference_ids();
+        let batch = controller.add_workspace_paths(paths, previews);
+        self.announce_local_batch(before, batch, cx);
         cx.notify();
     }
 
-    pub(super) fn pick_external_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_local_external_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -238,16 +220,13 @@ impl AgentChatTabPanel {
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = prompt.await {
-                let _ = this.update(cx, |s, cx| s.add_external_paths(paths, cx));
+                let _ = this.update(cx, |s, cx| s.add_local_external_paths(paths, cx));
             }
         })
         .detach();
     }
 
-    /// Stages HTML File Mode context (`@<workspace_rel_path>`, optional PNG
-    /// screenshot/annotation bytes, and structured prompt text) into the composer
-    /// and focuses the prompt editor.
-    pub fn stage_html_context(
+    pub(super) fn stage_local_html_context(
         &mut self,
         workspace_rel_path: &str,
         png: Option<(String, Vec<u8>)>,
@@ -255,22 +234,23 @@ impl AgentChatTabPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+            return;
+        };
         let ws_task = if !workspace_rel_path.is_empty() {
-            let already = self
-                .controller
+            let already = controller
                 .get_snapshot()
                 .references
                 .iter()
                 .any(|r| r.relative_path.as_deref() == Some(workspace_rel_path));
             (!already).then(|| {
-                self.controller
-                    .add_workspace_paths(vec![workspace_rel_path.to_owned()], Vec::new())
+                controller.add_workspace_paths(vec![workspace_rel_path.to_owned()], Vec::new())
             })
         } else {
             None
         };
         let png_task = png.map(|(name, bytes)| {
-            self.controller.stage_external_files(vec![AgentFile {
+            controller.stage_external_files(vec![AgentFile {
                 name,
                 mime: "image/png".into(),
                 size: bytes.len() as f64,
@@ -286,12 +266,10 @@ impl AgentChatTabPanel {
             if let Some(task) = png_task {
                 let _ = task.await;
             }
-            // First update inserts any new `@file` mention tokens and flushes
-            // `ComposerEvent::DraftChanged` before we append `prompt`.
             let _ = this.update_in(cx, |this, window, cx| {
-                let state = this.state();
-                let view = this.view_model(&state);
-                this.sync_composer(&state, &view, window, cx);
+                if let Some((state, view)) = this.read_local_state() {
+                    this.sync_local_composer(&state, &view, window, cx);
+                }
             });
             let _ = this.update_in(cx, |this, window, cx| {
                 if !prompt.is_empty() {
@@ -300,10 +278,12 @@ impl AgentChatTabPanel {
                         draft_text.push('\n');
                     }
                     draft_text.push_str(&prompt);
-                    this.controller.set_draft_document(&draft_text, &mentions);
-                    let state = this.state();
-                    let view = this.view_model(&state);
-                    this.sync_composer(&state, &view, window, cx);
+                    if let Some(local) = this.local() {
+                        local.controller.set_draft_document(&draft_text, &mentions);
+                    }
+                    if let Some((state, view)) = this.read_local_state() {
+                        this.sync_local_composer(&state, &view, window, cx);
+                    }
                 }
                 this.composer.update(cx, |c, cx| c.focus(window, cx));
                 cx.notify();
@@ -313,18 +293,18 @@ impl AgentChatTabPanel {
         cx.notify();
     }
 
-    /// Stages pre-collected launcher attachments onto this chat's controller,
-    /// reconstructs exact UTF-16 `PromptMention` spans against the resolved
-    /// `DraftReference`s, and auto-submits once all references settle ready.
-    /// If any reference fails or cannot auto-submit, preserves the draft and
-    /// actionable error chips in the composer instead of dropping user input.
     pub(super) fn stage_and_submit_seeded(
         &mut self,
         submission: SeededSubmission,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.staging_seeded_submission = true;
+        let Some(controller) = self.local_mut().map(|l| {
+            l.staging_seeded_submission = true;
+            l.controller.clone()
+        }) else {
+            return;
+        };
 
         let mut ws_paths = Vec::new();
         let mut ws_previews = Vec::new();
@@ -374,10 +354,9 @@ impl AgentChatTabPanel {
             }
         }
 
-        let ws_task = (!ws_paths.is_empty())
-            .then(|| self.controller.add_workspace_paths(ws_paths, ws_previews));
-        let ext_task =
-            (!ext_files.is_empty()).then(|| self.controller.stage_external_files(ext_files));
+        let ws_task =
+            (!ws_paths.is_empty()).then(|| controller.add_workspace_paths(ws_paths, ws_previews));
+        let ext_task = (!ext_files.is_empty()).then(|| controller.stage_external_files(ext_files));
 
         cx.spawn_in(window, async move |this, cx| {
             if let Some(task) = ws_task {
@@ -387,25 +366,31 @@ impl AgentChatTabPanel {
                 let _ = task.await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.staging_seeded_submission = false;
-                let state = this.state();
+                let Some(controller) = this.local_mut().map(|l| {
+                    l.staging_seeded_submission = false;
+                    l.controller.clone()
+                }) else {
+                    return;
+                };
+                let state = controller.get_snapshot();
                 let (draft_text, draft_mentions) =
                     reconstruct_seeded_draft(&submission, &state.references);
-                this.controller
-                    .set_draft_document(&draft_text, &draft_mentions);
-                let state = this.state();
-                let view = this.view_model(&state);
-                this.sync_composer(&state, &view, window, cx);
-                if can_submit(&state, &view)
-                    && view.routing_ready
-                    && state.phase == AgentControllerPhase::Ready
-                    && !view.unavailable
-                {
-                    this.compute_access_prompt = false;
-                    this.transcript.update(cx, |t, _| t.follow_latest());
-                    drop(this.controller.submit(&state.draft));
-                } else {
-                    this.composer.update(cx, |c, cx| c.focus(window, cx));
+                controller.set_draft_document(&draft_text, &draft_mentions);
+                if let Some((state, view)) = this.read_local_state() {
+                    this.sync_local_composer(&state, &view, window, cx);
+                    if can_submit(&state, &view)
+                        && view.routing_ready
+                        && state.phase == AgentControllerPhase::Ready
+                        && !view.unavailable
+                    {
+                        if let Some(local) = this.local_mut() {
+                            local.compute_access_prompt = false;
+                        }
+                        this.transcript.update(cx, |t, _| t.follow_latest());
+                        drop(controller.submit(&state.draft));
+                    } else {
+                        this.composer.update(cx, |c, cx| c.focus(window, cx));
+                    }
                 }
                 cx.notify();
             });
@@ -416,9 +401,22 @@ impl AgentChatTabPanel {
 
     #[cfg(test)]
     pub fn debug_staged_summary(&self) -> (String, Vec<String>) {
-        let snap = self.controller.get_snapshot();
-        let refs = snap
-            .references
+        if let Some(local) = self.local() {
+            let snap = local.controller.get_snapshot();
+            let refs = snap
+                .references
+                .iter()
+                .map(|r| {
+                    r.relative_path
+                        .clone()
+                        .unwrap_or_else(|| r.display_name.clone())
+                })
+                .collect();
+            return (snap.draft, refs);
+        }
+        let draft = self.port_controller().map(|c| c.snapshot().draft).unwrap_or_default();
+        let refs = self
+            .draft_references
             .iter()
             .map(|r| {
                 r.relative_path
@@ -426,12 +424,10 @@ impl AgentChatTabPanel {
                     .unwrap_or_else(|| r.display_name.clone())
             })
             .collect();
-        (snap.draft, refs)
+        (draft, refs)
     }
 }
 
-/// Reconstructs the draft text and UTF-16 `PromptMention` spans for a seeded
-/// launcher submission after its attachments finish resolving on the controller.
 fn reconstruct_seeded_draft(
     submission: &SeededSubmission,
     references: &[DraftReference],
@@ -512,8 +508,6 @@ fn reconstruct_seeded_draft(
         }
     }
 
-    // Ensure any non-media resolved reference not referenced by a segment still
-    // receives its inline mention chip (e.g., if segments were empty).
     for reference in references {
         if !is_agent_media_reference(reference)
             && !emitted_mention_ids.contains(reference.id.as_str())
@@ -537,8 +531,7 @@ fn reconstruct_seeded_draft(
     (text, mentions)
 }
 
-/// Whether two workspace roots are the same folder.
-fn same_root(a: &std::path::Path, b: &std::path::Path) -> bool {
+fn same_root(a: &Path, b: &Path) -> bool {
     a == b
         || a.canonicalize()
             .ok()
@@ -546,9 +539,7 @@ fn same_root(a: &std::path::Path, b: &std::path::Path) -> bool {
             .is_some_and(|(a, b)| a == b)
 }
 
-/// Whether `path` lies inside `root` (supporting symlinks and ADE View chats
-/// rooted at `~` receiving drops from a subfolder workspace or vice versa).
-fn path_inside_root(root: &std::path::Path, path: &std::path::Path) -> bool {
+fn path_inside_root(root: &Path, path: &Path) -> bool {
     if path.starts_with(root) {
         return true;
     }

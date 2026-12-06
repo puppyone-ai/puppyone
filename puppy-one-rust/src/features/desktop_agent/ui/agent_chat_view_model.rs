@@ -233,13 +233,9 @@ pub fn derive_agent_chat_view_model(
         composer_placeholder: composer_placeholder(state, &runtime, &activity, &policy),
         composer_disabled: composer_disabled(state, &activity, &policy),
         show_ready_empty_state: show_ready_empty_state(state, &activity, &policy),
-        show_runtime_launcher: !options.runtime_locked
-            && state.initialized
-            && state.inspection.is_some()
-            && state.session.is_none()
-            && !runtime.agent_runtime_selected
-            && !activity.loading
-            && !activity.failed,
+        // Legacy in-panel "Start with an Agent" runtime launcher is permanently
+        // retired; runtime selection lives exclusively in the L1 launcher stage.
+        show_runtime_launcher: false,
         show_status: has_status || state.stop_request.is_some(),
         panel_error: panel_error(state, &runtime.runtime_label),
         model_connections: state.capability(Capability::ModelConnections),

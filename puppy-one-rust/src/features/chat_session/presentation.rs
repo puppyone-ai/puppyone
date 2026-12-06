@@ -12,11 +12,23 @@ use crate::agent::contract::dto::{
 };
 use crate::agent::contract::session_port::{ComputeWakeState, DurableRunState};
 use crate::features::desktop_agent::{
-    AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
-    ReplicaStatus,
+    AgentChatViewModel, AgentControllerPhase, AgentControllerState, ReplicaStatus,
 };
 use crate::localization::t;
 use gpui::{AnyElement, IntoElement as _};
+
+/// `AgentChatTabPresentation`: what the Workbench item shows for any chat tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentChatTabPresentation {
+    pub title: String,
+    pub runtime_label: Option<String>,
+    pub runtime_icon_key: Option<String>,
+    pub session_id: Option<String>,
+    pub status_code: String,
+    pub running: bool,
+    /// An approval or a question waits for the user.
+    pub waiting: bool,
+}
 
 pub(crate) fn controller_state_from_snapshot(
     snapshot: &UnifiedSessionState,

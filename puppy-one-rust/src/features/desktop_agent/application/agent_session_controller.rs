@@ -279,6 +279,7 @@ enum SessionBindingMode {
 
 struct Inner {
     workspace_root: String,
+    item_id: Option<String>,
     bridge_provider: AgentClientProvider,
     runtime: Rc<dyn UiRuntime>,
     store: Rc<AgentControllerStore>,
@@ -307,6 +308,28 @@ fn upgrade(weak: &Weak<Inner>) -> AgentResult<Rc<Inner>> {
 impl AgentSessionController {
     pub fn new(
         workspace_root: &str,
+        bridge_provider: AgentClientProvider,
+        runtime: Rc<dyn UiRuntime>,
+    ) -> Self {
+        Self::create_inner(workspace_root, None, bridge_provider, runtime)
+    }
+
+    /// Creates a tab-leased local session controller carrying a stable `item_id`
+    /// so `po-agent` enforces exclusive Tab-level session leases across cards
+    /// sharing the same local workspace root.
+    pub fn new_for_item(
+        workspace_root: &str,
+        item_id: &str,
+        bridge_provider: AgentClientProvider,
+        runtime: Rc<dyn UiRuntime>,
+    ) -> Self {
+        let owner = (!item_id.trim().is_empty()).then(|| item_id.to_owned());
+        Self::create_inner(workspace_root, owner, bridge_provider, runtime)
+    }
+
+    fn create_inner(
+        workspace_root: &str,
+        item_id: Option<String>,
         bridge_provider: AgentClientProvider,
         runtime: Rc<dyn UiRuntime>,
     ) -> Self {
@@ -405,6 +428,7 @@ impl AgentSessionController {
             });
             Inner {
                 workspace_root: workspace_root.to_string(),
+                item_id,
                 bridge_provider: bridge_provider.clone(),
                 runtime: runtime.clone(),
                 store: store.clone(),
@@ -1147,6 +1171,7 @@ impl Inner {
                         root_path: inner.workspace_root.clone(),
                         session_id: session_id.clone(),
                         runtime_id: runtime_id.clone(),
+                        item_id: inner.item_id.clone(),
                     })
                     .await?;
                 let snapshot = match result {
@@ -1264,6 +1289,7 @@ impl Inner {
                         root_path: inner.workspace_root.clone(),
                         runtime_id: Some(runtime_id.clone()),
                         session_id: session_id.clone(),
+                        item_id: inner.item_id.clone(),
                         ..ResumeSession::default()
                     })
                     .await?;
@@ -1759,6 +1785,7 @@ impl Inner {
             model: state.selected_model.clone(),
             effort: state.selected_effort.clone(),
             mode: state.selected_mode.clone(),
+            item_id: self.item_id.clone(),
             ..CreateSession::default()
         });
         bridge.create_session(request)
@@ -1804,6 +1831,7 @@ impl Inner {
             root_path: self.workspace_root.clone(),
             runtime_id: Some(runtime_id),
             session_id: Some(session_id),
+            item_id: self.item_id.clone(),
             ..ResumeSession::default()
         });
         let inner = self.clone();

@@ -60,7 +60,12 @@ impl AgentControllerRegistry<AgentSessionController> {
         let controller_runtime = runtime.clone();
         Self::with_factory(
             Rc::new(move |id| {
-                AgentSessionController::new(&root, create_client(id), controller_runtime.clone())
+                AgentSessionController::new_for_item(
+                    &root,
+                    id,
+                    create_client(id),
+                    controller_runtime.clone(),
+                )
             }),
             runtime,
             preserve_draft_on_dispose,

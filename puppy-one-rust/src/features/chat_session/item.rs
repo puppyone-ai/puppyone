@@ -1,30 +1,96 @@
 //! Unified workbench item (`UnifiedChatItem`) implementing [`AgentBenchItem`]
-//! for any [`UnifiedChatConversation`] backed by `Arc<dyn AgentSessionPort>` +
-//! optional Channel 2 [`WorkspaceMediaSource`].
+//! for any [`UnifiedChatConversation`] — Local host (`po-agent`), Remote Host
+//! (`russh`), Cloud Hosted (`cloud-pi`), and Cloud Personal BYO.
 //!
-//! Allows Local, Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and Cloud
-//! Personal BYO chat sessions to mount inside `AgentBench` through a single
-//! item type.
+//! All four chat backends mount inside `AgentBench` through this single item type.
 #![allow(dead_code)]
 use super::conversation::{UnifiedChatConversation, UnifiedChatEvent};
-use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::agent::contract::session_port::SessionClosePolicy;
+use super::presentation::AgentChatTabPresentation;
 use crate::features::agent_bench::{
     AgentBench, AgentBenchEvent, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,
     ItemStatus, RetainedItem,
 };
-use crate::features::desktop_agent::{agent_chat_close_copy, present_agent_chat_workbench_item};
 use crate::features::settings::PreferencesStore;
-use crate::localization::t as tr;
+use crate::localization::{t as tr, tf};
 use futures_util::future::LocalBoxFuture;
 use gpui::{AnyView, App, Context, Entity, Subscription, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// `presentAgentChatWorkbenchItem(presentation, agentLabel)`.
+pub fn present_agent_chat_workbench_item(
+    presentation: &AgentChatTabPresentation,
+    agent_label: &str,
+) -> ItemSnapshot {
+    let status = if presentation.running {
+        ItemStatus::Running
+    } else {
+        match presentation.status_code.as_str() {
+            "checking" => ItemStatus::Starting,
+            "needs-repair" => ItemStatus::Error,
+            _ => ItemStatus::Idle,
+        }
+    };
+    let detail = match &presentation.runtime_label {
+        Some(label) if !label.is_empty() => format!("{label} — {}", presentation.status_code),
+        _ => presentation.status_code.clone(),
+    };
+    let accessible_label = [
+        presentation.title.as_str(),
+        presentation
+            .runtime_label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .unwrap_or(agent_label),
+        presentation.status_code.as_str(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" — ");
+    let stand_in = presentation.title.trim().is_empty()
+        || presentation.title == tr("agent.header.newChat")
+        || presentation.runtime_label.as_deref() == Some(presentation.title.as_str())
+        || crate::agent::contract::display_state::is_placeholder_session_title(
+            &presentation.title,
+            presentation.runtime_label.as_deref().unwrap_or(agent_label),
+        );
+    ItemSnapshot {
+        own_title: !stand_in,
+        title: presentation.title.clone(),
+        accessible_label,
+        detail: Some(detail),
+        icon_key: presentation.runtime_icon_key.clone(),
+        status,
+        running: presentation.running,
+        waiting: presentation.waiting,
+        resource_id: presentation.session_id.clone(),
+    }
+}
+
+/// The close dialog of a chat tab: a blocked one (an unconfirmed hosted
+/// submission) keeps the tab; a running one asks to close it.
+pub fn agent_chat_close_copy(blocked: bool, title: String) -> CloseCopy {
+    if blocked {
+        return CloseCopy {
+            title: tr("cloud.agent.pendingTitle").into(),
+            detail: tr("cloud.agent.pendingDetail"),
+            action: tr("agent.closeDialog.keepOpen"),
+            blocked: true,
+        };
+    }
+    CloseCopy {
+        title: tf("agent.closeDialog.activeTitle", &[("title", title.into())]),
+        detail: tr("agent.closeDialog.activeDetail"),
+        action: tr("common.action.close"),
+        blocked: false,
+    }
+}
+
 /// Optional async session-release callback invoked when a tab commits closing.
 pub type CommitCloseFn = Rc<dyn Fn() -> LocalBoxFuture<'static, bool>>;
 
-/// One unified Channel 1 chat tab mounted inside `AgentBench`.
+/// One unified chat tab mounted inside `AgentBench`.
 #[derive(Clone)]
 pub struct UnifiedChatItem {
     conversation: Entity<UnifiedChatConversation>,
@@ -55,6 +121,24 @@ impl UnifiedChatItem {
 
     pub fn conversation(&self) -> &Entity<UnifiedChatConversation> {
         &self.conversation
+    }
+
+    #[cfg(feature = "dev-capture")]
+    pub fn visual_fixture(populated: bool, window: &mut Window, cx: &mut App) -> Self {
+        use gpui::AppContext as _;
+        Self::new(
+            cx.new(|cx| UnifiedChatConversation::visual_fixture(populated, window, cx)),
+            PathBuf::new(),
+        )
+    }
+
+    #[cfg(feature = "dev-capture")]
+    pub fn lab_fixture(scenario: &str, window: &mut Window, cx: &mut App) -> Self {
+        use gpui::AppContext as _;
+        Self::new(
+            cx.new(|cx| UnifiedChatConversation::lab_fixture(scenario, window, cx)),
+            PathBuf::new(),
+        )
     }
 }
 
@@ -90,42 +174,17 @@ impl AgentBenchItem for UnifiedChatItem {
     }
 
     fn retained(&self, cx: &App) -> RetainedItem {
-        let conv = self.conversation.read(cx);
-        let presentation = conv.presentation().cloned();
-        let snap = conv.controller().snapshot();
-        let runtime_id = snap.selected_provider_id;
+        let (runtime_id, runtime, thread, title) = self.conversation.read(cx).retained_info();
         RetainedItem::Chat {
             runtime_id,
-            runtime: presentation
-                .as_ref()
-                .and_then(|p| p.runtime_icon_key.as_deref())
-                .and_then(Runtime::from_icon_key)
-                .unwrap_or(Runtime::PuppyOne),
-            thread: presentation.as_ref().and_then(|p| p.session_id.clone()),
-            title: presentation.map(|p| p.title).unwrap_or_default(),
+            runtime,
+            thread,
+            title,
         }
     }
 
     fn close_decision(&self, cx: &App) -> CloseDecision {
-        let ctrl = self.conversation.read(cx).controller();
-        let snap = ctrl.snapshot();
-        match snap.capabilities.close_policy {
-            SessionClosePolicy::AlwaysAllow => CloseDecision::Close,
-            SessionClosePolicy::BlockWhileUnconfirmed => {
-                if snap.can_release {
-                    CloseDecision::Close
-                } else {
-                    CloseDecision::Blocked
-                }
-            }
-            SessionClosePolicy::ConfirmWhileRunning => {
-                if snap.running() || snap.submitting {
-                    CloseDecision::Confirm
-                } else {
-                    CloseDecision::Close
-                }
-            }
-        }
+        self.conversation.read(cx).close_decision()
     }
 
     fn close_copy(&self, blocked: bool, title: String) -> CloseCopy {
@@ -145,7 +204,7 @@ impl AgentBenchItem for UnifiedChatItem {
     ) {
         self.conversation.update(cx, |c, cx| {
             c.set_presentation(presented, command_target, window, cx);
-            if presented {
+            if presented && !c.is_local() {
                 c.focus_composer(window, cx);
             }
         });
@@ -206,5 +265,51 @@ impl AgentBenchItem for UnifiedChatItem {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::present_agent_chat_workbench_item;
+    use crate::features::agent_bench::ItemStatus;
+    use crate::features::chat_session::AgentChatTabPresentation;
+
+    fn presentation(
+        status: &str,
+        running: bool,
+        runtime: Option<&str>,
+    ) -> AgentChatTabPresentation {
+        AgentChatTabPresentation {
+            title: "Review".into(),
+            runtime_label: runtime.map(str::to_string),
+            runtime_icon_key: Some("codex".into()),
+            session_id: Some("session-1".into()),
+            status_code: status.into(),
+            running,
+            waiting: false,
+        }
+    }
+
+    #[test]
+    fn the_item_snapshot_maps_status_and_labels_like_the_product() {
+        let snapshot = present_agent_chat_workbench_item(
+            &presentation("ready", false, Some("Codex")),
+            "Agent",
+        );
+        assert_eq!(snapshot.status, ItemStatus::Idle);
+        assert_eq!(snapshot.detail.as_deref(), Some("Codex — ready"));
+        assert_eq!(snapshot.accessible_label, "Review — Codex — ready");
+        assert_eq!(snapshot.resource_id.as_deref(), Some("session-1"));
+        let running =
+            present_agent_chat_workbench_item(&presentation("needs-repair", true, None), "Agent");
+        assert_eq!(running.status, ItemStatus::Running);
+        assert_eq!(running.detail.as_deref(), Some("needs-repair"));
+        assert_eq!(running.accessible_label, "Review — Agent — needs-repair");
+        let checking =
+            present_agent_chat_workbench_item(&presentation("checking", false, None), "Agent");
+        assert_eq!(checking.status, ItemStatus::Starting);
+        let repair =
+            present_agent_chat_workbench_item(&presentation("needs-repair", false, None), "Agent");
+        assert_eq!(repair.status, ItemStatus::Error);
     }
 }

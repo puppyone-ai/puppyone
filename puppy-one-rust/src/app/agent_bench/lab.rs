@@ -5,7 +5,8 @@
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::agent_bench::LabTabs;
-use crate::features::desktop_agent::{AgentChatItem, HistoryBrowserEvent, lab_history_browser};
+use crate::features::chat_session::UnifiedChatItem;
+use crate::features::desktop_agent::{HistoryBrowserEvent, lab_history_browser};
 use crate::features::terminal::TerminalView;
 
 impl AgentBenchLauncher {
@@ -50,7 +51,7 @@ impl AgentBenchLauncher {
             scenario
         };
         let chat: Rc<dyn AgentBenchItem> =
-            Rc::new(AgentChatItem::lab_fixture(chat_scenario, window, cx));
+            Rc::new(UnifiedChatItem::lab_fixture(chat_scenario, window, cx));
         let terminal: Rc<dyn AgentBenchItem> = match scenario {
             "terminal" => {
                 let view = cx.new(TerminalView::lab_fixture);
@@ -76,7 +77,7 @@ impl AgentBenchLauncher {
         };
         let narrow = (scenario == "tabs-narrow").then(|| {
             let second: Rc<dyn AgentBenchItem> =
-                Rc::new(AgentChatItem::lab_fixture("chat-empty", window, cx));
+                Rc::new(UnifiedChatItem::lab_fixture("chat-empty", window, cx));
             (second, self.lab_terminal(window, cx))
         });
         let tabs = LabTabs {
@@ -124,7 +125,7 @@ impl AgentBenchLauncher {
             return;
         };
         let item: Rc<dyn AgentBenchItem> =
-            Rc::new(AgentChatItem::visual_fixture(populated, window, cx));
+            Rc::new(UnifiedChatItem::visual_fixture(populated, window, cx));
         workbench.update(cx, |w, cx| w.lab_single(item, cx));
     }
     /// Dev captures (`chat-fixture`): the new chat on the main canvas
@@ -136,7 +137,8 @@ impl AgentBenchLauncher {
         let Some((group, tab)) = workbench.read(cx).active_blank_launcher() else {
             return false;
         };
-        let item: Rc<dyn AgentBenchItem> = Rc::new(AgentChatItem::visual_fixture(true, window, cx));
+        let item: Rc<dyn AgentBenchItem> =
+            Rc::new(UnifiedChatItem::visual_fixture(true, window, cx));
         workbench
             .update(cx, |w, cx| w.place(group, Some(tab), item, cx))
             .is_some()

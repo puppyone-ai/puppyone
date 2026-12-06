@@ -376,15 +376,18 @@ pub fn save(dir: &Path, storage: &str, record: &ByoSessionRecord) {
         return;
     }
     let mem_key = memory_key(dir, storage, &record.session_id);
-    let changed = cache()
+    let unchanged = cache()
         .lock()
-        .map(|mut guard| guard.put(mem_key, record.clone()))
-        .unwrap_or(true);
-    if !changed {
+        .ok()
+        .is_some_and(|guard| guard.records.get(&mem_key) == Some(record));
+    if unchanged {
         return;
     }
     let path = record_path(dir, storage, &record.session_id);
     write_atomic_private(&path, record);
+    if let Ok(mut guard) = cache().lock() {
+        guard.put(mem_key, record.clone());
+    }
 
     let summary = record.summary();
     let _guard = index_lock().lock();

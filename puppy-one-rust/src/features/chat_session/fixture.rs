@@ -1,7 +1,7 @@
 //! Opt-in screenshot data for the Agent panel: a client port that serves one
 //! recorded conversation through Main's own control and transcript
 //! reducers. No provider startup, inference or credentials.
-use super::AgentChatTabPanel;
+use super::conversation::UnifiedChatConversation;
 use crate::agent::agent_error::AgentError;
 use crate::agent::contract::protocol::AgentOperation;
 use crate::agent::domain::agent_control_view::project_agent_control_view;
@@ -13,10 +13,10 @@ use crate::agent::domain::transcript::display_projection::ProjectionOptions;
 use crate::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
-use crate::features::desktop_agent::application::agent_client_port::{AgentClientPort, Cleanup};
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::fixtures::{JsonAgent, JsonAnswer, JsonPort};
-use crate::features::desktop_agent::infrastructure::host::window_runtime::WindowUiRuntime;
+use crate::features::desktop_agent::{
+    AgentClientPort, AgentSessionControlId, AgentSessionController, Cleanup, DisplayDraft,
+    JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime,
+};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -617,7 +617,7 @@ pub(super) struct LabState {
     references: bool,
 }
 
-impl AgentChatTabPanel {
+impl UnifiedChatConversation {
     fn fixture(client: FixtureClient, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::fixture_at("/visual-reference-only", client, window, cx)
     }
@@ -635,7 +635,7 @@ impl AgentChatTabPanel {
             WindowUiRuntime::create(cx),
         );
         drop(controller.initialize(false));
-        Self::new(controller, Vec::new(), window, cx)
+        Self::new_local(controller, Vec::new(), window, cx)
     }
 
     /// A panel over the recorded conversation (`populated`) or a fresh chat.
@@ -703,8 +703,10 @@ impl AgentChatTabPanel {
             window,
             cx,
         );
-        if !prompt.is_empty() {
-            panel.controller.seed_initial_prompt(prompt);
+        if !prompt.is_empty()
+            && let Some(local) = panel.local()
+        {
+            local.controller.seed_initial_prompt(prompt);
         }
         (panel, asked)
     }
@@ -759,51 +761,54 @@ impl AgentChatTabPanel {
             window,
             cx,
         );
-        panel.lab = Some(LabState {
-            picker: scenario == "chat-picker",
-            expand_command: scenario == "chat-tool-expanded",
-            references: scenario == "chat-references",
-        });
+        if let Some(local) = panel.local_mut() {
+            local.lab = Some(LabState {
+                picker: scenario == "chat-picker",
+                expand_command: scenario == "chat-tool-expanded",
+                references: scenario == "chat-references",
+            });
+        }
         panel
     }
 
     /// Applies the lab's UI state once its conversation is attached.
     pub(super) fn apply_lab_state(&mut self, cx: &mut Context<Self>) {
-        let Some(lab) = self.lab.clone() else {
+        let Some((lab, controller)) = self
+            .local()
+            .and_then(|l| l.lab.clone().map(|lab| (lab, l.controller.clone())))
+        else {
             return;
         };
-        let state = self.state();
+        let state = controller.get_snapshot();
         if state.session.is_none() {
             return;
         }
         if lab.picker {
-            self.pickers.update(cx, |p, cx| {
-                p.lab_open(
-                    crate::features::desktop_agent::domain::agent_session_controls::AgentSessionControlId::Model,
-                    cx,
-                )
-            });
+            self.pickers
+                .update(cx, |p, cx| p.lab_open(AgentSessionControlId::Model, cx));
         }
         if lab.expand_command && !self.transcript.update(cx, |t, cx| t.lab_expand_command(cx)) {
             return;
         }
         if lab.references {
-            // The product fixture's draft: `@README.md ` with its mention,
-            // and a screenshot attachment.
-            let epoch = self.controller.export_display_draft().reference_epoch;
-            drop(self.controller.restore_display_draft(
-                crate::features::desktop_agent::application::agent_session_controller::DisplayDraft {
-                    text: "@README.md ".into(),
-                    mentions: serde_json::from_value(json!([{ "referenceId": "ref-file", "start": 0, "end": 10 }])).unwrap_or_default(),
-                    references: serde_json::from_value(json!([
-                        { "id": "ref-image", "kind": "staged-attachment", "token": "lab", "displayName": "screenshot.png", "mime": "image/png", "size": 256, "status": "ready" },
-                        { "id": "ref-file", "kind": "workspace-entry", "entryType": "file", "relativePath": "README.md", "displayName": "README.md", "status": "ready" },
-                    ])).unwrap_or_default(),
-                    reference_epoch: epoch,
-                },
-            ));
+            let epoch = controller.export_display_draft().reference_epoch;
+            drop(controller.restore_display_draft(DisplayDraft {
+                text: "@README.md ".into(),
+                mentions: serde_json::from_value(
+                    json!([{ "referenceId": "ref-file", "start": 0, "end": 10 }]),
+                )
+                .unwrap_or_default(),
+                references: serde_json::from_value(json!([
+                    { "id": "ref-image", "kind": "staged-attachment", "token": "lab", "displayName": "screenshot.png", "mime": "image/png", "size": 256, "status": "ready" },
+                    { "id": "ref-file", "kind": "workspace-entry", "entryType": "file", "relativePath": "README.md", "displayName": "README.md", "status": "ready" },
+                ]))
+                .unwrap_or_default(),
+                reference_epoch: epoch,
+            }));
         }
-        self.lab = None;
+        if let Some(local) = self.local_mut() {
+            local.lab = None;
+        }
         cx.notify();
     }
 }

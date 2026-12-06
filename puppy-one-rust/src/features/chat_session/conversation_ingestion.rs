@@ -140,7 +140,7 @@ impl UnifiedChatConversation {
         if snapshot.is_teammate_readonly() || view.composer_disabled {
             return;
         }
-        if let Some(target_project) = self.controller.project_id() {
+        if let Some(target_project) = self.controller().project_id() {
             match drag.cloud_project_id() {
                 Some(project_id) if project_id == target_project => {}
                 None if drag.workspace.is_none() => {
@@ -211,7 +211,7 @@ impl UnifiedChatConversation {
 
     /// Stages HTML File Mode context (`@<workspace_rel_path>`, optional PNG
     /// bytes, and structured prompt text) into the unified composer across any
-    /// machine backend.
+    /// machine backend (Local, Remote Host, Cloud Hosted, Cloud Personal BYO).
     pub fn stage_html_context(
         &mut self,
         workspace_rel_path: &str,
@@ -220,7 +220,12 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let caps = self.controller.capabilities();
+        if self.is_local() {
+            self.stage_local_html_context(workspace_rel_path, png, prompt, window, cx);
+            return;
+        }
+        let ctrl = self.controller().clone();
+        let caps = ctrl.capabilities();
         if !workspace_rel_path.is_empty() {
             self.add_workspace_mention(workspace_rel_path.to_owned(), false);
         }
@@ -228,12 +233,12 @@ impl UnifiedChatConversation {
             let _ = self.stage_one_image(name, "image/png", &bytes, &caps);
         }
         if !prompt.is_empty() {
-            let mut draft = self.controller.snapshot().draft;
+            let mut draft = ctrl.snapshot().draft;
             if !draft.is_empty() && !draft.ends_with([' ', '\n']) {
                 draft.push('\n');
             }
             draft.push_str(prompt);
-            self.controller.set_draft(draft);
+            ctrl.set_draft(draft);
         }
         self.on_state_change(window, cx);
         self.focus_composer(window, cx);

@@ -2,10 +2,10 @@
 //! and `lazy.ts`'s preparation): this window's Agent bridge, each open
 //! project's controllers and History, and the routing every open chat
 //! follows. The hosted Agent's chats are the Cloud feature's.
-use super::item::{AgentChatItem, Release};
 use crate::agent::contract::dto::RuntimeInspection;
 use crate::agent::contract::protocol::RuntimeQuery;
 use crate::agent::host::agent_host::AgentHostHandle;
+use crate::features::chat_session::{CommitCloseFn, UnifiedChatConversation, UnifiedChatItem};
 use crate::features::desktop_agent::application::agent_client_port::{
     AgentClient as _, AgentClientPort,
 };
@@ -23,7 +23,8 @@ use crate::features::desktop_agent::infrastructure::host::{
     project_agent_client::create_project_agent_client_provider, window_runtime::WindowUiRuntime,
 };
 use crate::features::desktop_agent::ui::agent_conversation_history::HistoryBrowser;
-use crate::features::desktop_agent::ui::panel::{AgentChatTabPanel, AgentRouting};
+use crate::features::desktop_agent::ui::chat_policy::AgentRouting;
+use crate::features::desktop_agent::ui::seeded::SeededSubmission;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::settings::AgentRoutingPreferences;
 use crate::features::settings::PreferencesStore;
@@ -124,7 +125,15 @@ struct Reserve {
     runtime_id: String,
     registry: Rc<AgentControllerRegistry>,
     item: String,
-    panel: Entity<AgentChatTabPanel>,
+    panel: Entity<UnifiedChatConversation>,
+}
+
+/// Builds the async tab-close hook releasing a local session in `registry`.
+fn local_commit_close(registry: Rc<AgentControllerRegistry>, item: String) -> CommitCloseFn {
+    Rc::new(move || {
+        let closing = registry.close(&item);
+        Box::pin(async move { closing.await.closed() })
+    })
 }
 
 /// A prepared chat nobody took: its native session is rolled back.
@@ -147,8 +156,8 @@ pub struct AgentChats {
     routing: AgentRoutingPreferences,
     payments: bool,
     preferences: Option<Entity<PreferencesStore>>,
-    /// Every chat panel this window opened.
-    panels: Vec<(PathBuf, WeakEntity<AgentChatTabPanel>)>,
+    /// Every chat conversation this window opened.
+    panels: Vec<(PathBuf, WeakEntity<UnifiedChatConversation>)>,
     /// The new chat prepared ahead, at most one.
     reserve: Option<Reserve>,
 }
@@ -257,7 +266,7 @@ impl AgentChats {
     }
 
     /// The open chats (of `root`, or all).
-    fn live_panels(&self, root: Option<&Path>) -> Vec<Entity<AgentChatTabPanel>> {
+    fn live_panels(&self, root: Option<&Path>) -> Vec<Entity<UnifiedChatConversation>> {
         self.panels
             .iter()
             .filter(|(owner, _)| root.is_none_or(|root| owner == root))
@@ -320,11 +329,11 @@ impl AgentChats {
         controller: AgentSessionController,
         window: &mut Window,
         cx: &mut App,
-    ) -> Entity<AgentChatTabPanel> {
+    ) -> Entity<UnifiedChatConversation> {
         let hidden = hidden_agent_chat_runtime_ids(&self.hidden_agents);
         let (payments, routing) = (self.payments, self.panel_routing());
         let panel = cx.new(|cx| {
-            let mut panel = AgentChatTabPanel::new(controller, hidden, window, cx);
+            let mut panel = UnifiedChatConversation::new_local(controller, hidden, window, cx);
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
             panel
@@ -333,7 +342,7 @@ impl AgentChats {
         panel
     }
 
-    fn track(&mut self, root: &Path, panel: &Entity<AgentChatTabPanel>) {
+    fn track(&mut self, root: &Path, panel: &Entity<UnifiedChatConversation>) {
         self.panels.retain(|(_, panel)| panel.upgrade().is_some());
         self.panels.push((root.to_path_buf(), panel.downgrade()));
     }
@@ -370,7 +379,7 @@ impl AgentChats {
         session_id: Option<String>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<AgentChatItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         self.prepare_with_prompt(root, runtime_id, session_id, None, window, cx)
     }
 
@@ -383,7 +392,7 @@ impl AgentChats {
         initial_prompt: &str,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<AgentChatItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         self.prepare_with_prompt(root, runtime_id, None, Some(initial_prompt), window, cx)
     }
 
@@ -394,10 +403,10 @@ impl AgentChats {
         &mut self,
         root: &Path,
         runtime_id: &str,
-        submission: super::super::ui::panel::SeededSubmission,
+        submission: SeededSubmission,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<AgentChatItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         if submission.attachments.is_empty() {
             return self.prepare_seeded(root, runtime_id, &submission.text, window, cx);
         }
@@ -411,12 +420,9 @@ impl AgentChats {
         controller.begin_initialize_for_runtime(runtime_id);
         let panel = self.panel_for(root, controller, window, cx);
         panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
-        Ok(AgentChatItem::new(
-            panel,
-            Release::Session { registry, item },
-            root.to_path_buf(),
-            self.preferences.clone(),
-        ))
+        Ok(UnifiedChatItem::new(panel, root.to_path_buf())
+            .with_preferences(self.preferences.clone())
+            .with_commit_close(Some(local_commit_close(registry, item))))
     }
 
     fn prepare_with_prompt(
@@ -427,14 +433,14 @@ impl AgentChats {
         initial_prompt: Option<&str>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<AgentChatItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         if session_id.is_none()
             && let Some((panel, item)) = self.take_reserve(root, runtime_id, cx)
         {
             if let Some(prompt) = initial_prompt {
                 panel.update(cx, |p, cx| {
                     p.set_seeded_submission(
-                        super::super::ui::panel::SeededSubmission {
+                        SeededSubmission {
                             text: prompt.to_owned(),
                             ..Default::default()
                         },
@@ -458,12 +464,9 @@ impl AgentChats {
             }
         }
         let panel = self.panel_for(root, controller, window, cx);
-        Ok(AgentChatItem::new(
-            panel,
-            Release::Session { registry, item },
-            root.to_path_buf(),
-            self.preferences.clone(),
-        ))
+        Ok(UnifiedChatItem::new(panel, root.to_path_buf())
+            .with_preferences(self.preferences.clone())
+            .with_commit_close(Some(local_commit_close(registry, item))))
     }
 
     /// Keeps a new chat for `runtime_id` in `root` prepared ahead of its
@@ -502,7 +505,7 @@ impl AgentChats {
         root: &Path,
         runtime_id: &str,
         cx: &mut App,
-    ) -> Option<(Entity<AgentChatTabPanel>, AgentChatItem)> {
+    ) -> Option<(Entity<UnifiedChatConversation>, UnifiedChatItem)> {
         let Reserve {
             root,
             registry,
@@ -512,7 +515,12 @@ impl AgentChats {
         } = self
             .reserve
             .take_if(|r| r.root == root && r.runtime_id == runtime_id)?;
-        let phase = panel.read(cx).controller().get_snapshot().phase;
+        let phase = panel
+            .read(cx)
+            .local_controller()
+            .expect("reserved local chat")
+            .get_snapshot()
+            .phase;
         if matches!(
             phase,
             AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited
@@ -520,12 +528,9 @@ impl AgentChats {
             discard(registry, item, cx);
             return None;
         }
-        let chat = AgentChatItem::new(
-            panel.clone(),
-            Release::Session { registry, item },
-            root,
-            self.preferences.clone(),
-        );
+        let chat = UnifiedChatItem::new(panel.clone(), root)
+            .with_preferences(self.preferences.clone())
+            .with_commit_close(Some(local_commit_close(registry, item)));
         Some((panel, chat))
     }
 
@@ -573,7 +578,7 @@ impl AgentChats {
         saved: SavedChat,
         window: &mut Window,
         cx: &mut App,
-    ) -> AgentChatItem {
+    ) -> UnifiedChatItem {
         let SavedChat {
             root,
             registry,
@@ -582,12 +587,9 @@ impl AgentChats {
             ..
         } = saved;
         let panel = self.panel_for(&root, controller, window, cx);
-        AgentChatItem::new(
-            panel,
-            Release::Session { registry, item },
-            root,
-            self.preferences.clone(),
-        )
+        UnifiedChatItem::new(panel, root)
+            .with_preferences(self.preferences.clone())
+            .with_commit_close(Some(local_commit_close(registry, item)))
     }
 
     /// The chat contribution's `history.renderBrowser`: the project's Agent
@@ -646,7 +648,10 @@ impl AgentChats {
             AgentControllerPhase, AgentSessionPreparation,
         };
         self.live_panels(Some(root)).iter().all(|panel| {
-            let state = panel.read(cx).controller().get_snapshot();
+            let Some(controller) = panel.read(cx).local_controller() else {
+                return true;
+            };
+            let state = controller.get_snapshot();
             state.phase == AgentControllerPhase::Failed
                 || matches!(
                     state.session_preparation,
@@ -690,7 +695,7 @@ impl AgentChats {
         self.live_panels(Some(root))
             .into_iter()
             .find(|panel| Some(panel.entity_id()) != reserved)
-            .map(|panel| panel.read(cx).controller().clone())
+            .and_then(|panel| panel.read(cx).local_controller().cloned())
     }
 }
 
@@ -760,8 +765,12 @@ mod tests {
         cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
         let panel = reserved(cx).expect("a chat kept ready");
         settle(cx, |cx| {
-            panel.read_with(cx, |p, _| p.controller().get_snapshot().session_preparation)
-                == AgentSessionPreparation::Ready
+            panel.read_with(cx, |p, _| {
+                p.local_controller()
+                    .unwrap()
+                    .get_snapshot()
+                    .session_preparation
+            }) == AgentSessionPreparation::Ready
         });
 
         // The same Agent and folder keep it; the first prompt goes to it.
@@ -776,7 +785,8 @@ mod tests {
         assert!(reserved(cx).is_none(), "taken by the first prompt");
         settle(cx, |cx| {
             panel.read_with(cx, |p, _| {
-                p.controller()
+                p.local_controller()
+                    .unwrap()
                     .get_snapshot()
                     .projection
                     .messages
@@ -817,10 +827,12 @@ mod tests {
         use crate::features::agent_bench::AgentBenchItem as _;
         let panel = item
             .view()
-            .downcast::<crate::features::desktop_agent::AgentChatTabPanel>()
-            .expect("local chat view");
+            .downcast::<crate::features::chat_session::UnifiedChatConversation>()
+            .expect("unified local chat view");
         settle(cx, |cx| {
-            panel.read_with(cx, |p, _| p.controller().get_snapshot().initialized)
+            panel.read_with(cx, |p, _| {
+                p.local_controller().unwrap().get_snapshot().initialized
+            })
         });
 
         let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

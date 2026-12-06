@@ -1,8 +1,8 @@
 //! Shared Chat Session UI architecture (`features/chat_session`):
 //! the single presentation shell, controller, conversation view, workbench tab,
 //! status/diagnostic cards, collaboration header, read-only takeover dock, and
-//! composer primitives consumed across Local, Remote Host (`russh`), Cloud
-//! Hosted (`cloud-pi`), and Cloud Personal BYO.
+//! composer primitives consumed across Local (`po-agent`), Remote Host (`russh`),
+//! Cloud Hosted (`cloud-pi`), and Cloud Personal BYO.
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod composer;
@@ -10,7 +10,13 @@ mod controller;
 mod conversation;
 mod conversation_ingestion;
 mod conversation_status;
+#[cfg(feature = "dev-capture")]
+mod fixture;
 mod item;
+mod local_compute;
+mod local_host;
+mod local_ingestion;
+mod local_status;
 mod presentation;
 mod readonly_dock;
 mod shell;
@@ -18,6 +24,19 @@ mod status_card;
 mod task_bar;
 #[cfg(test)]
 mod tests;
+
+use gpui::{App, KeyBinding, actions};
+
+actions!(agent_panel, [SubmitPrompt]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "secondary-enter",
+        SubmitPrompt,
+        Some("AgentChatPanel"),
+    )]);
+    crate::features::desktop_agent::bind_transcript_keys(cx);
+}
 
 /// Shared max column width for every chat surface (transcript, composer, docks,
 /// status cards, task bar, and the L1 New Thread launcher stage).
@@ -48,7 +67,10 @@ pub use conversation::{
     UnifiedChatEvent,
 };
 #[allow(unused_imports)]
-pub use item::{CommitCloseFn, UnifiedChatItem};
+pub use item::{
+    CommitCloseFn, UnifiedChatItem, agent_chat_close_copy, present_agent_chat_workbench_item,
+};
+pub use presentation::AgentChatTabPresentation;
 #[cfg(test)]
 pub(crate) use presentation::{apply_capabilities_to_view_model, controller_state_from_snapshot};
 pub use readonly_dock::ReadOnlyTaskDock;

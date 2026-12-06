@@ -384,7 +384,7 @@ impl FileWindow {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<crate::features::desktop_agent::AgentChatTabPanel>> {
+    ) -> Option<Entity<crate::features::chat_session::UnifiedChatConversation>> {
         let root = self.target.root.clone();
         self.agent_bench.update(cx, |b, cx| {
             b.set_global_tabs(false);

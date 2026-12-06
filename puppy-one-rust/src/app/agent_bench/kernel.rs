@@ -10,7 +10,7 @@ use crate::app::{agent_sidebar::AgentSidebar, dialogs::DialogLayer, sessions::Se
 use crate::features::{
     agent_bench::{AgentBench, ItemKind},
     cloud::CloudCatalog,
-    desktop_agent::AgentChatTabPanel,
+    chat_session::UnifiedChatConversation,
     settings::{AgentRoutingPreferences, PreferencesStore, WorkspaceView},
 };
 use crate::workspace::Workspace;
@@ -194,17 +194,18 @@ impl AgentCore {
         self.launcher.update(cx, |l, cx| l.show_local(root, cx));
     }
 
-    /// Ensures an active `ItemKind::Chat` tab is open and returns its panel.
+    /// Ensures an active `ItemKind::Chat` tab is open and returns its unified
+    /// conversation view (works uniformly across Local, Remote, and Cloud tabs).
     pub fn ensure_active_chat(
         bench: &Entity<AgentBench>,
         launcher: &Entity<AgentBenchLauncher>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Entity<AgentChatTabPanel>> {
+    ) -> Option<Entity<UnifiedChatConversation>> {
         let (existing, slot) =
             bench.update(cx, |b, cx| b.ensure_item_view(ItemKind::Chat, window, cx));
         if let Some(view) = existing {
-            return view.downcast::<AgentChatTabPanel>().ok();
+            return view.downcast::<UnifiedChatConversation>().ok();
         }
         let (group, launcher_tab) = slot?;
         launcher.update(cx, |l, cx| {
@@ -213,7 +214,7 @@ impl AgentCore {
         bench
             .read(cx)
             .active_item_view(ItemKind::Chat)?
-            .downcast::<AgentChatTabPanel>()
+            .downcast::<UnifiedChatConversation>()
             .ok()
     }
 
