@@ -32,23 +32,69 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// What a refusal carries beyond its status and reason (`data.retryable`,
-/// `X-Request-Id`): whether the same request can later succeed, as the
-/// server decides, and how a report of it is found in the server's log.
+/// `data.stage`, `X-Request-Id`): whether the same request can later succeed,
+/// which backend lifecycle stage refused it, and how a report is found in logs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Diagnostic {
     pub retryable: Option<bool>,
     pub request_id: Option<RequestId>,
+    pub stage: Option<DiagnosticStage>,
 }
 impl Diagnostic {
-    /// `getCloudApiRetryable` and `getCloudApiRequestId`.
+    /// `getCloudApiRetryable`, `stage`, and `getCloudApiRequestId`.
     pub fn read(body: &serde_json::Value, request_id: Option<&str>) -> Self {
+        let body_request_id = body
+            .pointer("/data/request_id")
+            .or_else(|| body.pointer("/detail/request_id"))
+            .and_then(serde_json::Value::as_str);
         Self {
             retryable: body
                 .pointer("/data/retryable")
                 .or_else(|| body.pointer("/detail/retryable"))
                 .and_then(serde_json::Value::as_bool),
-            request_id: request_id.and_then(RequestId::parse),
+            request_id: request_id.or(body_request_id).and_then(RequestId::parse),
+            stage: body
+                .pointer("/data/stage")
+                .or_else(|| body.pointer("/detail/stage"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(DiagnosticStage::parse),
         }
+    }
+}
+/// A reviewed backend stage token (`[a-z0-9_]{1,48}`), interned so diagnostics
+/// stay `Copy` and bounded while rejecting arbitrary server prose.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DiagnosticStage(&'static str);
+impl DiagnosticStage {
+    pub const KEPT: usize = 256;
+    pub fn parse(value: &str) -> Option<Self> {
+        let valid = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_';
+        if value.is_empty() || value.len() > 48 || !value.bytes().all(|b| valid(&b)) {
+            return None;
+        }
+        static KEPT: std::sync::Mutex<Option<std::collections::HashSet<&'static str>>> =
+            std::sync::Mutex::new(None);
+        let mut kept = KEPT.lock().ok()?;
+        let kept = kept.get_or_insert_with(Default::default);
+        if let Some(known) = kept.get(value) {
+            return Some(Self(known));
+        }
+        if kept.len() >= Self::KEPT {
+            return None;
+        }
+        let interned: &'static str = Box::leak(value.to_owned().into_boxed_str());
+        kept.insert(interned);
+        Some(Self(interned))
+    }
+    pub fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
+impl std::fmt::Debug for DiagnosticStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DiagnosticStage")
+            .field(&self.as_str())
+            .finish()
     }
 }
 /// A request id accepted only as a plain token (`[A-Za-z0-9._:-]{1,128}`).
@@ -538,8 +584,12 @@ impl ApiRequest {
         let personal_agent_idempotent = self.method == reqwest::Method::POST
             && self.project_tail().is_some_and(|tail| {
                 tail == "workbench/personal-agent/open"
+                    || tail == "workbench/personal-agent/exec/ticket"
                     || (tail.starts_with("workbench/personal-agent/agents/")
-                        && (tail.ends_with("/install") || tail.ends_with("/auth/start")))
+                        && (tail.ends_with("/install")
+                            || tail.ends_with("/auth/start")
+                            || tail.ends_with("/auth/callback")
+                            || tail.ends_with("/auth/logout")))
             });
         self.read_only()
             || self.safe_session_retry()
@@ -611,6 +661,27 @@ mod request_policy_tests {
                 body: None,
             };
             assert_eq!(request.read_only(), read_only, "{path}");
+        }
+    }
+
+    #[test]
+    fn personal_agent_lifecycle_and_auth_posts_preserve_failure_status() {
+        for path in [
+            "/projects/project-a/workbench/personal-agent/open",
+            "/projects/project-a/workbench/personal-agent/exec/ticket",
+            "/projects/project-a/workbench/personal-agent/agents/codex/install",
+            "/projects/project-a/workbench/personal-agent/agents/codex/auth/start",
+            "/projects/project-a/workbench/personal-agent/agents/codex/auth/callback",
+            "/projects/project-a/workbench/personal-agent/agents/codex/auth/logout",
+        ] {
+            let request = ApiRequest {
+                idempotency_key: None,
+                method: Method::POST,
+                path: path.into(),
+                query: Vec::new(),
+                body: None,
+            };
+            assert!(request.preserves_failure(), "expected preserves_failure for {path}");
         }
     }
 

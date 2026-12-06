@@ -548,6 +548,10 @@ impl Remote for Http {
                 Err(_) => Err(Error::Unavailable),
             }
         })?;
+        let text_mode = matches!(
+            protocols.0,
+            "puppyone.screen.signal.v1" | "puppyone.agent-exec.v1"
+        );
         let (out_tx, out_rx) = async_channel::bounded::<Vec<u8>>(128);
         let (in_tx, in_rx) = async_channel::bounded::<Vec<u8>>(128);
         let fence = fence.clone();
@@ -569,7 +573,15 @@ impl Remote for Http {
                     } => break,
                     outbound = out_rx.recv() => match outbound {
                         Ok(bytes) => {
-                            if ws_sink.send(Message::Binary(bytes.into())).await.is_err() {
+                            let msg = if text_mode {
+                                match String::from_utf8(bytes) {
+                                    Ok(text) => Message::Text(text.into()),
+                                    Err(_) => continue,
+                                }
+                            } else {
+                                Message::Binary(bytes.into())
+                            };
+                            if ws_sink.send(msg).await.is_err() {
                                 break;
                             }
                         }
@@ -578,6 +590,11 @@ impl Remote for Http {
                     inbound = ws_source.next() => match inbound {
                         Some(Ok(Message::Binary(data))) => {
                             if in_tx.send(data.to_vec()).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Ok(Message::Text(text))) => {
+                            if in_tx.send(text.as_bytes().to_vec()).await.is_err() {
                                 break;
                             }
                         }
@@ -730,4 +747,17 @@ impl Remote for Http {
 /// non-blank, at most 255 characters (`billing/router.py` `_idempotency_key`).
 pub(crate) fn idempotency_key_is_valid(key: &str) -> bool {
     !key.is_empty() && key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Test-only direct entrypoint to the exact production `Http::screen_stream`
+/// WebSocket transport (used by real Docker E2E tests against a local FastAPI
+/// server without mocking WebSockets).
+#[cfg(any(test, feature = "test-support"))]
+pub fn connect_test_exec_websocket(
+    url: &url::Url,
+    protocols: (&str, &str),
+) -> Result<super::ScreenSocket> {
+    let control = super::model::Control::new();
+    let http = Http::new()?;
+    http.screen_stream(url, protocols, &control.fence())
 }

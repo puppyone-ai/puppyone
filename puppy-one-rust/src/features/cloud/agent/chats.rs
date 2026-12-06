@@ -1,6 +1,7 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
+use super::byo_store::{self, ByoSessionRecord, ByoSessionSummary};
 use super::conversation::CloudAgentConversation;
 use super::item::CloudAgentItem;
 use super::{CloudAgentController, HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
@@ -12,6 +13,7 @@ use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{
     AgentTarget, BrokerTransport, Client, CloudAttachment, Session,
 };
+use crate::workspace::cloud::personal_agent::CliAgentId;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -183,9 +185,13 @@ impl HostedChats {
         }
     }
 
-    /// Drops a single deleted Cloud Computer's warm Hub, media source, and
-    /// live conversation handles without disturbing other Cloud Computers.
+    /// Drops a single deleted Cloud Computer's warm Hub, media source,
+    /// locally persisted Personal BYO session snapshots, and live conversation
+    /// handles without disturbing other Cloud Computers.
     pub fn remove_project(&mut self, project_id: &str) {
+        if let Some(hub) = self.hub_for(project_id) {
+            byo_store::remove_storage(hub.dir(), hub.storage());
+        }
         if self
             .hosted
             .as_ref()
@@ -199,6 +205,15 @@ impl HostedChats {
         self.conversations.borrow_mut().remove(project_id);
     }
 
+    /// Removes one deleted Personal BYO session snapshot & catalog entry on
+    /// `project_id` and notifies History watchers.
+    pub fn remove_byo_session(&self, project_id: &str, session_id: &str) {
+        if let Some(hub) = self.hub_for(project_id) {
+            byo_store::remove(hub.dir(), hub.storage(), session_id);
+            hub.notify_history_changed();
+        }
+    }
+
     /// Drops every warm Hub in this window (used when Cloud authority is revoked
     /// or the signed-in account changes).
     pub fn clear_all(&mut self) {
@@ -208,6 +223,7 @@ impl HostedChats {
         self.media_sources.clear();
         self.conversations.borrow_mut().clear();
         super::transcript_cache::clear_memory();
+        byo_store::clear_memory();
     }
 
     /// The hosted location's Hub.
@@ -329,6 +345,67 @@ impl HostedChats {
         Ok(CloudAgentItem::new(conversation, root.to_path_buf()))
     }
 
+    /// Opens a fresh or restored **Personal BYO Agent** chat tab for `project_id`
+    /// using a dormant [`CloudAgentController`] (zero Hosted Control Plane `/runs`
+    /// polling, zero stale `tab:{id}.json` receipt reads, zero Hosted sandbox wake).
+    #[allow(clippy::too_many_arguments)]
+    pub fn personal_byo_chat_for_project(
+        &self,
+        project_id: &str,
+        tab_root: &Path,
+        restore_session_id: Option<&str>,
+        fallback_cli: Option<CliAgentId>,
+        fallback_title: Option<&str>,
+        shared: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<CloudAgentItem, String> {
+        let hub = self
+            .hub_for(project_id)
+            .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
+        let media_source = self.media_sources.get(project_id).cloned();
+        let (wake, changes) = Wake::channel();
+        let chat = CloudAgentController::new_dormant(hub.clone(), shared, restore_session_id, wake)?;
+        let restored = restore_session_id.map(|sid| {
+            byo_store::load(hub.dir(), hub.storage(), sid).unwrap_or_else(|| {
+                ByoSessionRecord::fallback(
+                    sid.to_owned(),
+                    project_id.to_owned(),
+                    fallback_cli.unwrap_or(CliAgentId::Codex),
+                    fallback_title,
+                )
+            })
+        });
+        let conversation = cx.new(|cx| {
+            let mut conv = match restored {
+                Some(record) => {
+                    CloudAgentConversation::new_restored_byo(chat, changes, record, window, cx)
+                }
+                None => CloudAgentConversation::new(chat, changes, window, cx),
+            };
+            if let Some(source) = media_source {
+                conv.set_media_source(Some(source), cx);
+            }
+            conv
+        });
+        {
+            let mut map = self.conversations.borrow_mut();
+            let list = map.entry(project_id.to_owned()).or_default();
+            list.retain(|weak| weak.upgrade().is_some());
+            list.push(conversation.downgrade());
+        }
+        Ok(CloudAgentItem::new(conversation, tab_root.to_path_buf()))
+    }
+
+    /// All locally persisted Personal BYO sessions for `project_id`, newest
+    /// activity first (`0ms` metadata-only index read).
+    pub fn byo_sessions_for_project(&self, project_id: &str) -> Vec<ByoSessionSummary> {
+        let Some(hub) = self.hub_for(project_id) else {
+            return Vec::new();
+        };
+        byo_store::list(hub.dir(), hub.storage())
+    }
+
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
     /// location `root` whose receipts persist under `key`; a History
     /// `session` opens it.
@@ -448,11 +525,11 @@ impl HostedChats {
         excluded: &[String],
         limit: usize,
     ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        hub.history()
+        let mut combined: Vec<crate::agent::contract::dto::SessionMetadata> = hub
+            .history()
             .sessions
             .into_iter()
             .filter(|s| !excluded.contains(&s.id))
-            .take(limit)
             .map(|s| crate::agent::contract::dto::SessionMetadata {
                 id: s.id,
                 title: s.title.unwrap_or_else(|| LABEL.into()),
@@ -461,7 +538,25 @@ impl HostedChats {
                 runtime_id: Some(super::conversation::HOSTED_RUNTIME_ID.into()),
                 ..Default::default()
             })
-            .collect()
+            .collect();
+        for byo in byo_store::list(hub.dir(), hub.storage()) {
+            if excluded.contains(&byo.session_id)
+                || combined.iter().any(|existing| existing.id == byo.session_id)
+            {
+                continue;
+            }
+            combined.push(crate::agent::contract::dto::SessionMetadata {
+                id: byo.session_id,
+                title: byo.title,
+                updated_at: byo.updated_at,
+                updated_at_known: Some(true),
+                runtime_id: Some(byo.runtime_id),
+                ..Default::default()
+            });
+        }
+        combined.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        combined.truncate(limit);
+        combined
     }
 
     /// `CloudAgentHistory`: the hosted target's locators, which need no

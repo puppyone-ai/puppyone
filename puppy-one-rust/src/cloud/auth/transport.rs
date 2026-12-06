@@ -201,14 +201,6 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
     if status == 403 && project_limit_exceeded(value) {
         return Error::Response(403, Some(PROJECT_LIMIT_EXCEEDED), Default::default());
     }
-    // The status-level denial wins over any misleading allowlisted body code.
-    if status == 403 {
-        return Error::Http(403);
-    }
-    if status == 404 && billing_disabled(value) {
-        return Error::Response(404, Some(BILLING_DISABLED), Default::default());
-    }
-    // Allowlisted reason codes survive for recovery copy (`cloudOpeningFailure`).
     let raw_code = [
         "/detail/code",
         "/data/code",
@@ -218,9 +210,25 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
     ]
     .iter()
     .find_map(|pointer| value.pointer(pointer).and_then(serde_json::Value::as_str));
+    if status == 403 && raw_code == Some("personal_agent_ownership_mismatch") {
+        return Error::Response(
+            403,
+            Some("personal_agent_ownership_mismatch"),
+            Default::default(),
+        );
+    }
+    // The status-level denial wins over any misleading allowlisted body code.
+    if status == 403 {
+        return Error::Http(403);
+    }
+    if status == 404 && billing_disabled(value) {
+        return Error::Response(404, Some(BILLING_DISABLED), Default::default());
+    }
+    // Allowlisted reason codes survive for recovery copy (`cloudOpeningFailure`).
     let reason = raw_code.and_then(crate::workspace::cloud::failure::allowlisted);
     if status >= 500 || matches!(status, 408 | 429) || reason.is_some() {
         let reason = reason
+            .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::personal_agent_code))
             .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::workbench_code))
             .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::agent_code));
         return Error::Response(status, reason, Default::default());
@@ -237,6 +245,11 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
         Some("workbench_not_found") => ServiceCode::WorkbenchNotFound,
         Some("file_operation_rejected") => ServiceCode::OperationRejected,
         _ => {
+            if let Some(reason) =
+                raw_code.and_then(crate::workspace::cloud::failure::personal_agent_code)
+            {
+                return Error::Response(status, Some(reason), Default::default());
+            }
             if let Some(reason) =
                 raw_code.and_then(crate::workspace::cloud::failure::workbench_code)
             {

@@ -16,6 +16,15 @@ use std::sync::Arc;
 pub enum Error {
     /// The server answered with this status.
     Status(u16),
+    /// A server failure or Personal Agent / Workbench refusal carrying reviewed
+    /// structured diagnostics (`code`, `stage`, `retryable`, `X-Request-Id`).
+    Detailed {
+        status: u16,
+        code: Option<&'static str>,
+        stage: Option<&'static str>,
+        retryable: Option<bool>,
+        request_id: Option<auth::model::RequestId>,
+    },
     /// A mutation's outcome is unknown; never repeated automatically.
     Unknown,
     /// The response broke the contract.
@@ -27,11 +36,70 @@ pub enum Error {
     ProjectLimitReached,
 }
 impl Error {
-    fn from_auth(error: auth::Error) -> Self {
+    pub fn status_code(&self) -> Option<u16> {
+        match self {
+            Self::Status(s) | Self::Detailed { status: s, .. } => Some(*s),
+            _ => None,
+        }
+    }
+
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::Detailed { code, .. } => *code,
+            _ => None,
+        }
+    }
+
+    pub fn stage(&self) -> Option<&'static str> {
+        match self {
+            Self::Detailed { stage, .. } => *stage,
+            _ => None,
+        }
+    }
+
+    pub fn retryable(&self) -> Option<bool> {
+        match self {
+            Self::Detailed { retryable, .. } => *retryable,
+            _ => None,
+        }
+    }
+
+    pub fn request_id(&self) -> Option<&str> {
+        match self {
+            Self::Detailed { request_id, .. } => request_id.as_ref().map(|id| id.as_str()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn from_auth(error: auth::Error) -> Self {
         match error {
             auth::Error::Response(404, Some(auth::BILLING_DISABLED), _) => Self::BillingDisabled,
             auth::Error::Response(403, Some(auth::PROJECT_LIMIT_EXCEEDED), _) => {
                 Self::ProjectLimitReached
+            }
+            auth::Error::Response(s, reason, diag)
+                if s >= 500
+                    || matches!(s, 408 | 429)
+                    || reason.is_some_and(|r| {
+                        r.starts_with("personal_agent_") || r.starts_with("workbench_")
+                    }) =>
+            {
+                let stage = diag.stage.map(|st| st.as_str());
+                if reason.is_some()
+                    || stage.is_some()
+                    || diag.retryable.is_some()
+                    || diag.request_id.is_some()
+                {
+                    Self::Detailed {
+                        status: s,
+                        code: reason,
+                        stage,
+                        retryable: diag.retryable,
+                        request_id: diag.request_id,
+                    }
+                } else {
+                    Self::Status(s)
+                }
             }
             auth::Error::Http(s) | auth::Error::Service(s, _) | auth::Error::Response(s, _, _) => {
                 Self::Status(s)
@@ -710,5 +778,38 @@ mod tests {
         assert_eq!(orgs[1].is_default, None);
         assert_eq!(orgs[2].can_create_projects, None);
         assert_eq!(orgs[2].billing_plan_id, None);
+    }
+
+    #[test]
+    fn personal_agent_response_diagnostics_survive_http_boundary_without_breaking_plain_403() {
+        let body = json!({
+            "code": 50000,
+            "message": "Request failed",
+            "data": {
+                "code": "personal_agent_connection_unavailable",
+                "stage": "remount_host_export",
+                "retryable": true
+            }
+        });
+        let diag = auth::model::Diagnostic::read(&body, Some("req_e2e_123"));
+        let err = Error::from_auth(auth::Error::Response(
+            503,
+            crate::workspace::cloud::failure::personal_agent_code(
+                "personal_agent_connection_unavailable",
+            ),
+            diag,
+        ));
+        assert_eq!(err.status_code(), Some(503));
+        assert_eq!(err.code(), Some("personal_agent_connection_unavailable"));
+        assert_eq!(err.stage(), Some("remount_host_export"));
+        assert_eq!(err.retryable(), Some(true));
+        assert_eq!(err.request_id(), Some("req_e2e_123"));
+
+        // Plain 403 without personal_agent_* code stays Error::Status(403) for all existing callers.
+        assert_eq!(Error::from_auth(auth::Error::Http(403)), Error::Status(403));
+
+        // Arbitrary prose in stage is rejected.
+        let bad = json!({"data": {"stage": "not valid prose!!"}});
+        assert_eq!(auth::model::Diagnostic::read(&bad, None).stage, None);
     }
 }

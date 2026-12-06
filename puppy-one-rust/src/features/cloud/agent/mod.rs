@@ -2,6 +2,7 @@
 //! projection of its runs, its History, and its conversation, which
 //! composes the Agent window's shared chat views.
 mod attachments;
+pub(crate) mod byo_store;
 mod chats;
 mod controller;
 mod conversation;
@@ -11,6 +12,9 @@ mod projection;
 mod session_port_adapter;
 mod transcript_cache;
 
+pub use byo_store::{
+    ByoSessionRecord, ByoSessionSummary, is_byo_retained, is_byo_session_id,
+};
 pub use chats::{HostedChats, hosted_installation};
 pub use controller::*;
 #[cfg(test)]

@@ -3,10 +3,13 @@
 //! `TaskBar`, `StatusCard`, `ReadOnlyTaskDock`) and shared chat primitives
 //! (`TranscriptView`, `ComposerView`, `DocksView`, `EmptyStateView`,
 //! `ProviderNoticesView`). Zero private shell margins or duplicated card CSS.
+use super::byo_store::{self, ByoSessionRecord};
 use super::{
     CloudAgentController, CloudAgentState, CloudHistory, CloudTaskStatus, LABEL,
     project_cloud_agent_runs_with_context,
 };
+use crate::agent::application::remote_byo_runner::RemoteByoUpdate;
+use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::dto::{
     Capabilities, DraftReference, EntryType, PromptMention, ReferenceKind, ReferenceStatus,
     RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection, RuntimeReadiness, SessionMetadata,
@@ -16,16 +19,20 @@ use crate::features::chat_session::{
     ChatSessionShell, DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
     TaskBarStatus, TaskOwner, TaskVisibility, reconnecting_notice,
 };
+use crate::features::cloud::account;
 use crate::features::cloud::clients::personal_agent_client;
 use crate::features::cloud::personal_agent::{
-    self, cli_icon_key, cli_label, cloud_session_menu, cloud_trigger_summary, global_personal_agent,
+    self, PersonalByoStreamHandle, cli_icon_key, cli_label, cli_runtime,
+    cloud_byo_installation_id, cloud_pinned_byo_session_menu, cloud_pinned_byo_trigger_summary,
+    cloud_session_menu, cloud_trigger_summary, global_personal_agent, reasoning_effort_from_str,
 };
 use crate::features::desktop_agent::{
     AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
-    AgentTheme, ButtonTone, ComposerEvent, ComposerInput, ComposerView, DockEvent, DocksInput,
-    DocksView, EmptyStateView, ProviderNoticesView, ReplicaStatus, SessionPickers, SubmitPrompt,
-    TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, agent_button,
-    can_submit, default_chat_view_model, session_menu::session_trigger,
+    AgentSessionControlId, AgentTheme, ButtonTone, ComposerEvent, ComposerInput, ComposerView,
+    DockEvent, DocksInput, DocksView, EmptyStateView, ProviderNoticesView, ReplicaStatus,
+    SessionPickers, SubmitPrompt, TranscriptEvent, TranscriptInput, TranscriptView,
+    WorkspaceMediaSource, agent_button, can_submit, default_chat_view_model,
+    session_menu::session_trigger,
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
@@ -35,7 +42,7 @@ use crate::ui::{
     form_input::TextInput,
     resource_drag::ResourceDrag,
 };
-use crate::workspace::cloud::agent::{CloudAttachment, Run, RunSnapshot};
+use crate::workspace::cloud::agent::{CloudAttachment, Run, RunSnapshot, Tool, ToolResult};
 use crate::workspace::cloud::personal_agent::{
     CliAgentId, PersonalAgentRunRequest, ReasoningEffort,
 };
@@ -131,9 +138,9 @@ fn hosted_controller_state(chat: &CloudAgentState) -> AgentControllerState {
 /// The props `CloudAgentConversation` passes instead of the local policy.
 ///
 /// `reveal_loading` implements the 150ms delayed loading threshold
-/// (`src/app/ARCHITECTURE.md` §1) so fast uncached Control-Plane `/runs` reads
-/// never flash a loading indicator, while the composer stays interactive for
-/// drafting during initial history fetch (disabling only while submitting).
+/// (`src/app/ARCHITECTURE.md` §1) so fast Control-Plane `/runs` responses paint
+/// with zero loading flash, while the composer remains immediately interactive
+/// for draft typing even before initial runs finish arriving.
 fn hosted_view(view: &mut AgentChatViewModel, chat: &CloudAgentState, reveal_loading: bool) {
     let running = chat.running();
     let exceptional = exceptional_state(chat).is_some();
@@ -260,7 +267,7 @@ fn hosted_presentation(chat: &CloudAgentState, history: &CloudHistory) -> AgentC
 /// Debounce before non-empty composer typing triggers silent Compute-Plane pre-warm.
 const TYPING_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
 /// Delay before showing the startup loading indicator on an uncached Control-Plane
-/// `/runs` fetch so fast responses (`< 150ms`) never flash a spinner.
+/// `/runs` fetch so fast responses (`< 150ms`) never flash a loading spinner.
 const LOADING_REVEAL_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What the conversation asks of its tab.
@@ -304,10 +311,25 @@ pub struct CloudAgentConversation {
     loading_reveal_task: Option<Task<()>>,
     loading_reveal_ready: bool,
     media_source: Option<WorkspaceMediaSource>,
+    /// Pinned Personal BYO CLI for this conversation once a BYO turn starts or
+    /// a persisted BYO conversation is reopened (`None` for fresh/Hosted chats).
+    byo_cli: Option<CliAgentId>,
+    /// Pinned/last-selected model id for this Personal BYO conversation.
+    byo_model: Option<String>,
+    /// Pinned/last-selected reasoning effort for this Personal BYO conversation.
+    byo_effort: Option<ReasoningEffort>,
+    /// ISO-8601 creation timestamp for this Personal BYO conversation.
+    byo_created_at: Option<String>,
+    /// Saved title restored from disk (used when a fallback record has no runs).
+    byo_seed_title: Option<String>,
     /// Personal BYO Agent turns executed inside the caller's own Personal Agent VM.
     byo_runs: Vec<Run>,
-    /// Active Personal BYO run id while waiting on `personal_agent::Client::run_turn`.
+    /// Active Personal BYO run id while streaming over `execd` (or legacy HTTP fallback).
     byo_active_run_id: Option<String>,
+    /// Active live stream handle for instant native cancellation (`interrupt_turn` -> `proc.stop`).
+    byo_active_stream: Option<PersonalByoStreamHandle>,
+    /// Native provider session/thread IDs per BYO CLI for multi-turn continuity.
+    byo_provider_sessions: HashMap<CliAgentId, String>,
     /// Whether Stop has been requested for the active Personal BYO run.
     byo_stopping: bool,
     /// Last error returned by a Personal BYO run or stop command.
@@ -376,14 +398,45 @@ impl CloudAgentConversation {
         composer.update(cx, |c, cx| {
             c.set_custom_picker(
                 Some(Rc::new(move |_window, cx| {
-                    let open = conv_weak
-                        .upgrade()
-                        .is_some_and(|e| e.read(cx).byo_picker_open);
-                    let disabled = conv_weak
-                        .upgrade()
-                        .is_some_and(|e| e.read(cx).is_picker_disabled());
-                    let (icon_key, label, effort) =
-                        cloud_trigger_summary(store_for_picker.read(cx), &project_id);
+                    let (open, disabled, pinned_byo, hosted_started, saved_model, saved_effort) =
+                        conv_weak
+                            .upgrade()
+                            .map(|e| {
+                                let s = e.read(cx);
+                                (
+                                    s.byo_picker_open,
+                                    s.is_picker_disabled(),
+                                    s.byo_cli,
+                                    !s.is_personal_byo() && s.chat.snapshot().session_id.is_some(),
+                                    s.byo_model.clone(),
+                                    s.byo_effort,
+                                )
+                            })
+                            .unwrap_or((false, false, None, false, None, None));
+                    if hosted_started {
+                        let selector = SharedString::from(format!("cloud-chat-agent-picker:{LABEL}"));
+                        return session_trigger(
+                            "cloud-chat-agent-picker-trigger",
+                            selector,
+                            Some(HOSTED_ICON_KEY),
+                            (LABEL.to_owned(), None),
+                            false,
+                            true,
+                            cx,
+                        )
+                        .into_any_element();
+                    }
+                    let (icon_key, label, effort) = if let Some(cli) = pinned_byo {
+                        cloud_pinned_byo_trigger_summary(
+                            store_for_picker.read(cx),
+                            &project_id,
+                            cli,
+                            saved_model.as_deref(),
+                            saved_effort,
+                        )
+                    } else {
+                        cloud_trigger_summary(store_for_picker.read(cx), &project_id)
+                    };
                     let selector = SharedString::from(format!("cloud-chat-agent-picker:{label}"));
                     let trigger = session_trigger(
                         "cloud-chat-agent-picker-trigger",
@@ -395,6 +448,7 @@ impl CloudAgentConversation {
                         cx,
                     );
                     let conv_toggle = conv_weak.clone();
+                    let conv_control = conv_weak.clone();
                     let store_toggle = store_for_picker.clone();
                     let pid_toggle = project_id.clone();
                     let store_menu = store_for_picker.clone();
@@ -419,15 +473,35 @@ impl CloudAgentConversation {
                         .content(move |dismiss, _, cx| {
                             let menu = Menu::new("cloud-chat-agent-menu")
                                 .on_dismiss(move |window, cx| dismiss(window, cx));
-                            let spec = cloud_session_menu(
-                                "cloud-chat",
-                                pid_menu.clone(),
-                                store_menu.clone(),
-                                Some(query_menu.clone()),
-                                disabled,
-                                |_, _| None,
-                                cx,
-                            );
+                            let spec = if let Some(cli) = pinned_byo {
+                                let conv_ctrl = conv_control.clone();
+                                cloud_pinned_byo_session_menu(
+                                    "cloud-chat",
+                                    pid_menu.clone(),
+                                    cli,
+                                    saved_model.clone(),
+                                    saved_effort,
+                                    store_menu.clone(),
+                                    Some(query_menu.clone()),
+                                    disabled,
+                                    Rc::new(move |id, value, window, cx| {
+                                        let _ = conv_ctrl.update(cx, |s, cx| {
+                                            s.set_byo_control(id, value, window, cx);
+                                        });
+                                    }),
+                                    cx,
+                                )
+                            } else {
+                                cloud_session_menu(
+                                    "cloud-chat",
+                                    pid_menu.clone(),
+                                    store_menu.clone(),
+                                    Some(query_menu.clone()),
+                                    disabled,
+                                    |_, _| None,
+                                    cx,
+                                )
+                            };
                             div()
                                 .debug_selector(|| "cloud-chat-agent-popover".into())
                                 .child(spec.build(menu, cx))
@@ -458,17 +532,172 @@ impl CloudAgentConversation {
             loading_reveal_task: None,
             loading_reveal_ready: false,
             media_source: None,
+            byo_cli: None,
+            byo_model: None,
+            byo_effort: None,
+            byo_created_at: None,
+            byo_seed_title: None,
             byo_runs: Vec::new(),
             byo_active_run_id: None,
+            byo_active_stream: None,
+            byo_provider_sessions: HashMap::new(),
             byo_stopping: false,
             byo_error: None,
             byo_picker_open: false,
             byo_query,
-            byo_session_id: format!("byo-session-{}", uuid::Uuid::new_v4()),
+            byo_session_id: format!("{}{}", byo_store::BYO_SESSION_PREFIX, uuid::Uuid::new_v4()),
             byo_next_seq: 1,
         };
         conversation.on_state_change(window, cx);
         conversation
+    }
+
+    /// Reopens a persisted Personal BYO conversation from [`ByoSessionRecord`]
+    /// at `0ms` with full transcript history and native `provider_sessions`
+    /// resume state intact.
+    pub fn new_restored_byo(
+        chat: CloudAgentController,
+        changes: async_channel::Receiver<()>,
+        record: ByoSessionRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut conv = Self::new(chat, changes, window, cx);
+        conv.restore_personal_byo(record, window, cx);
+        conv
+    }
+
+    /// Hydrates this conversation from a persisted [`ByoSessionRecord`].
+    pub fn restore_personal_byo(
+        &mut self,
+        record: ByoSessionRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let record = record.into_restored();
+        self.byo_session_id = record.session_id.clone();
+        self.byo_cli = Some(record.cli);
+        self.byo_model = record.model;
+        self.byo_effort = record.reasoning_effort;
+        self.byo_created_at = (!record.created_at.trim().is_empty()).then_some(record.created_at);
+        self.byo_seed_title = (!record.title.trim().is_empty()).then_some(record.title);
+        self.byo_provider_sessions = record.provider_sessions;
+        self.byo_runs = record.runs;
+        self.byo_next_seq = record.next_seq;
+        self.byo_active_run_id = None;
+        self.byo_active_stream = None;
+        self.byo_stopping = false;
+        self.byo_error = None;
+        self.chat.register_open_session(&self.byo_session_id);
+        self.on_state_change(window, cx);
+    }
+
+    /// Whether this conversation belongs to a Personal BYO CLI (`Codex`,
+    /// `Claude Code`, `OpenCode`, `Pi`) rather than Hosted `cloud-pi`.
+    pub fn is_personal_byo(&self) -> bool {
+        self.byo_cli.is_some() || !self.byo_runs.is_empty()
+    }
+
+    /// Whether a Personal BYO streaming turn is actively running.
+    pub fn is_byo_running(&self) -> bool {
+        self.byo_active_run_id.is_some()
+    }
+
+    /// Canonical `(runtime_id, Runtime)` persisted in `RetainedItem::Chat` so
+    /// sleeping and restarted sidebar rows retain their real provider icon and
+    /// reopen into the right runtime.
+    pub fn retained_runtime(&self) -> (&'static str, Runtime) {
+        if let Some(cli) = self.pinned_byo_cli() {
+            (cloud_byo_installation_id(cli), cli_runtime(cli))
+        } else {
+            (HOSTED_RUNTIME_ID, Runtime::PuppyOne)
+        }
+    }
+
+    fn pinned_byo_cli(&self) -> Option<CliAgentId> {
+        self.byo_cli.or_else(|| {
+            self.byo_runs
+                .last()
+                .and_then(|r| personal_agent::cloud_byo_agent_from_installation_id(&r.agent_id))
+        })
+    }
+
+    fn set_byo_control(
+        &mut self,
+        id: AgentSessionControlId,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match id {
+            AgentSessionControlId::Model => {
+                self.byo_model = Some(value);
+            }
+            AgentSessionControlId::Effort => {
+                self.byo_effort = reasoning_effort_from_str(&value);
+            }
+            AgentSessionControlId::Mode => return,
+        }
+        if self.is_personal_byo() {
+            self.persist_byo_session(false);
+        }
+        self.on_state_change(window, cx);
+    }
+
+    fn byo_title(&self, cli: CliAgentId) -> String {
+        self.byo_runs
+            .first()
+            .and_then(|run| {
+                crate::agent::contract::display_state::clean_provisional_title(&run.prompt)
+                    .or_else(|| {
+                        let trimmed = run.prompt.trim();
+                        (!trimmed.is_empty()).then(|| trimmed.chars().take(80).collect())
+                    })
+            })
+            .or_else(|| {
+                self.byo_seed_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| cli_label(cli).to_owned())
+    }
+
+    /// Persists the current Personal BYO conversation state (runs, metadata,
+    /// selected model/effort, and native `provider_sessions`) atomically to
+    /// disk under `<hub.dir>/byo-sessions/`.
+    fn persist_byo_session(&self, notify_history: bool) {
+        let Some(cli) = self.pinned_byo_cli() else {
+            return;
+        };
+        let hub = self.chat.hub();
+        let now_iso = crate::clock::now_iso();
+        let now_ms = crate::clock::now_ms();
+        let created_at = self
+            .byo_created_at
+            .clone()
+            .unwrap_or_else(|| now_iso.clone());
+        let record = ByoSessionRecord {
+            version: 1,
+            session_id: self.byo_session_id.clone(),
+            project_id: hub.project().to_owned(),
+            cli,
+            runtime_id: cloud_byo_installation_id(cli).to_owned(),
+            model: self.byo_model.clone(),
+            reasoning_effort: self.byo_effort,
+            title: self.byo_title(cli),
+            created_at,
+            updated_at: now_iso,
+            updated_at_ms: now_ms,
+            next_seq: self.byo_next_seq,
+            provider_sessions: self.byo_provider_sessions.clone(),
+            runs: self.byo_runs.clone(),
+        };
+        byo_store::save(hub.dir(), hub.storage(), &record);
+        if notify_history {
+            hub.notify_history_changed();
+        }
     }
 
     fn is_picker_disabled(&self) -> bool {
@@ -524,15 +753,18 @@ impl CloudAgentConversation {
         }
     }
 
-    /// Active BYO CLI selected in the global store (or the last BYO run's CLI).
+    /// Active BYO CLI for this conversation: pinned CLI once a BYO session has
+    /// started/restored, `None` for a started Hosted session, or the project's
+    /// currently selected BYO CLI on an unsent blank draft.
     fn active_byo_cli(&self, cx: &App) -> Option<CliAgentId> {
+        if let Some(cli) = self.pinned_byo_cli() {
+            return Some(cli);
+        }
+        if self.chat.snapshot().session_id.is_some() {
+            return None;
+        }
         let project_id = self.chat.hub().project();
-        let store_cli = global_personal_agent_read_selected(cx, project_id);
-        store_cli.or_else(|| {
-            self.byo_runs
-                .last()
-                .and_then(|r| personal_agent::cloud_byo_agent_from_installation_id(&r.agent_id))
-        })
+        global_personal_agent_read_selected(cx, project_id)
     }
 
     /// The conversation as a chat's state and view model (combining Hosted
@@ -599,6 +831,17 @@ impl CloudAgentConversation {
             .unwrap_or_else(|| self.byo_session_id.clone());
         let seq = self.byo_next_seq;
         self.byo_next_seq += 1;
+        let now_iso = crate::clock::now_iso();
+        if self.byo_created_at.is_none() {
+            self.byo_created_at = Some(now_iso.clone());
+        }
+        self.byo_cli = Some(cli);
+        if model.is_some() {
+            self.byo_model = model.clone();
+        }
+        if reasoning_effort.is_some() {
+            self.byo_effort = reasoning_effort;
+        }
         let pending_run = Run {
             id: run_id.clone(),
             project_id: project_id.clone(),
@@ -622,8 +865,8 @@ impl CloudAgentConversation {
             },
             publication: None,
             tools: Some(Vec::new()),
-            created_at: String::new(),
-            updated_at: String::new(),
+            created_at: now_iso.clone(),
+            updated_at: now_iso,
         };
         self.byo_runs.push(pending_run);
         self.byo_active_run_id = Some(run_id.clone());
@@ -631,9 +874,12 @@ impl CloudAgentConversation {
         self.byo_error = None;
         self.drop_notice = None;
         self.byo_picker_open = false;
+        self.chat.register_open_session(&session_id);
+        self.persist_byo_session(true);
         self.transcript.update(cx, |t, _| t.follow_latest());
         self.on_state_change(window, cx);
 
+        let provider_session_id = self.byo_provider_sessions.get(&cli).cloned();
         let request = PersonalAgentRunRequest {
             agent_id: cli,
             prompt,
@@ -643,55 +889,85 @@ impl CloudAgentConversation {
             session_id: Some(session_id),
             run_id: Some(run_id.clone()),
         };
-        let task = cx.background_executor().spawn(async move {
-            personal_agent::run_personal_byo_turn(&client, &project_id, vm_known_running, &request)
-        });
+        let broker_and_binding = account::broker_and_binding(cx);
+        let handle = personal_agent::spawn_personal_byo_stream_turn(
+            broker_and_binding,
+            client,
+            project_id,
+            vm_known_running,
+            request,
+            provider_session_id,
+        );
+        let updates_rx = handle.updates.clone();
+        self.byo_active_stream = Some(handle);
+
         cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |s, window, cx| {
-                if let Some(run) = s.byo_runs.iter_mut().find(|r| r.id == run_id) {
-                    match result {
-                        Ok(res) => {
-                            let state = match res.status.as_str() {
-                                "completed" | "succeeded" | "ok" => "succeeded",
-                                "stopped" | "cancelled" | "canceled" => "stopped",
-                                _ if res.exit_code == Some(0) => "succeeded",
-                                _ => "failed",
-                            };
-                            let text = if !res.text.trim().is_empty() {
-                                res.text
-                            } else {
-                                res.stderr.clone().unwrap_or_default()
-                            };
-                            run.state = state.to_owned();
-                            run.snapshot.text = Some(text);
-                            if state == "failed" {
-                                if let Some(stderr) = res.stderr.filter(|m| !m.trim().is_empty()) {
-                                    s.byo_error = Some(stderr);
-                                } else {
-                                    s.byo_error = Some(format!(
-                                        "{} exited with status {}",
-                                        cli_label(cli),
-                                        res.exit_code
-                                            .map(|c| c.to_string())
-                                            .unwrap_or_else(|| res.status.clone())
-                                    ));
-                                }
-                            }
+            let mut saw_terminal = false;
+            while let Ok(update) = updates_rx.recv().await {
+                let is_session_ready = matches!(update, RemoteByoUpdate::SessionReady { .. });
+                let is_terminal = matches!(
+                    update,
+                    RemoteByoUpdate::Completed { .. }
+                        | RemoteByoUpdate::Stopped { .. }
+                        | RemoteByoUpdate::Failed { .. }
+                );
+                if is_terminal {
+                    saw_terminal = true;
+                }
+                let updated = this.update_in(cx, |s, window, cx| {
+                    if let Some(run) = s.byo_runs.iter_mut().find(|r| r.id == run_id) {
+                        if let Some(sid) = apply_byo_stream_update(
+                            run,
+                            &mut s.byo_error,
+                            update,
+                        ) {
+                            s.byo_provider_sessions.insert(cli, sid);
                         }
-                        Err(err) => {
-                            run.state = "failed".to_owned();
-                            run.snapshot.text = Some(err.clone());
-                            s.byo_error = Some(err);
+                        if is_terminal {
+                            run.updated_at = crate::clock::now_iso();
                         }
                     }
+                    if is_terminal && s.byo_active_run_id.as_deref() == Some(run_id.as_str()) {
+                        s.byo_active_run_id = None;
+                        s.byo_active_stream = None;
+                        s.byo_stopping = false;
+                    }
+                    if is_session_ready || is_terminal {
+                        s.persist_byo_session(is_terminal);
+                    }
+                    s.on_state_change(window, cx);
+                });
+                if updated.is_err() || is_terminal {
+                    break;
                 }
-                if s.byo_active_run_id.as_deref() == Some(run_id.as_str()) {
-                    s.byo_active_run_id = None;
-                    s.byo_stopping = false;
-                }
-                s.on_state_change(window, cx);
-            });
+            }
+            if !saw_terminal {
+                let _ = this.update_in(cx, |s, window, cx| {
+                    if let Some(run) = s.byo_runs.iter_mut().find(|r| r.id == run_id)
+                        && run.state == "running"
+                    {
+                        run.state = "failed".to_owned();
+                        run.updated_at = crate::clock::now_iso();
+                        let msg = "Personal Agent stream disconnected unexpectedly.".to_owned();
+                        if run
+                            .snapshot
+                            .text
+                            .as_deref()
+                            .is_none_or(|t| t.trim().is_empty())
+                        {
+                            run.snapshot.text = Some(msg.clone());
+                        }
+                        s.byo_error = Some(msg);
+                    }
+                    if s.byo_active_run_id.as_deref() == Some(run_id.as_str()) {
+                        s.byo_active_run_id = None;
+                        s.byo_active_stream = None;
+                        s.byo_stopping = false;
+                    }
+                    s.persist_byo_session(true);
+                    s.on_state_change(window, cx);
+                });
+            }
         })
         .detach();
     }
@@ -703,15 +979,24 @@ impl CloudAgentConversation {
         if self.byo_stopping {
             return;
         }
-        let Some(client) = personal_agent_client(cx) else {
-            return;
-        };
-        let project_id = self.chat.hub().project().to_owned();
         self.byo_stopping = true;
         if let Some(run) = self.byo_runs.iter_mut().find(|r| r.id == run_id) {
             run.stop_requested = true;
         }
+        let needs_legacy_http_stop = self
+            .byo_active_stream
+            .as_mut()
+            .map(PersonalByoStreamHandle::request_stop)
+            .unwrap_or(true);
         self.on_state_change(window, cx);
+
+        if !needs_legacy_http_stop {
+            return;
+        }
+        let Some(client) = personal_agent_client(cx) else {
+            return;
+        };
+        let project_id = self.chat.hub().project().to_owned();
         let task = cx
             .background_executor()
             .spawn(async move { client.stop_run(&project_id, &run_id) });
@@ -796,6 +1081,20 @@ impl CloudAgentConversation {
         self.composer
             .update(cx, |c, cx| c.set_input(composer, window, cx));
         let mut presentation = hosted_presentation(&snapshot, &self.chat.hub().history());
+        if self.is_personal_byo() {
+            if presentation.session_id.is_none() {
+                presentation.session_id = Some(self.byo_session_id.clone());
+            }
+            if snapshot.runs.is_empty()
+                && let Some(seed) = self
+                    .byo_seed_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+            {
+                presentation.title = seed.to_owned();
+            }
+        }
         if let Some(cli) = self.active_byo_cli(cx) {
             presentation.runtime_label = Some(cli_label(cli).to_owned());
             presentation.runtime_icon_key = Some(cli_icon_key(cli).to_owned());
@@ -803,6 +1102,8 @@ impl CloudAgentConversation {
         if self.byo_active_run_id.is_some() {
             presentation.running = true;
             presentation.status_code = "running".into();
+        } else if self.byo_error.is_some() {
+            presentation.status_code = "error".into();
         }
         if self.last_presentation.as_ref() != Some(&presentation) {
             self.last_presentation = Some(presentation);
@@ -842,9 +1143,65 @@ impl CloudAgentConversation {
             return;
         }
         let project_id = self.chat.hub().project().to_owned();
-        let byo_selection = global_personal_agent(cx)
-            .read(cx)
-            .active_selection(&project_id);
+        if let Some(cli) = self.pinned_byo_cli() {
+            let store = global_personal_agent(cx);
+            let explicitly_logged_out = store
+                .read(cx)
+                .project(&project_id)
+                .is_some_and(|p| p.discovered && !p.is_cli_logged_in(cli));
+            if explicitly_logged_out {
+                let notice = store.read(cx).readiness_notice(&project_id, cli);
+                self.byo_picker_open = true;
+                self.drop_notice = Some(notice.into());
+                cx.notify();
+                return;
+            }
+            // Use this conversation's pinned model/effort (falling back to the
+            // project store if discovered) without ever falling through to Hosted.
+            let (model, effort) = {
+                let s = store.read(cx);
+                let controls = s
+                    .project(&project_id)
+                    .map(|p| {
+                        p.controls_for_with_selection(
+                            cli,
+                            self.byo_model.as_deref(),
+                            self.byo_effort,
+                        )
+                    })
+                    .unwrap_or_default();
+                let model = self.byo_model.clone().or_else(|| {
+                    controls
+                        .iter()
+                        .find(|c| c.id == AgentSessionControlId::Model)
+                        .and_then(|c| c.value.clone())
+                });
+                let effort = self.byo_effort.or_else(|| {
+                    controls
+                        .iter()
+                        .find(|c| c.id == AgentSessionControlId::Effort)
+                        .and_then(|c| c.value.as_deref())
+                        .and_then(reasoning_effort_from_str)
+                });
+                (model, effort)
+            };
+            let prompt = state.draft.clone();
+            self.draft_references.clear();
+            self.draft_mentions.clear();
+            self.draft_images.clear();
+            self.draft_previews.clear();
+            self.chat.set_draft(String::new());
+            self.submit_personal_byo(cli, model, effort, prompt, window, cx);
+            cx.notify();
+            return;
+        }
+        let byo_selection = if self.chat.snapshot().session_id.is_none() {
+            global_personal_agent(cx)
+                .read(cx)
+                .active_selection(&project_id)
+        } else {
+            None
+        };
         if let Some(selection) = byo_selection {
             let store = global_personal_agent(cx);
             let logged_in = store
@@ -1072,6 +1429,12 @@ impl CloudAgentConversation {
     /// empty focus or backspacing to empty never wakes a sleeping sandbox, while
     /// typing real text quietly warms compute behind user typing latency.
     fn schedule_typing_wake(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Personal BYO conversations run inside the user's own Personal Agent
+        // VM, never the Hosted Cloud sandbox — typing must not wake Hosted compute.
+        if self.is_personal_byo() || self.active_byo_cli(cx).is_some() {
+            self.typing_wake_task = None;
+            return;
+        }
         if self.chat.hub().has_workbench() {
             self.typing_wake_task = None;
             self.typing_wake_emitted = false;
@@ -1391,6 +1754,121 @@ impl Render for CloudAgentConversation {
                     s.drop_resources(drag, window, cx)
                 }),
             )
+    }
+}
+
+/// Projects one live [`RemoteByoUpdate`] into a synthetic Cloud [`Run`] so
+/// streaming deltas, structured tool cards, errors, and provider session ids
+/// render incrementally inside the shared Cloud transcript.
+fn apply_byo_stream_update(
+    run: &mut Run,
+    byo_error: &mut Option<String>,
+    update: RemoteByoUpdate,
+) -> Option<String> {
+    match update {
+        RemoteByoUpdate::SessionReady {
+            provider_session_id,
+        } => Some(provider_session_id),
+        RemoteByoUpdate::AssistantDelta(delta) => {
+            let text = run.snapshot.text.get_or_insert_with(String::new);
+            text.push_str(&delta);
+            None
+        }
+        RemoteByoUpdate::AssistantCompleted(text) => {
+            if !text.is_empty() {
+                run.snapshot.text = Some(text);
+            }
+            None
+        }
+        RemoteByoUpdate::ToolStarted {
+            call_id,
+            name,
+            input,
+        } => {
+            let tools = run.tools.get_or_insert_with(Vec::new);
+            if let Some(existing) = tools.iter_mut().find(|t| t.call_id == call_id) {
+                if !name.is_empty() {
+                    existing.name = name;
+                }
+                if !input.is_null() {
+                    existing.input = input;
+                }
+                if existing.state != "completed" {
+                    existing.state = "executing".to_owned();
+                }
+            } else {
+                tools.push(Tool {
+                    call_id,
+                    name,
+                    input,
+                    state: "executing".to_owned(),
+                    result: None,
+                });
+            }
+            None
+        }
+        RemoteByoUpdate::ToolCompleted {
+            call_id,
+            name,
+            output,
+            is_error,
+        } => {
+            let tools = run.tools.get_or_insert_with(Vec::new);
+            let result = Some(ToolResult {
+                content: output
+                    .map(|text| vec![serde_json::json!({ "type": "text", "text": text })])
+                    .unwrap_or_default(),
+                is_error,
+                details: None,
+            });
+            if let Some(existing) = tools.iter_mut().find(|t| t.call_id == call_id) {
+                existing.state = "completed".to_owned();
+                existing.result = result;
+            } else {
+                tools.push(Tool {
+                    call_id,
+                    name,
+                    input: serde_json::Value::Null,
+                    state: "completed".to_owned(),
+                    result,
+                });
+            }
+            None
+        }
+        RemoteByoUpdate::Completed {
+            text,
+            provider_session_id,
+        } => {
+            run.state = "succeeded".to_owned();
+            if !text.is_empty() || run.snapshot.text.as_deref().is_none_or(str::is_empty) {
+                run.snapshot.text = Some(text);
+            }
+            provider_session_id
+        }
+        RemoteByoUpdate::Stopped {
+            text,
+            provider_session_id,
+        } => {
+            run.state = "stopped".to_owned();
+            if !text.is_empty() {
+                run.snapshot.text = Some(text);
+            }
+            provider_session_id
+        }
+        RemoteByoUpdate::Failed {
+            message,
+            partial_text,
+            provider_session_id,
+        } => {
+            run.state = "failed".to_owned();
+            if !partial_text.trim().is_empty() {
+                run.snapshot.text = Some(partial_text);
+            } else {
+                run.snapshot.text = Some(message.clone());
+            }
+            *byo_error = Some(message);
+            provider_session_id
+        }
     }
 }
 
@@ -1965,6 +2443,95 @@ mod tests {
     }
 
     #[test]
+    fn apply_byo_stream_update_streams_deltas_tool_cards_and_terminal_states() {
+        let mut run = Run {
+            id: "byo-1".into(),
+            project_id: "proj-1".into(),
+            workbench_id: None,
+            agent_id: "codex".into(),
+            session_id: "sess-1".into(),
+            user_id: Some("user-1".into()),
+            sender_name: None,
+            sender_avatar_url: None,
+            session_visibility: None,
+            session_owner_user_id: None,
+            session_owner_name: None,
+            request_id: "byo-1".into(),
+            prompt: "Inspect repo".into(),
+            state: "running".into(),
+            sequence: 1,
+            stop_requested: false,
+            snapshot: RunSnapshot {
+                text: Some(String::new()),
+                code: None,
+            },
+            publication: None,
+            tools: Some(Vec::new()),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let mut byo_error = None;
+
+        let sid = apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::SessionReady {
+                provider_session_id: "thr-123".into(),
+            },
+        );
+        assert_eq!(sid.as_deref(), Some("thr-123"));
+
+        apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::ToolStarted {
+                call_id: "c1".into(),
+                name: "command".into(),
+                input: serde_json::json!({"command": "ls"}),
+            },
+        );
+        assert_eq!(run.tools.as_ref().unwrap().len(), 1);
+        assert_eq!(run.tools.as_ref().unwrap()[0].state, "executing");
+
+        apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::ToolCompleted {
+                call_id: "c1".into(),
+                name: "command".into(),
+                output: Some("README.md".into()),
+                is_error: false,
+            },
+        );
+        assert_eq!(run.tools.as_ref().unwrap()[0].state, "completed");
+        assert!(run.tools.as_ref().unwrap()[0].result.is_some());
+
+        apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::AssistantDelta("Found ".into()),
+        );
+        apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::AssistantDelta("README.md".into()),
+        );
+        assert_eq!(run.snapshot.text.as_deref(), Some("Found README.md"));
+
+        let final_sid = apply_byo_stream_update(
+            &mut run,
+            &mut byo_error,
+            RemoteByoUpdate::Completed {
+                text: "Found README.md".into(),
+                provider_session_id: Some("thr-123".into()),
+            },
+        );
+        assert_eq!(final_sid.as_deref(), Some("thr-123"));
+        assert_eq!(run.state, "succeeded");
+        assert!(byo_error.is_none());
+    }
+
+    #[test]
     fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetching_runs() {
         let chat = CloudAgentState {
             loading: true,
@@ -1994,5 +2561,182 @@ mod tests {
         let mut submitting_view = default_chat_view_model(&state, true);
         hosted_view(&mut submitting_view, &submitting_chat, false);
         assert!(submitting_view.composer_disabled);
+    }
+
+    #[gpui::test]
+    fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_hosted_calls(
+        cx: &mut TestAppContext,
+    ) {
+        use super::super::byo_store::{self, ByoSessionRecord};
+        use super::super::{HostedChats, HostedHistory};
+        use crate::features::agent_bench::{AgentBenchItem, RetainedItem};
+        use crate::features::desktop_agent::ConversationHistorySource;
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingTransport {
+            calls: AtomicUsize,
+        }
+        impl Transport for CountingTransport {
+            fn request(&self, _request: ApiRequest) -> Result<Value, Error> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Err(Error {
+                    status: Some(404),
+                    code: Some("not_found"),
+                    request_id: None,
+                    unknown: false,
+                    message: "Hosted Control Plane must not be called for Personal BYO sessions"
+                        .into(),
+                })
+            }
+            fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let storage = "puppyone-cloud://api/u1/proj-bondi/root/";
+        let transport = Arc::new(CountingTransport {
+            calls: AtomicUsize::new(0),
+        });
+        let hub = Hub::new(
+            Client::new_optional(transport.clone(), "proj-bondi".into(), None),
+            storage.into(),
+            dir.path().to_path_buf(),
+            Box::new(|| {}),
+        );
+
+        let mut provider_sessions = HashMap::new();
+        provider_sessions.insert(CliAgentId::Codex, "codex-thread-999".to_owned());
+        let record = ByoSessionRecord {
+            version: 1,
+            session_id: "byo-session-restart-1".into(),
+            project_id: "proj-bondi".into(),
+            cli: CliAgentId::Codex,
+            runtime_id: "cloud-byo-codex".into(),
+            model: Some("gpt-5.4".into()),
+            reasoning_effort: Some(ReasoningEffort::High),
+            title: "你能操纵电脑吗?".into(),
+            created_at: "2026-12-07T01:00:00Z".into(),
+            updated_at: "2026-12-07T01:00:10Z".into(),
+            updated_at_ms: 1_765_000_010_000,
+            next_seq: 2,
+            provider_sessions,
+            runs: vec![Run {
+                id: "byo-run-1".into(),
+                project_id: "proj-bondi".into(),
+                workbench_id: None,
+                agent_id: "codex".into(),
+                session_id: "byo-session-restart-1".into(),
+                user_id: Some("u1".into()),
+                sender_name: None,
+                sender_avatar_url: None,
+                session_visibility: None,
+                session_owner_user_id: None,
+                session_owner_name: None,
+                request_id: "byo-run-1".into(),
+                prompt: "你能操纵电脑吗?".into(),
+                state: "succeeded".into(),
+                sequence: 1,
+                stop_requested: false,
+                snapshot: RunSnapshot {
+                    text: Some("我可以执行终端命令。".into()),
+                    code: None,
+                },
+                publication: None,
+                tools: Some(Vec::new()),
+                created_at: "2026-12-07T01:00:00Z".into(),
+                updated_at: "2026-12-07T01:00:10Z".into(),
+            }],
+        };
+        byo_store::save(dir.path(), storage, &record);
+        // Simulate full app restart by clearing the in-memory LRU cache.
+        byo_store::clear_memory();
+
+        // History browser surfaces the persisted BYO session with its real Codex metadata.
+        let history_snap = HostedHistory(hub.clone()).snapshot();
+        assert_eq!(history_snap.sessions.len(), 1);
+        assert_eq!(history_snap.sessions[0].id, "byo-session-restart-1");
+        assert_eq!(
+            history_snap.sessions[0].runtime_id.as_deref(),
+            Some("cloud-byo-codex")
+        );
+        assert_eq!(
+            history_snap.sessions[0]
+                .runtime
+                .as_ref()
+                .and_then(|r| r.icon_key.as_deref()),
+            Some("codex")
+        );
+
+        let mut chats = HostedChats::default();
+        chats.open_hub(hub);
+        let cx = cx.add_empty_window();
+        let wrapper = cx.update(|window, cx| {
+            chats
+                .personal_byo_chat_for_project(
+                    "proj-bondi",
+                    std::path::Path::new("puppyone-cloud://proj-bondi"),
+                    Some("byo-session-restart-1"),
+                    Some(CliAgentId::Codex),
+                    Some("你能操纵电脑吗?"),
+                    false,
+                    window,
+                    cx,
+                )
+                .expect("restores BYO session at 0ms")
+        });
+        let item = wrapper.conversation().clone();
+        cx.run_until_parked();
+
+        // Zero Hosted Control Plane requests fired during cold reopen.
+        assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
+
+        let retained = cx.update(|_, cx| wrapper.retained(cx));
+        assert_eq!(
+            retained,
+            RetainedItem::Chat {
+                runtime_id: Some("cloud-byo-codex".into()),
+                runtime: Runtime::Codex,
+                thread: Some("byo-session-restart-1".into()),
+                title: "你能操纵电脑吗?".into(),
+            }
+        );
+
+        item.read_with(cx, |conv, cx| {
+            assert!(conv.is_personal_byo());
+            assert!(!conv.is_byo_running());
+            assert_eq!(conv.byo_runs.len(), 1);
+            assert_eq!(
+                conv.byo_runs[0].snapshot.text.as_deref(),
+                Some("我可以执行终端命令。")
+            );
+            assert_eq!(
+                conv.byo_provider_sessions
+                    .get(&CliAgentId::Codex)
+                    .map(String::as_str),
+                Some("codex-thread-999")
+            );
+            // Stays pinned to Codex even when the global picker is unset (after restart).
+            assert_eq!(conv.active_byo_cli(cx), Some(CliAgentId::Codex));
+            let pres = conv.presentation().expect("presentation");
+            assert_eq!(pres.session_id.as_deref(), Some("byo-session-restart-1"));
+            assert_eq!(pres.runtime_icon_key.as_deref(), Some("codex"));
+            assert_eq!(pres.runtime_label.as_deref(), Some("Codex"));
+            assert!(!pres.running);
+        });
+
+        // Changing model/effort inside the pinned conversation persists to disk.
+        item.update_in(cx, |conv, window, cx| {
+            conv.set_byo_control(AgentSessionControlId::Model, "o3".into(), window, cx);
+            conv.set_byo_control(AgentSessionControlId::Effort, "medium".into(), window, cx);
+        });
+        byo_store::clear_memory();
+        let reloaded = byo_store::load(dir.path(), storage, "byo-session-restart-1")
+            .expect("updated record persisted");
+        assert_eq!(reloaded.model.as_deref(), Some("o3"));
+        assert_eq!(reloaded.reasoning_effort, Some(ReasoningEffort::Medium));
     }
 }

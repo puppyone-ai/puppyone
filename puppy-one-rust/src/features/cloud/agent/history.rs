@@ -1,7 +1,9 @@
 //! `CloudAgentHistory` as a History browser's source: the hosted target's
 //! shared locators, adapted to the browser's state; never transcripts.
+use super::byo_store;
 use super::{Hub, LABEL};
 use crate::agent::contract::dto::{RuntimeDescriptor, SessionDiscovery, SessionMetadata};
+use crate::features::cloud::personal_agent::{cli_icon_key, cli_label};
 use crate::features::desktop_agent::{ConversationHistorySource, ConversationHistoryState};
 use crate::localization::t as tr;
 use crate::wake::Wake;
@@ -28,10 +30,11 @@ impl ConversationHistorySource for HostedHistory {
     }
 }
 
-/// `CloudAgentHistory`: server locators adapted, never transcripts.
+/// `CloudAgentHistory`: server locators + locally catalogued Personal BYO
+/// sessions, adapted to the shared History browser; never reads transcripts.
 fn hosted_history(hub: &Hub) -> ConversationHistoryState {
     let history = hub.history();
-    let sessions: Vec<SessionMetadata> = history
+    let mut sessions: Vec<SessionMetadata> = history
         .sessions
         .iter()
         .map(|session| {
@@ -59,6 +62,34 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
             }
         })
         .collect();
+    for byo in byo_store::list(hub.dir(), hub.storage()) {
+        if sessions.iter().any(|existing| existing.id == byo.session_id) {
+            continue;
+        }
+        let title = if byo.title.trim().is_empty() {
+            tr("agent.header.newChat").to_string()
+        } else {
+            byo.title
+        };
+        sessions.push(SessionMetadata {
+            id: byo.session_id.clone(),
+            provider: byo.runtime_id.clone(),
+            runtime_id: Some(byo.runtime_id.clone()),
+            runtime: Some(RuntimeDescriptor {
+                id: byo.runtime_id,
+                display_name: cli_label(byo.cli).into(),
+                icon_key: Some(cli_icon_key(byo.cli).into()),
+                ..RuntimeDescriptor::default()
+            }),
+            provider_session_id: byo.provider_session_id.or(Some(byo.session_id)),
+            title,
+            created_at: byo.created_at,
+            updated_at: byo.updated_at,
+            terminal_state: Some(byo.terminal_state),
+            ..SessionMetadata::default()
+        });
+    }
+    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     let status = if history.error.is_some() {
         "failed"
     } else if history.loaded {
@@ -80,7 +111,7 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
                     }
                     .into(),
                 ),
-                indexed: history.sessions.len() as i64,
+                indexed: sessions.len() as i64,
                 ..SessionDiscovery::default()
             },
         )],

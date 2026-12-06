@@ -1,7 +1,6 @@
 //! `CloudAgentWorkbench`'s tab in the workbench: a hosted chat never stops
 //! its run when its tab closes, and an unconfirmed submission keeps the tab.
 use super::conversation::{CloudAgentConversation, ConversationEvent};
-use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::agent_bench::{
     AgentBench, AgentBenchEvent, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,
     ItemStatus, RetainedItem,
@@ -59,23 +58,25 @@ impl AgentBenchItem for CloudAgentItem {
     }
 
     fn retained(&self, cx: &App) -> RetainedItem {
-        let presentation = self.conversation.read(cx).presentation().cloned();
+        let conv = self.conversation.read(cx);
+        let presentation = conv.presentation().cloned();
+        let (runtime_id, runtime) = conv.retained_runtime();
         RetainedItem::Chat {
-            runtime_id: Some(super::conversation::HOSTED_RUNTIME_ID.into()),
-            runtime: presentation
-                .as_ref()
-                .and_then(|p| p.runtime_icon_key.as_deref())
-                .and_then(Runtime::from_icon_key)
-                .unwrap_or(Runtime::PuppyOne),
+            runtime_id: Some(runtime_id.into()),
+            runtime,
             thread: presentation.as_ref().and_then(|p| p.session_id.clone()),
             title: presentation.map(|p| p.title).unwrap_or_default(),
         }
     }
 
-    /// An unconfirmed submission keeps its tab; otherwise the tab closes
-    /// without asking, and its run continues.
+    /// An unconfirmed Hosted submission keeps its tab; an active Personal BYO
+    /// turn asks before closing (matching local chats); otherwise the tab closes
+    /// without asking.
     fn close_decision(&self, cx: &App) -> CloseDecision {
-        if self.conversation.read(cx).chat().can_release() {
+        let conv = self.conversation.read(cx);
+        if conv.is_byo_running() {
+            CloseDecision::Confirm
+        } else if conv.chat().can_release() {
             CloseDecision::Close
         } else {
             CloseDecision::Blocked

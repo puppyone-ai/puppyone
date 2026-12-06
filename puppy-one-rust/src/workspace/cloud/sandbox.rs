@@ -12,7 +12,27 @@ use std::sync::{Arc, Mutex};
 
 pub const SCREEN_STREAM_FEATURE: &str = "screen_stream";
 pub const VNC_TRANSPORT: &str = "vnc";
+pub const WEBRTC_TRANSPORT: &str = "webrtc";
 pub const CLOUD_SCREEN_RECONNECTS: u32 = 3;
+
+/// Regional STUN / ephemeral HMAC TURN server specification advertised by
+/// `POST /workbench/screen/session`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IceServerSpec {
+    pub urls: Vec<String>,
+    pub username: Option<String>,
+    pub credential: Option<String>,
+}
+
+/// Active negotiated screen transport handle returned by [`SandboxTarget::connect_screen_auto`].
+pub enum ConnectedScreen {
+    Vnc(ScreenSocket),
+    WebRtc {
+        signal: ScreenSocket,
+        ice_servers: Vec<IceServerSpec>,
+        region: Option<String>,
+    },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxSlot {
@@ -441,6 +461,116 @@ impl SandboxTarget {
             )
             .map_err(map_connect_error)
     }
+
+    /// Negotiates the best available screen transport (`webrtc` when advertised
+    /// by the backend and signaling opens cleanly, otherwise `vnc` RFB).
+    pub fn connect_screen_auto(
+        &self,
+        cancel: &Cancellation,
+    ) -> std::result::Result<ConnectedScreen, ScreenConnectError> {
+        cancel.check().map_err(|_| ScreenConnectError::Failed)?;
+        self.broker
+            .check_binding(&self.binding)
+            .map_err(|_| ScreenConnectError::Failed)?;
+        let req = ApiRequest {
+            idempotency_key: None,
+            method: Method::POST,
+            path: format!("/projects/{}/workbench/screen/session", self.project),
+            query: Vec::new(),
+            body: None,
+        };
+        let response = self
+            .broker
+            .request_scoped(&self.binding, &req, cancel)
+            .map_err(map_connect_error)?;
+        let session = unwrap_envelope(response);
+        let ticket = session["ticket"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(ScreenConnectError::Failed)?;
+        let prefix = session["ticket_protocol_prefix"]
+            .as_str()
+            .filter(|&p| p == "puppyone.screen.ticket.")
+            .ok_or(ScreenConnectError::Failed)?;
+        let ticket_protocol = format!("{prefix}{ticket}");
+
+        let offers_webrtc = session["transports"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(WEBRTC_TRANSPORT)));
+        let signal_protocol = session["signal_protocol"]
+            .as_str()
+            .filter(|&p| p == "puppyone.screen.signal.v1");
+
+        if offers_webrtc && let Some(sig_proto) = signal_protocol {
+            let ice_servers = parse_ice_servers(&session["ice_servers"]);
+            let region = session["region"].as_str().map(str::to_owned);
+            if let Ok(signal) = self.broker.screen_signal(
+                &self.binding,
+                &self.project,
+                (sig_proto, &ticket_protocol),
+                cancel,
+            ) {
+                return Ok(ConnectedScreen::WebRtc {
+                    signal,
+                    ice_servers,
+                    region,
+                });
+            }
+            // Ticket may have been consumed on signal failure; mint a fresh VNC ticket.
+            return self.connect_screen(cancel).map(ConnectedScreen::Vnc);
+        }
+
+        let protocol = session["protocol"]
+            .as_str()
+            .filter(|&p| p == "puppyone.screen.v1")
+            .ok_or(ScreenConnectError::Failed)?;
+        if session["transport"].as_str() != Some(VNC_TRANSPORT) {
+            return Err(ScreenConnectError::Failed);
+        }
+        self.broker
+            .screen_stream(
+                &self.binding,
+                &self.project,
+                (protocol, &ticket_protocol),
+                cancel,
+            )
+            .map(ConnectedScreen::Vnc)
+            .map_err(map_connect_error)
+    }
+}
+
+fn parse_ice_servers(value: &Value) -> Vec<IceServerSpec> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let urls: Vec<String> = match obj.get("urls") {
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+                _ => return None,
+            };
+            if urls.is_empty() {
+                return None;
+            }
+            Some(IceServerSpec {
+                urls,
+                username: obj
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                credential: obj
+                    .get("credential")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

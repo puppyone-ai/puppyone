@@ -12,9 +12,17 @@
 //!   user's system browser, and relays the callback directly into the caller's
 //!   own Personal Agent VM so credentials never leave their private VM.
 
+use crate::agent::application::remote_byo_runner::{
+    RemoteByoInspection, RemoteByoTurnRequest, RemoteByoUpdate, inspect_remote_byo_local,
+    run_remote_byo_turn_local,
+};
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::cloud::auth::Cancellation;
+use crate::agent::domain::agent_error::AgentError;
+use crate::agent::transports::remote_process::{
+    RemoteExecConnector, RemoteExecTransport, RemoteProcessConfig, ScreenSocketExecTransport,
+};
+use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::features::cloud::agent::hosted_installation;
 use crate::features::cloud::clients::personal_agent_client;
 use crate::features::desktop_agent::{
@@ -24,21 +32,29 @@ use crate::features::desktop_agent::{
 use crate::localization::{Arg, t, tf};
 use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::personal_agent::{
-    CliAgentId, Client, DiscoveredCloudCliAgent, LoopbackRelayError, OAuthFlowError,
-    PersonalAgentRunRequest, PersonalAgentRunResult, PersonalAgentWorkbench, ReasoningEffort,
-    complete_oauth_via_loopback,
+    CliAgentId, Client, CloudCliAuthMethod, CloudCliModel, DiscoveredCloudCliAgent,
+    LoopbackRelayError, OAuthFlowError, PersonalAgentExecTicket, PersonalAgentRunRequest,
+    PersonalAgentRunResult, PersonalAgentWorkbench, ReasoningEffort, complete_oauth_via_loopback,
+    poll_device_code_auth,
 };
 use crate::workspace::cloud::services::Error as ServiceError;
 use gpui::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
+const DEVICE_AUTH_TIMEOUT: Duration = Duration::from_secs(900);
+#[cfg(not(test))]
+const DEVICE_AUTH_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Tier-1 CLIs pre-installed in the Personal Agent VM sandbox image.
 pub const DEFAULT_CLOUD_BYO_AGENTS: &[CliAgentId] =
@@ -111,6 +127,8 @@ pub fn cloud_byo_installation(cli: CliAgentId) -> Installation {
 /// Parses a lowercase effort wire string into [`ReasoningEffort`].
 pub fn reasoning_effort_from_str(value: &str) -> Option<ReasoningEffort> {
     match value.trim().to_ascii_lowercase().as_str() {
+        "none" => Some(ReasoningEffort::None),
+        "minimal" => Some(ReasoningEffort::Minimal),
         "low" => Some(ReasoningEffort::Low),
         "medium" => Some(ReasoningEffort::Medium),
         "high" => Some(ReasoningEffort::High),
@@ -123,6 +141,8 @@ pub fn reasoning_effort_from_str(value: &str) -> Option<ReasoningEffort> {
 /// Wire string for a [`ReasoningEffort`].
 pub const fn reasoning_effort_as_str(effort: ReasoningEffort) -> &'static str {
     match effort {
+        ReasoningEffort::None => "none",
+        ReasoningEffort::Minimal => "minimal",
         ReasoningEffort::Low => "low",
         ReasoningEffort::Medium => "medium",
         ReasoningEffort::High => "high",
@@ -153,15 +173,30 @@ pub struct PersonalAgentSelection {
     pub reasoning_effort: Option<ReasoningEffort>,
 }
 
+/// In-flight OAuth state for one CLI inside a Cloud Project's Personal Agent VM.
+#[derive(Clone)]
+pub struct ActiveOAuthFlow {
+    pub cli: CliAgentId,
+    #[allow(dead_code)]
+    pub method: CloudCliAuthMethod,
+    pub cancel: Cancellation,
+    pub auth_url: Option<String>,
+    pub user_code: Option<String>,
+}
+
 /// Per-project cached state for the caller's Personal BYO Agent VM.
 #[derive(Clone, Default)]
 pub struct ProjectPersonalAgent {
     pub vm_state: PersonalVmState,
     pub discovering: bool,
     pub discovered: bool,
+    pub wake_phase: Arc<std::sync::Mutex<Option<String>>>,
+    pub wake_started_at: Option<Instant>,
+    pub install_started_at: Option<Instant>,
     pub agents: Vec<DiscoveredCloudCliAgent>,
     pub inspected: HashSet<CliAgentId>,
-    pub auth_in_flight: Option<(CliAgentId, Cancellation)>,
+    pub auth_in_flight: Option<ActiveOAuthFlow>,
+    pub logging_out: Option<CliAgentId>,
     pub installing: Option<CliAgentId>,
     pub last_error: Option<String>,
     /// `None` = Hosted `Puppyone Agent`; `Some(cli)` = Personal BYO CLI.
@@ -194,27 +229,53 @@ impl ProjectPersonalAgent {
     /// Projects a logged-in Personal BYO CLI's discovered models & reasoning
     /// efforts into standard [`AgentSessionControl`]s for [`SessionMenu`].
     pub fn controls_for(&self, cli: CliAgentId) -> Vec<AgentSessionControl> {
+        self.controls_for_with_selection(cli, None, None)
+    }
+
+    /// Like [`Self::controls_for`], allowing an individual open conversation to
+    /// reflect its own pinned `model_override` and `effort_override`.
+    pub fn controls_for_with_selection(
+        &self,
+        cli: CliAgentId,
+        model_override: Option<&str>,
+        effort_override: Option<ReasoningEffort>,
+    ) -> Vec<AgentSessionControl> {
         let Some(agent) = self.discovered_cli(cli).filter(|a| a.is_logged_in()) else {
             return Vec::new();
         };
         if agent.models.is_empty() {
             return Vec::new();
         }
-        let chosen_model = self
-            .selected_models
-            .get(&cli)
-            .filter(|id| agent.models.iter().any(|m| &m.id == *id))
-            .cloned()
-            .or_else(|| agent.models.first().map(|m| m.id.clone()));
+        let default_model_id = agent
+            .models
+            .iter()
+            .find(|m| m.is_default)
+            .or_else(|| agent.models.first())
+            .map(|m| m.id.clone());
+        let chosen_model = model_override
+            .filter(|id| agent.models.iter().any(|m| m.id == *id))
+            .map(str::to_owned)
+            .or_else(|| {
+                self.selected_models
+                    .get(&cli)
+                    .filter(|id| agent.models.iter().any(|m| &m.id == *id))
+                    .cloned()
+            })
+            .or(default_model_id);
 
         let model_options: Vec<AgentSessionControlOption> = agent
             .models
             .iter()
             .map(|m| {
                 let default_effort = m
-                    .reasoning
-                    .iter()
-                    .find(|e| e.eq_ignore_ascii_case("medium"))
+                    .default_reasoning
+                    .as_ref()
+                    .filter(|e| m.reasoning.iter().any(|r| r.eq_ignore_ascii_case(e)))
+                    .or_else(|| {
+                        m.reasoning
+                            .iter()
+                            .find(|e| e.eq_ignore_ascii_case("medium"))
+                    })
                     .or_else(|| m.reasoning.first())
                     .cloned();
                 AgentSessionControlOption {
@@ -231,9 +292,10 @@ impl ProjectPersonalAgent {
             })
             .collect();
 
-        let active_model_efforts = chosen_model
+        let active_model = chosen_model
             .as_deref()
-            .and_then(|id| agent.models.iter().find(|m| m.id == id))
+            .and_then(|id| agent.models.iter().find(|m| m.id == id));
+        let active_model_efforts = active_model
             .map(|m| m.reasoning.clone())
             .unwrap_or_default();
 
@@ -244,15 +306,19 @@ impl ProjectPersonalAgent {
         }];
 
         if !active_model_efforts.is_empty() {
-            let default_effort = active_model_efforts
-                .iter()
-                .find(|e| e.eq_ignore_ascii_case("medium"))
+            let default_effort = active_model
+                .and_then(|m| m.default_reasoning.as_ref())
+                .filter(|e| active_model_efforts.iter().any(|r| r.eq_ignore_ascii_case(e)))
+                .or_else(|| {
+                    active_model_efforts
+                        .iter()
+                        .find(|e| e.eq_ignore_ascii_case("medium"))
+                })
                 .or_else(|| active_model_efforts.first())
                 .cloned();
-            let chosen_effort = self
-                .selected_efforts
-                .get(&cli)
-                .map(|e| reasoning_effort_as_str(*e).to_owned())
+            let chosen_effort = effort_override
+                .or_else(|| self.selected_efforts.get(&cli).copied())
+                .map(|e| reasoning_effort_as_str(e).to_owned())
                 .filter(|v| active_model_efforts.iter().any(|e| e == v))
                 .or(default_effort);
             let effort_options = active_model_efforts
@@ -295,6 +361,8 @@ impl ProjectPersonalAgent {
 }
 
 type ClientFactory = Arc<dyn Fn() -> Option<Client> + Send + Sync>;
+#[cfg(test)]
+type BrowserOpener = Arc<dyn Fn(&str) -> std::result::Result<(), String> + Send + Sync>;
 
 /// Window-shared store managing Personal BYO Agent VM status, discovery, OAuth
 /// sign-in, and model/effort selections per Cloud Project.
@@ -303,6 +371,8 @@ pub struct PersonalAgentStore {
     projects: HashMap<String, ProjectPersonalAgent>,
     #[cfg(test)]
     client_factory: Option<ClientFactory>,
+    #[cfg(test)]
+    browser_opener: Option<BrowserOpener>,
 }
 
 struct GlobalPersonalAgent(Entity<PersonalAgentStore>);
@@ -345,12 +415,81 @@ fn format_wake_error(err: WakeError) -> String {
     }
 }
 
+fn wb_phase_tag(wb: &PersonalAgentWorkbench) -> String {
+    wb.operation
+        .as_ref()
+        .and_then(|op| op.phase.as_deref())
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or(wb.state.as_str())
+        .to_owned()
+}
+
+fn is_transient_open_error(err: &ServiceError) -> bool {
+    if err.retryable() == Some(false) {
+        return false;
+    }
+    matches!(err.status_code(), Some(502 | 503 | 504)) || matches!(err, ServiceError::Unavailable)
+}
+
+fn is_not_running_conflict(err: &ServiceError) -> bool {
+    err.status_code() == Some(409)
+}
+
+fn log_personal_agent_error(event: &str, project_id: &str, err: &ServiceError) {
+    let status = err
+        .status_code()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "-".to_owned());
+    let code = err.code().unwrap_or("-");
+    let stage = err.stage().unwrap_or("-");
+    let req_id = err.request_id().unwrap_or("-");
+    let raw = format!("{err:?}");
+    crate::platform::diagnostics::note(
+        event,
+        &[
+            ("project", project_id),
+            ("status", &status),
+            ("code", code),
+            ("stage", stage),
+            ("request_id", req_id),
+            ("error", &raw),
+        ],
+    );
+}
+
 fn open_and_wait_until_running_detailed(
     client: &Client,
     project_id: &str,
+    mut on_phase: impl FnMut(&str),
 ) -> std::result::Result<PersonalAgentWorkbench, WakeError> {
-    let wb = client.open(project_id).map_err(WakeError::Api)?;
+    #[cfg(test)]
+    let retry_backoff = Duration::from_millis(1);
+    #[cfg(not(test))]
+    let retry_backoff = Duration::from_secs(2);
+
+    on_phase("queued");
+    let mut open_attempt = 0usize;
+    let wb = loop {
+        match client.open(project_id) {
+            Ok(wb) => break wb,
+            Err(err) if is_transient_open_error(&err) && open_attempt < 3 => {
+                open_attempt += 1;
+                log_personal_agent_error(
+                    "[personal-agent] transient open error; retrying",
+                    project_id,
+                    &err,
+                );
+                on_phase("connecting");
+                std::thread::sleep(retry_backoff);
+            }
+            Err(err) => {
+                log_personal_agent_error("[personal-agent] open failed", project_id, &err);
+                return Err(WakeError::Api(err));
+            }
+        }
+    };
     if wb.is_running() {
+        on_phase("discovering");
         return Ok(wb);
     }
     if let Some(error) = wb.operation_error() {
@@ -360,13 +499,17 @@ fn open_and_wait_until_running_detailed(
         );
         return Err(WakeError::Operation(error.to_owned()));
     }
+    on_phase(&wb_phase_tag(&wb));
     let deadline = Instant::now() + WAKE_TIMEOUT;
     let mut latest = wb;
     while Instant::now() < deadline && latest.is_waking() {
         std::thread::sleep(WAKE_POLL_INTERVAL);
-        match client.status(project_id).map_err(WakeError::Api)? {
-            Some(next) if next.is_running() => return Ok(next),
-            Some(next) => {
+        match client.status(project_id) {
+            Ok(Some(next)) if next.is_running() => {
+                on_phase("discovering");
+                return Ok(next);
+            }
+            Ok(Some(next)) => {
                 if let Some(error) = next.operation_error() {
                     crate::platform::diagnostics::note(
                         "[personal-agent] wake operation failed",
@@ -378,9 +521,17 @@ fn open_and_wait_until_running_detailed(
                     );
                     return Err(WakeError::Operation(error.to_owned()));
                 }
+                on_phase(&wb_phase_tag(&next));
                 latest = next;
             }
-            None => {}
+            Ok(None) => {}
+            Err(err) if is_transient_open_error(&err) => {
+                crate::platform::diagnostics::note(
+                    "[personal-agent] transient status error while waking; continuing poll",
+                    &[("project", project_id), ("error", &format!("{err:?}"))],
+                );
+            }
+            Err(err) => return Err(WakeError::Api(err)),
         }
     }
     if latest.is_running() {
@@ -409,19 +560,151 @@ pub fn open_and_wait_until_running(
     client: &Client,
     project_id: &str,
 ) -> std::result::Result<PersonalAgentWorkbench, ServiceError> {
-    open_and_wait_until_running_detailed(client, project_id).map_err(|err| match err {
+    open_and_wait_until_running_detailed(client, project_id, |_| {}).map_err(|err| match err {
         WakeError::Api(api) => api,
         WakeError::Operation(_) | WakeError::TimedOut { .. } => ServiceError::Unavailable,
     })
 }
 
-/// Discovers installed CLIs and enriches each installed CLI with `inspect_agent`
-/// model & reasoning capabilities.
+enum LiveModelInspectOutcome {
+    Inspected(RemoteByoInspection),
+    /// Backend or VM does not support `thin_executor: 1` yet; safe to fall back
+    /// to legacy HTTP `inspect_agent`.
+    LegacyFallback,
+    /// Live CLI inspection over `execd` failed; do NOT fabricate expired models.
+    Failed(String),
+}
+
+/// Queries live models directly from the logged-in BYO CLI inside the user's
+/// Personal Agent VM using the native `po-agent` protocol adapters over `execd`.
+fn inspect_live_models_via_execd(
+    broker: &Arc<Broker>,
+    binding: &Binding,
+    client: &Client,
+    project_id: &str,
+    cli: CliAgentId,
+) -> LiveModelInspectOutcome {
+    let ticket = match client.issue_exec_ticket(project_id) {
+        Ok(ticket) => ticket,
+        Err(err) if should_fallback_to_legacy_http(&err) => {
+            return LiveModelInspectOutcome::LegacyFallback;
+        }
+        Err(err) => {
+            log_personal_agent_error(
+                "[personal-agent] exec ticket for live model inspection failed",
+                project_id,
+                &err,
+            );
+            return LiveModelInspectOutcome::Failed(format_api_error(err));
+        }
+    };
+    let cancel = Cancellation::default();
+    let (proto, ticket_proto) = ticket.subprotocols();
+    let initial_socket =
+        match broker.agent_exec_stream(binding, project_id, (&proto, &ticket_proto), &cancel) {
+            Ok(socket) => socket,
+            Err(crate::cloud::auth::Error::Response(404 | 405 | 503, _, _)) => {
+                return LiveModelInspectOutcome::LegacyFallback;
+            }
+            Err(err) => {
+                return LiveModelInspectOutcome::Failed(format!(
+                    "Failed to open exec stream for model inspection: {err:?}"
+                ));
+            }
+        };
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            return LiveModelInspectOutcome::Failed(format!(
+                "Failed to build runtime for model inspection: {err}"
+            ));
+        }
+    };
+
+    let initial_slot = Rc::new(RefCell::new(Some(initial_socket)));
+    let connector: RemoteExecConnector = {
+        let broker = broker.clone();
+        let binding = binding.clone();
+        let client = client.clone();
+        let project_id = project_id.to_owned();
+        let cancel = cancel.clone();
+        Rc::new(move || {
+            if let Some(socket) = initial_slot.borrow_mut().take() {
+                let transport: Rc<dyn RemoteExecTransport> =
+                    Rc::new(ScreenSocketExecTransport::new(socket));
+                return Box::pin(async move { Ok(transport) });
+            }
+            let broker = broker.clone();
+            let binding = binding.clone();
+            let client = client.clone();
+            let project_id = project_id.clone();
+            let cancel = cancel.clone();
+            Box::pin(async move {
+                let socket = tokio::task::spawn_blocking(move || {
+                    let ticket = client
+                        .issue_exec_ticket(&project_id)
+                        .map_err(|e| AgentError::new(format_api_error(e)))?;
+                    let (proto, ticket_proto) = ticket.subprotocols();
+                    broker
+                        .agent_exec_stream(&binding, &project_id, (&proto, &ticket_proto), &cancel)
+                        .map_err(|e| {
+                            AgentError::new(format!(
+                                "Failed to reconnect exec stream for model inspection: {e:?}"
+                            ))
+                        })
+                })
+                .await
+                .map_err(|e| AgentError::new(format!("Model inspection reconnect join error: {e}")))??;
+                Ok(Rc::new(ScreenSocketExecTransport::new(socket)) as Rc<dyn RemoteExecTransport>)
+            })
+        })
+    };
+
+    let local = tokio::task::LocalSet::new();
+    match local.block_on(&rt, async move {
+        inspect_remote_byo_local(cli, connector, RemoteProcessConfig::default()).await
+    }) {
+        Ok(inspected) => LiveModelInspectOutcome::Inspected(inspected),
+        Err(err) => LiveModelInspectOutcome::Failed(err.message),
+    }
+}
+
+/// Discovers installed CLIs and enriches each installed & logged-in CLI with
+/// real, live provider models via native `po-agent` adapters over `execd`
+/// (never fabricating expired static model lists).
 fn discover_and_inspect_all(
+    broker_and_binding: Option<&(Arc<Broker>, Binding)>,
     client: &Client,
     project_id: &str,
 ) -> std::result::Result<Vec<DiscoveredCloudCliAgent>, ServiceError> {
-    let mut agents = client.discover_agents(project_id)?;
+    #[cfg(test)]
+    let retry_backoff = Duration::from_millis(1);
+    #[cfg(not(test))]
+    let retry_backoff = Duration::from_secs(2);
+
+    let mut attempt = 0usize;
+    let mut agents = loop {
+        match client.discover_agents(project_id) {
+            Ok(agents) => break agents,
+            Err(err) if is_transient_open_error(&err) && attempt < 2 => {
+                attempt += 1;
+                log_personal_agent_error(
+                    "[personal-agent] transient discover error; retrying",
+                    project_id,
+                    &err,
+                );
+                std::thread::sleep(retry_backoff);
+            }
+            Err(err) => {
+                log_personal_agent_error("[personal-agent] discover failed", project_id, &err);
+                return Err(err);
+            }
+        }
+    };
     for agent in &mut agents {
         if !agent.installed {
             continue;
@@ -429,6 +712,40 @@ fn discover_and_inspect_all(
         let Some(cli) = cloud_byo_agent_from_installation_id(&agent.id) else {
             continue;
         };
+        if !agent.is_logged_in() {
+            agent.models.clear();
+            continue;
+        }
+        if let Some((broker, binding)) = broker_and_binding {
+            match inspect_live_models_via_execd(broker, binding, client, project_id, cli) {
+                LiveModelInspectOutcome::Inspected(inspected) => {
+                    if inspected.requires_auth && inspected.account.is_none() {
+                        agent.auth_state = "expired".to_owned();
+                        agent.account = None;
+                        agent.models.clear();
+                    } else {
+                        agent.models = inspected.models;
+                        if let Some(account) = inspected.account {
+                            agent.account = Some(account);
+                        }
+                    }
+                    continue;
+                }
+                LiveModelInspectOutcome::Failed(err) => {
+                    crate::platform::diagnostics::note(
+                        "[personal-agent] live execd model inspection failed",
+                        &[
+                            ("project", project_id),
+                            ("cli", cli.as_str()),
+                            ("error", &err),
+                        ],
+                    );
+                    agent.models.clear();
+                    continue;
+                }
+                LiveModelInspectOutcome::LegacyFallback => {}
+            }
+        }
         if let Ok(detailed) = client.inspect_agent(project_id, cli) {
             *agent = detailed;
         }
@@ -449,7 +766,7 @@ pub fn run_personal_byo_turn(
     }
     match client.run_turn(project_id, req) {
         Ok(res) => Ok(res),
-        Err(ServiceError::Status(409)) if vm_known_running => {
+        Err(ref err) if is_not_running_conflict(err) && vm_known_running => {
             open_and_wait_until_running(client, project_id).map_err(format_api_error)?;
             client.run_turn(project_id, req).map_err(format_api_error)
         }
@@ -457,9 +774,362 @@ pub fn run_personal_byo_turn(
     }
 }
 
+/// Live handle to an active Personal BYO Agent streaming turn.
+pub struct PersonalByoStreamHandle {
+    pub updates: async_channel::Receiver<RemoteByoUpdate>,
+    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    cancel: Cancellation,
+    used_legacy_http: Arc<AtomicBool>,
+}
+
+impl PersonalByoStreamHandle {
+    /// Signals cancellation for this turn.
+    ///
+    /// Returns `true` when the turn fell back to the legacy blocking HTTP
+    /// `/personal-agent/runs` path (so the caller should also POST `/runs/{id}/stop`);
+    /// returns `false` when native `execd` WebSocket streaming handled the stop directly.
+    pub fn request_stop(&mut self) -> bool {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+        self.cancel.cancel();
+        self.used_legacy_http.load(Ordering::SeqCst)
+    }
+}
+
+/// Issues a single-use `execd` WebSocket ticket, automatically waking a paused
+/// Personal Agent VM if the first attempt returns `409`.
+pub fn issue_exec_ticket_with_wake(
+    client: &Client,
+    project_id: &str,
+    vm_known_running: bool,
+) -> std::result::Result<PersonalAgentExecTicket, ServiceError> {
+    if !vm_known_running {
+        open_and_wait_until_running(client, project_id)?;
+    }
+    match client.issue_exec_ticket(project_id) {
+        Ok(ticket) => Ok(ticket),
+        Err(ref err) if is_not_running_conflict(err) && vm_known_running => {
+            open_and_wait_until_running(client, project_id)?;
+            client.issue_exec_ticket(project_id)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn should_fallback_to_legacy_http(err: &ServiceError) -> bool {
+    match err.status_code() {
+        Some(404 | 405) => true,
+        Some(503) => matches!(
+            err.code(),
+            None | Some("personal_agent_thin_executor_unsupported")
+        ),
+        _ => false,
+    }
+}
+
+fn emit_legacy_turn_result(
+    tx: &async_channel::Sender<RemoteByoUpdate>,
+    result: std::result::Result<PersonalAgentRunResult, String>,
+    cli: CliAgentId,
+    provider_session_id: Option<String>,
+) {
+    match result {
+        Ok(res) => {
+            let text = if !res.text.trim().is_empty() {
+                res.text
+            } else {
+                res.stderr.clone().unwrap_or_default()
+            };
+            match res.status.as_str() {
+                "completed" | "succeeded" | "ok" => {
+                    let _ = tx.send_blocking(RemoteByoUpdate::Completed {
+                        text,
+                        provider_session_id,
+                    });
+                }
+                "stopped" | "cancelled" | "canceled" => {
+                    let _ = tx.send_blocking(RemoteByoUpdate::Stopped {
+                        text,
+                        provider_session_id,
+                    });
+                }
+                _ if res.exit_code == Some(0) => {
+                    let _ = tx.send_blocking(RemoteByoUpdate::Completed {
+                        text,
+                        provider_session_id,
+                    });
+                }
+                _ => {
+                    let message = res
+                        .stderr
+                        .filter(|m| !m.trim().is_empty())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "{} exited with status {}",
+                                cli_label(cli),
+                                res.exit_code
+                                    .map(|c| c.to_string())
+                                    .unwrap_or_else(|| res.status.clone())
+                            )
+                        });
+                    let _ = tx.send_blocking(RemoteByoUpdate::Failed {
+                        message,
+                        partial_text: text,
+                        provider_session_id,
+                    });
+                }
+            }
+        }
+        Err(message) => {
+            let _ = tx.send_blocking(RemoteByoUpdate::Failed {
+                message,
+                partial_text: String::new(),
+                provider_session_id,
+            });
+        }
+    }
+}
+
+/// Launches one live-streaming Personal BYO Agent turn driven by the native
+/// `po-agent` protocol adapters over the thin `execd` WebSocket bridge, with
+/// transparent `proc.attach { from_seq }` reconnect and automatic graceful
+/// fallback to legacy HTTP `/personal-agent/runs` if the backend or VM does
+/// not advertise `thin_executor: 1` yet.
+pub fn spawn_personal_byo_stream_turn(
+    broker_and_binding: Option<(Arc<Broker>, Binding)>,
+    client: Client,
+    project_id: String,
+    vm_known_running: bool,
+    request: PersonalAgentRunRequest,
+    provider_session_id: Option<String>,
+) -> PersonalByoStreamHandle {
+    let (tx, rx) = async_channel::unbounded::<RemoteByoUpdate>();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let cancel = Cancellation::default();
+    let cancel_bg = cancel.clone();
+    let used_legacy_http = Arc::new(AtomicBool::new(false));
+    let used_legacy_bg = used_legacy_http.clone();
+
+    let _ = std::thread::Builder::new()
+        .name("personal-byo-exec".into())
+        .spawn(move || {
+            let cli = request.agent_id;
+            let Some((broker, binding)) = broker_and_binding else {
+                used_legacy_bg.store(true, Ordering::SeqCst);
+                let result =
+                    run_personal_byo_turn(&client, &project_id, vm_known_running, &request);
+                emit_legacy_turn_result(&tx, result, cli, provider_session_id);
+                return;
+            };
+
+            let initial_ticket =
+                match issue_exec_ticket_with_wake(&client, &project_id, vm_known_running) {
+                    Ok(ticket) => ticket,
+                    Err(err) if should_fallback_to_legacy_http(&err) => {
+                        used_legacy_bg.store(true, Ordering::SeqCst);
+                        let result = run_personal_byo_turn(&client, &project_id, true, &request);
+                        emit_legacy_turn_result(&tx, result, cli, provider_session_id);
+                        return;
+                    }
+                    Err(err) => {
+                        let _ = tx.send_blocking(RemoteByoUpdate::Failed {
+                            message: format_api_error(err),
+                            partial_text: String::new(),
+                            provider_session_id,
+                        });
+                        return;
+                    }
+                };
+
+            let (proto, ticket_proto) = initial_ticket.subprotocols();
+            let initial_socket = match broker.agent_exec_stream(
+                &binding,
+                &project_id,
+                (&proto, &ticket_proto),
+                &cancel_bg,
+            ) {
+                Ok(socket) => socket,
+                Err(crate::cloud::auth::Error::Response(404 | 405 | 503, _, _)) => {
+                    used_legacy_bg.store(true, Ordering::SeqCst);
+                    let result = run_personal_byo_turn(&client, &project_id, true, &request);
+                    emit_legacy_turn_result(&tx, result, cli, provider_session_id);
+                    return;
+                }
+                Err(err) => {
+                    let _ = tx.send_blocking(RemoteByoUpdate::Failed {
+                        message: format!("Failed to open remote agent exec stream: {err:?}"),
+                        partial_text: String::new(),
+                        provider_session_id,
+                    });
+                    return;
+                }
+            };
+
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(err) => {
+                    let _ = tx.send_blocking(RemoteByoUpdate::Failed {
+                        message: format!("Failed to start local agent runtime: {err}"),
+                        partial_text: String::new(),
+                        provider_session_id,
+                    });
+                    return;
+                }
+            };
+
+            let initial_slot = Rc::new(RefCell::new(Some(initial_socket)));
+            let connector: RemoteExecConnector = {
+                let broker = broker.clone();
+                let binding = binding.clone();
+                let client = client.clone();
+                let project_id = project_id.clone();
+                let cancel = cancel_bg.clone();
+                Rc::new(move || {
+                    if let Some(socket) = initial_slot.borrow_mut().take() {
+                        let transport: Rc<dyn RemoteExecTransport> =
+                            Rc::new(ScreenSocketExecTransport::new(socket));
+                        return Box::pin(async move { Ok(transport) });
+                    }
+                    let broker = broker.clone();
+                    let binding = binding.clone();
+                    let client = client.clone();
+                    let project_id = project_id.clone();
+                    let cancel = cancel.clone();
+                    Box::pin(async move {
+                        let socket = tokio::task::spawn_blocking(move || {
+                            let ticket = client
+                                .issue_exec_ticket(&project_id)
+                                .map_err(|e| AgentError::new(format_api_error(e)))?;
+                            let (proto, ticket_proto) = ticket.subprotocols();
+                            broker
+                                .agent_exec_stream(
+                                    &binding,
+                                    &project_id,
+                                    (&proto, &ticket_proto),
+                                    &cancel,
+                                )
+                                .map_err(|e| {
+                                    AgentError::new(format!(
+                                        "Failed to reconnect remote exec stream: {e:?}"
+                                    ))
+                                })
+                        })
+                        .await
+                        .map_err(|e| {
+                            AgentError::new(format!("Remote exec reconnect task failed: {e}"))
+                        })??;
+                        Ok(Rc::new(ScreenSocketExecTransport::new(socket))
+                            as Rc<dyn RemoteExecTransport>)
+                    })
+                })
+            };
+
+            let remote_request = RemoteByoTurnRequest {
+                cli,
+                prompt: request.prompt,
+                model: request.model,
+                effort: request
+                    .reasoning_effort
+                    .map(|e| reasoning_effort_as_str(e).to_owned()),
+                provider_session_id,
+            };
+            let local = tokio::task::LocalSet::new();
+            let tx_events = tx.clone();
+            local.block_on(&rt, async move {
+                let _ = run_remote_byo_turn_local(
+                    remote_request,
+                    connector,
+                    RemoteProcessConfig::default(),
+                    stop_rx,
+                    move |update| {
+                        let _ = tx_events.try_send(update);
+                    },
+                )
+                .await;
+            });
+        });
+
+    PersonalByoStreamHandle {
+        updates: rx,
+        stop_tx: Some(stop_tx),
+        cancel,
+        used_legacy_http,
+    }
+}
+
+fn format_diagnostic_suffix(
+    status: u16,
+    code: Option<&str>,
+    stage: Option<&str>,
+    request_id: Option<&str>,
+) -> String {
+    let mut parts = vec![format!("HTTP {status}")];
+    if let Some(code) = code {
+        parts.push(code.to_owned());
+    }
+    if let Some(stage) = stage {
+        parts.push(format!("stage: {stage}"));
+    }
+    if let Some(rid) = request_id {
+        parts.push(format!("ref: {rid}"));
+    }
+    parts.join(" · ")
+}
+
 fn format_api_error(err: ServiceError) -> String {
     match err {
-        ServiceError::Status(401) => "Sign in to PuppyOne Cloud first.".to_owned(),
+        ServiceError::Status(401)
+        | ServiceError::Detailed { status: 401, .. } => {
+            "Sign in to PuppyOne Cloud first.".to_owned()
+        }
+        ServiceError::Detailed {
+            status,
+            code,
+            stage,
+            request_id,
+            ..
+        } => {
+            let suffix = format_diagnostic_suffix(
+                status,
+                code,
+                stage,
+                request_id.as_ref().map(|r| r.as_str()),
+            );
+            let headline = match code {
+                Some("personal_agent_connection_unavailable") => {
+                    "Personal Agent VM is starting or reconnecting. Please retry in a moment."
+                }
+                Some("workbench_connection_unavailable" | "workbench_connection_timeout") => {
+                    "Cloud workspace connection was interrupted while preparing the VM. Please retry."
+                }
+                Some("workbench_preparing") => {
+                    "Personal Agent VM is rebuilding compute on your saved disk. Please retry shortly."
+                }
+                Some(
+                    "personal_agent_thin_executor_unsupported"
+                    | "personal_agent_host_unsupported"
+                    | "workbench_desktop_image_unavailable",
+                ) => "Personal Agent VM runtime is updating. Please retry shortly.",
+                Some("personal_agent_control_failed") => {
+                    "Personal Agent CLI command failed inside the VM."
+                }
+                Some("personal_agent_not_running" | "personal_agent_not_provisioned") => {
+                    "Personal Agent VM is paused or restarting. Click Retry to wake it."
+                }
+                Some("personal_agent_ownership_mismatch") => {
+                    "Access denied: this Personal Agent VM belongs to another member."
+                }
+                _ if status == 503 => {
+                    "Personal Agent service is temporarily unavailable. Please retry."
+                }
+                _ => "Personal Agent request failed.",
+            };
+            format!("{headline} ({suffix})")
+        }
         ServiceError::Status(code) => format!("Server returned HTTP {code}"),
         ServiceError::Invalid(ctx) => format!("Unexpected server response ({ctx})"),
         ServiceError::Unknown => "Request outcome was unknown. Please retry.".to_owned(),
@@ -493,6 +1163,7 @@ fn format_oauth_error(err: OAuthFlowError) -> String {
             format!("Local OAuth relay error: {msg}")
         }
         OAuthFlowError::BrowserOpen(msg) => format!("Could not open browser: {msg}"),
+        OAuthFlowError::DeviceFailed(msg) => msg,
         OAuthFlowError::Api(err) => format_api_error(err),
     }
 }
@@ -503,6 +1174,11 @@ impl PersonalAgentStore {
         self.client_factory = factory;
     }
 
+    #[cfg(test)]
+    pub fn set_browser_opener(&mut self, opener: Option<BrowserOpener>) {
+        self.browser_opener = opener;
+    }
+
     fn client(&self, cx: &App) -> Option<Client> {
         #[cfg(test)]
         if let Some(factory) = &self.client_factory {
@@ -511,12 +1187,20 @@ impl PersonalAgentStore {
         personal_agent_client(cx)
     }
 
+    fn broker_and_binding(&self, cx: &App) -> Option<(Arc<Broker>, Binding)> {
+        #[cfg(test)]
+        if self.client_factory.is_some() {
+            return None;
+        }
+        crate::features::cloud::account::broker_and_binding(cx)
+    }
+
     /// Cancels in-flight OAuth listeners and drops all cached Personal Agent
     /// state (called when the user signs out or switches accounts).
     pub fn clear_all(&mut self, cx: &mut Context<Self>) {
         for project in self.projects.values_mut() {
-            if let Some((_, cancel)) = project.auth_in_flight.take() {
-                cancel.cancel();
+            if let Some(active) = project.auth_in_flight.take() {
+                active.cancel.cancel();
             }
         }
         self.projects.clear();
@@ -547,18 +1231,33 @@ impl PersonalAgentStore {
     /// is not yet installed, currently installing, or not yet signed in.
     pub fn readiness_notice(&self, project_id: &str, cli: CliAgentId) -> String {
         let agent_name = cli_label(cli).to_owned();
-        let key = match self.projects.get(project_id) {
-            Some(project) if project.installing == Some(cli) => "cloud.personalAgent.installing",
+        match self.projects.get(project_id) {
+            Some(project) if project.installing == Some(cli) => tf(
+                "cloud.personalAgent.installing",
+                &[
+                    ("agent", Arg::Text(agent_name)),
+                    ("elapsed", Arg::Text(String::new())),
+                ],
+            ),
+            Some(project) if project.is_busy_loading() => tf(
+                "cloud.personalAgent.startingVmNotice",
+                &[("agent", Arg::Text(agent_name))],
+            ),
             Some(project)
                 if project
                     .discovered_cli(cli)
                     .is_some_and(|agent| !agent.installed) =>
             {
-                "cloud.personalAgent.installRequiredNotice"
+                tf(
+                    "cloud.personalAgent.installRequiredNotice",
+                    &[("agent", Arg::Text(agent_name))],
+                )
             }
-            _ => "cloud.personalAgent.signInRequiredNotice",
-        };
-        tf(key, &[("agent", Arg::Text(agent_name))])
+            _ => tf(
+                "cloud.personalAgent.signInRequiredNotice",
+                &[("agent", Arg::Text(agent_name))],
+            ),
+        }
     }
 
     pub fn is_vm_running(&self, project_id: &str) -> bool {
@@ -663,16 +1362,26 @@ impl PersonalAgentStore {
         let Some(client) = self.client(cx) else {
             return;
         };
+        let broker_and_binding = self.broker_and_binding(cx);
         let entry = self.projects.entry(project_id.to_owned()).or_default();
         entry.vm_state = PersonalVmState::Waking;
+        entry.wake_started_at = Some(Instant::now());
+        *entry.wake_phase.lock().unwrap() = Some("queued".into());
         entry.last_error = None;
+        let phase_slot = entry.wake_phase.clone();
         let project = project_id.to_owned();
         cx.notify();
+        self.start_busy_ticker(&project, cx);
 
         let project_bg = project.clone();
         let task = cx.background_executor().spawn(async move {
-            let wb = open_and_wait_until_running_detailed(&client, &project_bg)?;
-            let agents = discover_and_inspect_all(&client, &project_bg).map_err(WakeError::Api)?;
+            let wb = open_and_wait_until_running_detailed(&client, &project_bg, |phase| {
+                *phase_slot.lock().unwrap() = Some(phase.to_owned());
+            })?;
+            *phase_slot.lock().unwrap() = Some("discovering".into());
+            let agents =
+                discover_and_inspect_all(broker_and_binding.as_ref(), &client, &project_bg)
+                    .map_err(WakeError::Api)?;
             Ok::<_, WakeError>((wb, agents))
         });
         cx.spawn(async move |this, cx| {
@@ -680,6 +1389,8 @@ impl PersonalAgentStore {
             let _ = this.update(cx, |s, cx| {
                 let entry = s.projects.entry(project.clone()).or_default();
                 entry.discovering = false;
+                entry.wake_started_at = None;
+                *entry.wake_phase.lock().unwrap() = None;
                 match result {
                     Ok((wb, agents)) => {
                         entry.vm_state = PersonalVmState::Running(wb);
@@ -702,6 +1413,33 @@ impl PersonalAgentStore {
         .detach();
     }
 
+    fn start_busy_ticker(&self, project_id: &str, cx: &mut Context<Self>) {
+        let project = project_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..420 {
+                cx.background_executor()
+                    .timer(Duration::from_secs(1))
+                    .await;
+                let keep_going = this
+                    .update(cx, |s, cx| {
+                        let busy = s
+                            .projects
+                            .get(&project)
+                            .is_some_and(|e| e.is_busy_loading() || e.installing.is_some());
+                        if busy {
+                            cx.notify();
+                        }
+                        busy
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Re-runs `discover_agents` + `inspect_agent` against an already running VM.
     pub fn refresh_agents(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if self.projects.get(project_id).is_some_and(|e| e.discovering) {
@@ -710,6 +1448,7 @@ impl PersonalAgentStore {
         let Some(client) = self.client(cx) else {
             return;
         };
+        let broker_and_binding = self.broker_and_binding(cx);
         let entry = self.projects.entry(project_id.to_owned()).or_default();
         entry.discovering = true;
         entry.last_error = None;
@@ -717,25 +1456,42 @@ impl PersonalAgentStore {
         cx.notify();
 
         let project_bg = project.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { discover_and_inspect_all(&client, &project_bg) });
+        let task = cx.background_executor().spawn(async move {
+            match discover_and_inspect_all(broker_and_binding.as_ref(), &client, &project_bg) {
+                Ok(agents) => Ok((None, agents)),
+                Err(ref err) if is_not_running_conflict(err) => {
+                    let wb = open_and_wait_until_running_detailed(&client, &project_bg, |_| {})?;
+                    let agents =
+                        discover_and_inspect_all(broker_and_binding.as_ref(), &client, &project_bg)
+                            .map_err(WakeError::Api)?;
+                    Ok((Some(wb), agents))
+                }
+                Err(err) => Err(WakeError::Api(err)),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 let entry = s.projects.entry(project.clone()).or_default();
                 entry.discovering = false;
                 match result {
-                    Ok(agents) => {
+                    Ok((woken, agents)) => {
+                        if let Some(wb) = woken {
+                            entry.vm_state = PersonalVmState::Running(wb);
+                        }
                         entry.apply_discovered_agents(agents);
                         entry.last_error = None;
                     }
-                    Err(err) if Client::is_route_missing(&err) => {
+                    Err(WakeError::Api(err)) if Client::is_route_missing(&err) => {
                         entry.vm_state = PersonalVmState::Unsupported;
                         entry.selected_agent = None;
                     }
                     Err(err) => {
-                        entry.last_error = Some(format_api_error(err));
+                        let msg = format_wake_error(err);
+                        if !entry.is_vm_running() {
+                            entry.vm_state = PersonalVmState::Error(msg.clone());
+                        }
+                        entry.last_error = Some(msg);
                     }
                 }
                 cx.notify();
@@ -781,12 +1537,27 @@ impl PersonalAgentStore {
         value: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.projects.get_mut(project_id) else {
+        let Some(cli) = self
+            .projects
+            .get(project_id)
+            .and_then(|entry| entry.selected_agent)
+        else {
             return;
         };
-        let Some(cli) = entry.selected_agent else {
-            return;
-        };
+        self.select_control_for_cli(project_id, cli, id, value, cx);
+    }
+
+    /// Selects a model or reasoning effort for a specific pinned `cli` in
+    /// `project_id`, even when another tab switched the project's global picker.
+    pub fn select_control_for_cli(
+        &mut self,
+        project_id: &str,
+        cli: CliAgentId,
+        id: AgentSessionControlId,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
         match id {
             AgentSessionControlId::Model => {
                 entry.selected_models.insert(cli, value);
@@ -801,76 +1572,221 @@ impl PersonalAgentStore {
         cx.notify();
     }
 
-    /// Starts one-click browser PKCE OAuth for `cli` inside the caller's own
-    /// Personal Agent VM via [`complete_oauth_via_loopback`].
+    /// Starts browser PKCE OAuth for `cli` inside the caller's own Personal
+    /// Agent VM via [`Self::start_oauth_login_with_method`].
     pub fn start_oauth_login(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
+        self.start_oauth_login_with_method(project_id, cli, CloudCliAuthMethod::Loopback, cx);
+    }
+
+    /// Starts an isolated cloud-VM OAuth login (`device_code` or `loopback` PKCE)
+    /// for `cli` inside the caller's own Personal Agent VM.
+    pub fn start_oauth_login_with_method(
+        &mut self,
+        project_id: &str,
+        cli: CliAgentId,
+        method: CloudCliAuthMethod,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client(cx) else {
             return;
         };
         let entry = self.projects.entry(project_id.to_owned()).or_default();
-        if let Some((_, prev)) = entry.auth_in_flight.take() {
-            prev.cancel();
+        if let Some(prev) = entry.auth_in_flight.take() {
+            prev.cancel.cancel();
         }
         let cancel = Cancellation::default();
         let vm_running = entry.is_vm_running();
-        entry.auth_in_flight = Some((cli, cancel.clone()));
+        entry.auth_in_flight = Some(ActiveOAuthFlow {
+            cli,
+            method,
+            cancel: cancel.clone(),
+            auth_url: None,
+            user_code: None,
+        });
         entry.last_error = None;
         let project = project_id.to_owned();
         cx.notify();
 
+        #[cfg(test)]
+        let browser_opener = self.browser_opener.clone();
         let project_bg = project.clone();
-        let task = cx.background_executor().spawn(async move {
-            let woken = if vm_running {
+        let client_start = client.clone();
+        let cancel_start = cancel.clone();
+        let requested_method = match method {
+            CloudCliAuthMethod::DeviceCode => Some(CloudCliAuthMethod::DeviceCode),
+            CloudCliAuthMethod::Loopback => None,
+        };
+        let start_task = cx.background_executor().spawn(async move {
+            let mut woken = if vm_running {
                 None
             } else {
                 Some(
-                    open_and_wait_until_running(&client, &project_bg)
+                    open_and_wait_until_running(&client_start, &project_bg)
                         .map_err(OAuthFlowError::Api)?,
                 )
             };
-            if cancel.is_cancelled() {
+            if cancel_start.is_cancelled() {
                 return Err(OAuthFlowError::Relay(LoopbackRelayError::Cancelled));
             }
-            let start = client
-                .start_auth(&project_bg, cli)
-                .map_err(OAuthFlowError::Api)?;
-            if start.callback_port.is_none() {
-                if let Some(url) = start.auth_url.as_deref().filter(|u| !u.trim().is_empty()) {
-                    let _ = crate::platform::desktop::open_url(url);
+            let start = match client_start.start_auth_with_method(&project_bg, cli, requested_method)
+            {
+                Ok(start) => start,
+                Err(ref err) if is_not_running_conflict(err) => {
+                    // The Personal Agent VM may have auto-paused since the client cached
+                    // `Running`: transparently wake it and retry start_auth once.
+                    let wb = open_and_wait_until_running(&client_start, &project_bg)
+                        .map_err(OAuthFlowError::Api)?;
+                    woken = Some(wb);
+                    if cancel_start.is_cancelled() {
+                        return Err(OAuthFlowError::Relay(LoopbackRelayError::Cancelled));
+                    }
+                    client_start
+                        .start_auth_with_method(&project_bg, cli, requested_method)
+                        .map_err(OAuthFlowError::Api)?
                 }
-                return Err(OAuthFlowError::UnsupportedMode(start.mode));
-            }
-            let completed = complete_oauth_via_loopback(
-                &client,
-                &project_bg,
-                cli,
-                &start,
-                OAUTH_TIMEOUT,
-                &cancel,
-                |url| crate::platform::desktop::open_url(url),
-            )?;
-            Ok::<(Option<PersonalAgentWorkbench>, bool), OAuthFlowError>((
-                woken,
-                completed.is_logged_in(),
-            ))
+                Err(err) => return Err(OAuthFlowError::Api(err)),
+            };
+            Ok((woken, start))
         });
 
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let start_result = start_task.await;
+            let (woken, start) = match start_result {
+                Ok(pair) => pair,
+                Err(err) => {
+                    let _ = this.update(cx, |s, cx| {
+                        let entry = s.projects.entry(project.clone()).or_default();
+                        if entry
+                            .auth_in_flight
+                            .as_ref()
+                            .is_some_and(|active| active.cli == cli)
+                        {
+                            entry.auth_in_flight = None;
+                        }
+                        if !matches!(err, OAuthFlowError::Relay(LoopbackRelayError::Cancelled)) {
+                            if matches!(&err, OAuthFlowError::Api(api) if is_not_running_conflict(api))
+                            {
+                                entry.vm_state = PersonalVmState::Idle;
+                            }
+                            entry.last_error = Some(format_oauth_error(err));
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+
+            let is_device_code = start.mode == "device_code"
+                && start
+                    .user_code
+                    .as_deref()
+                    .is_some_and(|c| !c.trim().is_empty());
+
+            // Publish the live challenge (e.g. RFC 8628 one-time user_code & URL)
+            // into UI state immediately and open the verification page.
+            let mut browser_open_err: Option<String> = None;
+            let _ = this.update(cx, |s, cx| {
+                let entry = s.projects.entry(project.clone()).or_default();
+                if let Some(wb) = woken.clone() {
+                    entry.vm_state = PersonalVmState::Running(wb);
+                }
+                if let Some(active) = entry.auth_in_flight.as_mut()
+                    && active.cli == cli
+                {
+                    active.auth_url = start.auth_url.clone();
+                    active.user_code = start.user_code.clone();
+                }
+                if is_device_code {
+                    if let Some(code) = start.user_code.as_deref().filter(|c| !c.trim().is_empty()) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_owned()));
+                    }
+                    if let Some(url) = start.auth_url.as_deref().filter(|u| !u.trim().is_empty()) {
+                        #[cfg(test)]
+                        let opened = if let Some(opener) = &browser_opener {
+                            opener(url)
+                        } else {
+                            crate::platform::desktop::open_url(url)
+                        };
+                        #[cfg(not(test))]
+                        let opened = crate::platform::desktop::open_url(url);
+                        if let Err(err) = opened {
+                            browser_open_err = Some(err);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+
+            if let Some(err) = browser_open_err {
+                let _ = this.update(cx, |s, cx| {
+                    let entry = s.projects.entry(project.clone()).or_default();
+                    if entry
+                        .auth_in_flight
+                        .as_ref()
+                        .is_some_and(|active| active.cli == cli)
+                    {
+                        entry.auth_in_flight = None;
+                    }
+                    entry.last_error = Some(format_oauth_error(OAuthFlowError::BrowserOpen(err)));
+                    cx.notify();
+                });
+                return;
+            }
+
+            let project_finish = project.clone();
+            let finish_task = cx.background_executor().spawn(async move {
+                if is_device_code {
+                    #[cfg(test)]
+                    let poll_interval = Duration::from_millis(20);
+                    #[cfg(not(test))]
+                    let poll_interval = DEVICE_AUTH_POLL_INTERVAL;
+                    let status = poll_device_code_auth(
+                        &client,
+                        &project_finish,
+                        cli,
+                        &start.session_id,
+                        DEVICE_AUTH_TIMEOUT,
+                        poll_interval,
+                        &cancel,
+                    )?;
+                    return Ok::<bool, OAuthFlowError>(status.is_logged_in());
+                }
+                if start.callback_port.is_none() {
+                    if let Some(url) = start.auth_url.as_deref().filter(|u| !u.trim().is_empty()) {
+                        let _ = crate::platform::desktop::open_url(url);
+                    }
+                    return Err(OAuthFlowError::UnsupportedMode(start.mode));
+                }
+                let completed = complete_oauth_via_loopback(
+                    &client,
+                    &project_finish,
+                    cli,
+                    &start,
+                    OAUTH_TIMEOUT,
+                    &cancel,
+                    move |url| {
+                        #[cfg(test)]
+                        if let Some(opener) = &browser_opener {
+                            return opener(url);
+                        }
+                        crate::platform::desktop::open_url(url)
+                    },
+                )?;
+                Ok::<bool, OAuthFlowError>(completed.is_logged_in())
+            });
+
+            let result = finish_task.await;
             let _ = this.update(cx, |s, cx| {
                 let entry = s.projects.entry(project.clone()).or_default();
                 let still_matching = entry
                     .auth_in_flight
                     .as_ref()
-                    .is_some_and(|(active_cli, _)| *active_cli == cli);
+                    .is_some_and(|active| active.cli == cli);
                 if still_matching {
                     entry.auth_in_flight = None;
                 }
                 match result {
-                    Ok((woken, logged_in)) => {
-                        if let Some(wb) = woken {
-                            entry.vm_state = PersonalVmState::Running(wb);
-                        }
+                    Ok(logged_in) => {
                         if logged_in {
                             entry.last_error = None;
                             s.refresh_agents(&project, cx);
@@ -884,6 +1800,10 @@ impl PersonalAgentStore {
                         // User explicitly cancelled; keep UI clean.
                     }
                     Err(err) => {
+                        if matches!(&err, OAuthFlowError::Api(api) if is_not_running_conflict(api))
+                        {
+                            entry.vm_state = PersonalVmState::Idle;
+                        }
                         entry.last_error = Some(format_oauth_error(err));
                     }
                 }
@@ -893,14 +1813,75 @@ impl PersonalAgentStore {
         .detach();
     }
 
-    /// Cancels any in-flight OAuth loopback listener for `project_id`.
+    /// Cancels any in-flight OAuth listener or device-code poller for `project_id`.
     pub fn cancel_oauth_login(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if let Some(entry) = self.projects.get_mut(project_id)
-            && let Some((_, cancel)) = entry.auth_in_flight.take()
+            && let Some(active) = entry.auth_in_flight.take()
         {
-            cancel.cancel();
+            active.cancel.cancel();
             cx.notify();
         }
+    }
+
+    /// Signs out and removes stored credentials for `cli` strictly inside the
+    /// caller's Personal Agent VM (never touches the user's local machine).
+    pub fn logout_cli(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else {
+            return;
+        };
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
+        if entry.logging_out == Some(cli) {
+            return;
+        }
+        if let Some(active) = entry.auth_in_flight.take() {
+            active.cancel.cancel();
+        }
+        entry.logging_out = Some(cli);
+        entry.last_error = None;
+        let project = project_id.to_owned();
+        cx.notify();
+
+        let project_bg = project.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { client.logout_agent(&project_bg, cli) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let entry = s.projects.entry(project.clone()).or_default();
+                if entry.logging_out == Some(cli) {
+                    entry.logging_out = None;
+                }
+                match result {
+                    Ok(done) if done.is_logged_out() => {
+                        entry.last_error = None;
+                        entry.selected_models.remove(&cli);
+                        if let Some(agent) = entry
+                            .agents
+                            .iter_mut()
+                            .find(|a| a.id == cli.as_str())
+                        {
+                            agent.auth_state = if done.auth_state.is_empty() {
+                                "needs_auth".to_owned()
+                            } else {
+                                done.auth_state
+                            };
+                            agent.account = None;
+                            agent.models.clear();
+                        }
+                    }
+                    Ok(_) => {
+                        entry.last_error =
+                            Some("Sign-out finished, but CLI still reports signed in.".to_owned());
+                    }
+                    Err(err) => {
+                        entry.last_error = Some(format_api_error(err));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Installs an allowlisted Tier-2 CLI (e.g. `pi`) into `/home/node/.local`
@@ -914,28 +1895,47 @@ impl PersonalAgentStore {
             return;
         }
         entry.installing = Some(cli);
+        entry.install_started_at = Some(Instant::now());
         entry.last_error = None;
         let project = project_id.to_owned();
         cx.notify();
+        self.start_busy_ticker(&project, cx);
 
         let project_bg = project.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { client.install_agent(&project_bg, cli) });
+        let task = cx.background_executor().spawn(async move {
+            match client.install_agent(&project_bg, cli) {
+                Ok(agent) => Ok((None, agent)),
+                Err(ref err) if is_not_running_conflict(err) => {
+                    let wb = open_and_wait_until_running_detailed(&client, &project_bg, |_| {})?;
+                    let agent = client
+                        .install_agent(&project_bg, cli)
+                        .map_err(WakeError::Api)?;
+                    Ok((Some(wb), agent))
+                }
+                Err(err) => Err(WakeError::Api(err)),
+            }
+        });
 
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 let entry = s.projects.entry(project.clone()).or_default();
                 entry.installing = None;
+                entry.install_started_at = None;
                 match result {
-                    Ok(_) => {
+                    Ok((woken, _)) => {
+                        if let Some(wb) = woken {
+                            entry.vm_state = PersonalVmState::Running(wb);
+                        }
                         entry.last_error = None;
                         s.refresh_agents(&project, cx);
                         return;
                     }
                     Err(err) => {
-                        entry.last_error = Some(format_api_error(err));
+                        if matches!(&err, WakeError::Api(api) if is_not_running_conflict(api)) {
+                            entry.vm_state = PersonalVmState::Idle;
+                        }
+                        entry.last_error = Some(format_wake_error(err));
                     }
                 }
                 cx.notify();
@@ -968,11 +1968,23 @@ impl ProjectPersonalAgent {
                 if !agent.models.is_empty() {
                     self.inspected.insert(cli);
                 }
-                if agent.is_logged_in()
-                    && !self.selected_models.contains_key(&cli)
-                    && let Some(first) = agent.models.first()
-                {
-                    self.selected_models.insert(cli, first.id.clone());
+                if agent.is_logged_in() {
+                    let still_valid = self
+                        .selected_models
+                        .get(&cli)
+                        .is_some_and(|id| agent.models.iter().any(|m| &m.id == id));
+                    if !still_valid {
+                        if let Some(preferred) = agent
+                            .models
+                            .iter()
+                            .find(|m| m.is_default)
+                            .or_else(|| agent.models.first())
+                        {
+                            self.selected_models.insert(cli, preferred.id.clone());
+                        } else {
+                            self.selected_models.remove(&cli);
+                        }
+                    }
                 }
             }
         }
@@ -1049,6 +2061,10 @@ pub fn cloud_trigger_summary(
     }
     let hint = if project.installing == Some(cli) {
         Some(t("cloud.personalAgent.installingChip").to_owned())
+    } else if matches!(project.vm_state, PersonalVmState::Waking) {
+        Some(t("cloud.personalAgent.startingVmChip").to_owned())
+    } else if matches!(project.vm_state, PersonalVmState::Checking) || project.discovering {
+        Some(t("cloud.personalAgent.checkingChip").to_owned())
     } else if project.discovered_cli(cli).is_some_and(|a| !a.installed) {
         Some(t("cloud.personalAgent.notInstalledChip").to_owned())
     } else if project
@@ -1060,6 +2076,111 @@ pub fn cloud_trigger_summary(
         None
     };
     (icon, fallback.to_owned(), hint)
+}
+
+/// Composer trigger summary `(icon_key, label, secondary_effort_or_hint)` for
+/// a pinned Personal BYO conversation (reflecting its own saved `cli`/`model`/
+/// `effort` at `0ms` even after restart before the VM is probed).
+pub fn cloud_pinned_byo_trigger_summary(
+    store: &PersonalAgentStore,
+    project_id: &str,
+    cli: CliAgentId,
+    saved_model: Option<&str>,
+    saved_effort: Option<ReasoningEffort>,
+) -> (Option<&'static str>, String, Option<String>) {
+    let icon = Some(cli_icon_key(cli));
+    let fallback = cli_label(cli);
+    if let Some(project) = store.project(project_id) {
+        let controls = project.controls_for_with_selection(cli, saved_model, saved_effort);
+        if !controls.is_empty() {
+            let (label, effort) = session_menu::trigger_summary(&controls, fallback);
+            return (icon, label, effort);
+        }
+        let hint = if project.installing == Some(cli) {
+            Some(t("cloud.personalAgent.installingChip").to_owned())
+        } else if matches!(project.vm_state, PersonalVmState::Waking) {
+            Some(t("cloud.personalAgent.startingVmChip").to_owned())
+        } else if matches!(project.vm_state, PersonalVmState::Checking) || project.discovering {
+            Some(t("cloud.personalAgent.checkingChip").to_owned())
+        } else if project.discovered_cli(cli).is_some_and(|a| !a.installed) {
+            Some(t("cloud.personalAgent.notInstalledChip").to_owned())
+        } else if project
+            .discovered_cli(cli)
+            .is_some_and(|a| a.installed && !a.is_logged_in())
+        {
+            Some(t("cloud.personalAgent.signInChip").to_owned())
+        } else {
+            saved_effort.map(|e| {
+                crate::features::desktop_agent::effort_label(reasoning_effort_as_str(e))
+            })
+        };
+        let label = saved_model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(session_menu::clean_model_label)
+            .unwrap_or_else(|| fallback.to_owned());
+        return (icon, label, hint);
+    }
+    let label = saved_model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(session_menu::clean_model_label)
+        .unwrap_or_else(|| fallback.to_owned());
+    let effort = saved_effort
+        .map(|e| crate::features::desktop_agent::effort_label(reasoning_effort_as_str(e)));
+    (icon, label, effort)
+}
+
+/// Builds a conversation-scoped [`SessionMenu`] for a started/restored Personal
+/// BYO chat: keeps the conversation pinned to `cli` (no agent switching rail,
+/// matching `This Mac`), while letting the user switch Model and Reasoning
+/// Effort and inspecting auth/VM status.
+#[allow(clippy::too_many_arguments)]
+pub fn cloud_pinned_byo_session_menu(
+    prefix: &'static str,
+    project_id: String,
+    cli: CliAgentId,
+    saved_model: Option<String>,
+    saved_effort: Option<ReasoningEffort>,
+    store_entity: Entity<PersonalAgentStore>,
+    query: Option<Entity<TextInput>>,
+    disabled: bool,
+    on_session_control: session_menu::ChooseControl,
+    cx: &mut App,
+) -> SessionMenu {
+    let store = store_entity.read(cx);
+    let project_snapshot = store.project(&project_id).cloned().unwrap_or_default();
+    let controls = project_snapshot.controls_for_with_selection(
+        cli,
+        saved_model.as_deref(),
+        saved_effort,
+    );
+    let notice =
+        build_cloud_menu_notice(&project_id, Some(cli), &project_snapshot, &store_entity);
+
+    let store_for_control = store_entity.clone();
+    let project_for_control = project_id;
+    let on_control: session_menu::ChooseControl = Rc::new(move |id, value, window, cx| {
+        store_for_control.update(cx, |s, cx| {
+            s.select_control_for_cli(&project_for_control, cli, id, value.clone(), cx)
+        });
+        on_session_control(id, value, window, cx);
+    });
+
+    SessionMenu {
+        prefix,
+        agents: Vec::new(),
+        current_agent: Some(cloud_byo_installation_id(cli).to_owned()),
+        on_agent: None,
+        models_caption: Some(cli_label(cli).into()),
+        controls,
+        loading: project_snapshot.is_busy_loading(),
+        query,
+        show_mode: false,
+        on_control,
+        disabled,
+        notice,
+    }
 }
 
 /// Builds the complete [`SessionMenu`] for a Cloud Computer (shared between the
@@ -1144,26 +2265,49 @@ fn build_cloud_menu_notice(
         // to the standard "Default ✓" row.
         return Some(SessionMenuNotice {
             badge: Some(t("cloud.personalAgent.managedCloud").into()),
-            message: SharedString::default(),
-            action_label: None,
-            on_action: None,
-            loading: false,
-            is_error: false,
             selector: "cloud-hosted-notice",
+            ..Default::default()
         });
     };
 
     let badge = Some(t("cloud.personalAgent.personalQuota").into());
     let agent_name = cli_label(cli);
+    let prefers_device_code = cli == CliAgentId::Codex
+        || project
+            .discovered_cli(cli)
+            .is_some_and(DiscoveredCloudCliAgent::supports_device_code);
 
-    // 1. OAuth sign-in currently waiting on browser redirect.
-    if project
+    // 1. OAuth sign-in currently waiting on device-code confirmation or browser redirect.
+    if let Some(active) = project
         .auth_in_flight
         .as_ref()
-        .is_some_and(|(active, _)| *active == cli)
+        .filter(|active| active.cli == cli)
     {
         let store = store_entity.clone();
         let pid = project_id.to_owned();
+        if let Some(code) = active.user_code.as_deref().filter(|c| !c.trim().is_empty()) {
+            let verify_url = active.auth_url.clone();
+            return Some(SessionMenuNotice {
+                badge,
+                message: t("cloud.personalAgent.waitingDeviceCode").into(),
+                code_display: Some(code.to_owned().into()),
+                action_label: verify_url
+                    .as_ref()
+                    .map(|_| t("cloud.personalAgent.openVerifyPage").into()),
+                on_action: verify_url.map(|url| -> Rc<dyn Fn(&mut Window, &mut App)> {
+                    Rc::new(move |_, _| {
+                        let _ = crate::platform::desktop::open_url(&url);
+                    })
+                }),
+                secondary_action_label: Some(t("cloud.personalAgent.cancelAuth").into()),
+                on_secondary_action: Some(Rc::new(move |_, cx| {
+                    store.update(cx, |s, cx| s.cancel_oauth_login(&pid, cx));
+                })),
+                loading: true,
+                selector: "cloud-byo-auth-device-code",
+                ..Default::default()
+            });
+        }
         return Some(SessionMenuNotice {
             badge,
             message: t("cloud.personalAgent.waitingAuth").into(),
@@ -1172,43 +2316,94 @@ fn build_cloud_menu_notice(
                 store.update(cx, |s, cx| s.cancel_oauth_login(&pid, cx));
             })),
             loading: true,
-            is_error: false,
             selector: "cloud-byo-auth-waiting",
+            ..Default::default()
         });
     }
 
-    // 2. Tier-2 CLI currently installing.
+    // 1b. Signing out of the Cloud VM.
+    if project.logging_out == Some(cli) {
+        return Some(SessionMenuNotice {
+            badge,
+            message: tf(
+                "cloud.personalAgent.signingOut",
+                &[("agent", Arg::Text(agent_name.to_owned()))],
+            )
+            .into(),
+            loading: true,
+            selector: "cloud-byo-signing-out",
+            ..Default::default()
+        });
+    }
+
+    // 2. BYO CLI currently installing on demand.
     if project.installing == Some(cli) {
+        let elapsed_suffix = project
+            .install_started_at
+            .map(|s| s.elapsed().as_secs())
+            .filter(|&secs| secs > 0)
+            .map(|secs| format!(" ({secs}s)"))
+            .unwrap_or_default();
         return Some(SessionMenuNotice {
             badge,
             message: tf(
                 "cloud.personalAgent.installing",
-                &[("agent", Arg::Text(agent_name.to_owned()))],
+                &[
+                    ("agent", Arg::Text(agent_name.to_owned())),
+                    ("elapsed", Arg::Text(elapsed_suffix)),
+                ],
             )
             .into(),
-            action_label: None,
-            on_action: None,
             loading: true,
-            is_error: false,
             selector: "cloud-byo-installing",
+            ..Default::default()
         });
     }
 
     // 3. VM waking / checking / discovering CLIs.
     if project.is_busy_loading() {
-        let key = match project.vm_state {
-            PersonalVmState::Waking => "cloud.personalAgent.waking",
-            PersonalVmState::Checking => "cloud.personalAgent.checking",
-            _ => "cloud.personalAgent.discovering",
+        let raw_phase = project.wake_phase.lock().unwrap().clone();
+        let message = match &project.vm_state {
+            PersonalVmState::Waking if raw_phase.as_deref() == Some("discovering") => tf(
+                "cloud.personalAgent.discovering",
+                &[("agent", Arg::Text(agent_name.to_owned()))],
+            ),
+            PersonalVmState::Waking => {
+                let phase_key = match raw_phase.as_deref() {
+                    Some("allocating") => "cloud.personalAgent.wakingPhase.allocating",
+                    Some("connecting" | "initializing" | "resuming") => {
+                        "cloud.personalAgent.wakingPhase.mounting"
+                    }
+                    Some("checking_files" | "ready") => "cloud.personalAgent.wakingPhase.verifying",
+                    _ => "cloud.personalAgent.wakingPhase.queueing",
+                };
+                let elapsed = project
+                    .wake_started_at
+                    .map(|s| s.elapsed().as_secs())
+                    .filter(|&secs| secs > 0)
+                    .map(|secs| format!(" · {secs}s"))
+                    .unwrap_or_default();
+                let phase_label = format!("{}{elapsed}", t(phase_key));
+                tf(
+                    "cloud.personalAgent.waking",
+                    &[
+                        ("phase", Arg::Text(phase_label)),
+                        ("agent", Arg::Text(agent_name.to_owned())),
+                    ],
+                )
+            }
+            PersonalVmState::Checking => t("cloud.personalAgent.checking").to_owned(),
+            _ => tf(
+                "cloud.personalAgent.discovering",
+                &[("agent", Arg::Text(agent_name.to_owned()))],
+            ),
         };
         return Some(SessionMenuNotice {
             badge,
-            message: t(key).into(),
-            action_label: None,
-            on_action: None,
+            message: message.into(),
             loading: true,
-            is_error: false,
             selector: "cloud-byo-loading",
+            ..Default::default()
         });
     }
 
@@ -1226,12 +2421,35 @@ fn build_cloud_menu_notice(
         let retry_sign_in = project
             .discovered_cli(cli)
             .is_some_and(|a| a.installed && !a.is_logged_in());
+        let (secondary_label, on_secondary) = if retry_sign_in && prefers_device_code {
+            let store_fb = store_entity.clone();
+            let pid_fb = project_id.to_owned();
+            (
+                Some(t("cloud.personalAgent.signInBrowserFallbackButton").into()),
+                Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                    store_fb.update(cx, |s, cx| {
+                        s.start_oauth_login_with_method(
+                            &pid_fb,
+                            cli,
+                            CloudCliAuthMethod::Loopback,
+                            cx,
+                        );
+                    });
+                }) as Rc<dyn Fn(&mut Window, &mut App)>),
+            )
+        } else {
+            (None, None)
+        };
         return Some(SessionMenuNotice {
             badge,
             message: error.to_owned().into(),
             action_label: Some(
                 t(if retry_sign_in {
-                    "cloud.personalAgent.signInButton"
+                    if prefers_device_code {
+                        "cloud.personalAgent.signInDeviceButton"
+                    } else {
+                        "cloud.personalAgent.signInButton"
+                    }
                 } else {
                     "cloud.personalAgent.retry"
                 })
@@ -1240,15 +2458,22 @@ fn build_cloud_menu_notice(
             on_action: Some(Rc::new(move |_, cx| {
                 store.update(cx, |s, cx| {
                     if retry_sign_in {
-                        s.start_oauth_login(&pid, cli, cx);
+                        let method = if prefers_device_code {
+                            CloudCliAuthMethod::DeviceCode
+                        } else {
+                            CloudCliAuthMethod::Loopback
+                        };
+                        s.start_oauth_login_with_method(&pid, cli, method, cx);
                     } else {
                         s.ensure_ready(&pid, cx);
                     }
                 });
             })),
-            loading: false,
+            secondary_action_label: secondary_label,
+            on_secondary_action: on_secondary,
             is_error: true,
             selector: "cloud-byo-error",
+            ..Default::default()
         });
     }
 
@@ -1278,48 +2503,128 @@ fn build_cloud_menu_notice(
                             store.update(cx, |s, cx| s.install_cli(&pid, cli, cx));
                         })
                     }),
-                loading: false,
-                is_error: false,
                 selector: "cloud-byo-not-installed",
+                ..Default::default()
             });
         }
 
         if !discovered.is_logged_in() {
             let store = store_entity.clone();
             let pid = project_id.to_owned();
+            let hint_key = if discovered.is_expired() {
+                "cloud.personalAgent.expiredHint"
+            } else {
+                "cloud.personalAgent.signInHint"
+            };
+            let (primary_label, primary_method, secondary_label, on_secondary) =
+                if prefers_device_code {
+                    let store_fb = store_entity.clone();
+                    let pid_fb = project_id.to_owned();
+                    (
+                        t("cloud.personalAgent.signInDeviceButton"),
+                        CloudCliAuthMethod::DeviceCode,
+                        Some(t("cloud.personalAgent.signInBrowserFallbackButton").into()),
+                        Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                            store_fb.update(cx, |s, cx| {
+                                s.start_oauth_login_with_method(
+                                    &pid_fb,
+                                    cli,
+                                    CloudCliAuthMethod::Loopback,
+                                    cx,
+                                );
+                            });
+                        }) as Rc<dyn Fn(&mut Window, &mut App)>),
+                    )
+                } else {
+                    (
+                        t("cloud.personalAgent.signInButton"),
+                        CloudCliAuthMethod::Loopback,
+                        None,
+                        None,
+                    )
+                };
             return Some(SessionMenuNotice {
                 badge,
-                message: tf(
-                    "cloud.personalAgent.signInHint",
-                    &[("agent", Arg::Text(agent_name.to_owned()))],
-                )
-                .into(),
-                action_label: Some(t("cloud.personalAgent.signInButton").into()),
+                message: tf(hint_key, &[("agent", Arg::Text(agent_name.to_owned()))]).into(),
+                action_label: Some(primary_label.into()),
                 on_action: Some(Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.start_oauth_login(&pid, cli, cx));
+                    store.update(cx, |s, cx| {
+                        s.start_oauth_login_with_method(&pid, cli, primary_method, cx);
+                    });
                 })),
-                loading: false,
-                is_error: false,
-                selector: "cloud-byo-sign-in",
+                secondary_action_label: secondary_label,
+                on_secondary_action: on_secondary,
+                is_error: discovered.is_expired(),
+                selector: if discovered.is_expired() {
+                    "cloud-byo-expired"
+                } else {
+                    "cloud-byo-sign-in"
+                },
+                ..Default::default()
             });
         }
 
-        // Logged in! Keep the badge pill in the header and let SessionMenu
-        // render the flat model list + reasoning slider.
+        if discovered.models.is_empty() {
+            let store = store_entity.clone();
+            let pid = project_id.to_owned();
+            let store_out = store_entity.clone();
+            let pid_out = project_id.to_owned();
+            return Some(SessionMenuNotice {
+                badge,
+                message: format!(
+                    "No models loaded from {agent_name}. Click Retry to query the CLI again."
+                )
+                .into(),
+                action_label: Some(t("cloud.personalAgent.retry").into()),
+                on_action: Some(Rc::new(move |_, cx| {
+                    store.update(cx, |s, cx| s.refresh_agents(&pid, cx));
+                })),
+                secondary_action_label: Some(t("cloud.personalAgent.signOut").into()),
+                on_secondary_action: Some(Rc::new(move |_, cx| {
+                    store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
+                })),
+                selector: "cloud-byo-models-empty",
+                ..Default::default()
+            });
+        }
+
+        // Logged in! Show the flat model list + reasoning slider, with a quiet
+        // footer displaying the isolated Cloud VM account & Sign-out button.
+        let store_out = store_entity.clone();
+        let pid_out = project_id.to_owned();
+        let footer_account: SharedString = discovered
+            .account
+            .as_ref()
+            .map(|a| a.label.trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("Cloud VM · {l}"))
+            .unwrap_or_else(|| t("cloud.personalAgent.cloudAccountFallback").to_owned())
+            .into();
         return Some(SessionMenuNotice {
             badge,
-            message: SharedString::default(),
-            action_label: None,
-            on_action: None,
-            loading: false,
-            is_error: false,
+            footer_account: Some(footer_account),
+            footer_action_label: Some(t("cloud.personalAgent.signOut").into()),
+            on_footer_action: Some(Rc::new(move |_, cx| {
+                store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
+            })),
             selector: "cloud-byo-ready",
+            ..Default::default()
         });
     }
 
     // 6. Idle / not yet discovered: offer Sign in / wake button.
     let store = store_entity.clone();
     let pid = project_id.to_owned();
+    let primary_method = if prefers_device_code {
+        CloudCliAuthMethod::DeviceCode
+    } else {
+        CloudCliAuthMethod::Loopback
+    };
+    let primary_label = if prefers_device_code {
+        t("cloud.personalAgent.signInDeviceButton")
+    } else {
+        t("cloud.personalAgent.signInButton")
+    };
     Some(SessionMenuNotice {
         badge,
         message: tf(
@@ -1327,13 +2632,14 @@ fn build_cloud_menu_notice(
             &[("agent", Arg::Text(agent_name.to_owned()))],
         )
         .into(),
-        action_label: Some(t("cloud.personalAgent.signInButton").into()),
+        action_label: Some(primary_label.into()),
         on_action: Some(Rc::new(move |_, cx| {
-            store.update(cx, |s, cx| s.start_oauth_login(&pid, cli, cx));
+            store.update(cx, |s, cx| {
+                s.start_oauth_login_with_method(&pid, cli, primary_method, cx);
+            });
         })),
-        loading: false,
-        is_error: false,
         selector: "cloud-byo-idle",
+        ..Default::default()
     })
 }
 
@@ -1416,16 +2722,24 @@ mod tests {
             } else {
                 "logged_out".into()
             },
+            auth_methods: vec!["device_code".into(), "loopback".into()],
+            account: None,
             models: vec![
                 CloudCliModel {
                     id: "gpt-5.4".into(),
                     label: "GPT-5.4".into(),
                     reasoning: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
+                    default_reasoning: Some("medium".into()),
+                    is_default: true,
+                    provider_id: None,
                 },
                 CloudCliModel {
                     id: "gpt-5.3-codex".into(),
                     label: "GPT-5.3 Codex".into(),
                     reasoning: vec!["medium".into(), "high".into()],
+                    default_reasoning: Some("high".into()),
+                    is_default: false,
+                    provider_id: None,
                 },
             ],
             modes: vec![],
@@ -1628,6 +2942,8 @@ mod tests {
             binary_path: None,
             version: None,
             auth_state: "not_installed".into(),
+            auth_methods: Vec::new(),
+            account: None,
             models: Vec::new(),
             modes: Vec::new(),
         };
@@ -1657,6 +2973,646 @@ mod tests {
             assert_eq!(notice.selector, "cloud-byo-not-installed");
             assert!(notice.action_label.is_some());
             assert!(notice.on_action.is_some());
+        });
+    }
+
+    struct ScriptedTransport {
+        responses: std::sync::Mutex<std::collections::VecDeque<Result<serde_json::Value, ServiceError>>>,
+        paths: std::sync::Mutex<Vec<(reqwest::Method, String)>>,
+    }
+
+    impl ScriptedTransport {
+        fn new(responses: Vec<Result<serde_json::Value, ServiceError>>) -> Arc<Self> {
+            Arc::new(Self {
+                responses: std::sync::Mutex::new(responses.into()),
+                paths: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl crate::workspace::cloud::services::Transport for ScriptedTransport {
+        fn request(
+            &self,
+            request: crate::cloud::auth::model::ApiRequest,
+        ) -> Result<serde_json::Value, ServiceError> {
+            self.paths.lock().unwrap().push((request.method, request.path));
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err(ServiceError::Unavailable))
+        }
+    }
+
+    #[test]
+    fn open_and_wait_surfaces_backend_operation_error_immediately() {
+        let transport = ScriptedTransport::new(vec![Ok(serde_json::json!({
+            "personal_agent": {
+                "id": "wb-1",
+                "state": "allocating",
+                "operation": {
+                    "pending": false,
+                    "phase": "failed",
+                    "error": "workbench_host_export_unsupported"
+                }
+            }
+        }))]);
+        let client = Client::new(transport);
+        let err = open_and_wait_until_running_detailed(&client, "proj-1", |_| {}).unwrap_err();
+        assert_eq!(
+            format_wake_error(err),
+            "Personal Agent VM failed to start (workbench_host_export_unsupported)."
+        );
+    }
+
+    #[test]
+    fn readiness_notice_and_trigger_chip_never_mislead_while_vm_is_starting() {
+        let mut store = PersonalAgentStore::default();
+        let entry = store.projects.entry("proj-waking".into()).or_default();
+        entry.vm_state = PersonalVmState::Waking;
+        entry.selected_agent = Some(CliAgentId::Codex);
+        *entry.wake_phase.lock().unwrap() = Some("allocating".into());
+
+        let (_icon, label, chip) = cloud_trigger_summary(&store, "proj-waking");
+        assert_eq!(label, "Codex");
+        assert_eq!(chip.as_deref(), Some(t("cloud.personalAgent.startingVmChip")));
+        assert_eq!(
+            store.readiness_notice("proj-waking", CliAgentId::Codex),
+            tf(
+                "cloud.personalAgent.startingVmNotice",
+                &[("agent", Arg::Text("Codex".to_owned()))]
+            )
+        );
+    }
+
+    #[gpui::test]
+    fn install_cli_auto_wakes_paused_vm_on_409_and_retries_install(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let transport = ScriptedTransport::new(vec![
+            // 1. First install attempt hits 409 because VM auto-paused while idle.
+            Err(ServiceError::Status(409)),
+            // 2. Client automatically calls POST /personal-agent/open -> running.
+            Ok(serde_json::json!({
+                "personal_agent": {
+                    "id": "wb-personal-1",
+                    "state": "running",
+                    "operation": { "pending": false, "phase": "ready", "error": null }
+                }
+            })),
+            // 3. Client retries POST .../agents/codex/install -> succeeds.
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "auth_state": "needs_auth",
+                "models": []
+            })),
+            // 4. Refresh calls GET .../agents -> reports codex installed.
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "tier": 1,
+                    "installed": true,
+                    "installable": true,
+                    "auth_state": "needs_auth",
+                    "models": []
+                }]
+            })),
+            // 5. inspect_agent for installed codex.
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "auth_state": "needs_auth",
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["medium", "high"] }]
+            })),
+        ]);
+        let transport_ref = transport.clone();
+        let store = cx.update(|cx| global_personal_agent(cx));
+        store.update(cx, |s, cx| {
+            s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
+            s.seed_for_test("proj-409-install", sample_running_wb(), vec![], cx);
+            s.install_cli("proj-409-install", CliAgentId::Codex, cx);
+        });
+        cx.run_until_parked();
+
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-409-install").unwrap();
+            assert!(proj.last_error.is_none(), "unexpected error: {:?}", proj.last_error);
+            assert!(proj.discovered_cli(CliAgentId::Codex).is_some_and(|a| a.installed));
+        });
+        let paths = transport.paths.lock().unwrap();
+        assert_eq!(paths[0].1, "/projects/proj-409-install/workbench/personal-agent/agents/codex/install");
+        assert_eq!(paths[1].1, "/projects/proj-409-install/workbench/personal-agent/open");
+        assert_eq!(paths[2].1, "/projects/proj-409-install/workbench/personal-agent/agents/codex/install");
+    }
+
+    #[gpui::test]
+    fn refresh_agents_auto_wakes_paused_vm_on_409_and_recovers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let transport = ScriptedTransport::new(vec![
+            // 1. First discover hits 409 because VM auto-paused.
+            Err(ServiceError::Status(409)),
+            // 2. Client automatically wakes VM via POST /personal-agent/open.
+            Ok(serde_json::json!({
+                "personal_agent": {
+                    "id": "wb-personal-1",
+                    "state": "running",
+                    "operation": { "pending": false, "phase": "ready", "error": null }
+                }
+            })),
+            // 3. Client retries discover -> returns logged-in Codex.
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "tier": 1,
+                    "installed": true,
+                    "installable": true,
+                    "auth_state": "logged_in",
+                    "models": []
+                }]
+            })),
+            // 4. inspect_agent enriches models.
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "auth_state": "logged_in",
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["medium", "high"] }]
+            })),
+        ]);
+        let transport_ref = transport.clone();
+        let store = cx.update(|cx| global_personal_agent(cx));
+        store.update(cx, |s, cx| {
+            s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
+            s.seed_for_test("proj-409-refresh", sample_running_wb(), vec![], cx);
+            s.refresh_agents("proj-409-refresh", cx);
+        });
+        cx.run_until_parked();
+
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-409-refresh").unwrap();
+            assert!(proj.last_error.is_none(), "unexpected error: {:?}", proj.last_error);
+            assert!(proj.is_cli_logged_in(CliAgentId::Codex));
+        });
+    }
+
+    #[gpui::test]
+    fn start_oauth_login_auto_wakes_on_409_and_completes_via_proxy_absolute_uri(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        let probe = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let free_port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let transport = ScriptedTransport::new(vec![
+            // 1. start_auth hits 409 because VM auto-paused.
+            Err(ServiceError::Status(409)),
+            // 2. Transparent wake via POST /personal-agent/open.
+            Ok(serde_json::json!({
+                "personal_agent": {
+                    "id": "wb-personal-1",
+                    "state": "running",
+                    "operation": { "pending": false, "phase": "ready", "error": null }
+                }
+            })),
+            // 3. Retry start_auth succeeds with OpenAI-style 127.0.0.1 callback URL.
+            Ok(serde_json::json!({
+                "session_id": "sess-e2e-1",
+                "agent_id": "codex",
+                "auth_url": format!(
+                    "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A{free_port}%2Fauth%2Fcallback&state=st_e2e"
+                ),
+                "callback_port": free_port,
+                "mode": "loopback"
+            })),
+            // 4. complete_auth confirms logged_in.
+            Ok(serde_json::json!({
+                "status": "logged_in",
+                "agent_id": "codex",
+                "auth_state": "logged_in",
+                "exit_code": 0
+            })),
+            // 5. Post-login refresh_agents -> discover_agents.
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "tier": 1,
+                    "installed": true,
+                    "installable": true,
+                    "auth_state": "logged_in",
+                    "models": []
+                }]
+            })),
+            // 6. inspect_agent enriches Codex models.
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "auth_state": "logged_in",
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["medium", "high"] }]
+            })),
+        ]);
+
+        let browser_resp = Arc::new(std::sync::Mutex::new(String::new()));
+        let browser_resp_bg = browser_resp.clone();
+        let browser_handle = Arc::new(std::sync::Mutex::new(None));
+        let browser_handle_bg = browser_handle.clone();
+        let transport_ref = transport.clone();
+
+        let store = cx.update(|cx| global_personal_agent(cx));
+        store.update(cx, |s, cx| {
+            s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
+            s.set_browser_opener(Some(Arc::new(move |auth_url| {
+                assert!(auth_url.contains("auth.openai.com"));
+                let resp_slot = browser_resp_bg.clone();
+                let handle = std::thread::spawn(move || {
+                    // Simulate Chrome speculative preconnect + proxy absolute-form GET.
+                    let _idle_preconnect = TcpStream::connect(("127.0.0.1", free_port)).unwrap();
+                    let mut stream = TcpStream::connect(("127.0.0.1", free_port)).unwrap();
+                    let req = format!(
+                        "GET http://127.0.0.1:{free_port}/auth/callback?code=ac.1.e2e_ok&state=st_e2e HTTP/1.1\r\nHost: 127.0.0.1:{free_port}\r\n\r\n"
+                    );
+                    stream.write_all(req.as_bytes()).unwrap();
+                    let mut resp = String::new();
+                    let _ = stream.read_to_string(&mut resp);
+                    *resp_slot.lock().unwrap() = resp;
+                });
+                *browser_handle_bg.lock().unwrap() = Some(handle);
+                Ok(())
+            })));
+            s.seed_for_test("proj-oauth-e2e", sample_running_wb(), vec![sample_codex(false)], cx);
+            s.start_oauth_login("proj-oauth-e2e", CliAgentId::Codex, cx);
+        });
+
+        cx.run_until_parked();
+        if let Some(handle) = browser_handle.lock().unwrap().take() {
+            handle.join().unwrap();
+        }
+
+        let resp = browser_resp.lock().unwrap().clone();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "browser got: {resp}");
+        assert!(resp.contains("Signed in"), "browser got: {resp}");
+
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-oauth-e2e").unwrap();
+            assert!(proj.auth_in_flight.is_none());
+            assert!(proj.last_error.is_none(), "unexpected error: {:?}", proj.last_error);
+            assert!(proj.is_cli_logged_in(CliAgentId::Codex));
+        });
+    }
+
+    #[gpui::test]
+    fn start_oauth_login_surfaces_502_failure_and_clears_in_flight_state(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        let probe = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let free_port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let transport = ScriptedTransport::new(vec![
+            Ok(serde_json::json!({
+                "session_id": "sess-e2e-fail",
+                "agent_id": "codex",
+                "auth_url": format!(
+                    "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{free_port}%2Fauth%2Fcallback"
+                ),
+                "callback_port": free_port,
+                "mode": "loopback"
+            })),
+            Err(ServiceError::Status(502)),
+        ]);
+
+        let browser_resp = Arc::new(std::sync::Mutex::new(String::new()));
+        let browser_resp_bg = browser_resp.clone();
+        let browser_handle = Arc::new(std::sync::Mutex::new(None));
+        let browser_handle_bg = browser_handle.clone();
+        let transport_ref = transport.clone();
+
+        let store = cx.update(|cx| global_personal_agent(cx));
+        store.update(cx, |s, cx| {
+            s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
+            s.set_browser_opener(Some(Arc::new(move |_auth_url| {
+                let resp_slot = browser_resp_bg.clone();
+                let handle = std::thread::spawn(move || {
+                    let mut stream = TcpStream::connect(("127.0.0.1", free_port)).unwrap();
+                    stream
+                        .write_all(
+                            b"GET /auth/callback?code=bad_code&state=st HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                        )
+                        .unwrap();
+                    let mut resp = String::new();
+                    let _ = stream.read_to_string(&mut resp);
+                    *resp_slot.lock().unwrap() = resp;
+                });
+                *browser_handle_bg.lock().unwrap() = Some(handle);
+                Ok(())
+            })));
+            s.seed_for_test("proj-oauth-fail", sample_running_wb(), vec![sample_codex(false)], cx);
+            s.start_oauth_login("proj-oauth-fail", CliAgentId::Codex, cx);
+        });
+
+        cx.run_until_parked();
+        if let Some(handle) = browser_handle.lock().unwrap().take() {
+            handle.join().unwrap();
+        }
+
+        let resp = browser_resp.lock().unwrap().clone();
+        assert!(resp.starts_with("HTTP/1.1 502 Bad Gateway"), "browser got: {resp}");
+        assert!(resp.contains("Sign-in did not complete"), "browser got: {resp}");
+
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-oauth-fail").unwrap();
+            assert!(proj.auth_in_flight.is_none());
+            assert_eq!(proj.last_error.as_deref(), Some("Server returned HTTP 502"));
+            assert!(!proj.is_cli_logged_in(CliAgentId::Codex));
+        });
+    }
+
+    #[test]
+    fn issue_exec_ticket_with_wake_retries_once_after_409_and_flags_legacy_fallback_statuses() {
+        let transport = ScriptedTransport::new(vec![
+            Err(ServiceError::Status(409)),
+            Ok(serde_json::json!({
+                "personal_agent": { "id": "pa-1", "state": "running" }
+            })),
+            Ok(serde_json::json!({
+                "ticket": "p.sig",
+                "protocol": "puppyone.agent-exec.v1",
+                "ticket_protocol_prefix": "puppyone.agent-exec.ticket.",
+                "expires_at": 1_900_000_000
+            })),
+        ]);
+        let client = Client::new(transport.clone());
+        let ticket = issue_exec_ticket_with_wake(&client, "proj-wake", true).unwrap();
+        assert_eq!(ticket.protocol, "puppyone.agent-exec.v1");
+        assert!(should_fallback_to_legacy_http(&ServiceError::Status(404)));
+        assert!(should_fallback_to_legacy_http(&ServiceError::Status(405)));
+        assert!(should_fallback_to_legacy_http(&ServiceError::Status(503)));
+        assert!(!should_fallback_to_legacy_http(&ServiceError::Status(401)));
+        assert!(!should_fallback_to_legacy_http(&ServiceError::Status(403)));
+    }
+
+    #[test]
+    fn spawn_personal_byo_stream_turn_falls_back_cleanly_without_broker() {
+        let transport = ScriptedTransport::new(vec![Ok(serde_json::json!({
+            "run_id": "byo-legacy-1",
+            "status": "completed",
+            "text": "Legacy reply OK",
+            "exit_code": 0
+        }))]);
+        let client = Client::new(transport);
+        let mut handle = spawn_personal_byo_stream_turn(
+            None,
+            client,
+            "proj-legacy".into(),
+            true,
+            PersonalAgentRunRequest {
+                agent_id: CliAgentId::Codex,
+                prompt: "hello".into(),
+                model: None,
+                reasoning_effort: None,
+                cwd: None,
+                session_id: None,
+                run_id: Some("byo-legacy-1".into()),
+            },
+            None,
+        );
+        let update = handle.updates.recv_blocking().unwrap();
+        assert_eq!(
+            update,
+            RemoteByoUpdate::Completed {
+                text: "Legacy reply OK".into(),
+                provider_session_id: None,
+            }
+        );
+        assert!(handle.request_stop());
+    }
+
+    #[test]
+    fn open_and_discover_retry_transient_503_before_succeeding() {
+        let transport = ScriptedTransport::new(vec![
+            Err(ServiceError::Status(503)),
+            Ok(serde_json::json!({
+                "personal_agent": {
+                    "id": "wb-retry-1",
+                    "state": "running",
+                    "operation": { "pending": false, "phase": "ready", "error": null }
+                }
+            })),
+            Err(ServiceError::Status(503)),
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "installed": true,
+                    "auth_state": "logged_in",
+                    "models": []
+                }]
+            })),
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "installed": true,
+                "auth_state": "logged_in",
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["high"] }]
+            })),
+        ]);
+        let client = Client::new(transport);
+        let wb = open_and_wait_until_running(&client, "proj-503").unwrap();
+        assert!(wb.is_running());
+        let agents = discover_and_inspect_all(None, &client, "proj-503").unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].models.len(), 1);
+    }
+
+    #[test]
+    fn structured_personal_agent_errors_surface_code_stage_request_id_and_retry_policy() {
+        let req_id = crate::cloud::auth::model::RequestId::parse("req_diag_503").unwrap();
+        let detailed_503 = ServiceError::Detailed {
+            status: 503,
+            code: Some("personal_agent_connection_unavailable"),
+            stage: Some("connect"),
+            retryable: Some(true),
+            request_id: Some(req_id),
+        };
+        assert!(is_transient_open_error(&detailed_503));
+        assert!(!should_fallback_to_legacy_http(&detailed_503));
+        let formatted = format_api_error(detailed_503);
+        assert!(formatted.contains("HTTP 503"), "formatted: {formatted}");
+        assert!(
+            formatted.contains("personal_agent_connection_unavailable"),
+            "formatted: {formatted}"
+        );
+        assert!(formatted.contains("stage: connect"), "formatted: {formatted}");
+        assert!(formatted.contains("ref: req_diag_503"), "formatted: {formatted}");
+
+        // Non-retryable 503 (`personal_agent_thin_executor_unsupported`) stops open retries
+        // and triggers graceful legacy HTTP fallback instead.
+        let unsupported = ServiceError::Detailed {
+            status: 503,
+            code: Some("personal_agent_thin_executor_unsupported"),
+            stage: Some("exec_capabilities"),
+            retryable: Some(false),
+            request_id: Some(req_id),
+        };
+        assert!(!is_transient_open_error(&unsupported));
+        assert!(should_fallback_to_legacy_http(&unsupported));
+
+        // 409 Detailed error still triggers auto-wake conflict handling.
+        let not_running = ServiceError::Detailed {
+            status: 409,
+            code: Some("personal_agent_not_running"),
+            stage: Some("connect_worker_lost"),
+            retryable: Some(true),
+            request_id: Some(req_id),
+        };
+        assert!(is_not_running_conflict(&not_running));
+        let formatted_409 = format_api_error(not_running);
+        assert!(formatted_409.contains("stage: connect_worker_lost"));
+        assert!(formatted_409.contains("ref: req_diag_503"));
+    }
+
+    #[gpui::test]
+    fn device_code_oauth_polls_to_logged_in_shows_account_and_logout_wipes_cloud_state(
+        cx: &mut TestAppContext,
+    ) {
+        let transport = ScriptedTransport::new(vec![
+            // 1. POST .../auth/start { method: "device_code" }
+            Ok(serde_json::json!({
+                "session_id": "sess-dev-e2e",
+                "agent_id": "codex",
+                "mode": "device_code",
+                "auth_url": "https://auth.openai.com/codex/device",
+                "user_code": "N0MH-PGNC8",
+                "callback_port": null,
+                "expires_at": "2099-01-01T00:00:00Z"
+            })),
+            // 2. First GET .../auth/status -> pending
+            Ok(serde_json::json!({
+                "status": "pending",
+                "agent_id": "codex",
+                "mode": "device_code",
+                "auth_state": "needs_auth",
+                "auth_url": "https://auth.openai.com/codex/device",
+                "user_code": "N0MH-PGNC8"
+            })),
+            // 3. Second GET .../auth/status -> logged_in
+            Ok(serde_json::json!({
+                "status": "logged_in",
+                "agent_id": "codex",
+                "mode": "device_code",
+                "auth_state": "logged_in",
+                "account": { "label": "alice@puppyone.dev (Plus)", "email": "alice@puppyone.dev", "plan": "plus" }
+            })),
+            // 4. Post-login refresh_agents -> discover_agents
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "tier": 1,
+                    "installed": true,
+                    "installable": true,
+                    "auth_state": "logged_in",
+                    "auth_methods": ["device_code", "loopback"],
+                    "account": { "label": "alice@puppyone.dev (Plus)", "email": "alice@puppyone.dev", "plan": "plus" },
+                    "models": []
+                }]
+            })),
+            // 5. Post-login inspect_agent
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "account": { "label": "alice@puppyone.dev (Plus)", "email": "alice@puppyone.dev", "plan": "plus" },
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["medium", "high"], "default_reasoning": "high", "is_default": true }]
+            })),
+            // 6. POST .../auth/logout
+            Ok(serde_json::json!({
+                "status": "logged_out",
+                "agent_id": "codex",
+                "auth_state": "needs_auth"
+            })),
+        ]);
+        let opened_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let opened_clone = opened_urls.clone();
+        let store = cx.new(|_| PersonalAgentStore::default());
+        let transport_clone = transport.clone();
+        store.update(cx, |s, cx| {
+            s.set_client_factory(Some(Arc::new(move || {
+                Some(Client::new(transport_clone.clone()))
+            })));
+            s.set_browser_opener(Some(Arc::new(move |url| {
+                opened_clone.lock().unwrap().push(url.to_owned());
+                Ok(())
+            })));
+            s.seed_for_test("proj-dev-e2e", sample_running_wb(), vec![sample_codex(false)], cx);
+            s.start_oauth_login_with_method(
+                "proj-dev-e2e",
+                CliAgentId::Codex,
+                CloudCliAuthMethod::DeviceCode,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        // Device-code login finished: verification page opened, account & live models loaded.
+        assert_eq!(
+            opened_urls.lock().unwrap().as_slice(),
+            ["https://auth.openai.com/codex/device"]
+        );
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-dev-e2e").unwrap();
+            assert!(proj.auth_in_flight.is_none());
+            assert!(proj.last_error.is_none());
+            assert!(proj.is_cli_logged_in(CliAgentId::Codex));
+            let notice = build_cloud_menu_notice("proj-dev-e2e", Some(CliAgentId::Codex), proj, &store)
+                .unwrap();
+            assert_eq!(notice.selector, "cloud-byo-ready");
+            assert_eq!(
+                notice.footer_account.as_deref(),
+                Some("Cloud VM · alice@puppyone.dev (Plus)")
+            );
+            assert!(notice.footer_action_label.is_some());
+        });
+
+        // Sign out wipes only the Cloud VM CLI credentials & restores Sign-in buttons.
+        store.update(cx, |s, cx| {
+            s.logout_cli("proj-dev-e2e", CliAgentId::Codex, cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-dev-e2e").unwrap();
+            assert!(proj.logging_out.is_none());
+            assert!(!proj.is_cli_logged_in(CliAgentId::Codex));
+            let notice = build_cloud_menu_notice("proj-dev-e2e", Some(CliAgentId::Codex), proj, &store)
+                .unwrap();
+            assert_eq!(notice.selector, "cloud-byo-sign-in");
+            assert!(notice.action_label.is_some());
+            assert!(notice.secondary_action_label.is_some());
         });
     }
 }

@@ -153,12 +153,39 @@ pub fn workbench_code(code: &str) -> Option<&'static str> {
     kept.insert(interned);
     Some(interned)
 }
+/// Allowlisted Personal BYO Agent refusal namespace (`^personal_agent_[a-z_]{1,80}$`),
+/// interned boundedly like [`workbench_code`] so diagnostics stay `Copy` and
+/// structured while rejecting arbitrary server prose.
+pub fn personal_agent_code(code: &str) -> Option<&'static str> {
+    let tail = code.strip_prefix("personal_agent_")?;
+    if tail.is_empty()
+        || tail.len() > 80
+        || !tail.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    {
+        return None;
+    }
+    static KEPT: std::sync::Mutex<Option<std::collections::HashSet<&'static str>>> =
+        std::sync::Mutex::new(None);
+    let mut kept = KEPT.lock().ok()?;
+    let kept = kept.get_or_insert_with(Default::default);
+    if let Some(known) = kept.get(code) {
+        return Some(known);
+    }
+    if kept.len() >= 128 {
+        return None;
+    }
+    let interned: &'static str = Box::leak(code.to_owned().into_boxed_str());
+    kept.insert(interned);
+    Some(interned)
+}
+
 /// The codes a diagnostic may name: the allowlist, client transport/protocol
-/// codes, and the workspace's own `workbench_*` namespace.
+/// codes, and the workspace's own `workbench_*` / `personal_agent_*` namespaces.
 pub(super) fn diagnostic_code(code: &str) -> Option<&'static str> {
     allowlisted(code)
         .or_else(|| CLIENT_DIAGNOSTICS.iter().copied().find(|r| *r == code))
         .or_else(|| workbench_code(code))
+        .or_else(|| personal_agent_code(code))
 }
 /// The workspace's own refusals the file provider tells apart
 /// (`ServiceCode`), as the opening reads them.
