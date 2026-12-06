@@ -3,7 +3,7 @@
 use super::agent_history_presentation::agent_history_notice;
 use super::agent_panel_presentation::{readiness_status_code, session_status_code};
 use crate::agent::contract::display_state::{
-    is_placeholder_session_title, session_title_from_prompt,
+    clean_provisional_title, is_placeholder_session_title,
 };
 use crate::agent::contract::dto::{
     Approval, Capability, DraftReference, Model, PromptMention, Question,
@@ -34,6 +34,10 @@ pub struct AgentChatViewOptions {
     pub compute_ready: bool,
     pub compute_access_required: Option<String>,
     pub preferences_ready: bool,
+    /// True when the tab was created for an explicit runtime/session via
+    /// `AgentBenchLauncher` (`BoundNew` / `BoundSaved`). A runtime-locked tab
+    /// never falls back to the legacy in-panel `"Start with an Agent"` chooser.
+    pub runtime_locked: bool,
 }
 
 /// `deriveAgentChatRuntime(...)`.
@@ -123,13 +127,24 @@ pub fn derive_agent_chat_runtime(
         })
         .map(|entry| &entry.descriptor);
     let runtime = session_runtime.or(inspection_runtime).or(catalog_runtime);
-    // A direct recipe remains bound even when its runtime needs setup. Only
-    // the chooser filters not-installed runtimes from subsequent selection.
-    let agent_runtime_selected = list_agent_runtimes(inspection).iter().any(|entry| {
-        let id = entry.descriptor.id.as_str();
-        state.selected_runtime_id.as_deref() == Some(id)
-            && (state.session.is_some() || !hidden_runtime_ids.iter().any(|hidden| hidden == id))
+    // A direct recipe or bound active session remains bound even when its
+    // runtime needs setup or inspection was scoped. Only the unbound chooser
+    // filters not-installed/hidden runtimes from subsequent selection.
+    let session_matches_selected = state.session.as_ref().is_some_and(|s| {
+        let session_rt = s
+            .runtime_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .or_else(|| (!s.provider.is_empty()).then_some(s.provider.as_str()));
+        state.selected_runtime_id.is_some() && session_rt == state.selected_runtime_id.as_deref()
     });
+    let agent_runtime_selected = session_matches_selected
+        || list_agent_runtimes(inspection).iter().any(|entry| {
+            let id = entry.descriptor.id.as_str();
+            state.selected_runtime_id.as_deref() == Some(id)
+                && (state.session.is_some()
+                    || !hidden_runtime_ids.iter().any(|hidden| hidden == id))
+        });
     let runtime_icon_key = state
         .selected_runtime_id
         .as_ref()
@@ -218,8 +233,10 @@ pub fn derive_agent_chat_view_model(
         composer_placeholder: composer_placeholder(state, &runtime, &activity, &policy),
         composer_disabled: composer_disabled(state, &activity, &policy),
         show_ready_empty_state: show_ready_empty_state(state, &activity, &policy),
-        show_runtime_launcher: state.initialized
+        show_runtime_launcher: !options.runtime_locked
+            && state.initialized
             && state.inspection.is_some()
+            && state.session.is_none()
             && !runtime.agent_runtime_selected
             && !activity.loading
             && !activity.failed,
@@ -474,7 +491,7 @@ fn derive_presentation(
             .find(|m| m.role == "user")
             .map(|m| m.text.as_str())
             .or(state.pending_prompt.as_deref())
-            .and_then(session_title_from_prompt)
+            .and_then(clean_provisional_title)
     };
     let title = match session_title {
         Some(title) if is_placeholder_session_title(&title, &runtime.runtime_label) => {

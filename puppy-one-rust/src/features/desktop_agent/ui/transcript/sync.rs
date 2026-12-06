@@ -29,10 +29,11 @@ impl TranscriptView {
         let layout =
             build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
         m.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
+        let previous_parts = Arc::clone(&m.parts);
         let tail = live_tail(&m.input);
         let history_notice = agent_history_notice(&m.input.projection);
-        m.parts = timeline.parts;
-        m.rows = rows;
+        m.parts = Arc::new(timeline.parts);
+        m.rows = Arc::new(rows);
         // Capture wall-clock send time once per optimistic pending submission so
         // its hover timestamp appears immediately without churning row hashes.
         let m = &mut *m;
@@ -96,7 +97,7 @@ impl TranscriptView {
         }
         let previous = std::mem::take(&mut m.row_signatures);
         let changed = next != previous;
-        let added = next.len().saturating_sub(previous.len());
+        let mut reset_conversation = false;
         if changed {
             // Preserve cached row heights and scroll position whenever rows
             // share a leading ID prefix (including when trailing `live-tail`
@@ -107,9 +108,15 @@ impl TranscriptView {
                 .take_while(|(a, b)| a.0 == b.0)
                 .count();
             if common_prefix == 0 && !previous.is_empty() && !next.is_empty() {
+                reset_conversation = true;
                 self.list.reset(next.len());
                 self.selection.invalidate_cached_rows();
                 m.language_latch.clear();
+                m.stream_text.clear();
+                m.reveal_states.clear();
+                m.unread_parts.clear();
+                self.scroll.clear_unread();
+                m.unread_epoch = self.scroll.unread_epoch();
                 m.copied_part = None;
                 self.copied_reset = None;
                 m.pending_times.clear();
@@ -141,21 +148,50 @@ impl TranscriptView {
         }
         let has_rows = !m.rows.is_empty();
         self.scroll.set_has_rows(has_rows);
-        if !self.following() && (added > 0 || changed) {
-            let next_unread = (self.scroll.unread() + added.max(1)).min(99);
-            self.scroll.set_unread(next_unread);
+        // Sync unread state cleanly with wheel-triggered clears without touching
+        // `TranscriptView` inside the scroll handler.
+        let bridge_epoch = self.scroll.unread_epoch();
+        if bridge_epoch != m.unread_epoch {
+            m.unread_parts.clear();
+            m.unread_epoch = bridge_epoch;
+        }
+        if !self.following() && changed && !reset_conversation && !previous.is_empty() {
+            for row in m.rows.iter() {
+                if row.row.kind == TURN_LIVE_KIND {
+                    continue;
+                }
+                for part_id in &row.part_ids {
+                    let Some(curr) = m.parts.get(part_id) else {
+                        continue;
+                    };
+                    let materialized = match previous_parts.get(part_id) {
+                        None => true,
+                        Some(prev) => {
+                            curr.text.len() > prev.text.len()
+                                || curr.output.len() > prev.output.len()
+                                || curr.status != prev.status
+                        }
+                    };
+                    if materialized {
+                        m.unread_parts.insert(part_id.clone());
+                    }
+                }
+            }
+            self.scroll.set_unread(m.unread_parts.len().min(99));
         }
         m.row_signatures = next;
         if self.following() && changed {
+            m.unread_parts.clear();
             self.scroll.clear_unread();
+            m.unread_epoch = self.scroll.unread_epoch();
             self.list.scroll_to_end();
         }
         changed
     }
 
     fn sync_selection_row_source(&self, m: &TranscriptModel) {
-        let rows = Arc::new(m.rows.clone());
-        let parts = Arc::new(m.parts.clone());
+        let rows = Arc::clone(&m.rows);
+        let parts = Arc::clone(&m.parts);
         let count = rows.len();
         self.selection.set_row_source(count, move |index| {
             let row = rows.get(index)?;
@@ -250,10 +286,6 @@ impl TranscriptModel {
                     hasher.update(part.status.as_bytes());
                     hasher.update(&part.updated_sequence.unwrap_or(part.sequence).to_le_bytes());
                 }
-            }
-            if row.row.kind == TURN_LIVE_KIND {
-                let tenths = (crate::clock::now_ms() / 100) as i64;
-                hasher.update(&tenths.to_le_bytes());
             }
         }
         hasher.finalize()

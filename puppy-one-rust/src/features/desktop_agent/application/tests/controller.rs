@@ -1884,3 +1884,136 @@ fn seeds_initial_prompt_survives_echo_and_disarms_on_manual_edit() {
         controller.dispose(false);
     });
 }
+
+#[test]
+fn bound_new_tab_retry_never_resumes_unrelated_session_and_bound_saved_reopens_exact_session() {
+    run(async {
+        let f = bridge_fixture(json!({}));
+        let codex_entry = json!({
+            "descriptor": {
+                "id": "codex",
+                "displayName": "Codex",
+                "iconKey": "codex",
+            },
+            "readiness": {
+                "runtimeId": "codex",
+                "provider": "codex",
+                "status": "ready",
+                "code": "READY",
+                "message": "Ready",
+                "selectable": true,
+            }
+        });
+        f.bridge.resolve(
+            "discoverAgentRuntimes",
+            json!({
+                "runtimes": [codex_entry],
+                "selectedRuntimeId": "codex",
+                "runtime": codex_entry["descriptor"],
+                "readiness": codex_entry["readiness"],
+                "account": null,
+                "providers": [],
+                "models": [{ "model": "gpt-5" }],
+                "modes": [],
+                "commands": [],
+                "capabilities": capabilities(&json!({})),
+                "warnings": [],
+            }),
+        );
+        let controller = f.controller();
+        assert!(!controller.binding_locked());
+        assert!(controller.initialize_for_runtime("codex").await.expect("init"));
+        assert!(controller.binding_locked());
+        assert_eq!(f.bridge.count("resumeAgentSession"), 0);
+
+        // Clicking Retry / Refresh on a BoundNew Codex tab re-discovers Codex
+        // without EVER calling resumeAgentSession(sessionId: None).
+        controller.retry_or_refresh(true).await.expect("retry");
+        assert_eq!(
+            f.bridge.count("resumeAgentSession"),
+            0,
+            "BoundNew tab retry must never hijack another session via resumeAgentSession"
+        );
+        assert_eq!(
+            f.bridge.last_call("discoverAgentRuntimes"),
+            Some(json!({ "rootPath": ROOT, "runtimeId": "codex", "refresh": true }))
+        );
+
+        // A BoundSaved tab retrying reopens ONLY its exact (sessionId, runtimeId).
+        let claude_entry = json!({
+            "descriptor": {
+                "id": "claude",
+                "displayName": "Claude Agent",
+                "iconKey": "claude",
+            },
+            "readiness": {
+                "runtimeId": "claude",
+                "provider": "claude",
+                "status": "ready",
+                "code": "READY",
+                "message": "Ready",
+                "selectable": true,
+            }
+        });
+        f.bridge.resolve(
+            "discoverAgentRuntimes",
+            json!({
+                "runtimes": [claude_entry],
+                "selectedRuntimeId": "claude",
+                "runtime": claude_entry["descriptor"],
+                "readiness": claude_entry["readiness"],
+                "account": null,
+                "providers": [],
+                "models": [{ "model": "default" }],
+                "modes": [],
+                "commands": [],
+                "capabilities": capabilities(&json!({})),
+                "warnings": [],
+            }),
+        );
+        let claude_snap = json!({
+            "session": {
+                "id": "claude-saved-1",
+                "runtimeId": "claude",
+                "provider": "claude",
+                "title": "再换一个稍微大点的题",
+                "runtime": claude_entry["descriptor"],
+            },
+            "runtime": claude_entry["descriptor"],
+            "models": [{ "model": "default" }],
+            "display": { "version": 1, "sequence": 0, "messages": [], "activities": [], "approvals": [], "questions": [] },
+            "control": { "connection": { "status": "connected" }, "execution": { "status": "idle", "certainty": "confirmed" }, "interaction": { "approvals": [], "questions": [] }, "commands": {} },
+        });
+        f.bridge.resolve(
+            "openAgentSession",
+            json!({ "status": "opened", "snapshot": claude_snap }),
+        );
+        assert!(
+            controller
+                .open_saved_session("claude-saved-1", "claude")
+                .await
+                .expect("open saved")
+        );
+        assert_eq!(
+            controller.get_snapshot().selected_runtime_id.as_deref(),
+            Some("claude")
+        );
+        let opens_before = f.bridge.count("openAgentSession");
+        controller.retry_or_refresh(true).await.expect("retry saved");
+        assert_eq!(f.bridge.count("openAgentSession"), opens_before + 1);
+        assert_eq!(
+            f.bridge.last_call("openAgentSession"),
+            Some(json!({
+                "rootPath": ROOT,
+                "sessionId": "claude-saved-1",
+                "runtimeId": "claude",
+            }))
+        );
+        assert_eq!(
+            f.bridge.count("closeAgentSession"),
+            0,
+            "reopening the same session_id on retry must not close it first"
+        );
+        controller.dispose(false);
+    });
+}

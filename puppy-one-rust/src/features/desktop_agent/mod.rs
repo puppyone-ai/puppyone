@@ -49,7 +49,7 @@ pub use ui::agent_chat_view_model::AgentChatViewModel;
 pub use ui::agent_theme::AgentTheme;
 pub use ui::composer::{ComposerEvent, ComposerInput, ComposerView, can_submit, mime_for};
 pub use ui::docks::{DockEvent, DocksInput, DocksView};
-pub use ui::elements::{ButtonTone, agent_button, mention_chip};
+pub use ui::elements::{ButtonTone, agent_button, effort_label, mention_chip};
 pub use ui::empty_state::EmptyStateView;
 pub use ui::panel::{
     AgentChatTabPresentation, SeededAttachment, SeededPromptSegment, SeededSubmission,

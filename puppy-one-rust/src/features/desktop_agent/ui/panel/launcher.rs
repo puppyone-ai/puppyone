@@ -105,7 +105,7 @@ impl AgentChatTabPanel {
                                     .cursor(theme::clickable_cursor())
                                     .hover(move |s| s.bg(a.row_hover))
                                     .on_click(cx.listener(|s, _, _, cx| {
-                                        drop(s.controller.initialize(true));
+                                        drop(s.controller.refresh_full_catalog());
                                         cx.notify();
                                     }))
                                     .child(

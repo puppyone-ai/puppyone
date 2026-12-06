@@ -118,6 +118,7 @@ pub(super) fn table(
         header_size,
         body_size,
         scale_factor,
+        cx.streaming_ephemeral,
         |head_plain, rows_plain| {
             let fallbacks = Some(crate::ui::fonts::fallbacks(
                 crate::typography::fonts::Category::Sans,

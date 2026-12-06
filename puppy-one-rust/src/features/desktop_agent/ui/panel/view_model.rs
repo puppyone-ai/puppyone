@@ -19,6 +19,7 @@ pub(super) struct ChatPolicy<'a> {
     pub payments: bool,
     pub compute_access_prompt: bool,
     pub routing: &'a AgentRouting,
+    pub runtime_locked: bool,
 }
 
 pub(super) fn chat_view_model(
@@ -44,6 +45,7 @@ pub(super) fn chat_view_model(
             compute_ready: compute.ready,
             compute_access_required: compute.access_required.map(str::to_string),
             preferences_ready,
+            runtime_locked: policy.runtime_locked,
         },
     )
 }
@@ -64,6 +66,7 @@ pub fn default_chat_view_model(
             payments: false,
             compute_access_prompt: false,
             routing: &AgentRouting::default(),
+            runtime_locked: false,
         },
     )
 }

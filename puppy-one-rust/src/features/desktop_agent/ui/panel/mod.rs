@@ -359,6 +359,7 @@ impl AgentChatTabPanel {
                 payments: self.payments,
                 compute_access_prompt: self.compute_access_prompt,
                 routing: &self.routing,
+                runtime_locked: self.controller.binding_locked(),
             },
         )
     }
@@ -369,9 +370,9 @@ impl AgentChatTabPanel {
         let view = self.view_model(&state);
         self.sync_composer(&state, &view, window, cx);
         // `useAgentRoutingPreferences`: the command target initializes its
-        // controller.
+        // controller respecting its explicit `SessionBindingMode`.
         if self.command_target && !state.initialized && state.phase == AgentControllerPhase::Idle {
-            drop(self.controller.initialize(false));
+            drop(self.controller.retry_or_refresh(false));
         }
         self.apply_routing_preferences(cx);
         let state = self.state();

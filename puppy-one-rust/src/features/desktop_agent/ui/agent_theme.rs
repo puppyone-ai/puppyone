@@ -92,12 +92,7 @@ impl AgentTheme {
             control_surface,
             code_header_surface: crate::theme::alpha(control_surface, 0.3),
             // The composer shares the chat session's own ground (`canvas`) inside
-            // its border, stronger while focused; sent prompts are borderless.
-            // In the ADE View the chat leads, so the eye goes to the composer
-            // first, then the person's own messages, and only then the sidebar's
-            // selection: the darker edge at rest as while focused (the strong
-            // border read too faint), and prompts clearly filled, a step above
-            // the sidebar's selected row. The IDE View's side chat stays quiet.
+            // its border across both light and dark themes.
             composer_surface: canvas,
             composer_border: if t.agent_stage {
                 ade_composer_edge
@@ -112,11 +107,10 @@ impl AgentTheme {
             // Clearly softer than secondary controls (`This Mac`, model picker)
             // so empty prompt placeholders recede calmly without losing legibility.
             composer_placeholder: mix(t.subtle, canvas, 0.76),
-            // One whisper-quiet neutral tint shared by user bubbles, fenced
-            // code blocks, inline code, and selected ask-dock options. Derived
-            // from the sidebar↔canvas hue family (softer than sidebar) so blocks
-            // recede calmly instead of competing with the prose.
-            user_message_surface: Self::chat_tint(t, canvas, text),
+            // Distinct neutral pill for the person's own sent messages so
+            // self-authored turns stand out immediately from assistant prose
+            // and quieter code/tool blocks across light and dark themes.
+            user_message_surface: Self::user_bubble_surface(t, canvas, text),
             inline_code_surface: Self::chat_tint(t, canvas, text),
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
@@ -163,8 +157,16 @@ impl AgentTheme {
         }
     }
 
+    /// Clearly legible neutral pill fill for the person's own sent messages
+    /// (~-17–18/255 in light, ~+19–23/255 in dark), derived directly from the
+    /// active theme's `text`/`canvas` hue family so user turns never wash out
+    /// into the background.
+    fn user_bubble_surface(t: &Theme, canvas: Rgba, text: Rgba) -> Rgba {
+        mix(text, canvas, if t.dark { 0.10 } else { 0.085 })
+    }
+
     /// Whisper-quiet neutral tint in the sidebar's exact hue family so code
-    /// blocks, inline code, and user bubbles sit gently on the chat canvas
+    /// blocks, inline code, and tool cards sit gently on the chat canvas
     /// without jumping out.
     fn chat_tint(t: &Theme, canvas: Rgba, text: Rgba) -> Rgba {
         let sidebar_step = ((t.sidebar.r - canvas.r).abs()
@@ -203,8 +205,8 @@ mod tests {
         // (`#F4F4F4` on `#FAFAFA`), never darker than the sidebar.
         let light = pack_theme("default.neutral", false).with_agent_stage(true);
         let light_a = AgentTheme::new(&light);
-        assert_eq!(light_a.user_message_surface, light_a.code_surface);
         assert_eq!(light_a.inline_code_surface, light_a.code_surface);
+        assert_eq!(light_a.tool_card_surface, light_a.code_surface);
         assert_eq!(light_a.code_surface, light.sidebar);
         let light_step = (lum(light_a.code_surface) - lum(light_a.canvas)).abs();
         assert!(
@@ -215,8 +217,8 @@ mod tests {
         // Dark ADE Neutral sits in the sidebar family, slightly quieter than sidebar.
         let dark = pack_theme("default.neutral", true).with_agent_stage(true);
         let dark_a = AgentTheme::new(&dark);
-        assert_eq!(dark_a.user_message_surface, dark_a.code_surface);
         assert_eq!(dark_a.inline_code_surface, dark_a.code_surface);
+        assert_eq!(dark_a.tool_card_surface, dark_a.code_surface);
         let dark_step = (lum(dark_a.code_surface) - lum(dark_a.canvas)).abs();
         let dark_sidebar_step = (lum(dark.sidebar) - lum(dark.canvas)).abs();
         assert!(
@@ -224,8 +226,8 @@ mod tests {
             "dark ADE chat tint must sit gently between canvas and sidebar: tint_step={dark_step:.4} sidebar_step={dark_sidebar_step:.4}"
         );
 
-        // Across all built-in theme packs and both ADE/IDE views, chat tint
-        // stays unified, gently visible, and never harsh.
+        // Across all built-in theme packs and both ADE/IDE views, code/tool
+        // tint stays unified, gently visible, and never harsh.
         for pack in [
             "default.neutral",
             "default.warm",
@@ -237,8 +239,8 @@ mod tests {
                 for agent_stage in [false, true] {
                     let t = pack_theme(pack, dark).with_agent_stage(agent_stage);
                     let a = AgentTheme::new(&t);
-                    assert_eq!(a.user_message_surface, a.code_surface);
                     assert_eq!(a.inline_code_surface, a.code_surface);
+                    assert_eq!(a.tool_card_surface, a.code_surface);
                     let step = (lum(a.code_surface) - lum(a.canvas)).abs();
                     assert!(
                         step > 0.015 && step < 0.045,
@@ -250,41 +252,71 @@ mod tests {
     }
 
     #[test]
-    fn composer_surface_matches_chat_canvas_across_polarities_and_views() {
-        for agent_stage in [false, true] {
-            let dark = pack_theme("default-neutral", true).with_agent_stage(agent_stage);
-            let dark_agent = AgentTheme::new(&dark);
-            assert_eq!(
-                dark_agent.composer_surface,
-                dark.agent(),
-                "dark composer surface must match chat canvas (agent_stage={agent_stage})"
-            );
-            let dark_lum = (dark_agent.composer_surface.r
-                + dark_agent.composer_surface.g
-                + dark_agent.composer_surface.b)
-                / 3.;
-            assert!(
-                dark_lum < 0.25,
-                "dark composer surface must stay dark, got {:?}",
-                dark_agent.composer_surface
-            );
+    fn user_message_surface_stands_clearly_apart_from_canvas_and_code_blocks() {
+        let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                for agent_stage in [false, true] {
+                    let t = pack_theme(pack, dark).with_agent_stage(agent_stage);
+                    let a = AgentTheme::new(&t);
+                    let bubble_step = (lum(a.user_message_surface) - lum(a.canvas)).abs();
+                    let code_step = (lum(a.code_surface) - lum(a.canvas)).abs();
+                    assert!(
+                        bubble_step >= 0.060 && bubble_step <= 0.110,
+                        "user bubble must read clearly on canvas ({pack}, dark={dark}, agent_stage={agent_stage}): step={bubble_step:.4}"
+                    );
+                    assert!(
+                        bubble_step > code_step + 0.020,
+                        "user bubble must stand out more clearly than quiet code blocks ({pack}, dark={dark}, agent_stage={agent_stage}): bubble={bubble_step:.4} code={code_step:.4}"
+                    );
+                }
+            }
+        }
+    }
 
-            let light = pack_theme("default-neutral", false).with_agent_stage(agent_stage);
-            let light_agent = AgentTheme::new(&light);
-            assert_eq!(
-                light_agent.composer_surface,
-                light.agent(),
-                "light composer surface must match chat canvas (agent_stage={agent_stage})"
-            );
-            let light_lum = (light_agent.composer_surface.r
-                + light_agent.composer_surface.g
-                + light_agent.composer_surface.b)
-                / 3.;
-            assert!(
-                light_lum > 0.85,
-                "light composer surface must stay light, got {:?}",
-                light_agent.composer_surface
-            );
+    #[test]
+    fn composer_surface_matches_chat_canvas_across_polarities_and_views() {
+        let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for agent_stage in [false, true] {
+                let dark = pack_theme(pack, true).with_agent_stage(agent_stage);
+                let dark_agent = AgentTheme::new(&dark);
+                assert_eq!(
+                    dark_agent.composer_surface,
+                    dark.agent(),
+                    "dark composer surface must match chat canvas ({pack}, agent_stage={agent_stage})"
+                );
+                let dark_lum = lum(dark_agent.composer_surface);
+                assert!(
+                    dark_lum < 0.25,
+                    "dark composer surface must stay dark ({pack}, agent_stage={agent_stage}): lum={dark_lum:.4}"
+                );
+
+                let light = pack_theme(pack, false).with_agent_stage(agent_stage);
+                let light_agent = AgentTheme::new(&light);
+                assert_eq!(
+                    light_agent.composer_surface,
+                    light.agent(),
+                    "light composer surface must match chat canvas ({pack}, agent_stage={agent_stage})"
+                );
+                let light_lum = lum(light_agent.composer_surface);
+                assert!(
+                    light_lum > 0.85,
+                    "light composer surface must stay light ({pack}, agent_stage={agent_stage}): lum={light_lum:.4}"
+                );
+            }
         }
     }
 

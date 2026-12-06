@@ -125,7 +125,7 @@ impl AgentChatTabPanel {
             )
             .debug_selector(move || retry_selector)
             .on_click(cx.listener(|s, _, _, cx| {
-                drop(s.controller.initialize(true));
+                drop(s.controller.retry_or_refresh(true));
                 cx.notify();
             }));
             items.push(

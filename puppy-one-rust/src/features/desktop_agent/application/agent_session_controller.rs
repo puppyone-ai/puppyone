@@ -32,8 +32,8 @@ use super::ui_runtime::{Task, UiRuntime, detach, launch, random_uuid, resolved, 
 use crate::agent::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
 use crate::agent::contract::dto::{
-    AgentProjection, Capability, DraftReference, Model, PromptMention, Receipt, RuntimeInspection,
-    SessionSnapshot,
+    AgentProjection, Capability, DraftReference, Model, PromptMention, Receipt, RuntimeCatalogEntry,
+    RuntimeInspection, RuntimeReadiness, SessionSnapshot,
 };
 use crate::agent::contract::protocol::{
     AgentOperation, ApprovalDecision, CloseSession, CommandPreconditions, CreateSession,
@@ -255,6 +255,28 @@ pub struct DisplayDraft {
 #[derive(Clone)]
 pub struct AgentSessionController(Rc<Inner>);
 
+/// Explicit session binding contract for an [`AgentSessionController`] tab
+/// (`src/app/ARCHITECTURE.md` §1.6).
+///
+/// Prevents multi-card ADE workspaces (where every `This Mac` card shares
+/// `$HOME`) from ever adopting another tab's live or retired session on retry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum SessionBindingMode {
+    /// Standalone / legacy unbound controller (e.g. unit tests).
+    #[default]
+    Unbound,
+    /// Explicitly created for a fresh chat on `runtime_id`. Retries re-discover
+    /// `runtime_id` with `restore_latest = false` and prepare a fresh session —
+    /// never calling `resume_session(session_id: None)`.
+    BoundNew { runtime_id: String },
+    /// Explicitly bound to one persisted `(session_id, runtime_id)` pair.
+    /// Retries and reconnects reopen only this exact session.
+    BoundSaved {
+        session_id: String,
+        runtime_id: String,
+    },
+}
+
 struct Inner {
     workspace_root: String,
     bridge_provider: AgentClientProvider,
@@ -274,6 +296,7 @@ struct Inner {
     stop_scope: ManagedOperationScope,
     next_task: Cell<u64>,
     initial_auto_submit_armed: Cell<bool>,
+    binding: RefCell<SessionBindingMode>,
 }
 
 fn upgrade(weak: &Weak<Inner>) -> AgentResult<Rc<Inner>> {
@@ -399,6 +422,7 @@ impl AgentSessionController {
                 stop_scope: ManagedOperationScope::new(),
                 next_task: Cell::new(0),
                 initial_auto_submit_armed: Cell::new(false),
+                binding: RefCell::new(SessionBindingMode::Unbound),
             }
         });
         inner.session_replica.connect();
@@ -439,6 +463,32 @@ impl AgentSessionController {
 
     pub fn initialize(&self, refresh: bool) -> Task<AgentResult<()>> {
         self.0.initialize_runtime(refresh, true)
+    }
+
+    /// True once this controller is explicitly locked to a runtime/session
+    /// (`BoundNew` or `BoundSaved`), meaning the tab must never fall back to
+    /// the legacy in-panel `"Start with an Agent"` chooser or adopt another
+    /// tab's workspace session on retry.
+    pub fn binding_locked(&self) -> bool {
+        !matches!(&*self.0.binding.borrow(), SessionBindingMode::Unbound)
+    }
+
+    /// Retries or refreshes this tab strictly respecting its explicit
+    /// [`SessionBindingMode`] (`src/app/ARCHITECTURE.md` §1.6):
+    /// - `BoundNew { runtime_id }`: re-discovers `runtime_id` with
+    ///   `restore_latest = false` so a fresh Codex/Claude tab never steals
+    ///   another card's live or persisted session.
+    /// - `BoundSaved { session_id, runtime_id }`: reopens ONLY that exact
+    ///   `(session_id, runtime_id)`.
+    /// - `Unbound`: falls back to legacy `initialize_runtime(refresh, true)`.
+    pub fn retry_or_refresh(&self, refresh: bool) -> Task<AgentResult<()>> {
+        self.0.retry_or_refresh(refresh)
+    }
+
+    /// Explicit full-catalog discovery (`runtime_id = None`) used only by the
+    /// standalone unbound launcher's Scan Again button.
+    pub fn refresh_full_catalog(&self) -> Task<AgentResult<()>> {
+        self.0.refresh_full_catalog()
     }
 
     #[cfg(feature = "dev-capture")]
@@ -786,6 +836,9 @@ impl Inner {
         if runtime_id.is_empty() {
             return resolved(Ok(false));
         }
+        *self.binding.borrow_mut() = SessionBindingMode::BoundNew {
+            runtime_id: runtime_id.to_string(),
+        };
         let inner = self.clone();
         let runtime_id = runtime_id.to_string();
         let pending = self
@@ -947,6 +1000,9 @@ impl Inner {
         let runtime_id = runtime_id.to_string();
         start(&self.runtime, async move {
             rotate.await;
+            *inner.binding.borrow_mut() = SessionBindingMode::BoundNew {
+                runtime_id: runtime_id.clone(),
+            };
             inner.patch(plan.patch);
             let result: AgentResult<bool> = async {
                 if let Some(session_id) = plan.session_id {
@@ -987,6 +1043,15 @@ impl Inner {
         session_id: &str,
         runtime_id: &str,
     ) -> Task<AgentResult<bool>> {
+        self.open_saved_session_inner(session_id, runtime_id, false)
+    }
+
+    fn open_saved_session_inner(
+        self: &Rc<Self>,
+        session_id: &str,
+        runtime_id: &str,
+        refresh_discovery: bool,
+    ) -> Task<AgentResult<bool>> {
         if self.read(|state| state.running_turn_id().is_some()) {
             self.patch(StatePatch::new().error(Some(create_agent_error("active-turn", None))));
             return resolved(Ok(false));
@@ -1014,6 +1079,10 @@ impl Inner {
         let inner = self.clone();
         let session_id = session_id.to_string();
         let runtime_id = runtime_id.to_string();
+        *self.binding.borrow_mut() = SessionBindingMode::BoundSaved {
+            session_id: session_id.clone(),
+            runtime_id: runtime_id.clone(),
+        };
         // Enter `Restoring` synchronously so mounting `AgentChatTabPanel`
         // right after `open_saved_session` shows loading instead of firing a
         // competing `initialize(false)` that flashes an empty or different chat.
@@ -1029,7 +1098,7 @@ impl Inner {
         );
         start(&self.runtime, async move {
             reset.await;
-            if let Some(current) = previous_session {
+            if let Some(current) = previous_session.filter(|id| id != &session_id) {
                 let bridge =
                     require_bridge(&inner.bridge_provider, &[AgentOperation::CloseSession])?;
                 bridge
@@ -1046,7 +1115,7 @@ impl Inner {
                     .discover_runtimes(RuntimeQuery {
                         root_path: Some(inner.workspace_root.clone()),
                         runtime_id: Some(runtime_id.clone()),
-                        refresh: Some(false),
+                        refresh: Some(refresh_discovery),
                     })
                     .await?;
                 let selected_model = choose_agent_model(Some(&inspection), None, None);
@@ -1433,9 +1502,52 @@ impl Inner {
         self.set_draft_document(&draft, &mentions);
     }
 
+    fn retry_or_refresh(self: &Rc<Self>, refresh: bool) -> Task<AgentResult<()>> {
+        let binding = self.binding.borrow().clone();
+        match binding {
+            SessionBindingMode::BoundNew { runtime_id } => {
+                self.patch(
+                    StatePatch::new()
+                        .selected_runtime_id(Some(runtime_id))
+                        .error(None),
+                );
+                self.initialize_runtime(refresh, false)
+            }
+            SessionBindingMode::BoundSaved {
+                session_id,
+                runtime_id,
+            } => {
+                let opening = self.open_saved_session_inner(&session_id, &runtime_id, refresh);
+                start(&self.runtime, async move {
+                    let _ = opening.await?;
+                    Ok(())
+                })
+            }
+            SessionBindingMode::Unbound => self.initialize_runtime(refresh, true),
+        }
+    }
+
+    fn refresh_full_catalog(self: &Rc<Self>) -> Task<AgentResult<()>> {
+        if matches!(&*self.binding.borrow(), SessionBindingMode::Unbound)
+            && self.read(|state| state.session.is_none())
+        {
+            self.patch(StatePatch::new().selected_runtime_id(None).error(None));
+            return self.initialize_runtime(true, false);
+        }
+        self.retry_or_refresh(true)
+    }
+
     fn new_session(self: &Rc<Self>) -> Task<()> {
         if self.read(|state| state.running_turn_id().is_some()) {
             return start(&self.runtime, self.session_lifecycle.new_session());
+        }
+        {
+            let mut binding = self.binding.borrow_mut();
+            if let SessionBindingMode::BoundSaved { runtime_id, .. } = &*binding {
+                *binding = SessionBindingMode::BoundNew {
+                    runtime_id: runtime_id.clone(),
+                };
+            }
         }
         let pending = self.read(pending_references);
         self.submission.invalidate();
@@ -1777,13 +1889,53 @@ impl Inner {
         );
         let state = self.store.snapshot();
         let session = &snapshot.session;
+        let truthy_str = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
+        let snapshot_runtime_id = truthy_str(&session.runtime_id)
+            .or_else(|| truthy_str(&Some(session.provider.clone())));
+        let expected_runtime = match &*self.binding.borrow() {
+            SessionBindingMode::BoundNew { runtime_id }
+            | SessionBindingMode::BoundSaved { runtime_id, .. } => Some(runtime_id.clone()),
+            SessionBindingMode::Unbound => None,
+        };
+        if let (Some(expected), Some(actual)) =
+            (expected_runtime.as_deref(), snapshot_runtime_id.as_deref())
+            && expected != actual
+        {
+            return Err(AgentError::new("Agent runtime does not match the session."));
+        }
+        let selected_runtime_id = snapshot_runtime_id
+            .clone()
+            .or(state.selected_runtime_id.clone());
         let inspection = state.inspection.as_ref().map(|current| {
             let mut inspection = current.clone();
-            inspection.runtime = snapshot
+            let resolved_runtime = snapshot
                 .runtime
                 .clone()
                 .or_else(|| session.runtime.clone())
                 .or_else(|| current.runtime.clone());
+            inspection.runtime = resolved_runtime.clone();
+            if let Some(rt_id) = selected_runtime_id.as_deref() {
+                inspection.selected_runtime_id = Some(rt_id.to_string());
+                if let Some(entries) = inspection.runtimes.as_mut()
+                    && !entries.iter().any(|entry| entry.descriptor.id == rt_id)
+                    && let Some(descriptor) = resolved_runtime.filter(|d| d.id == rt_id)
+                {
+                    let readiness = inspection.readiness.clone().unwrap_or_else(|| {
+                        RuntimeReadiness {
+                            runtime_id: Some(rt_id.to_string()),
+                            provider: rt_id.to_string(),
+                            status: "ready".to_string(),
+                            code: "READY".to_string(),
+                            selectable: Some(true),
+                            ..Default::default()
+                        }
+                    });
+                    entries.push(RuntimeCatalogEntry {
+                        descriptor,
+                        readiness,
+                    });
+                }
+            }
             inspection.account = snapshot.account.clone();
             inspection.providers = Some(
                 snapshot
@@ -1810,7 +1962,6 @@ impl Inner {
             inspection.capabilities = snapshot.capabilities.clone();
             inspection
         });
-        let truthy_str = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
         let requested_model = truthy_str(&session.selected_model)
             .or(state.selected_model.clone())
             .or_else(|| choose_agent_model(inspection.as_ref(), None, None));
@@ -1836,9 +1987,18 @@ impl Inner {
         let selected_mode = truthy_str(&session.selected_mode)
             .or(state.selected_mode.clone())
             .or_else(|| choose_agent_mode(inspection.as_ref(), None));
-        let selected_runtime_id = truthy_str(&session.runtime_id)
-            .or_else(|| truthy_str(&Some(session.provider.clone())))
-            .or(state.selected_runtime_id.clone());
+        if !session.id.is_empty() {
+            let mut binding = self.binding.borrow_mut();
+            if let SessionBindingMode::BoundNew { runtime_id } = &*binding {
+                let rt = snapshot_runtime_id
+                    .clone()
+                    .unwrap_or_else(|| runtime_id.clone());
+                *binding = SessionBindingMode::BoundSaved {
+                    session_id: session.id.clone(),
+                    runtime_id: rt,
+                };
+            }
+        }
         self.patch(
             StatePatch::new()
                 .session(Some(session.clone()))

@@ -136,10 +136,25 @@ pub(super) fn highlight_code_runs_with_colors(
     base_ink: Rgba,
     colors: &SyntaxColors,
 ) -> Vec<TextRun> {
+    highlight_code_runs_with_colors_mode(source, language, font, base_ink, colors, false)
+}
+
+/// Highlights code runs with an `ephemeral` switch: when `true` (an in-flight
+/// streaming code block in `tail`), bypasses the global 256-entry
+/// `HIGHLIGHT_CACHE` so 60Hz intermediate snapshots never evict settled code
+/// blocks from history.
+pub(super) fn highlight_code_runs_with_colors_mode(
+    source: &str,
+    language: &str,
+    font: &Font,
+    base_ink: Rgba,
+    colors: &SyntaxColors,
+    ephemeral: bool,
+) -> Vec<TextRun> {
     if source.is_empty() {
         return Vec::new();
     }
-    let spans = highlight_spans(source, language, colors);
+    let spans = highlight_spans(source, language, colors, ephemeral);
     spans_to_runs(source, &spans, font, base_ink)
 }
 
@@ -169,7 +184,12 @@ fn cache_key(source: &str, lang: &str, colors: &SyntaxColors) -> u64 {
     h.finish()
 }
 
-fn highlight_spans(source: &str, raw_language: &str, colors: &SyntaxColors) -> CachedSpans {
+fn highlight_spans(
+    source: &str,
+    raw_language: &str,
+    colors: &SyntaxColors,
+    ephemeral: bool,
+) -> CachedSpans {
     let mut tag = normalize_language_tag(raw_language).to_ascii_lowercase();
     if tag.is_empty()
         && let Some(inferred) = language_from_shebang(source)
@@ -187,7 +207,9 @@ fn highlight_spans(source: &str, raw_language: &str, colors: &SyntaxColors) -> C
     }
 
     let key = cache_key(source, &tag, colors);
-    if let Some(hit) = HIGHLIGHT_CACHE.with(|c| c.borrow_mut().get(&key)) {
+    if !ephemeral
+        && let Some(hit) = HIGHLIGHT_CACHE.with(|c| c.borrow_mut().get(&key))
+    {
         return hit;
     }
 
@@ -203,9 +225,11 @@ fn highlight_spans(source: &str, raw_language: &str, colors: &SyntaxColors) -> C
         spans.clear();
     }
     let arc = Arc::new(spans);
-    HIGHLIGHT_CACHE.with(|c| {
-        c.borrow_mut().insert(key, arc.clone());
-    });
+    if !ephemeral {
+        HIGHLIGHT_CACHE.with(|c| {
+            c.borrow_mut().insert(key, arc.clone());
+        });
+    }
     arc
 }
 

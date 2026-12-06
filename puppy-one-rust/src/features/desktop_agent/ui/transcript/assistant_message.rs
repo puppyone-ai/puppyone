@@ -84,26 +84,37 @@ impl TranscriptModel {
             palette,
             weak,
         );
+        let reveal_now_ms = self.sample_reveal_clock_ms(0);
+        let selection = self.selection.clone();
+        let reduce_motion = self.reduce_motion;
+        let markdown_body = (!body.is_empty()).then(|| {
+            let reveal = if !reduce_motion && !text.is_empty() {
+                self.reveal_states.get_mut(&id)
+            } else {
+                None
+            };
+            agent_markdown::render_in_transcript(
+                body,
+                palette,
+                &id,
+                row_index,
+                content_width - 2. * CONTENT_INSET,
+                streaming,
+                Some(language.as_ref()),
+                selection,
+                reveal,
+                reveal_now_ms,
+                actions,
+                window,
+                cx,
+            )
+        });
         div()
             .group(hover_group)
             .relative()
             .w_full()
             .pt(px(2.))
-            .child(div().px(px(CONTENT_INSET)).when(!body.is_empty(), |d| {
-                d.child(agent_markdown::render_in_transcript(
-                    &body,
-                    palette,
-                    &id,
-                    row_index,
-                    content_width - 2. * CONTENT_INSET,
-                    streaming,
-                    Some(language.as_ref()),
-                    self.selection.clone(),
-                    actions,
-                    window,
-                    cx,
-                ))
-            }))
+            .child(div().px(px(CONTENT_INSET)).children(markdown_body))
             .children(terminal.map(|(state, label)| {
                 let selector = format!("agent-reply-state:{label}");
                 div()

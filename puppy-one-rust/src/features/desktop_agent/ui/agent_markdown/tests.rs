@@ -780,3 +780,53 @@ fn fenced_svg_and_html_render_visual_artifact_cards_toggle_source_and_open_previ
         "HTML preview hides when toggled to source mode"
     );
 }
+
+#[test]
+fn apply_alpha_segments_preserves_byte_coverage_and_scales_decoration_alpha() {
+    let base = Hsla {
+        h: 0.5,
+        s: 0.2,
+        l: 0.5,
+        a: 1.0,
+    };
+    let runs = vec![TextRun {
+        len: 12,
+        font: Font::default(),
+        color: base,
+        background_color: Some(base),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(base),
+            wavy: false,
+        }),
+        strikethrough: Some(StrikethroughStyle {
+            thickness: px(1.),
+            color: Some(base),
+        }),
+    }];
+    let out = apply_alpha_segments_to_runs(&runs, &[(4..9, 0.25), (9..12, 0.1)]);
+    assert_eq!(out.iter().map(|r| r.len).sum::<usize>(), 12);
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[0].len, 4);
+    assert!((out[0].color.a - 1.0).abs() < 1e-4);
+    assert_eq!(out[1].len, 5);
+    assert!((out[1].color.a - 0.25).abs() < 1e-4);
+    assert!((out[1].background_color.unwrap().a - 0.25).abs() < 1e-4);
+    assert!((out[1].underline.as_ref().unwrap().color.unwrap().a - 0.25).abs() < 1e-4);
+    assert!((out[1].strikethrough.as_ref().unwrap().color.unwrap().a - 0.25).abs() < 1e-4);
+    assert_eq!(out[2].len, 3);
+    assert!((out[2].color.a - 0.1).abs() < 1e-4);
+}
+
+#[test]
+fn split_streaming_parse_matches_settled_ast_on_completed_blocks() {
+    let doc = "# Heading\n\nFirst paragraph with **bold**.\n\n- item 1\n- item 2\n\n```rust\nfn ok() {}\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nFinal paragraph.";
+    let split = super::cache::cached_parse_split(doc, true);
+    let settled = super::cache::cached_parse_split(doc, false);
+    assert!(!split.stable.is_empty());
+    assert!(!split.tail.is_empty());
+    let mut merged = Vec::new();
+    merged.extend(split.stable.iter().cloned());
+    merged.extend(split.tail.iter().cloned());
+    assert_eq!(merged, *settled.stable);
+}

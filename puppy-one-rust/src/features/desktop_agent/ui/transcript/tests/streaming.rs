@@ -169,3 +169,298 @@ fn markdown_autolink_and_plain_text_handle_large_input_linearly() {
     assert!(plain.contains("https://example.com/docs?a=1"));
     assert!(plain.contains("mail@example.com"));
 }
+
+#[gpui::test]
+fn streaming_inline_auto_heal_and_table_completion_have_zero_vertical_shift(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    cx.simulate_resize(size(px(720.), px(720.)));
+
+    let stream_text = |text: &str, completed: bool| {
+        if completed {
+            projected(vec![
+                json!({"type": "assistant.completed", "turnId": "t1", "itemId": "m1", "payload": {"text": text}}),
+            ])
+        } else {
+            projected(vec![
+                json!({"type": "assistant.delta", "turnId": "t1", "itemId": "m1", "payload": {"delta": text}}),
+            ])
+        }
+    };
+    let settle_stream = |cx: &mut VisualTestContext| {
+        for _ in 0..24 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(20));
+            cx.run_until_parked();
+            draw(cx);
+        }
+    };
+
+    // Incomplete link with a very long URL destination must NOT blow up height
+    // by wrapping raw URL text before `)` arrives.
+    let partial_link =
+        "参考 [架构文档](https://example.com/very/long/path/that/would/definitely/wrap/multiple/lines/if/exposed/raw/during/streaming/a/b/c/d/e/f";
+    let closed_link = "参考 [架构文档](https://example.com/doc)";
+    show(&view, stream_text(partial_link, false), cx);
+    settle_stream(cx);
+    let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
+    let row_sel = leak(format!("agent-row:{row_id}"));
+    let h_partial_link = cx.debug_bounds(row_sel).expect("partial link bounds").size.height;
+
+    show(&view, stream_text(closed_link, true), cx);
+    let h_closed_link = cx.debug_bounds(row_sel).expect("closed link bounds").size.height;
+    assert!(
+        (f32::from(h_partial_link) - f32::from(h_closed_link)).abs() <= 4.0,
+        "incomplete link destination must stay compact without wrapping raw URL: partial={h_partial_link:?}, closed={h_closed_link:?}"
+    );
+
+    // Streaming unclosed bold + GFM table -> settled must have <= 0.5px shift.
+    let full_table_md = "第一段说明。\n\n| 指标 | 状态 |\n| --- | --- |\n| 延迟 | 极低 |\n| 稳定性 | 正常 |\n\n最后一句 **重点总结**";
+    show(&view, stream_text(full_table_md, false), cx);
+    settle_stream(cx);
+    let h_streaming = cx.debug_bounds(row_sel).expect("streaming table bounds").size.height;
+
+    show(&view, stream_text(full_table_md, true), cx);
+    let h_settled = cx.debug_bounds(row_sel).expect("settled table bounds").size.height;
+    assert!(
+        (f32::from(h_streaming) - f32::from(h_settled)).abs() <= 0.5,
+        "streaming table + inline markdown -> settled must have zero vertical shift: streaming={h_streaming:?}, settled={h_settled:?}"
+    );
+}
+
+#[gpui::test]
+fn unread_counter_counts_distinct_parts_not_deltas_or_live_ticks(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    cx.simulate_resize(size(px(640.), px(280.)));
+
+    let mut events: Vec<_> = (0..28)
+        .map(|i| {
+            json!({
+                "type": "assistant.completed",
+                "turnId": format!("turn-{i}"),
+                "itemId": format!("item-{i}"),
+                "payload": {"text": format!("Message {i}\n\nBody paragraph for message {i}.")}
+            })
+        })
+        .collect();
+    events.push(
+        json!({"type": "turn.started", "turnId": "turn-live", "payload": {"prompt": "Stream"}}),
+    );
+    events.push(json!({
+        "type": "assistant.delta",
+        "turnId": "turn-live",
+        "itemId": "stream-m1",
+        "payload": {"delta": "Start "}
+    }));
+
+    view.update(cx, |v, cx| {
+        v.set_input(
+            TranscriptInput {
+                projection: projected(events.clone()),
+                working: true,
+                runtime_label: "Codex".into(),
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    draw(cx);
+    draw(cx);
+
+    // Scroll up away from the bottom.
+    let middle = view.read_with(cx, |v, _| v.list.viewport_bounds()).center();
+    cx.simulate_event(ScrollWheelEvent {
+        position: middle,
+        delta: ScrollDelta::Pixels(point(px(0.), px(360.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert!(!view.read_with(cx, |v, _| v.following()));
+
+    // Emit 35 streaming deltas to the SAME assistant part + advance live clock
+    // past several 1s ticks: unread must remain 1, NEVER ballooning to 35 or 99.
+    for step in 0..35 {
+        events.push(json!({
+            "type": "assistant.delta",
+            "turnId": "turn-live",
+            "itemId": "stream-m1",
+            "payload": {"delta": format!("word{step} ")}
+        }));
+        view.update(cx, |v, cx| {
+            v.set_input(
+                TranscriptInput {
+                    projection: projected(events.clone()),
+                    working: true,
+                    runtime_label: "Codex".into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(2_500));
+    cx.run_until_parked();
+    draw(cx);
+
+    assert_eq!(
+        view.read_with(cx, |v, _| v.scroll.unread()),
+        1,
+        "repeated deltas on one streaming message + live timer ticks must count as 1 unread"
+    );
+
+    // A second distinct message arrives -> unread becomes 2.
+    events.push(json!({
+        "type": "assistant.completed",
+        "turnId": "turn-live",
+        "itemId": "stream-m2",
+        "payload": {"text": "Second distinct reply."}
+    }));
+    view.update(cx, |v, cx| {
+        v.set_input(
+            TranscriptInput {
+                projection: projected(events.clone()),
+                working: false,
+                runtime_label: "Codex".into(),
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.scroll.unread()), 2);
+
+    // Following latest clears unread cleanly.
+    view.update(cx, |v, _| v.follow_latest());
+    assert_eq!(view.read_with(cx, |v, _| v.scroll.unread()), 0);
+    assert!(view.read_with(cx, |v, _| v.model.borrow().unread_parts.is_empty()));
+}
+
+#[gpui::test]
+fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = false);
+    cx.simulate_resize(size(px(720.), px(480.)));
+
+    // Seed with an existing turn so `seeded == true`.
+    let seed_events = vec![
+        json!({"type": "turn.started", "turnId": "t0", "payload": {"prompt": "Hi"}}),
+        json!({"type": "assistant.completed", "turnId": "t0", "itemId": "m0", "payload": {"text": "Ready."}}),
+    ];
+    show(&view, projected(seed_events.clone()), cx);
+
+    // Now a brand-new live assistant message arrives with a large first chunk.
+    let mut live_events = seed_events;
+    let first_chunk = "Hello world streaming smoothly across multiple words in a natural phrase!";
+    live_events.push(json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Explain"}}));
+    live_events.push(json!({
+        "type": "assistant.delta",
+        "turnId": "t1",
+        "itemId": "m1",
+        "payload": {"delta": first_chunk}
+    }));
+    show(&view, projected(live_events.clone()), cx);
+
+    // Frame 0: large first chunk begins smoothing from empty instead of popping whole.
+    let part_id = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .parts
+            .iter()
+            .find(|(_, p)| p.kind == "assistant" && p.streaming)
+            .map(|(id, _)| id.clone())
+            .expect("streaming assistant part")
+    });
+    let initial_displayed = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .stream_text
+            .get(&part_id)
+            .cloned()
+            .expect("stream_text entry for streaming part")
+    });
+    assert!(
+        initial_displayed.len() < first_chunk.len(),
+        "large first chunk should ramp in smoothly instead of popping whole: {initial_displayed:?}"
+    );
+    assert!(view.read_with(cx, |v, _| v.stream_frames.is_some()));
+
+    // After 1 frame (~20ms), text advances on a clean word boundary and creates
+    // active soft-ink reveal spans.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(20));
+    cx.run_until_parked();
+    draw(cx);
+    let step1_displayed = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .stream_text
+            .get(&part_id)
+            .cloned()
+            .unwrap_or_default()
+    });
+    assert!(
+        !step1_displayed.is_empty() && step1_displayed.len() < first_chunk.len(),
+        "frame 1 should advance smoothly without popping full chunk: {step1_displayed:?}"
+    );
+    assert!(
+        view.read_with(cx, |v, _| {
+            let mut m = v.model.borrow_mut();
+            let now = m.reveal_clock_ms;
+            m.reveal_states
+                .get_mut(&part_id)
+                .is_some_and(|s| s.has_active(now))
+        }),
+        "newly revealed phrase should have an active 220ms ink reveal span"
+    );
+
+    // Advance enough 16ms frames for text catch-up + 220ms ink reveal bloom.
+    for _ in 0..35 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let caught_up = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .stream_text
+            .get(&part_id)
+            .cloned()
+            .unwrap_or_default()
+    });
+    assert_eq!(caught_up, first_chunk);
+
+    // Complete the message and drain final reveal frames: timer and reveal_states clear to 0.
+    live_events.push(json!({
+        "type": "assistant.completed",
+        "turnId": "t1",
+        "itemId": "m1",
+        "payload": {"text": first_chunk}
+    }));
+    show(&view, projected(live_events), cx);
+    for _ in 0..25 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    assert!(
+        view.read_with(cx, |v, _| v.model.borrow().reveal_states.is_empty()),
+        "completed message must release reveal state once 220ms bloom finishes"
+    );
+    assert!(
+        view.read_with(cx, |v, _| v.stream_frames.is_none()),
+        "60Hz stream pacer must stop once text and ink reveal settle"
+    );
+}

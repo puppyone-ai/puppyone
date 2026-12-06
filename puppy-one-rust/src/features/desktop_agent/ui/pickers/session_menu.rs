@@ -54,16 +54,31 @@ pub struct AgentChoice {
 
 /// Optional status/action panel rendered inside the model column when an Agent
 /// needs VM wake, OAuth sign-in, CLI installation, or carries a quota badge.
+#[derive(Default)]
 pub struct SessionMenuNotice {
     /// Quiet pill shown on the right of the Agent header (e.g. "Personal quota").
     pub badge: Option<SharedString>,
     /// Body text shown when no models are listed yet. If empty, falls through
     /// to the default model row while still displaying [`Self::badge`].
     pub message: SharedString,
-    /// Optional primary action button label (e.g. "Sign in with Browser").
+    /// Optional one-time RFC 8628 device code (e.g. `N0MH-PGNC8`) rendered in
+    /// a prominent copyable monospace card above the action buttons.
+    pub code_display: Option<SharedString>,
+    /// Optional primary action button label (e.g. "Sign in with Device Code").
     pub action_label: Option<SharedString>,
-    /// Callback invoked when the action button is clicked.
+    /// Callback invoked when the primary action button is clicked.
     pub on_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// Optional secondary action button label (e.g. "Sign in with Browser (PKCE)").
+    pub secondary_action_label: Option<SharedString>,
+    /// Callback invoked when the secondary action button is clicked.
+    pub on_secondary_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// Optional signed-in account summary rendered in a quiet footer strip
+    /// below the model/reasoning controls (e.g. `Cloud VM · alice@example.com`).
+    pub footer_account: Option<SharedString>,
+    /// Optional footer action button label (e.g. "Sign out").
+    pub footer_action_label: Option<SharedString>,
+    /// Callback invoked when the footer action button is clicked.
+    pub on_footer_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     /// Show an inline spinner beside the message while waking / authenticating.
     pub loading: bool,
     /// Tint the message in the danger colour when reporting a failure.
@@ -520,12 +535,19 @@ impl SessionMenu {
             .filter(|mode| mode.options.len() > 1)
             .map(|mode| self.mode_strip(mode, cx));
 
-        if reasoning_footer.is_some() || mode_footer.is_some() {
+        let account_footer = (!blocking_notice)
+            .then(|| self.notice.as_ref())
+            .flatten()
+            .filter(|n| n.footer_account.is_some() || n.footer_action_label.is_some())
+            .map(|n| render_account_footer(prefix, n, self.disabled, cx));
+
+        if reasoning_footer.is_some() || mode_footer.is_some() || account_footer.is_some() {
             menu = menu.footer(
                 v_flex()
                     .w_full()
                     .children(reasoning_footer)
-                    .children(mode_footer),
+                    .children(mode_footer)
+                    .children(account_footer),
             );
         }
 
@@ -737,6 +759,8 @@ fn render_notice_panel(
     let m = theme::ty();
     let selector = notice.selector;
     let action_selector = format!("{prefix}-notice-action");
+    let secondary_selector = format!("{prefix}-notice-secondary-action");
+    let copy_selector = format!("{prefix}-notice-copy-code");
     let button_bg = if notice.is_error {
         theme::alpha(pal.danger, 0.12)
     } else {
@@ -752,6 +776,7 @@ fn render_notice_panel(
     } else {
         pal.text
     };
+    let secondary_hover = pal.hover;
     let message_color = if notice.is_error {
         pal.danger
     } else {
@@ -787,6 +812,52 @@ fn render_notice_panel(
                         .child(notice.message.clone()),
                 ),
         )
+        .when_some(notice.code_display.clone(), |col, code| {
+            let copy_code = code.to_string();
+            let copy_sel = copy_selector.clone();
+            let copy_label: SharedString = t("cloud.personalAgent.copyCode").into();
+            col.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(metric::CONTROL_RADIUS))
+                    .bg(pal.hover)
+                    .border_1()
+                    .border_color(pal.border)
+                    .child(
+                        div()
+                            .font_family(theme::mono())
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .child(code),
+                    )
+                    .child(
+                        gpui_kit::base::Button::new(SharedString::from(copy_sel.clone()))
+                            .debug_selector(move || copy_sel.clone())
+                            .accessibility_label(copy_label.clone())
+                            .h(px(24.))
+                            .px(px(8.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(pal.border)
+                            .text_size(px(m.ui.caption))
+                            .text_color(pal.text)
+                            .cursor(theme::clickable_cursor())
+                            .hover(move |s| s.bg(secondary_hover))
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy_code.clone(),
+                                ));
+                            })
+                            .child(copy_label),
+                    ),
+            )
+        })
         .when_some(
             notice.action_label.clone().zip(notice.on_action.clone()),
             |col, (label, on_action)| {
@@ -809,6 +880,107 @@ fn render_notice_panel(
                         .when(!disabled, |b| {
                             b.cursor(theme::clickable_cursor())
                                 .hover(move |s| s.bg(button_hover))
+                        })
+                        .on_click(move |_, window, cx| {
+                            on_action(window, cx);
+                        })
+                        .child(label),
+                )
+            },
+        )
+        .when_some(
+            notice
+                .secondary_action_label
+                .clone()
+                .zip(notice.on_secondary_action.clone()),
+            |col, (label, on_action)| {
+                let sel = secondary_selector.clone();
+                col.child(
+                    gpui_kit::base::Button::new(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .accessibility_label(label.clone())
+                        .h(px(26.))
+                        .w_full()
+                        .px(px(10.))
+                        .rounded(px(metric::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(pal.border)
+                        .text_size(px(m.ui.caption))
+                        .text_color(pal.muted)
+                        .disabled(disabled)
+                        .when(!disabled, |b| {
+                            b.cursor(theme::clickable_cursor())
+                                .hover(move |s| s.bg(secondary_hover).text_color(pal.text))
+                        })
+                        .on_click(move |_, window, cx| {
+                            on_action(window, cx);
+                        })
+                        .child(label),
+                )
+            },
+        )
+        .into_any_element()
+}
+
+/// Quiet signed-in account summary and Sign-out action shown below Reasoning/Mode
+/// for Cloud Personal BYO Agents so users always see which isolated cloud account
+/// is active and can revoke/switch it cleanly.
+fn render_account_footer(
+    prefix: &'static str,
+    notice: &SessionMenuNotice,
+    disabled: bool,
+    cx: &App,
+) -> AnyElement {
+    let pal = cx.palette();
+    let m = theme::ty();
+    let container_selector = format!("{prefix}-account-footer");
+    let action_selector = format!("{prefix}-account-signout");
+    let hover_bg = pal.hover;
+    let danger_fg = pal.danger;
+    h_flex()
+        .id(SharedString::from(container_selector.clone()))
+        .debug_selector(move || container_selector.clone())
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .border_t_1()
+        .border_color(pal.divider)
+        .px(px(16.))
+        .py(px(8.))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_size(px(m.ui.caption))
+                .line_height(px(m.right.caption_line_height))
+                .text_color(pal.subtle)
+                .child(notice.footer_account.clone().unwrap_or_default()),
+        )
+        .when_some(
+            notice
+                .footer_action_label
+                .clone()
+                .zip(notice.on_footer_action.clone()),
+            |row, (label, on_action)| {
+                let sel = action_selector.clone();
+                row.child(
+                    gpui_kit::base::Button::new(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .accessibility_label(label.clone())
+                        .h(px(22.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .text_size(px(m.ui.caption))
+                        .text_color(pal.muted)
+                        .disabled(disabled)
+                        .when(!disabled, |b| {
+                            b.cursor(theme::clickable_cursor())
+                                .hover(move |s| s.bg(hover_bg).text_color(danger_fg))
                         })
                         .on_click(move |_, window, cx| {
                             on_action(window, cx);

@@ -75,6 +75,17 @@ pub(super) fn inner_bottom(block: &Block) -> f32 {
     }
 }
 
+fn block_gap(prev: &Block, next: &Block) -> f32 {
+    if matches!(prev, Block::Heading(..))
+        && matches!(next, Block::Paragraph { .. } | Block::List { .. })
+    {
+        // Keep a heading visually coupled to the content directly under it.
+        edge_bottom(prev)
+    } else {
+        edge_bottom(prev).max(edge_top(next))
+    }
+}
+
 /// Children with collapsed CSS gaps between them.
 pub(super) fn flow(children: &[Block], cx: &mut Context<'_>, path: &str, is_root: bool) -> Div {
     let mut column = div().flex().flex_col().w_full().min_w_0();
@@ -82,13 +93,8 @@ pub(super) fn flow(children: &[Block], cx: &mut Context<'_>, path: &str, is_root
     for (index, block) in children.iter().enumerate() {
         let gap = if index == 0 {
             0.
-        } else if matches!(children[index - 1], Block::Heading(..))
-            && matches!(block, Block::Paragraph { .. } | Block::List { .. })
-        {
-            // Keep a heading visually coupled to the content directly under it.
-            edge_bottom(&children[index - 1])
         } else {
-            edge_bottom(&children[index - 1]).max(edge_top(block))
+            block_gap(&children[index - 1], block)
         };
         let is_trailing_root = is_root && index == last_index;
         column = column.child(div().w_full().min_w_0().mt(px(gap)).child(render_block(
@@ -99,6 +105,149 @@ pub(super) fn flow(children: &[Block], cx: &mut Context<'_>, path: &str, is_root
         )));
     }
     column
+}
+
+/// Two-zone root block flow joining frozen `stable` blocks (`streaming_ephemeral = false`)
+/// and active `tail` blocks (`streaming_ephemeral = true`) with unified root indices
+/// (`"{path}.{i}"`) and identical CSS margin collapsing so block promotions have
+/// 0.0px shift and continuous ink fade-in.
+pub(super) fn flow_split(
+    stable: &[Block],
+    tail: &[Block],
+    cx: &mut Context<'_>,
+    path: &str,
+) -> Div {
+    let mut column = div().flex().flex_col().w_full().min_w_0();
+    let total = stable.len() + tail.len();
+    let last_total = total.saturating_sub(1);
+    let prev_ephemeral = cx.streaming_ephemeral;
+
+    cx.streaming_ephemeral = false;
+    for (index, block) in stable.iter().enumerate() {
+        let gap = if index == 0 {
+            0.
+        } else {
+            block_gap(&stable[index - 1], block)
+        };
+        let is_trailing_root = index == last_total;
+        column = column.child(div().w_full().min_w_0().mt(px(gap)).child(render_block(
+            block,
+            cx,
+            &format!("{path}.{index}"),
+            is_trailing_root,
+        )));
+    }
+
+    cx.streaming_ephemeral = true;
+    for (tail_idx, block) in tail.iter().enumerate() {
+        let global_idx = stable.len() + tail_idx;
+        let gap = if tail_idx == 0 {
+            stable
+                .last()
+                .map_or(0., |prev| block_gap(prev, block))
+        } else {
+            block_gap(&tail[tail_idx - 1], block)
+        };
+        let is_trailing_root = global_idx == last_total;
+        column = column.child(div().w_full().min_w_0().mt(px(gap)).child(render_block(
+            block,
+            cx,
+            &format!("{path}.{global_idx}"),
+            is_trailing_root,
+        )));
+    }
+
+    cx.streaming_ephemeral = prev_ephemeral;
+    column
+}
+
+/// Splits contiguous GPUI `TextRun`s along active reveal byte ranges and scales
+/// each newly revealed slice's text, background, underline, and strikethrough
+/// alpha smoothly without altering layout or total byte length.
+pub(super) fn apply_alpha_segments_to_runs(
+    runs: &[TextRun],
+    segments: &[(std::ops::Range<usize>, f32)],
+) -> Vec<TextRun> {
+    if segments.is_empty() || runs.is_empty() {
+        return runs.to_vec();
+    }
+    let mut out = Vec::with_capacity(runs.len() + segments.len() * 2);
+    let mut run_start = 0usize;
+    for run in runs {
+        let run_end = run_start + run.len;
+        if run.len == 0 {
+            continue;
+        }
+        let mut cursor = run_start;
+        for (seg_range, alpha) in segments {
+            if seg_range.end <= cursor {
+                continue;
+            }
+            if seg_range.start >= run_end {
+                break;
+            }
+            let overlap_start = seg_range.start.max(cursor);
+            let overlap_end = seg_range.end.min(run_end);
+            if overlap_start > cursor {
+                let mut prefix = run.clone();
+                prefix.len = overlap_start - cursor;
+                out.push(prefix);
+            }
+            if overlap_end > overlap_start {
+                let mut faded = run.clone();
+                faded.len = overlap_end - overlap_start;
+                faded.color.a *= *alpha;
+                if let Some(bg) = &mut faded.background_color {
+                    bg.a *= *alpha;
+                }
+                if let Some(ul) = &mut faded.underline
+                    && let Some(c) = &mut ul.color
+                {
+                    c.a *= *alpha;
+                }
+                if let Some(st) = &mut faded.strikethrough
+                    && let Some(c) = &mut st.color
+                {
+                    c.a *= *alpha;
+                }
+                out.push(faded);
+                cursor = overlap_end;
+            }
+        }
+        if cursor < run_end {
+            let mut suffix = run.clone();
+            suffix.len = run_end - cursor;
+            out.push(suffix);
+        }
+        run_start = run_end;
+    }
+    out
+}
+
+pub(super) fn alpha_for_range(
+    range: &std::ops::Range<usize>,
+    segments: &[(std::ops::Range<usize>, f32)],
+) -> f32 {
+    if segments.is_empty() || range.is_empty() {
+        return 1.;
+    }
+    let mid = range.start + (range.end - range.start) / 2;
+    for (seg, alpha) in segments {
+        if seg.start <= mid && mid < seg.end {
+            return *alpha;
+        }
+    }
+    for (seg, alpha) in segments {
+        if seg.start < range.end && seg.end > range.start {
+            return *alpha;
+        }
+    }
+    1.
+}
+
+fn scale_rgba_alpha(mut color: Rgba, alpha: f32) -> Rgba {
+    color.a *= alpha;
+    color
 }
 
 fn text_style(size: f32, line_height: f32, color: Rgba) -> TextStyleRefinement {
@@ -140,10 +289,26 @@ pub(super) fn rich(
         strong: strong_ink,
         link: link_ink,
     };
-    let prepared = super::cache::cached_prepared_inline(inlines, preserve, palette, weight);
+    let prepared = super::cache::cached_prepared_inline(
+        inlines,
+        preserve,
+        palette,
+        weight,
+        cx.streaming_ephemeral,
+    );
     if prepared.text.is_empty() {
         return div().h(px(line_height)).into_any_element();
     }
+    let fade_segments = match cx.reveal.as_deref_mut() {
+        Some(reveal) => reveal.sync_block(path, prepared.text.as_ref(), cx.reveal_now_ms, true),
+        None => Vec::new(),
+    };
+    let animating_fade = !fade_segments.is_empty();
+    let runs = if animating_fade {
+        std::sync::Arc::new(apply_alpha_segments_to_runs(&prepared.runs, &fade_segments))
+    } else {
+        prepared.runs.clone()
+    };
     cx.order += 1;
     let join_before = cx.next_join_override.take().unwrap_or(cx.join_before);
     let open_file = cx.on_open_file.clone();
@@ -157,10 +322,11 @@ pub(super) fn rich(
         .iter()
         .enumerate()
         .map(|(idx, meta)| {
+            let chip_alpha = alpha_for_range(&meta.range, &fade_segments);
             let icon = crate::ui::components::Icon::new(meta.icon_name)
                 .with_size(px(12.5))
                 .stroke(1.8)
-                .color(link_ink)
+                .color(scale_rgba_alpha(link_ink, chip_alpha))
                 .into_any_element();
             let tip = super::chips::format_chip_tooltip(&meta.tooltip, meta.is_web);
             let anchor = div()
@@ -170,7 +336,7 @@ pub(super) fn rich(
                 .into_any_element();
             crate::ui::rich_text::RichTextChip {
                 range: meta.range.clone(),
-                bg: a.code_surface,
+                bg: scale_rgba_alpha(a.code_surface, chip_alpha),
                 hover_bg: chip_hover_bg,
                 border: transparent,
                 hover_border: transparent,
@@ -184,16 +350,19 @@ pub(super) fn rich(
     let pills: Vec<crate::ui::rich_text::RichTextPill> = prepared
         .code_pills
         .iter()
-        .map(|range| crate::ui::rich_text::RichTextPill {
-            range: range.clone(),
-            bg: a.inline_code_surface,
-            radius: 5.,
+        .map(|range| {
+            let pill_alpha = alpha_for_range(range, &fade_segments);
+            crate::ui::rich_text::RichTextPill {
+                range: range.clone(),
+                bg: scale_rgba_alpha(a.inline_code_surface, pill_alpha),
+                radius: 5.,
+            }
         })
         .collect();
     let mut rich = RichText::with_shared_runs(
         SharedString::from(format!("{}:{path}", cx.key)),
         prepared.text.clone(),
-        prepared.runs.clone(),
+        runs,
         prepared.fingerprint,
         TextStyleRefinement {
             text_align: cx.align,
@@ -201,6 +370,7 @@ pub(super) fn rich(
         },
     )
     .cache_width(cx.width)
+    .skip_layout_cache(cx.streaming_ephemeral || animating_fade)
     .document_order(cx.order)
     .join_before(join_before)
     .links(prepared.links.clone())

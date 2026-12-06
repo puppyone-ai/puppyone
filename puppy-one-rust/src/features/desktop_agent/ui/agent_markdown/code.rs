@@ -40,9 +40,19 @@ fn diff_body(
     let add_bg = theme::alpha(t.success, if t.dark { 0.14 } else { 0.10 });
     let del_bg = theme::alpha(t.danger, if t.dark { 0.14 } else { 0.09 });
     let base_ink = theme::alpha(a.text, 0.88);
+    let diff_fade_segments = match cx.reveal.as_deref_mut() {
+        Some(reveal) => {
+            reveal.sync_block(&format!("{path}:diff"), source, cx.reveal_now_ms, true)
+        }
+        None => Vec::new(),
+    };
     let mut rows = div().w_full().flex().flex_col();
+    let mut line_offset = 0usize;
     for (idx, line) in source.split('\n').enumerate() {
-        let (bg, ink) = if line.starts_with("@@") {
+        let line_end = line_offset + line.len();
+        let line_alpha = super::blocks::alpha_for_range(&(line_offset..line_end), &diff_fade_segments);
+        line_offset = line_end + 1;
+        let (mut bg, mut ink) = if line.starts_with("@@") {
             (None, syntax.meta)
         } else if line.starts_with("+++") || line.starts_with("---") {
             (None, syntax.comment)
@@ -53,6 +63,12 @@ fn diff_body(
         } else {
             (None, base_ink)
         };
+        if line_alpha < 0.999 {
+            ink.a *= line_alpha;
+            if let Some(fill) = &mut bg {
+                fill.a *= line_alpha;
+            }
+        }
         cx.order += 1;
         let line_el: AnyElement = if line.is_empty() {
             div().h(px(line_height)).into_any_element()
@@ -66,6 +82,7 @@ fn diff_body(
                 ink,
                 WhiteSpace::Nowrap,
             )
+            .skip_layout_cache(cx.streaming_ephemeral || line_alpha < 0.999)
             .document_order(cx.order)
             .selection_color(t.selection.into());
             if let Some(selection) = cx.selection.clone() {
@@ -121,7 +138,32 @@ pub(super) fn code_block(
     } else {
         cx.order += 1;
         let base_ink = theme::alpha(a.text, 0.88);
-        let prepared = cache::cached_prepared_code(text, language, &font, base_ink, t.dark);
+        let prepared = cache::cached_prepared_code(
+            text,
+            language,
+            &font,
+            base_ink,
+            t.dark,
+            cx.streaming_ephemeral,
+        );
+        let fade_segments = match cx.reveal.as_deref_mut() {
+            Some(reveal) => reveal.sync_block(
+                &format!("{path}:code"),
+                prepared.source.as_ref(),
+                cx.reveal_now_ms,
+                true,
+            ),
+            None => Vec::new(),
+        };
+        let animating_fade = !fade_segments.is_empty();
+        let runs = if animating_fade {
+            std::sync::Arc::new(super::blocks::apply_alpha_segments_to_runs(
+                &prepared.runs,
+                &fade_segments,
+            ))
+        } else {
+            prepared.runs
+        };
         let style = TextStyleRefinement {
             font_family: Some(font.family.clone()),
             font_fallbacks: font.fallbacks.clone(),
@@ -136,11 +178,12 @@ pub(super) fn code_block(
         let mut rich = RichText::with_shared_runs(
             SharedString::from(format!("{}:{path}:code", cx.key)),
             prepared.source,
-            prepared.runs,
+            runs,
             prepared.fingerprint,
             style,
         )
         .cache_width(cx.width)
+        .skip_layout_cache(cx.streaming_ephemeral || animating_fade)
         .document_order(cx.order)
         .selection_color(t.selection.into());
         if let Some(selection) = cx.selection.clone() {

@@ -111,8 +111,8 @@ pub(super) struct TranscriptModel {
     pub(super) input: TranscriptInput,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
-    pub(super) rows: Vec<AgentTranscriptRow>,
-    pub(super) parts: HashMap<String, Arc<Part>>,
+    pub(super) rows: Arc<Vec<AgentTranscriptRow>>,
+    pub(super) parts: Arc<HashMap<String, Arc<Part>>>,
     pub(super) row_signatures: Vec<(String, blake3::Hash)>,
     /// The space after each row (`buildAgentTimelineLayout`).
     pub(super) gaps: Vec<f32>,
@@ -135,6 +135,19 @@ pub(super) struct TranscriptModel {
     pub(super) history_notice_open: bool,
     /// `useAgentStreamPresentation`: each streaming answer's displayed text.
     pub(super) stream_text: HashMap<String, String>,
+    /// Per-part ink fade-in timeline keyed by unified root block path so new
+    /// streaming phrases bloom softly (`0 -> 1` over 220ms) across block
+    /// promotions without popping.
+    pub(super) reveal_states:
+        HashMap<String, crate::features::desktop_agent::domain::agent_stream_presentation::MessageRevealState>,
+    /// Monotonic reveal clock (ms) synced with wall-clock time in production
+    /// and stepped deterministically during frame ticks.
+    pub(super) reveal_clock_ms: u64,
+    pub(super) reveal_last_instant: Option<std::time::Instant>,
+    /// Distinct unread content `part_id`s accumulated while scrolled away from
+    /// the bottom (immune to repeated streaming deltas and live timer ticks).
+    pub(super) unread_parts: HashSet<String>,
+    pub(super) unread_epoch: u64,
     /// Latched CJK script language per assistant part ID so a streaming answer
     /// does not oscillate font fallback stacks mid-stream.
     pub(super) language_latch: HashMap<String, SharedString>,
@@ -268,8 +281,8 @@ impl TranscriptView {
                     input: TranscriptInput::default(),
                     selection: selection.clone(),
                     scroll: scroll.clone(),
-                    rows: Vec::new(),
-                    parts: HashMap::new(),
+                    rows: Arc::new(Vec::new()),
+                    parts: Arc::new(HashMap::new()),
                     row_signatures: Vec::new(),
                     gaps: Vec::new(),
                     expanded: HashSet::new(),
@@ -283,6 +296,11 @@ impl TranscriptView {
                     run_summary_open: false,
                     history_notice_open: false,
                     stream_text: HashMap::new(),
+                    reveal_states: HashMap::new(),
+                    reveal_clock_ms: 0,
+                    reveal_last_instant: None,
+                    unread_parts: HashSet::new(),
+                    unread_epoch: 0,
                     language_latch: HashMap::new(),
                     copied_part: None,
                     pending_times: HashMap::new(),
@@ -361,8 +379,10 @@ impl TranscriptView {
         }
     }
 
-    /// Keeps the live `Working for X s` top bar & ribbon ticking once per
-    /// second while an active turn is in flight; cancels immediately when settled.
+    /// Keeps the live `Working for X s` header row ticking locally via single-row
+    /// `splice_row` (1000ms when collapsed, 150ms when its live swimlane chart is
+    /// expanded), avoiding full timeline rebuilds, full-history hashing, and
+    /// unread-counter noise.
     fn sync_live_timeline_ticker(&mut self, cx: &mut Context<Self>) {
         let has_live = self
             .model
@@ -379,24 +399,35 @@ impl TranscriptView {
         }
         self.live_timeline_tick = Some(cx.spawn(async move |this, cx| {
             loop {
+                let tick_ms = this
+                    .read_with(cx, |s, _| {
+                        let m = s.model.borrow();
+                        let expanded_live = m.rows.iter().any(|r| {
+                            r.row.kind == super::turn_header::TURN_LIVE_KIND
+                                && m.open_turn_timelines.contains(&r.row.id)
+                        });
+                        if expanded_live { 150 } else { 1_000 }
+                    })
+                    .unwrap_or(1_000);
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(120))
+                    .timer(std::time::Duration::from_millis(tick_ms))
                     .await;
                 let keep_going = this
                     .update(cx, |s, cx| {
-                        let still_live = s
+                        let live_row_ids: Vec<String> = s
                             .model
                             .borrow()
                             .rows
                             .iter()
-                            .any(|r| r.row.kind == super::turn_header::TURN_LIVE_KIND);
-                        if !still_live {
+                            .filter(|r| r.row.kind == super::turn_header::TURN_LIVE_KIND)
+                            .map(|r| r.row.id.clone())
+                            .collect();
+                        if live_row_ids.is_empty() {
                             s.live_timeline_tick = None;
                             return false;
                         }
-                        if s.refresh() {
-                            s.notify_list(cx);
-                            cx.notify();
+                        for row_id in live_row_ids {
+                            s.splice_row(&row_id, cx);
                         }
                         true
                     })
@@ -411,6 +442,10 @@ impl TranscriptView {
     /// A submission follows the latest row again.
     pub fn follow_latest(&mut self) {
         self.scroll.clear_unread();
+        let mut m = self.model.borrow_mut();
+        m.unread_parts.clear();
+        m.unread_epoch = self.scroll.unread_epoch();
+        drop(m);
         self.list.set_follow_mode(FollowMode::Tail);
     }
 

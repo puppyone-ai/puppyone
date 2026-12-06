@@ -335,6 +335,105 @@ Shell (Window Composition Root — src/app/mod.rs, <= 800 lines)
 
 ---
 
+## 1.6 Single-Launcher, Explicit Session Ownership & Runtime-Locked Chat Lifecycle
+
+In multi-card **ADE View** (where every `This Mac` card without a folder shares
+the same `(owner_id, workspace_root = $HOME)` and runs heterogeneous runtimes
+such as Claude Code, Codex, OpenCode, Pi, and Built-in side-by-side), legacy
+IDE single-chat assumptions (*"one workspace has one live chat; retry calls
+`resume_session(session_id: None)` to adopt whatever is running; fallback to an
+in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
+
+```text
++======================================================================================+
+|  Layer 4: Top-Level Perspective Shell (stateless projections, strictly exclusive)     |
+|    IdeShell (Files-first + IdeChrome)      |      AdeShell (Agent-first + AdeChrome)  |
++============================================+=========================================+
+                                             |
+                                             v
++======================================================================================+
+|  Layer 3: Window Orchestration & Single Entry Point                                   |
+|    Shell + ActiveContext + Sessions (1:1 Card <-> (machine, thread_id) ownership)    |
+|    + AgentBench (multi-card / split-pane host)                                        |
+|    + Single Entry Launcher: AgentBenchLauncher (select Computer + Agent + Model)      |
++============================================+=========================================+
+                                             |
+                                             v
++======================================================================================+
+|  Layer 2: Unified Chat Presentation Shell + Runtime-Locked Session Controllers        |
+|    ChatSessionShell (TranscriptView.cached() + ComposerView + StatusCard + Docks)    |
+|    ├── Local Adapter: AgentChatTabPanel + AgentSessionController                     |
+|    │     · Explicit SessionBindingMode:                                               |
+|    │         BoundNew { runtime_id }           -> Retry re-discovers & prepares NEW   |
+|    │         BoundSaved { session_id, runtime }-> Retry reopens ONLY this session_id  |
+|    │         Unbound (standalone/test only)    -> Full catalog discovery              |
+|    │     · Runtime-locked & active-session tabs NEVER render legacy panel/launcher.rs |
+|    ├── Cloud Adapter: CloudAgentConversation (Control Plane + Compute Plane + BYO)   |
+|    └── Convergence Target: UnifiedChatItem / UnifiedChatConversation over             |
+|        Arc<dyn AgentSessionPort> (Local / Remote russh / Cloud via Capabilities)      |
++========================+======================================+======================+
+                         | Channel 1: Session / Run Lifecycle   | Channel 2: Workspace
+          +--------------+-------------------+------------------+
+          |                                  |                  |
+          v                                  v                  v
++--------------------+           +---------------------+   +---------------------------+
+| Local AgentService |           | Remote Host Daemon  |   | Cloud Control + Compute   |
+| (po-agent in-proc) |           | (russh subsystem)   |   | (HTTPS + SSE + Sandbox)   |
+| · Runtime-isolated |           | · Same Channel 1    |   | · Control Plane @ 0ms     |
+|   find_owned /     |           |   protocol          |   | · Tiered Intent Wake      |
+|   take_retired /   |           | · Granted folder    |   | · cloud-pi & Personal BYO |
+|   discard_retired  |           |   isolation         |   |                           |
++--------------------+           +---------------------+   +---------------------------+
+```
+
+### Hard Invariants for Local & Multi-Card Chat Sessions
+
+1. **Strict Backend Runtime Isolation (`po-agent`)**:
+   - `AgentSessionStore::find_owned`, `take_retired`, and `discard_retired`
+     (`src/agent/application/agent_session_store.rs`) accept
+     `runtime_id: Option<&str>` and **never** return or discard a session
+     belonging to a different runtime.
+   - `AgentSessionLifecycle::resume_session`
+     (`src/agent/application/session/agent_session_lifecycle.rs`) validates
+     `requested_runtime` before consulting live (`find_owned`), retired
+     (`take_retired`), or persisted (`cache`) records — eliminating cross-runtime
+     session hijacking (e.g., a Codex tab inheriting another card's live Claude
+     Code session in `$HOME`).
+   - Creating a new session on `runtime_id` only discards retired sessions of
+     that same `runtime_id`, never evicting another runtime's retired session.
+2. **Explicit `SessionBindingMode` & Deterministic Retry (`AgentSessionController`)**:
+   - Every workbench-created tab binds explicitly at construction time:
+     - `BoundNew { runtime_id }` (`begin_initialize_for_runtime`,
+       `initialize_for_runtime`, `select_runtime`): retries/refreshes re-inspect
+       `runtime_id` with `restore_latest = false` and prepare a fresh session —
+       **never** calling `resume_session(session_id: None)` to steal another
+       card's session. Once its own `session.id` is created, it upgrades in place
+       to `BoundSaved { session_id, runtime_id }`.
+     - `BoundSaved { session_id, runtime_id }` (`open_saved_session`): retries
+       and reconnects reopen **only** that exact `(session_id, runtime_id)`.
+   - `apply_snapshot_state` rejects any snapshot whose `runtime_id` contradicts
+     an active `BoundNew`/`BoundSaved` binding and keeps
+     `inspection.selected_runtime_id` + `inspection.runtimes` consistent with the
+     bound runtime so a scoped single-runtime inspection can never contradict the
+     active session.
+3. **Single Launcher Contract (No Legacy In-Panel `"Start with an Agent"` Hijack)**:
+   - `AgentBenchLauncher` is the sole user-facing Agent/Computer selector in
+     both ADE View and IDE View.
+   - `AgentChatViewModel::show_runtime_launcher` requires
+     `!options.runtime_locked && state.session.is_none() && !runtime.agent_runtime_selected`,
+     structurally preventing any bound or active conversation tab from degrading
+     into `features/desktop_agent/ui/panel/launcher.rs`.
+   - If a standalone `Unbound` controller ever invokes launcher refresh, it
+     queries the full runtime catalog (`runtime_id: None`) rather than a scoped
+     single-runtime cache.
+4. **1:1 Card-to-Thread Ownership (`Sessions`)**:
+   - `Sessions` enforces that no two cards on the same `Machine` claim the same
+     persisted `thread_id`, both during live tab synchronization (`sync`) and
+     during persistence load (`Library::deduplicate_threads`), self-healing any
+     previously corrupted duplicate local cards without data loss.
+
+---
+
 ## 2. Atomic Context Switching (`ActiveContext` — Single Source of Truth)
 
 Left sidebar (`AgentSidebar`), Main canvas (`AgentBench`), and Right drawer

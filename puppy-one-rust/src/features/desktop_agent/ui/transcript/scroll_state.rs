@@ -21,6 +21,7 @@ const JUMP_LATEST_UNREAD_THRESHOLD: f32 = 24.;
 pub(super) struct ScrollBridge {
     viewport_width: Rc<Cell<f32>>,
     unread: Rc<Cell<usize>>,
+    unread_epoch: Rc<Cell<u64>>,
     has_rows: Rc<Cell<bool>>,
 }
 
@@ -37,11 +38,17 @@ impl ScrollBridge {
         self.unread.get()
     }
 
+    pub(super) fn unread_epoch(&self) -> u64 {
+        self.unread_epoch.get()
+    }
+
     pub(super) fn set_unread(&self, count: usize) -> bool {
         self.unread.replace(count) != count
     }
 
     pub(super) fn clear_unread(&self) -> bool {
+        self.unread_epoch
+            .set(self.unread_epoch.get().wrapping_add(1));
         self.set_unread(0)
     }
 

@@ -21,6 +21,7 @@ mod tests;
 
 pub use media::WorkspaceMediaSource;
 
+use crate::features::desktop_agent::domain::agent_stream_presentation::MessageRevealState;
 use crate::ui::components::Icon;
 use crate::ui::rich_text::{DocumentSelection, RichText};
 use crate::{theme, theme::Theme};
@@ -30,7 +31,7 @@ use std::{ops::Range, path::PathBuf, rc::Rc};
 
 use ast::*;
 use blocks::*;
-use cache::cached_parse;
+use cache::{cached_parse, cached_parse_split};
 
 pub type OpenFileCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type OpenUrlCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -55,6 +56,12 @@ pub struct Context<'a> {
     pub join_before: &'static str,
     pub next_join_override: Option<&'static str>,
     pub streaming_open_fence: bool,
+    /// True while rendering the active trailing block of an in-flight stream;
+    /// routes caches through ephemeral scratch slots to prevent global LRU churn.
+    pub streaming_ephemeral: bool,
+    /// Optional per-message ink reveal tracker for smooth soft-bloom streaming.
+    pub reveal: Option<&'a mut MessageRevealState>,
+    pub reveal_now_ms: u64,
     pub window: &'a mut Window,
     pub app: &'a mut App,
     /// Width of the block being laid out (tables need it for auto layout).
@@ -94,6 +101,8 @@ pub fn render(
         false,
         None,
         None,
+        None,
+        0,
         RenderActions::default(),
         window,
         app,
@@ -121,6 +130,8 @@ pub fn render_with_actions(
         false,
         None,
         None,
+        None,
+        0,
         actions,
         window,
         app,
@@ -133,7 +144,8 @@ fn text_theme(t: Theme) -> Theme {
 }
 
 /// Renders an Agent answer inside a `TranscriptView`, sharing its single
-/// [`DocumentSelection`] handle and keeping streaming Markdown pixel-stable.
+/// [`DocumentSelection`] handle and keeping streaming Markdown pixel-stable
+/// with two-zone caching and optional soft ink reveal fade-in.
 #[allow(clippy::too_many_arguments)]
 pub fn render_in_transcript(
     text: &str,
@@ -144,6 +156,8 @@ pub fn render_in_transcript(
     streaming: bool,
     language_hint: Option<&str>,
     selection: DocumentSelection,
+    reveal: Option<&mut MessageRevealState>,
+    reveal_now_ms: u64,
     actions: RenderActions,
     window: &mut Window,
     app: &mut App,
@@ -158,6 +172,8 @@ pub fn render_in_transcript(
         streaming,
         language_hint,
         Some(selection),
+        reveal,
+        reveal_now_ms,
         actions,
         window,
         app,
@@ -194,13 +210,14 @@ fn render_impl(
     streaming: bool,
     language_hint: Option<&str>,
     selection: Option<DocumentSelection>,
+    reveal: Option<&mut MessageRevealState>,
+    reveal_now_ms: u64,
     actions: RenderActions,
     window: &mut Window,
     app: &mut App,
 ) -> Div {
     let a = super::agent_theme::AgentTheme::new(&t);
-    let cached = cached_parse(text, streaming);
-    let parsed = &cached.blocks;
+    let split = cached_parse_split(text, streaming);
     let language: SharedString = match language_hint {
         Some(lang) if !lang.is_empty() => SharedString::from(lang.to_owned()),
         _ => language(text),
@@ -214,7 +231,10 @@ fn render_impl(
         selection,
         join_before: "\n",
         next_join_override: None,
-        streaming_open_fence: cached.open_fence,
+        streaming_open_fence: split.open_fence,
+        streaming_ephemeral: false,
+        reveal,
+        reveal_now_ms,
         window,
         app,
         width,
@@ -225,10 +245,12 @@ fn render_impl(
         on_open_file: actions.on_open_file,
         on_open_url: actions.on_open_url,
     };
-    let top = parsed.first().map_or(0., inner_top);
-    let bottom = parsed.last().map_or(0., inner_bottom);
+    let first_block = split.stable.first().or_else(|| split.tail.first());
+    let last_block = split.tail.last().or_else(|| split.stable.last());
+    let top = first_block.map_or(0., inner_top);
+    let bottom = last_block.map_or(0., inner_bottom);
     let content = crate::ui::fonts::with_content_language(Some(&language), || {
-        flow(parsed, &mut cx, "root", true)
+        flow_split(&split.stable, &split.tail, &mut cx, "root")
     });
     div()
         .debug_selector(move || selector)
