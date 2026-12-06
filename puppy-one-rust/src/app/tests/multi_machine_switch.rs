@@ -641,3 +641,93 @@ fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut Te
         );
     });
 }
+
+#[gpui::test]
+fn homepage_cloud_entry_in_ade_view_opens_latest_chat_instantly_without_waking_sandbox(
+    cx: &mut TestAppContext,
+) {
+    let workbench_calls = Arc::new(AtomicUsize::new(0));
+    let runs_fetched = Arc::new(AtomicUsize::new(0));
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new({
+        let workbench_calls = workbench_calls.clone();
+        let runs_fetched = runs_fetched.clone();
+        move |request| {
+            if request.path.ends_with("/workbench") {
+                workbench_calls.fetch_add(1, Ordering::SeqCst);
+            }
+            if request.path.ends_with("/access/surfaces") {
+                return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
+            }
+            if request.path.ends_with("/agents/sessions") {
+                return Ok(serde_json::json!({"data": []}));
+            }
+            if request.path.ends_with("/agents/sessions/cloud-home-1/runs") {
+                runs_fetched.fetch_add(1, Ordering::SeqCst);
+                return Ok(serde_json::json!([
+                    {
+                        "id": "run-home-1",
+                        "project_id": "project-a",
+                        "workbench_id": "workspace-a",
+                        "agent_id": "agent-a",
+                        "session_id": "cloud-home-1",
+                        "request_id": "req-home-1",
+                        "prompt": "From Homepage entry",
+                        "state": "completed",
+                        "sequence": 1,
+                        "snapshot": {"text": "Opened at 0ms without waking sandbox."},
+                        "created_at": "2026-12-06T01:00:00Z",
+                        "updated_at": "2026-12-06T01:00:05Z"
+                    }
+                ]));
+            }
+            base(request)
+        }
+    });
+
+    let (view, cx, _dir, _root, _live) = setup_ade_with_local_and_cloud(cx, responder);
+    let cloud_card_id = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sess, _| {
+            sess.insert_saved_cloud_for_test("project-a", "cloud-home-1", "Homepage Cloud Chat")
+        })
+    });
+    // Put window on Homepage in ADE View with right drawer closed.
+    view.update(cx, |s, cx| {
+        s.session.project.update(cx, |p, cx| {
+            p.home = true;
+            cx.notify();
+        });
+        s.sync_session_view(cx);
+    });
+    draw(cx);
+    assert!(view.read_with(cx, |s, cx| s.on_home(cx)));
+
+    // User clicks `project-a` from Homepage -> must dismiss Homepage immediately,
+    // mount the saved Cloud Card over Control Plane, fetch `/runs`, and issue
+    // ZERO `/workbench` sandbox wake calls!
+    view.update_in(cx, |s, w, cx| {
+        s.open_cloud_entry("project-a".into(), w, cx);
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "Homepage Cloud entry opened latest Cloud chat via Control Plane",
+        &|s, cx| {
+            !s.on_home(cx)
+                && s.agent.sessions.read(cx).shown() == Some(cloud_card_id.as_str())
+                && s.agent.sessions.read(cx).is_open_for_test(&cloud_card_id)
+                && runs_fetched.load(Ordering::SeqCst) >= 1
+        },
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("ade-pending-card").is_none());
+    assert_eq!(
+        workbench_calls.load(Ordering::SeqCst),
+        0,
+        "opening a Cloud Machine with saved history from Homepage in ADE View must issue ZERO /workbench calls while drawer is closed"
+    );
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.launcher.read(cx).has_cloud_chat_plane("project-a"));
+        assert!(!s.agent.launcher.read(cx).is_cloud_live("project-a"));
+    });
+}

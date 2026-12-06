@@ -101,6 +101,11 @@ impl Shell {
         for (owner, outcome) in pumped.operations {
             explorer.update(cx, |e, cx| e.finish_op(&owner, outcome, cx));
         }
+        for project_id in pumped.lost_cloud_projects {
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.mark_cloud_compute_sleeping(&project_id, cx));
+        }
         for (ws, nodes) in pumped.prewarmed {
             if !self.file_mode() {
                 explorer.update(cx, |e, _| e.seed_retained(&ws, nodes));

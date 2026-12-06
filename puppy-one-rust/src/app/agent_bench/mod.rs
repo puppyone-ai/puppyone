@@ -509,6 +509,16 @@ impl AgentBenchLauncher {
         }
     }
 
+    /// Resets `project_id`'s Compute Plane back to `Cold` (`Sleeping`) and
+    /// clears its stale `workbench_id` when a Cloud workspace lease is lost or
+    /// reclaimed after idle sleep, keeping the Chat Control Plane uninterrupted
+    /// so the next `TypingIntent` pre-warms cleanly.
+    pub(crate) fn mark_cloud_compute_sleeping(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.pool.mark_compute_sleeping(project_id) {
+            cx.notify();
+        }
+    }
+
     /// Marks `project_id` as connecting in `MachinePool` (unless already `Live`)
     /// and points the active blank launcher tab in ADE View at `project_id` in
     /// place — zero tab teardown, zero `TextInput` rebuild.

@@ -148,6 +148,9 @@ impl DocumentSession {
     pub fn clear_cloud_pool(&mut self) {
         self.files.clear_cloud_pool();
     }
+    pub fn prune_lost_cloud_projects(&mut self) -> Vec<String> {
+        self.files.prune_lost_cloud_projects()
+    }
     pub fn take_prewarmed(
         &mut self,
     ) -> Vec<(

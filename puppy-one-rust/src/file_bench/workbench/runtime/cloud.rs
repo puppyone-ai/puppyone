@@ -212,6 +212,32 @@ impl Runtime {
             .and_then(|host| host.empty.workspace.as_deref())
             .is_some_and(|ws| in_cloud(ws) && ws.lost())
     }
+    /// Evicts any pooled Cloud workspaces whose lease was lost (idle sleep /
+    /// replacement) and returns every affected Cloud `project_id` (including
+    /// the currently active Cloud project if its lease was lost) so
+    /// `MachinePool` can reset its Compute Plane to `Cold` and detach the stale
+    /// `workbench_id` on its Control-Plane `Hub`.
+    pub fn prune_lost_cloud_projects(&mut self) -> Vec<String> {
+        let hosts = &self.hosts;
+        let mut lost = self.cloud_pool.retain_projects(|_, host_key| {
+            hosts
+                .get(host_key)
+                .and_then(|h| h.empty.workspace.as_deref())
+                .is_some_and(|ws| !ws.lost())
+        });
+        if let Some(ws) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.hosts.get(key))
+            .and_then(|host| host.empty.workspace.as_deref())
+            .filter(|ws| in_cloud(ws) && ws.lost())
+            && let Some(target) = ws.agent_target()
+            && !lost.iter().any(|pid| pid == &target.project)
+        {
+            lost.push(target.project);
+        }
+        lost
+    }
     /// A quiet reopen is on its way.
     pub fn recovering(&self) -> bool {
         self.recovering.is_some()

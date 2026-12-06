@@ -310,6 +310,12 @@ impl Hub {
     pub fn attach_workbench(&self, workbench: String) {
         self.client.attach_workbench(workbench);
     }
+    /// Clears any cached Compute-Plane `workbench_id` when the sandbox sleeps
+    /// or its lease is invalidated, keeping Control-Plane reads intact so the
+    /// next `TypingIntent` or `Submit` cleanly re-wakes compute.
+    pub fn detach_workbench(&self) {
+        self.client.detach_workbench();
+    }
     /// The conversation `id` a link names, when this person can read it
     /// (`GET /agents/sessions/{id}/runs` is the Cloud's own check): `done`
     /// gets it, or `None` when it is unknown, not theirs or unreachable.

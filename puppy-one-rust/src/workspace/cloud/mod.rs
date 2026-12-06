@@ -29,6 +29,7 @@ pub mod sandbox;
 pub mod services;
 #[cfg(test)]
 mod tests;
+mod wake_gate;
 use super::{Workspace, contracts::*, ports::*};
 use crate::{
     cloud::auth::{

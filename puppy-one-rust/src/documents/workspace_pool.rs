@@ -126,6 +126,21 @@ impl WorkspacePool {
         evicted
     }
 
+    /// Evicts every pooled Cloud project for which `keep(project_id, host_key)`
+    /// returns `false`, returning the evicted `project_id`s.
+    pub fn retain_projects(&mut self, keep: impl Fn(&str, &str) -> bool) -> Vec<String> {
+        let stale: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(pid, entry)| !keep(pid, &entry.host_key))
+            .map(|(pid, _)| pid.clone())
+            .collect();
+        for pid in &stale {
+            self.evict_project(pid);
+        }
+        stale
+    }
+
     /// Evicts a specific Cloud project (e.g. when its workbench lease is lost).
     pub fn evict_project(&mut self, project_id: &str) {
         self.entries.remove(project_id);

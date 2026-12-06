@@ -219,11 +219,19 @@ deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project
   (`/agents/sessions`), loading transcripts (`/agents/sessions/{id}/runs`),
   streaming active runs (`/agents/runs/{id}/events`), stopping runs, approvals,
   visibility changes, and task takeover all run purely over the Control Plane.
-- **No full-screen sandbox gate**: Switching to any saved Cloud Card when signed
-  in immediately mounts the real `CloudAgentConversation` tab (hydrating
-  `TranscriptCache` at `0ms` and revalidating runs over the Control Plane).
+- **No full-screen sandbox gate (all ADE entry points unified)**: Switching to
+  any saved Cloud Card — whether from the left sidebar, **Homepage**
+  (`HomeEvent::OpenCloud`), Header Place menu (`open_item`), Audience actions,
+  or Cloud popovers (`Shell::open_cloud_entry`) — immediately dismisses Homepage
+  and mounts the real `CloudAgentConversation` tab over the Control Plane at
+  `0ms` (or opens a blank Cloud composer if no saved card exists yet).
   `PendingCard` (`src/app/agent_bench/pending.rs`) is reserved strictly for
   fallback states where no authenticated Cloud Control Plane is available yet.
+- **Zero-flash delayed loading & immediate drafting**: On an uncached Control-Plane
+  `/runs` fetch, `CloudAgentConversation` delays revealing `startup_loading` by
+  `150ms` (`LOADING_REVEAL_DELAY`) so fast responses never flash a spinner, and
+  keeps the composer interactive (`composer_disabled = chat.submitting`) so the
+  user can draft immediately while initial history arrives.
 
 ### Plane 2: Compute / Sandbox Plane (`ComputeState` — Intent-Based Tiered Wake)
 - **Explicit per-machine FSM** inside `MachinePool` (`src/app/agent_bench/machine_pool.rs`):
@@ -238,15 +246,31 @@ deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project
 | Type / paste non-empty text in Cloud Chat composer | Active | **Yes** (`WakeReason::TypingIntent`, debounced `400ms`) | Hides sandbox cold start behind typing latency; empty focus/backspace never wakes |
 | Right Drawer **open** on `Files \| Preview \| Screen \| CloudHistory` (on switch or drawer toggle) | Active | **Yes** (`WakeReason::ComputeSurfaceVisible`) | Right drawer shows retained tree or localized `LoadingMark`; main Chat stays unblocked |
 | Press **Send** while Compute is `Sleeping` or `Waking` | Optimistic Pending + durable `request_id` | **Yes** (`WakeReason::Submit`) | User message renders immediately; quiet single-line `Waking...` inline status; auto-dispatches `POST /agents/runs` once ready |
+| Click Cloud Machine from Homepage / Header in **ADE View** | Instant `Hub` + latest saved card (or blank composer) | **No** if saved card & drawer closed (`Yes` if blank `NewChat` or drawer open) | Dismisses Homepage at `0ms`; never covers ADE Chat with full-window workspace prep |
 | Switch to Cloud Machine in **IDE View** (`WorkspaceView::Files`) | Instant `Hub` | **Yes** (Files is primary surface) | Full workspace opens immediately for file editing |
 
-- **Protocol-level single-flight wake (`BrokerTransport::ensure_workbench`)**:
-  1. Always begins with `GET /projects/{project}/workbench`.
-  2. If `state == "running"` and `!operation.pending` → returns `workbench_id` immediately.
-  3. If `state == "retained" | "cleanup_pending"` → refuses implicit replacement (`409 workbench_requires_recovery`).
-  4. If already `starting` or `operation.pending == true` (e.g., background `prewarm_cloud` already issued `POST`) → **never sends a second `POST`**; joins `GET ?wait_seconds=10` polling directly until `running`.
-  5. Only when truly stopped/absent → sends exactly one `POST /projects/{project}/workbench` and polls until `running`.
-  6. Idle-reclamation self-healing: if a previously live sandbox sleeps after inactivity, `Client::submit()` catches `workbench_stale`, clears the stale ID, runs `ensure_workbench()`, and transparently retries the same idempotent `request_id`.
+- **Two-tier Single-Flight Wake (`wake_gate.rs` + `BrokerTransport::ensure_workbench`)**:
+  1. **In-process single-flight gate (`src/workspace/cloud/wake_gate.rs`)**: shared
+     across `opening::attempt`, `opening::wake`, and
+     `BrokerTransport::ensure_workbench`, keyed by `(api_url, user, project_id)`.
+     If background `IntentWakeRouter` pre-warming and cold `Client::submit`
+     race in the exact same millisecond, one thread is elected Leader (RAII
+     drop-safe) while followers join on a cancellation-responsive `Condvar` —
+     physically guaranteeing at most ONE `POST /projects/{id}/workbench`.
+  2. **Protocol-level single-flight**: always begins with `GET /projects/{project}/workbench`.
+     - `state == "running"` and `!operation.pending` → returns `workbench_id` immediately.
+     - `state == "retained" | "cleanup_pending"` → refuses implicit replacement (`409 workbench_requires_recovery`).
+     - Already `starting` or `operation.pending == true` → **never sends a second `POST`**; joins `GET ?wait_seconds=10` polling directly until `running`.
+     - Only when truly stopped/absent → sends exactly one `POST /projects/{project}/workbench` and polls until `running`.
+  3. **Idle-reclamation & lease-loss self-healing**:
+     - `Runtime::prune_lost_cloud_projects()` detects any active or pooled
+       workspace with `ws.lost()`, evicts it from `WorkspacePool`, and notifies
+       `MachinePool::mark_compute_sleeping()` to reset Compute Plane `Live → Cold`
+       and `Hub::detach_workbench()` (preserving the live Control-Plane `Hub`)
+       so the next `TypingIntent` immediately pre-warms again.
+     - If a cold submission still encounters `workbench_stale`, `Client::submit()`
+       detaches the stale ID, runs `ensure_workbench()`, and transparently
+       retries the same idempotent `request_id`.
 
 ---
 

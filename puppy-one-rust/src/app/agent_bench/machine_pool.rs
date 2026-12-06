@@ -137,6 +137,30 @@ impl MachinePool {
         );
     }
 
+    /// Transitions `project_id`'s Compute Plane back to `Cold` (`Sleeping`) and
+    /// detaches any stale `workbench_id` from its Control-Plane `Hub` when the
+    /// sandbox sleeps or loses its lease, while keeping the Chat Control Plane
+    /// (`Hub` + history watcher + open tabs) 100% alive. Never disturbs an
+    /// active `Connecting` wake.
+    pub(crate) fn mark_compute_sleeping(&mut self, project_id: &str) -> bool {
+        if self.is_connecting(project_id) {
+            return false;
+        }
+        let mut changed = false;
+        if matches!(self.states.get(project_id), Some(ConnectionState::Live)) {
+            self.states
+                .insert(project_id.to_owned(), ConnectionState::Cold);
+            changed = true;
+        }
+        if let Some(hub) = self.hosted.hub_for(project_id)
+            && hub.has_workbench()
+        {
+            hub.detach_workbench();
+            changed = true;
+        }
+        changed
+    }
+
     /// Marks `project_id` as failed if it is not already `Live` in the pool.
     pub(crate) fn mark_failed(&mut self, project_id: &str, reason: impl Into<String>) {
         if self.is_live(project_id) {
@@ -492,5 +516,19 @@ mod tests {
         assert!(live_hub.has_workbench());
         assert!(pool.is_live("proj-a"));
         assert_eq!(pool.state("proj-a"), ConnectionState::Live);
+
+        // 4. Lease loss / idle sleep drops Compute Plane back to Cold & detaches stale
+        //    workbench_id while keeping the exact same Control-Plane Hub alive!
+        assert!(pool.mark_compute_sleeping("proj-a"));
+        assert!(!pool.is_live("proj-a"));
+        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
+        assert!(pool.has_chat_plane("proj-a"));
+        assert!(!live_hub.has_workbench());
+        assert!(Arc::ptr_eq(&cp_hub, &pool.hub_for("proj-a").unwrap()));
+
+        // Active Connecting attempt is never clobbered by stale lease eviction.
+        pool.begin_connect("proj-a");
+        assert!(!pool.mark_compute_sleeping("proj-a"));
+        assert!(pool.is_connecting("proj-a"));
     }
 }

@@ -228,7 +228,9 @@ impl Shell {
             CloudEvent::OpenProject(path) => {
                 return self.open_project(path.clone(), window, cx);
             }
-            CloudEvent::OpenCloud(project) => self.open_cloud(project.clone(), cx),
+            CloudEvent::OpenCloud(project) => {
+                self.open_cloud_entry(project.clone(), window, cx)
+            }
             CloudEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             CloudEvent::Popover(popover) => return self.set_popover(*popover, cx),
             CloudEvent::Error(error) => self.show_error(error.clone(), cx),
@@ -334,7 +336,7 @@ impl Shell {
             }
             home::HomeEvent::OpenCloud(project) => {
                 self.set_popover(None, cx);
-                self.open_cloud(project.clone(), cx);
+                self.open_cloud_entry(project.clone(), window, cx);
             }
             home::HomeEvent::OpenDevice(remote, name) => {
                 self.set_popover(None, cx);
@@ -420,7 +422,7 @@ impl Shell {
                 .update(cx, |c, cx| c.request_publish(path, space, cx)),
             A::OpenCloud(project) => {
                 self.set_popover(None, cx);
-                self.open_cloud(project, cx);
+                self.open_cloud_entry(project, window, cx);
             }
             other => self
                 .cloud
@@ -440,7 +442,7 @@ impl Shell {
         self.set_popover(None, cx);
         match (&item.local_path, &item.cloud_project) {
             (Some(path), _) => self.open_project(PathBuf::from(path), window, cx),
-            (None, Some(project)) => self.open_cloud(project.clone(), cx),
+            (None, Some(project)) => self.open_cloud_entry(project.clone(), window, cx),
             _ => {}
         }
         cx.notify();
@@ -1717,6 +1719,42 @@ impl Shell {
         if !shown {
             self.open_cloud(project, cx);
         }
+    }
+    /// Unified Cloud Machine entry for Homepage, Header place menu, Audience
+    /// actions, and Cloud popovers (`src/app/ARCHITECTURE.md` §1):
+    /// - In **IDE View** (`WorkspaceView::Files`) or before sign-in, opens the
+    ///   Cloud workspace directly via [`Self::open_cloud`].
+    /// - In **ADE View** (`WorkspaceView::Agent`) when signed in, dismisses
+    ///   Homepage immediately at `0ms`, attaches the Chat Control Plane, and
+    ///   opens that machine's latest saved card (0 `/workbench` wake while
+    ///   right drawer is closed) or a blank Cloud composer (`NewChat` pre-warm).
+    pub(in crate::app) fn open_cloud_entry(
+        &mut self,
+        project: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_agent_view(cx)
+            || self.file_mode()
+            || crate::features::cloud::account::broker_and_binding(cx).is_none()
+        {
+            return self.open_cloud(project, cx);
+        }
+        self.set_popover(None, cx);
+        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        self.session.project.update(cx, |p, cx| {
+            p.home = false;
+            p.record.restoring_open = false;
+            cx.notify();
+        });
+        self.agent.launcher.update(cx, |l, cx| {
+            l.ensure_cloud_chat_plane(&project, cx);
+        });
+        self.agent.sessions.update(cx, |s, cx| {
+            s.open_cloud_machine_from_entry(&project, window, cx);
+        });
+        self.sync_session_view(cx);
+        cx.notify();
     }
     pub(in crate::app) fn open_cloud(&mut self, project: String, cx: &mut Context<Self>) {
         if let Err(error) = self

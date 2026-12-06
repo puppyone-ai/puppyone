@@ -129,16 +129,21 @@ fn hosted_controller_state(chat: &CloudAgentState) -> AgentControllerState {
 }
 
 /// The props `CloudAgentConversation` passes instead of the local policy.
-fn hosted_view(view: &mut AgentChatViewModel, chat: &CloudAgentState) {
+///
+/// `reveal_loading` implements the 150ms delayed loading threshold
+/// (`src/app/ARCHITECTURE.md` §1) so fast uncached Control-Plane `/runs` reads
+/// never flash a loading indicator, while the composer stays interactive for
+/// drafting during initial history fetch (disabling only while submitting).
+fn hosted_view(view: &mut AgentChatViewModel, chat: &CloudAgentState, reveal_loading: bool) {
     let running = chat.running();
     let exceptional = exceptional_state(chat).is_some();
     view.show_runtime_launcher = false;
     view.show_status = chat.reconnecting || chat.error.is_some() || exceptional;
-    view.startup_loading = chat.loading && chat.runs.is_empty();
+    view.startup_loading = chat.loading && chat.runs.is_empty() && reveal_loading;
     view.working = running;
     view.running = running;
     view.submission_pending = chat.submitting;
-    view.composer_disabled = (chat.loading && chat.runs.is_empty()) || chat.submitting;
+    view.composer_disabled = chat.submitting;
     view.configuration_disabled = true;
     view.show_ready_empty_state = !chat.loading && chat.runs.is_empty() && !chat.submitting;
     view.composer_placeholder = t("agent.composer.placeholder.default").into();
@@ -254,6 +259,9 @@ fn hosted_presentation(chat: &CloudAgentState, history: &CloudHistory) -> AgentC
 
 /// Debounce before non-empty composer typing triggers silent Compute-Plane pre-warm.
 const TYPING_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+/// Delay before showing the startup loading indicator on an uncached Control-Plane
+/// `/runs` fetch so fast responses (`< 150ms`) never flash a spinner.
+const LOADING_REVEAL_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What the conversation asks of its tab.
 pub enum ConversationEvent {
@@ -293,6 +301,8 @@ pub struct CloudAgentConversation {
     drop_notice: Option<SharedString>,
     typing_wake_task: Option<Task<()>>,
     typing_wake_emitted: bool,
+    loading_reveal_task: Option<Task<()>>,
+    loading_reveal_ready: bool,
     media_source: Option<WorkspaceMediaSource>,
     /// Personal BYO Agent turns executed inside the caller's own Personal Agent VM.
     byo_runs: Vec<Run>,
@@ -445,6 +455,8 @@ impl CloudAgentConversation {
             drop_notice: None,
             typing_wake_task: None,
             typing_wake_emitted: false,
+            loading_reveal_task: None,
+            loading_reveal_ready: false,
             media_source: None,
             byo_runs: Vec::new(),
             byo_active_run_id: None,
@@ -538,7 +550,7 @@ impl CloudAgentConversation {
             state.stopping = self.byo_stopping;
         }
         let mut view = default_chat_view_model(&state, self.presented);
-        hosted_view(&mut view, &snapshot);
+        hosted_view(&mut view, &snapshot, self.loading_reveal_ready);
         if self.byo_active_run_id.is_some() {
             view.running = true;
             view.working = true;
@@ -716,9 +728,43 @@ impl CloudAgentConversation {
         .detach();
     }
 
+    /// Arms or cancels the 150ms delayed loading indicator when an uncached
+    /// Control-Plane `/runs` load is in flight.
+    fn sync_loading_reveal(
+        &mut self,
+        loading_empty: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !loading_empty {
+            self.loading_reveal_task = None;
+            self.loading_reveal_ready = false;
+            return;
+        }
+        if self.loading_reveal_ready || self.loading_reveal_task.is_some() {
+            return;
+        }
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(LOADING_REVEAL_DELAY).await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                s.loading_reveal_task = None;
+                let snap = s.chat.snapshot();
+                if snap.loading && snap.runs.is_empty() && s.byo_runs.is_empty() {
+                    s.loading_reveal_ready = true;
+                    s.on_state_change(window, cx);
+                }
+            });
+        });
+        self.loading_reveal_task = Some(task);
+    }
+
     /// The hosted chat changed.
     fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chat.snapshot().draft.is_empty() && !self.draft_mentions.is_empty() {
+        let initial_snap = self.chat.snapshot();
+        let loading_empty =
+            initial_snap.loading && initial_snap.runs.is_empty() && self.byo_runs.is_empty();
+        self.sync_loading_reveal(loading_empty, window, cx);
+        if initial_snap.draft.is_empty() && !self.draft_mentions.is_empty() {
             self.draft_references.retain(|r| {
                 r.kind == ReferenceKind::StagedAttachment && self.draft_images.contains_key(&r.id)
             });
@@ -1916,5 +1962,37 @@ mod tests {
                 .is_some(),
             "staged Cloud image renders on shared 40px visual attachment shelf"
         );
+    }
+
+    #[test]
+    fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetching_runs() {
+        let chat = CloudAgentState {
+            loading: true,
+            ..Default::default()
+        };
+        let state = hosted_controller_state(&chat);
+
+        // Before 150ms reveal threshold: zero loading flash, zero false empty-state, composer enabled!
+        let mut early = default_chat_view_model(&state, true);
+        hosted_view(&mut early, &chat, false);
+        assert!(!early.startup_loading);
+        assert!(!early.show_ready_empty_state);
+        assert!(!early.composer_disabled);
+
+        // After 150ms reveal threshold: quiet loading shows, composer still allows drafting!
+        let mut revealed = default_chat_view_model(&state, true);
+        hosted_view(&mut revealed, &chat, true);
+        assert!(revealed.startup_loading);
+        assert!(!revealed.show_ready_empty_state);
+        assert!(!revealed.composer_disabled);
+
+        // Once actively submitting, composer disables until accepted.
+        let submitting_chat = CloudAgentState {
+            submitting: true,
+            ..Default::default()
+        };
+        let mut submitting_view = default_chat_view_model(&state, true);
+        hosted_view(&mut submitting_view, &submitting_chat, false);
+        assert!(submitting_view.composer_disabled);
     }
 }

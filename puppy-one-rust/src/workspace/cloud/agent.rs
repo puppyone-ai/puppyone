@@ -476,7 +476,14 @@ impl Transport for BrokerTransport {
             NeedsRecovery,
             Stopped,
         }
-        let path = format!("/projects/{}/workbench", segment(project)?);
+        let project_seg = segment(project)?;
+        let guard = match super::wake_gate::acquire(&self.binding, project, &self.cancel)
+            .map_err(Error::from_auth)?
+        {
+            super::wake_gate::WakeSlot::JoinedReady { id } => return Ok(Some(id)),
+            super::wake_gate::WakeSlot::Leader(guard) => guard,
+        };
+        let path = format!("/projects/{project_seg}/workbench");
         let classify = |value: &Value| -> Snapshot {
             let row = value.get("workspace").unwrap_or(value);
             if row.is_null() {
@@ -528,7 +535,10 @@ impl Transport for BrokerTransport {
             idempotency_key: None,
         })?;
         match classify(&status) {
-            Snapshot::Running(id) => return Ok(Some(id)),
+            Snapshot::Running(id) => {
+                guard.finish_ready(id.clone());
+                return Ok(Some(id));
+            }
             Snapshot::NeedsRecovery => return Err(needs_recovery()),
             Snapshot::Starting => {}
             Snapshot::Stopped => {
@@ -541,7 +551,10 @@ impl Transport for BrokerTransport {
                     idempotency_key: None,
                 })?;
                 match classify(&woken) {
-                    Snapshot::Running(id) => return Ok(Some(id)),
+                    Snapshot::Running(id) => {
+                        guard.finish_ready(id.clone());
+                        return Ok(Some(id));
+                    }
                     Snapshot::NeedsRecovery => return Err(needs_recovery()),
                     Snapshot::Starting | Snapshot::Stopped => {}
                 }
@@ -566,7 +579,10 @@ impl Transport for BrokerTransport {
                 idempotency_key: None,
             })?;
             match classify(&next) {
-                Snapshot::Running(id) => return Ok(Some(id)),
+                Snapshot::Running(id) => {
+                    guard.finish_ready(id.clone());
+                    return Ok(Some(id));
+                }
                 Snapshot::NeedsRecovery => return Err(needs_recovery()),
                 Snapshot::Starting | Snapshot::Stopped => {}
             }
@@ -1215,5 +1231,64 @@ mod tests {
             "must NOT send a duplicate POST when workbench is already starting"
         );
         assert_eq!(gets.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn concurrent_ensure_workbench_calls_share_single_in_process_post() {
+        let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let project = format!("project-sf-{}", uuid::Uuid::new_v4());
+        let responder: auth::Responder = Arc::new({
+            let posts = posts.clone();
+            let project = project.clone();
+            move |req| {
+                if req.method == Method::POST {
+                    posts.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(40));
+                    return Ok(json!({
+                        "workspace": {
+                            "id": "wb-once",
+                            "project_id": project,
+                            "state": "running",
+                            "operation": {"pending": false}
+                        }
+                    }));
+                }
+                Ok(json!({
+                    "workspace": {
+                        "id": "wb-old",
+                        "project_id": project,
+                        "state": "stopped",
+                        "operation": {"pending": false}
+                    }
+                }))
+            }
+        });
+        let (broker, _browser, _live) = auth::responding_live_account_fixture(responder);
+        let binding = broker.signed_in_binding().expect("fixture binding");
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let transport = BrokerTransport {
+                broker: broker.clone(),
+                binding: binding.clone(),
+                cancel: Default::default(),
+                wait: BATCH_WAIT,
+            };
+            let project = project.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                transport.ensure_workbench(&project).unwrap()
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap().as_deref(), Some("wb-once"));
+        }
+        assert_eq!(
+            posts.load(Ordering::SeqCst),
+            1,
+            "in-process single-flight gate must collapse 4 simultaneous wakes into 1 POST"
+        );
     }
 }

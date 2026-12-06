@@ -353,12 +353,24 @@ pub(super) fn wake(
         }
     };
     let run = || -> Result<Woken, Woken> {
+        let guard = match super::wake_gate::acquire(binding, project, cancel) {
+            Ok(super::wake_gate::WakeSlot::JoinedReady { id }) => {
+                return Ok(if id == runtime.id {
+                    Woken::Running
+                } else {
+                    Woken::Replaced
+                });
+            }
+            Ok(super::wake_gate::WakeSlot::Leader(guard)) => guard,
+            Err(_) => return Err(Woken::Failed),
+        };
         // Another request may have woken it already.
         let row = workspace(read(Method::GET, false).map_err(|_| Woken::Failed)?)?;
         if !same(&row) {
             return Ok(Woken::Replaced);
         }
         if state(&row).unwrap_or(false) {
+            guard.finish_ready(row.id.clone());
             return Ok(Woken::Running);
         }
         let mut row = decode(
@@ -372,6 +384,7 @@ pub(super) fn wake(
                 return Ok(Woken::Replaced);
             }
             if state(&row).map_err(|_| Woken::Failed)? {
+                guard.finish_ready(row.id.clone());
                 return Ok(Woken::Running);
             }
             if cancel.check().is_err() || Instant::now() >= deadline {
@@ -498,6 +511,51 @@ fn attempt(
         Some(row) if !force && state(&row).unwrap_or(false) => (row, status_entries),
         _ => {
             progress(Phase::Connecting);
+            // Coordinate with any concurrent in-process wake (e.g. cold
+            // `Client::submit -> ensure_workbench`) so at most one POST is sent.
+            let wake_slot = if force {
+                None
+            } else {
+                Some(super::wake_gate::acquire(&binding, project, &scope).map_err(Failure::auth)?)
+            };
+            if matches!(wake_slot, Some(super::wake_gate::WakeSlot::JoinedReady { .. })) {
+                let mut ready =
+                    request(&broker, &binding, &scope, project, Method::GET, false, None)?;
+                let ready_entries = take_entries(&mut ready);
+                if !ready["workspace"].is_null() {
+                    let ready_row = decode(ready["workspace"].take(), project)?;
+                    if state(&ready_row).unwrap_or(false) {
+                        progress(Phase::Files);
+                        stage_progress(BootStage::CheckingFiles);
+                        return prepare_verified_opening(
+                            broker,
+                            binding,
+                            context,
+                            scope,
+                            ready_row,
+                            ready_entries,
+                        )
+                        .map_err(|error| match error {
+                            VerifyError::Auth(failure) => {
+                                if failure.dispatched {
+                                    record_failure_elapsed(
+                                        "files",
+                                        &Method::GET,
+                                        &failure.error,
+                                        failure.elapsed,
+                                    );
+                                }
+                                Failure::auth(failure.error)
+                            }
+                            VerifyError::Contract(error) => Failure::provider(error),
+                        });
+                    }
+                }
+            }
+            let leader_guard = match wake_slot {
+                Some(super::wake_gate::WakeSlot::Leader(guard)) => Some(guard),
+                _ => None,
+            };
             // Exactly one POST. Retries begin with GET so a running server is
             // not woken a second time.
             let mut row = decode(
@@ -547,16 +605,22 @@ fn attempt(
                 let phase_changed = prev_phase != next_phase;
                 row = next;
                 entries = next_entries;
-                progress(phase(&row));
-                stage_progress(boot_stage(&row));
-                if !state(&row)? && !phase_changed {
-                    // Older servers may ignore wait_seconds. Poll at most once
-                    // per second and remain responsive to cancellation.
-                    while started.elapsed() < Duration::from_secs(1) && Instant::now() < deadline {
-                        scope.check().map_err(Failure::auth)?;
-                        std::thread::sleep(Duration::from_millis(20));
+                if !state(&row)? {
+                    progress(phase(&row));
+                    stage_progress(boot_stage(&row));
+                    if !phase_changed {
+                        // Older servers may ignore wait_seconds. Poll at most once
+                        // per second and remain responsive to cancellation.
+                        while started.elapsed() < Duration::from_secs(1) && Instant::now() < deadline
+                        {
+                            scope.check().map_err(Failure::auth)?;
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
                     }
                 }
+            }
+            if let Some(guard) = leader_guard {
+                guard.finish_ready(row.id.clone());
             }
             (row, entries)
         }

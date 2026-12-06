@@ -474,6 +474,42 @@ impl Sessions {
         self.new_session_on(Machine::cloud(project_id), None, window, cx);
     }
 
+    /// Dual-Plane entry when switching to a Cloud Machine from Homepage, Header
+    /// place menu, or Cloud popovers in ADE View (`src/app/ARCHITECTURE.md` §1):
+    /// opens that Cloud Machine's most recently active listed card over the
+    /// Control Plane at `0ms` (zero sandbox wake while right drawer is closed),
+    /// or starts a fresh blank Cloud composer if no saved card exists yet.
+    pub fn open_cloud_machine_from_entry(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_machine = Machine::cloud(project_id.to_owned());
+        // Prefer the most recently visited listed card on this Cloud Machine,
+        // falling back to the top listed card in library order.
+        let latest_card = self
+            .recent
+            .iter()
+            .rev()
+            .find_map(|session_id| {
+                let card = self.library.card_of(session_id)?;
+                (card.machine == target_machine && self.listed(card)).then(|| card.id.clone())
+            })
+            .or_else(|| {
+                self.library
+                    .cards
+                    .iter()
+                    .find(|card| card.machine == target_machine && self.listed(card))
+                    .map(|card| card.id.clone())
+            });
+        if let Some(card_id) = latest_card {
+            self.show_card(&card_id, None, window, cx);
+        } else {
+            self.new_session_on(target_machine, None, window, cx);
+        }
+    }
+
     /// The card shown on the right.
     pub fn shown(&self) -> Option<&str> {
         self.shown.as_deref()

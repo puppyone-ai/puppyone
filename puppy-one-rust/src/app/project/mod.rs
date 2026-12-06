@@ -112,6 +112,9 @@ pub(super) struct Pumped {
     pub entered: Option<(Arc<Workspace>, Vec<Node>)>,
     /// Cloud workspaces speculatively pre-warmed off the critical path.
     pub prewarmed: Vec<(Arc<Workspace>, Vec<Node>)>,
+    /// Cloud projects whose workspace lease was lost (idle sleep / replacement)
+    /// so `MachinePool` resets Compute Plane to `Cold` and detaches stale `workbench_id`.
+    pub lost_cloud_projects: Vec<String>,
     /// A folder's listing.
     pub children: Option<(PathBuf, workspace::Result<Vec<Node>>)>,
     /// Another document came to the front: its path in the project.
@@ -270,6 +273,7 @@ impl ProjectLifecycle {
                 operations: std::mem::take(&mut d.operation_results),
                 entered: None,
                 prewarmed: d.take_prewarmed(),
+                lost_cloud_projects: Vec::new(),
                 children: d.children_update.take(),
                 revealed: None,
             }
@@ -354,6 +358,7 @@ impl ProjectLifecycle {
         {
             self.docs.update(cx, |d, _| d.begin(Intent::OpenFile(path)));
         }
+        pumped.lost_cloud_projects = self.docs.update(cx, |d, _| d.prune_lost_cloud_projects());
         self.reopen_lost(cx);
         pumped
     }
