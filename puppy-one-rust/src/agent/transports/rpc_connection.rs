@@ -2,7 +2,7 @@
 //! the product): [`JsonlRpcConnection`] in production, a scripted fake in
 //! adapter tests.
 use super::jsonl_rpc_connection::{
-    ConnectionEvent, ConnectionOptions, JsonlRpcConnection, RequestOptions,
+    ConnectionEvent, ConnectionOptions, JsonlRpcConnection, RequestOptions, Spawner,
 };
 use crate::agent::domain::agent_error::AgentResult;
 use futures_util::future::LocalBoxFuture;
@@ -43,6 +43,15 @@ pub type ConnectionFactory = Rc<dyn Fn(ConnectionOptions) -> AgentResult<Rc<dyn 
 /// The production factory: `new JsonlRpcConnection(options)`.
 pub fn jsonl_rpc_connection_factory() -> ConnectionFactory {
     Rc::new(|options| Ok(Rc::new(JsonlRpcConnection::spawn(options)?) as Rc<dyn RpcConnection>))
+}
+
+/// A [`ConnectionFactory`] that routes every spawned [`JsonlRpcConnection`]
+/// through a custom [`Spawner`] (for example [`super::remote_process::remote_process_spawner`]).
+pub fn jsonl_rpc_connection_factory_with_spawner(spawner: Spawner) -> ConnectionFactory {
+    Rc::new(move |mut options| {
+        options.spawner = Some(spawner.clone());
+        Ok(Rc::new(JsonlRpcConnection::spawn(options)?) as Rc<dyn RpcConnection>)
+    })
 }
 
 impl RpcConnection for JsonlRpcConnection {

@@ -47,12 +47,17 @@ impl AgentSessionLifecycle {
     ) -> AgentResult<Value> {
         let owner_id = require_sender_id(sender)?;
         require_workspace_root(Some(workspace_root))?;
-        let store = self.runtime.store();
-        store.discard_retired(owner_id, workspace_root);
         let selected = self
             .runtime
             .resolve_runtime_for_operation(request.get("runtimeId"), workspace_root, "create")
             .await?;
+        let selected_runtime_id = selected.descriptor["id"].as_str().unwrap_or("");
+        let store = self.runtime.store();
+        store.discard_retired(
+            owner_id,
+            workspace_root,
+            (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
+        );
         let session = create_agent_session_record(SessionRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
             owner_id,
@@ -119,17 +124,22 @@ impl AgentSessionLifecycle {
         let owner_id = require_sender_id(sender)?;
         require_workspace_root(Some(workspace_root))?;
         let store = self.runtime.store();
-        let connected = store.find_owned(owner_id, workspace_root, true);
         let requested_session_id = normalize_optional_id(request.get("sessionId"));
+        let requested_runtime = normalize_runtime_id(request.get("runtimeId"));
+        let connected = store.find_owned(
+            owner_id,
+            workspace_root,
+            requested_runtime.as_deref(),
+            true,
+        );
         let requested_live = requested_session_id.as_deref().and_then(|id| store.get(id));
         if let Some(live) = requested_live.filter(|s| !s.provider_exited()) {
             let owned = self
                 .runtime
                 .require_owned_session(sender, Some(&Value::from(live.id())))?;
             require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
-            if request.get("runtimeId").is_some_and(|r| !r.is_null())
-                && normalize_runtime_id(request.get("runtimeId")).as_deref()
-                    != Some(owned.runtime_id().as_str())
+            if let Some(expected_runtime) = requested_runtime.as_deref()
+                && expected_runtime != owned.runtime_id().as_str()
             {
                 return Err(AgentError::new("Agent runtime does not match the session."));
             }
@@ -138,7 +148,6 @@ impl AgentSessionLifecycle {
         if let Some(connected) = connected.filter(|_| requested_session_id.is_none()) {
             return Ok(session_snapshot(&connected));
         }
-        let requested_runtime = normalize_runtime_id(request.get("runtimeId"));
         let creation_key = format!(
             "{owner_id}\0{workspace_root}\0resume\0{}",
             requested_session_id
@@ -174,7 +183,12 @@ impl AgentSessionLifecycle {
     ) -> AgentResult<Value> {
         let store = self.runtime.store();
         let cache = self.runtime.cache().clone();
-        let retired = store.take_retired(owner_id, workspace_root, requested_session_id.as_deref());
+        let retired = store.take_retired(
+            owner_id,
+            workspace_root,
+            requested_session_id.as_deref(),
+            requested_runtime.as_deref(),
+        );
         let persisted = match retired {
             Some(retired) => Some(persisted_record_from_session(&retired)),
             None => match &requested_session_id {
@@ -198,9 +212,27 @@ impl AgentSessionLifecycle {
             let owned = self
                 .runtime
                 .require_owned_session(sender, Some(&Value::from(existing.id())))?;
+            if let Some(expected_runtime) = requested_runtime.as_deref()
+                && expected_runtime != owned.runtime_id().as_str()
+            {
+                return if requested_session_id.is_some() {
+                    Err(AgentError::new("Agent runtime does not match the session."))
+                } else {
+                    Ok(Value::Null)
+                };
+            }
             return Ok(session_snapshot(&owned));
         }
         let runtime_id = resolve_persisted_runtime_id(&persisted, requested_runtime.as_deref());
+        if let Some(expected_runtime) = requested_runtime.as_deref()
+            && expected_runtime != runtime_id.as_str()
+        {
+            return if requested_session_id.is_some() {
+                Err(AgentError::new("Agent runtime does not match the session."))
+            } else {
+                Ok(Value::Null)
+            };
+        }
         let selected = self
             .runtime
             .resolve_runtime_for_operation(
@@ -233,7 +265,18 @@ impl AgentSessionLifecycle {
             ),
         })?;
         {
+            let display_name = session.runtime_display_name();
             let mut state = session.state_mut();
+            state.title_source = crate::agent::domain::session_title::TitleSource::from_persisted(
+                persisted["titleSource"].as_str(),
+                &state.title,
+                &display_name,
+            );
+            state.title_needs_refinement = state.title_source
+                == crate::agent::domain::session_title::TitleSource::Placeholder
+                || (state.title_source
+                    == crate::agent::domain::session_title::TitleSource::ProvisionalPrompt
+                    && crate::agent::domain::session_title::is_low_signal_prompt(&state.title));
             state.provider_session_id = persisted["providerSessionId"].as_str().map(str::to_string);
             state.model_binding_revision = persisted["modelBindingRevision"]
                 .as_str()

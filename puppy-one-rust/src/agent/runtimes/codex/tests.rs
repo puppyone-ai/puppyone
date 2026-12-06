@@ -351,6 +351,35 @@ fn maps_current_generated_schema_notifications_to_provider_neutral_events() {
         }))
         .is_empty()
     );
+    assert_match(
+        &first(json!({
+            "method": "thread/name/updated",
+            "params": { "threadId": "thread-1", "threadName": "Refactor sidebar theme tokens" },
+        })),
+        &json!({
+            "type": "session.updated",
+            "providerSessionId": "thread-1",
+            "payload": { "title": "Refactor sidebar theme tokens" },
+        }),
+    );
+    assert_match(
+        &first(json!({
+            "method": "thread/updated",
+            "params": { "thread": { "id": "thread-1", "name": "修复深色输入框背景" } },
+        })),
+        &json!({
+            "type": "session.updated",
+            "providerSessionId": "thread-1",
+            "payload": { "title": "修复深色输入框背景" },
+        }),
+    );
+    assert!(
+        normalize_codex_notification(&json!({
+            "method": "thread/name/updated",
+            "params": { "threadId": "thread-1", "threadName": "Codex session" },
+        }))
+        .is_empty()
+    );
     let failed = normalize_codex_notification(&json!({
         "method": "turn/completed",
         "params": { "threadId": "thread-1", "turn": { "id": "turn-1", "status": "failed", "error": { "message": "Actionable failure" } } },

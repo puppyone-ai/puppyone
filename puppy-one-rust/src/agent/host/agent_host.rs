@@ -353,15 +353,21 @@ fn production_services(
     // app's model connections.
     use crate::agent::runtimes::puppyone_agent::{native_kernel, native_model_connections};
     let user_data = options.user_data_path.to_string_lossy().into_owned();
-    let (model_connection_port, puppyone_agent_spawner): (
+    let (model_connection_port, puppyone_agent_spawner, title_summarizer): (
         Rc<dyn crate::agent::runtimes::puppyone_agent::model_connection_binding::ModelConnectionPort>,
         crate::agent::transports::jsonl_rpc_connection::Spawner,
+        Rc<dyn crate::agent::application::session::title_summarizer::SessionTitleSummarizer>,
     ) = if let Some(service) = options.model_connections.clone() {
         (
             Rc::new(native_model_connections::ServiceModelConnectionPort(
                 service.clone(),
             )),
-            native_kernel::native_kernel_spawner(native_kernel::service_complete(service)),
+            native_kernel::native_kernel_spawner(native_kernel::service_complete(service.clone())),
+            Rc::new(
+                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_service(
+                    service,
+                ),
+            ),
         )
     } else {
         let compute = options
@@ -374,7 +380,12 @@ fn production_services(
             Rc::new(native_model_connections::NativeModelConnectionPort::new(
                 native_model_connections::configured_connections(compute.clone()),
             )),
-            native_kernel::native_kernel_spawner(native_kernel::configured_complete(compute)),
+            native_kernel::native_kernel_spawner(native_kernel::configured_complete(compute.clone())),
+            Rc::new(
+                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_account(
+                    compute,
+                ),
+            ),
         )
     };
     let registry = create_default_agent_runtime_host(DefaultRuntimeHostOptions {
@@ -422,14 +433,18 @@ fn production_services(
             }
         });
     }
-    let service = AgentService::new(AgentServiceOptions {
-        runtime_registry: registry,
-        session_cache: Rc::new(repository),
-        conversation_catalog: Some(Rc::new(catalog)),
-        logger: None,
-        attachment_store: Some(Rc::new(attachment_store.clone())),
-        process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),
-    });
+    let service = AgentService::with_title_summarizer(
+        AgentServiceOptions {
+            runtime_registry: registry,
+            session_cache: Rc::new(repository),
+            conversation_catalog: Some(Rc::new(catalog)),
+            logger: None,
+            attachment_store: Some(Rc::new(attachment_store.clone())),
+            process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),
+        },
+        Some(title_summarizer),
+        None,
+    );
     let inventory = create_local_agent_inventory(LocalAgentInventoryOptions {
         app_version: Some(options.app_version),
         cache_file_path: Some(options.user_data_path.join("agent-runtime-inventory.json")),

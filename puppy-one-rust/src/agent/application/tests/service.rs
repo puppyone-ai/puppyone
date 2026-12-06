@@ -1890,3 +1890,82 @@ fn local_turn_fs_diff_surfaces_shell_written_html_and_deduplicates_markdown_link
         harness.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn resume_session_never_hijacks_live_or_retired_session_of_another_runtime() {
+    run(async {
+        let harness = crate::agent::application::tests::harness::create_multi_runtime_harness();
+        let (owner, _) = create_sender(77);
+
+        // 1. Live Claude session exists in shared workspace root (`/workspace`).
+        let claude = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "claude"}), "/workspace")
+            .await
+            .unwrap();
+        let claude_id = claude["session"]["id"].as_str().unwrap().to_string();
+        assert_eq!(claude["session"]["runtimeId"], "claude");
+
+        // 2. A Codex tab asking to resume without an explicit sessionId MUST NOT
+        //    hijack the live Claude session.
+        let codex_resume = harness
+            .service
+            .resume_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        assert!(
+            codex_resume.is_null(),
+            "codex resume_session must never adopt a live claude session: {codex_resume}"
+        );
+
+        // 3. Even after the Claude session exits into retired state, Codex
+        //    resume_session MUST NOT adopt it, AND creating a Codex session MUST
+        //    NOT discard the retired Claude session.
+        harness
+            .adapter(0)
+            .exit(json!({"expected": false, "diagnostics": "idle exit"}));
+        settle().await;
+        assert_eq!(harness.service.get_retained_session_count(), 1);
+
+        let codex_resume_retired = harness
+            .service
+            .resume_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        assert!(
+            codex_resume_retired.is_null(),
+            "codex resume_session must never adopt a retired claude session: {codex_resume_retired}"
+        );
+        assert_eq!(
+            harness.service.get_retained_session_count(),
+            1,
+            "failed cross-runtime lookup must keep the retired claude session intact"
+        );
+
+        let codex = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), "/workspace")
+            .await
+            .unwrap();
+        assert_eq!(codex["session"]["runtimeId"], "codex");
+        assert_eq!(
+            harness.service.get_retained_session_count(),
+            2,
+            "creating a codex session must not discard another runtime's retired claude session"
+        );
+
+        // 4. Explicitly resuming the Claude session still succeeds cleanly.
+        let resumed_claude = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"sessionId": claude_id, "runtimeId": "claude"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed_claude["session"]["id"], claude_id);
+        assert_eq!(resumed_claude["session"]["runtimeId"], "claude");
+        harness.service.close_all().await.unwrap();
+    });
+}

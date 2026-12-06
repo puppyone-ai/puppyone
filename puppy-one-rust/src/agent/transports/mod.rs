@@ -5,6 +5,7 @@ pub mod jsonl_rpc_connection;
 pub mod jsonl_stream;
 pub mod managed_agent_process;
 pub mod native_request_ledger;
+pub mod remote_process;
 pub mod rpc_connection;
 #[cfg(test)]
 pub mod test_support;

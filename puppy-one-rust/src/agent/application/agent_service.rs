@@ -14,6 +14,7 @@ use super::session::agent_session_commands::AgentSessionCommands;
 use super::session::agent_session_feed::AgentSessionFeed;
 use super::session::agent_session_lifecycle::AgentSessionLifecycle;
 use super::session::agent_session_runtime::AgentSessionRuntime;
+use super::session::title_summarizer::SessionTitleSummarizer;
 use super::turn::agent_turn_coordinator::AgentTurnCoordinator;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_model::SessionRef;
@@ -48,6 +49,14 @@ pub struct AgentService {
 
 impl AgentService {
     pub fn new(options: AgentServiceOptions) -> Self {
+        Self::with_title_summarizer(options, None, None)
+    }
+
+    pub fn with_title_summarizer(
+        options: AgentServiceOptions,
+        title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+        title_grace_override: Option<std::time::Duration>,
+    ) -> Self {
         let logger: Rc<dyn Logger> = options.logger.unwrap_or_else(|| Rc::new(ConsoleLogger));
         let supervisor = options.process_supervisor.unwrap_or_default();
         let store = AgentSessionStore::new();
@@ -71,7 +80,7 @@ impl AgentService {
         let history = AgentHistoryQueries::new(history_catalog, indexer.clone());
         let journal = AgentEventJournal::new(options.session_cache.clone(), logger.clone());
         let feed = AgentSessionFeed::new(logger.clone());
-        let runtime = AgentSessionRuntime::new(
+        let runtime = AgentSessionRuntime::with_title_summarizer(
             options.runtime_registry,
             coordinator.clone(),
             supervisor,
@@ -80,6 +89,8 @@ impl AgentService {
             options.attachment_store,
             logger,
             journal,
+            title_summarizer,
+            title_grace_override,
         );
         let lifecycle = AgentSessionLifecycle::new(runtime.clone());
         {

@@ -15,7 +15,7 @@ pub mod wire;
 #[cfg(test)]
 mod tests;
 pub use crate::agent::model_connections::configuration;
-mod model_client;
+pub(crate) mod model_client;
 mod tools;
 
 /// `verifyConnectionModel`: a two-step tool round trip — the model must call

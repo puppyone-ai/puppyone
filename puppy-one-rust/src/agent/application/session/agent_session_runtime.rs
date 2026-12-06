@@ -13,8 +13,12 @@ use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::super::runtime_resolution::runtime_resolution_coordinator::{
     ResolvedRuntime, RuntimeResolutionCoordinator,
 };
+use super::title_summarizer::SessionTitleSummarizer;
 use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
-use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
+use crate::agent::contract::dto::{
+    AgentEventKind, EventPayload, NormalizedAdapterEvent, SessionLifecyclePayload,
+    TranscriptMessage,
+};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::session_port::{
     ArtifactSource, extract_explicit_markdown_artifact_paths, normalize_artifact_rel_path,
@@ -27,7 +31,11 @@ use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
     SessionRef, apply_inspection, apply_provider_session, is_placeholder_session_title,
-    persisted_record_from_session, session_title_from_prompt,
+    persisted_record_from_session,
+};
+use crate::agent::domain::session_title::{
+    TitleSource, TitleSummaryInput, clean_provisional_title, evaluate_summary_readiness,
+    is_low_signal_prompt, native_title_grace_ms, sanitize_generated_title,
 };
 use crate::agent::runtime::agent_runtime_port::{
     AdapterCapability, AdapterEventMessage, AdapterExitInfo, AdapterOptions, AgentRuntimeAdapter,
@@ -47,6 +55,7 @@ use tokio::task::spawn_local;
 
 const INTERRUPT_CONFIRMATION_TIMEOUT_MS: u64 = 5_000;
 const MAX_TURN_DURATION_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1_000.0;
+const MAX_TITLE_SUMMARY_ATTEMPTS: u8 = 2;
 
 /// What `bootstrapNativeSession` reports.
 pub struct Bootstrapped {
@@ -63,6 +72,8 @@ struct Inner {
     attachments: Option<Rc<dyn AttachmentStore>>,
     logger: Rc<dyn Logger>,
     journal: AgentEventJournal,
+    title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+    title_grace_override: Option<Duration>,
 }
 
 /// `createAgentSessionRuntime(...)`.
@@ -81,6 +92,33 @@ impl AgentSessionRuntime {
         logger: Rc<dyn Logger>,
         journal: AgentEventJournal,
     ) -> Self {
+        Self::with_title_summarizer(
+            registry,
+            coordinator,
+            supervisor,
+            store,
+            cache,
+            attachments,
+            logger,
+            journal,
+            None,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_title_summarizer(
+        registry: AgentRuntimeRegistry,
+        coordinator: RuntimeResolutionCoordinator,
+        supervisor: AgentProcessSupervisor,
+        store: AgentSessionStore,
+        cache: Rc<dyn SessionCache>,
+        attachments: Option<Rc<dyn AttachmentStore>>,
+        logger: Rc<dyn Logger>,
+        journal: AgentEventJournal,
+        title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+        title_grace_override: Option<Duration>,
+    ) -> Self {
         Self(Rc::new(Inner {
             registry,
             coordinator,
@@ -90,6 +128,8 @@ impl AgentSessionRuntime {
             attachments,
             logger,
             journal,
+            title_summarizer,
+            title_grace_override,
         }))
     }
 
@@ -448,11 +488,13 @@ impl AgentSessionRuntime {
             let scrubbed = scrub_private_reference_paths(&event.payload.to_value(), &paths);
             event.payload = EventPayload::from_kind_and_value(event.kind, &scrubbed);
         }
+        let mut schedule_auto_title = false;
         match &event.payload {
             EventPayload::SessionStarted(p) | EventPayload::SessionResumed(p) => {
                 if session.state().lifecycle_event_seen {
                     return;
                 }
+                let display_name = session.runtime_display_name();
                 let mut state = session.state_mut();
                 state.lifecycle_event_seen = true;
                 if let Some(id) = event
@@ -462,13 +504,33 @@ impl AgentSessionRuntime {
                 {
                     state.provider_session_id = Some(id.to_string());
                 }
-                if let Some(title) = p.title.as_deref() {
-                    state.title = title.to_string();
+                if let Some(title) = p.title.as_deref().filter(|t| !t.trim().is_empty()) {
+                    let is_placeholder = is_placeholder_session_title(title, &display_name);
+                    if is_placeholder {
+                        if state.title_source == TitleSource::Placeholder {
+                            state.title = title.to_string();
+                        }
+                    } else if state.title_source != TitleSource::UserCustom {
+                        state.title = text::head16(title, 200).to_string();
+                        state.title_source = TitleSource::AutoSummary;
+                        state.title_needs_refinement = false;
+                    }
                 }
             }
             EventPayload::SessionUpdated(p) => {
-                if let Some(title) = p.title.as_deref() {
-                    session.state_mut().title = text::head16(title, 200).to_string();
+                let display_name = session.runtime_display_name();
+                if let Some(title) = p
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty() && !is_placeholder_session_title(t, &display_name))
+                {
+                    let mut state = session.state_mut();
+                    if state.title_source != TitleSource::UserCustom {
+                        state.title = text::head16(title, 200).to_string();
+                        state.title_source = TitleSource::AutoSummary;
+                        state.title_needs_refinement = false;
+                    }
                 }
             }
             EventPayload::TurnStarted(_) => {
@@ -481,16 +543,23 @@ impl AgentSessionRuntime {
                     }
                 }
                 let pending_prompt = session.pending_prompt();
-                // A conversation still on its default title is named by the
-                // prompt that starts its turn.
-                if let Some(title) = pending_prompt
-                    .as_deref()
-                    .and_then(session_title_from_prompt)
+                // Name the conversation immediately with a cleaned, sidebar-sized
+                // provisional title while waiting for native or async AI summary.
+                // If Turn 1 was low-signal (e.g. "?" / "hi"), upgrade the
+                // provisional title as soon as a substantive prompt arrives.
+                if let Some(prompt) = pending_prompt.as_deref()
+                    && let Some(title) = clean_provisional_title(prompt)
                 {
-                    let display_name = session.runtime_display_name();
+                    let low_signal = is_low_signal_prompt(prompt);
                     let mut state = session.state_mut();
-                    if is_placeholder_session_title(&state.title, &display_name) {
+                    let accept_provisional = state.title_source == TitleSource::Placeholder
+                        || (state.title_source == TitleSource::ProvisionalPrompt
+                            && state.title_needs_refinement
+                            && !low_signal);
+                    if accept_provisional {
                         state.title = title;
+                        state.title_source = TitleSource::ProvisionalPrompt;
+                        state.title_needs_refinement = low_signal;
                     }
                 }
                 let pending_references = session.pending_reference_displays();
@@ -539,6 +608,9 @@ impl AgentSessionRuntime {
                         && let Some(turn_id) = turn.as_deref()
                     {
                         self.emit_turn_fs_diff_artifacts(session, turn_id, &before);
+                    }
+                    if is_completed {
+                        schedule_auto_title = true;
                     }
                     self.clear_interrupt_fallback(session);
                     session.state_mut().private_reference_paths.clear();
@@ -594,10 +666,136 @@ impl AgentSessionRuntime {
             _ => {}
         }
         self.emit_typed(session, event);
+        if schedule_auto_title {
+            self.maybe_schedule_auto_title(session);
+        }
     }
 
     fn emit_typed(&self, session: &SessionRef, event: NormalizedAdapterEvent) {
         self.0.journal.emit_typed(session, event);
+    }
+
+    /// Asynchronously summarizes the conversation into a concise sidebar title
+    /// after a completed turn when no native runtime or user custom title has
+    /// settled yet. Low-signal Turn 1 exchanges (e.g. `"?"` -> greeting) defer
+    /// summarization until a substantive turn completes.
+    fn maybe_schedule_auto_title(&self, session: &SessionRef) {
+        let Some(summarizer) = self.0.title_summarizer.clone() else {
+            return;
+        };
+        let (runtime_id, runtime_source, display_name, preferred_model_route) = {
+            let state = session.state();
+            if state.closing
+                || state.closed
+                || state.title_summary_in_flight
+                || state.title_summary_attempts >= MAX_TITLE_SUMMARY_ATTEMPTS
+                || !state
+                    .title_source
+                    .can_accept(TitleSource::AutoSummary, state.title_needs_refinement)
+            {
+                return;
+            }
+            (
+                state.runtime_id.clone(),
+                state.runtime["source"].as_str().map(str::to_owned),
+                session.runtime_display_name(),
+                state.selected_model.clone(),
+            )
+        };
+        let pairs = extract_turn_pairs(&session.actor.typed_projection().messages);
+        let (should_summarize, _) = evaluate_summary_readiness(&pairs);
+        if !should_summarize {
+            session.state_mut().title_needs_refinement = true;
+            return;
+        }
+        {
+            let mut state = session.state_mut();
+            state.title_summary_in_flight = true;
+            state.title_summary_attempts = state.title_summary_attempts.saturating_add(1);
+        }
+        let grace = self
+            .0
+            .title_grace_override
+            .unwrap_or_else(|| Duration::from_millis(native_title_grace_ms(runtime_source.as_deref())));
+        let runtime = self.clone();
+        let weak_session = Rc::downgrade(session);
+        spawn_local(async move {
+            if !grace.is_zero() {
+                tokio::time::sleep(grace).await;
+            }
+            let Some(session) = weak_session.upgrade() else {
+                return;
+            };
+            // Re-check after the grace window: if a native runtime title
+            // (`thread/name/updated`, `post_turn_summary`, `session_info_update`)
+            // or user rename arrived, cancel without making an LLM request.
+            let should_continue = {
+                let state = session.state();
+                !state.closing
+                    && !state.closed
+                    && state
+                        .title_source
+                        .can_accept(TitleSource::AutoSummary, state.title_needs_refinement)
+            };
+            if !should_continue {
+                session.state_mut().title_summary_in_flight = false;
+                return;
+            }
+            let latest_pairs = extract_turn_pairs(&session.actor.typed_projection().messages);
+            let (_, still_needs_refinement) = evaluate_summary_readiness(&latest_pairs);
+            let input = TitleSummaryInput::from_turns(
+                runtime_id,
+                display_name.clone(),
+                preferred_model_route,
+                &latest_pairs,
+            );
+            let generated = if input.turns.is_empty() {
+                None
+            } else {
+                summarizer.summarize(input).await
+            };
+            let Some(session) = weak_session.upgrade() else {
+                return;
+            };
+            let sanitized = generated
+                .as_deref()
+                .and_then(|raw| sanitize_generated_title(raw, &display_name));
+            let commit_title = {
+                let mut state = session.state_mut();
+                state.title_summary_in_flight = false;
+                if state.closing
+                    || state.closed
+                    || !state
+                        .title_source
+                        .can_accept(TitleSource::AutoSummary, state.title_needs_refinement)
+                {
+                    None
+                } else if let Some(title) = sanitized {
+                    state.title = title.clone();
+                    state.title_source = TitleSource::AutoSummary;
+                    state.title_needs_refinement = still_needs_refinement;
+                    Some((title, state.provider_session_id.clone()))
+                } else {
+                    None
+                }
+            };
+            if let Some((title, provider_session_id)) = commit_title {
+                runtime.emit_typed(
+                    &session,
+                    NormalizedAdapterEvent {
+                        kind: AgentEventKind::SessionUpdated,
+                        provider_session_id,
+                        turn_id: None,
+                        item_id: None,
+                        payload: EventPayload::SessionUpdated(SessionLifecyclePayload {
+                            title: Some(title),
+                            status: None,
+                            raw: Default::default(),
+                        }),
+                    },
+                );
+            }
+        });
     }
 
     /// Provider-agnostic Turn FS-Diff discovery: diffs the workspace artifact
@@ -1003,6 +1201,44 @@ impl AgentSessionRuntime {
     pub fn registry(&self) -> &AgentRuntimeRegistry {
         &self.0.registry
     }
+}
+
+fn extract_turn_pairs(
+    messages: &[std::sync::Arc<TranscriptMessage>],
+) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for msg in messages {
+        let mut text = msg.text.trim().to_owned();
+        if msg.role == "user" {
+            if let Some(refs) = msg.references.as_ref().filter(|r| !r.is_empty()) {
+                let names: Vec<&str> = refs
+                    .iter()
+                    .map(|r| r.display_name.trim())
+                    .filter(|n| !n.is_empty())
+                    .take(3)
+                    .collect();
+                if !names.is_empty() {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(&format!("[Attached: {}]", names.join(", ")));
+                }
+            }
+            if !text.is_empty() {
+                pairs.push((text, String::new()));
+            }
+        } else if msg.role == "assistant" && !text.is_empty() {
+            if let Some(last) = pairs.last_mut() {
+                if !last.1.is_empty() {
+                    last.1.push('\n');
+                }
+                last.1.push_str(&text);
+            } else {
+                pairs.push((String::new(), text));
+            }
+        }
+    }
+    pairs
 }
 
 fn with_turn_duration(payload: &Value, started_at_ms: Option<i64>) -> Value {

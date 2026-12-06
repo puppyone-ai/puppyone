@@ -260,6 +260,56 @@ pub fn normalize_claude_message(message: &Value, state: &mut ClaudeEventState) -
                 json!({ "text": message.get("content") }),
             )]
         }
+        ("system", Some("post_turn_summary" | "task_summary")) => {
+            let title = [
+                message.get("title"),
+                message.get("short_summary"),
+                message.get("aiTitle"),
+                message.get("ai_title"),
+                message.get("summary"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|raw| {
+                crate::agent::domain::session_title::sanitize_generated_title(raw, "Claude Code")
+            });
+            match title {
+                Some(title) => vec![event(
+                    "session.updated",
+                    session_id,
+                    turn,
+                    None,
+                    json!({ "title": title }),
+                )],
+                None => Vec::new(),
+            }
+        }
+        ("custom-title", _) | ("summary", _) => {
+            let title = [
+                message.get("customTitle"),
+                message.get("custom_title"),
+                message.get("aiTitle"),
+                message.get("title"),
+                message.get("summary"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|raw| {
+                crate::agent::domain::session_title::sanitize_generated_title(raw, "Claude Code")
+            });
+            match title {
+                Some(title) => vec![event(
+                    "session.updated",
+                    session_id,
+                    turn,
+                    None,
+                    json!({ "title": title }),
+                )],
+                None => Vec::new(),
+            }
+        }
         ("auth_status", _) => {
             let error = truthy_text(message.get("error"));
             let output = as_array(message.get("output"))

@@ -10,6 +10,7 @@ pub mod agent_session_store;
 pub mod history;
 pub mod ports;
 pub mod processes;
+pub mod remote_byo_runner;
 pub mod runtime_resolution;
 pub mod session;
 #[cfg(any(test, feature = "test-support"))]

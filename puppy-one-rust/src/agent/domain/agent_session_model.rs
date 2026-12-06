@@ -5,6 +5,7 @@ use super::agent_control_view::project_agent_control_view;
 use super::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use super::agent_session_actor::{ActorOptions, SessionActor};
 use super::agent_session_control::is_agent_idle_disconnect;
+use super::session_title::{TitleSource, is_low_signal_prompt};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::contract::dto::{
@@ -58,6 +59,10 @@ pub struct SessionState {
     pub selected_effort: Option<String>,
     pub selected_mode: Option<String>,
     pub title: String,
+    pub title_source: TitleSource,
+    pub title_needs_refinement: bool,
+    pub title_summary_in_flight: bool,
+    pub title_summary_attempts: u8,
     pub created_at: String,
     pub updated_at: String,
     pub persist_timer: Option<JoinHandle<()>>,
@@ -138,15 +143,18 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             .set("displayName", input.runtime_id.as_str())
             .build()
     });
-    let title = input.title.filter(|t| !t.is_empty()).unwrap_or_else(|| {
-        format!(
-            "{} session",
-            runtime["displayName"]
-                .as_str()
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Agent")
-        )
-    });
+    let display_name = runtime["displayName"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Agent")
+        .to_string();
+    let title = input
+        .title
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| format!("{display_name} session"));
+    let title_source = TitleSource::from_persisted(None, &title, &display_name);
+    let title_needs_refinement = title_source == TitleSource::Placeholder
+        || (title_source == TitleSource::ProvisionalPrompt && is_low_signal_prompt(&title));
     let now = clock::now_iso();
     Ok(Rc::new(AgentSession {
         actor,
@@ -173,6 +181,10 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             selected_effort: input.effort,
             selected_mode: input.mode,
             title,
+            title_source,
+            title_needs_refinement,
+            title_summary_in_flight: false,
+            title_summary_attempts: 0,
             created_at: input
                 .created_at
                 .filter(|c| !c.is_empty())
@@ -408,6 +420,7 @@ pub fn persisted_record_from_session(session: &AgentSession) -> Value {
         )
         .opt("historyCoverage", state.history_coverage.clone())
         .set("title", state.title.as_str())
+        .set("titleSource", state.title_source.as_str())
         .set("createdAt", state.created_at.as_str())
         .set("updatedAt", state.updated_at.as_str())
         .set(
@@ -438,6 +451,7 @@ pub fn apply_provider_session(session: &AgentSession, provider_session: &Value) 
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
+    let display_name = session.runtime_display_name();
     let mut state = session.state_mut();
     if let Some(revision) = text("modelBindingRevision") {
         state.model_binding_revision = Some(revision);
@@ -447,7 +461,16 @@ pub fn apply_provider_session(session: &AgentSession, provider_session: &Value) 
         .and_then(Value::as_str)
         .map(str::to_string);
     if let Some(title) = text("title") {
-        state.title = title;
+        let is_placeholder = is_placeholder_session_title(&title, &display_name);
+        if is_placeholder {
+            if state.title_source == TitleSource::Placeholder {
+                state.title = title;
+            }
+        } else if state.title_source != TitleSource::UserCustom {
+            state.title = title;
+            state.title_source = TitleSource::AutoSummary;
+            state.title_needs_refinement = false;
+        }
     }
     if let Some(model) = text("model") {
         state.selected_model = Some(model);
@@ -583,6 +606,7 @@ pub fn session_metadata(session: &AgentSession, control: Option<&Value>) -> Valu
         .set("workspaceRoot", state.workspace_root.as_str())
         .opt("historyCoverage", state.history_coverage.clone())
         .set("title", state.title.as_str())
+        .set("titleSource", state.title_source.as_str())
         .set("createdAt", state.created_at.as_str())
         .set("updatedAt", state.updated_at.as_str())
         .set("terminalState", terminal_state_from_control(control))

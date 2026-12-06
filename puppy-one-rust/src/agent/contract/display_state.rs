@@ -58,6 +58,338 @@ pub fn session_title_from_prompt(prompt: &str) -> Option<String> {
     Some(format!("{}…", head.trim_end()))
 }
 
+/// Display-column budget for sidebar-friendly provisional titles (~18 CJK chars
+/// or ~36 Latin chars).
+pub const PROVISIONAL_TITLE_MAX_COLS: usize = 36;
+
+/// Returns `true` when `prompt` carries too little topical signal to serve as
+/// a meaningful session title on its own (e.g. `"?"`, `"你好"`, `"hi"`,
+/// `"test"`, pure punctuation/emoji/digits).
+pub fn is_low_signal_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let normalized: String = trimmed
+        .chars()
+        .filter(|c| !is_title_noise_punct(*c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if normalized.is_empty() {
+        return true;
+    }
+    if normalized
+        .chars()
+        .all(|c| c.is_ascii_digit() || c.is_whitespace())
+    {
+        return true;
+    }
+    const FILLERS: &[&str] = &[
+        "hi",
+        "hello",
+        "hey",
+        "yo",
+        "sup",
+        "hola",
+        "test",
+        "testing",
+        "ping",
+        "pong",
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "yes",
+        "yeah",
+        "yep",
+        "no",
+        "nope",
+        "thanks",
+        "thank you",
+        "thx",
+        "ty",
+        "help",
+        "start",
+        "continue",
+        "go",
+        "go on",
+        "你好",
+        "您好",
+        "你好呀",
+        "你好啊",
+        "在吗",
+        "在么",
+        "在不在",
+        "哈喽",
+        "嗨",
+        "喂",
+        "测试",
+        "测试一下",
+        "试试",
+        "试一下",
+        "好",
+        "好的",
+        "行",
+        "可以",
+        "嗯",
+        "哦",
+        "谢谢",
+        "感谢",
+        "继续",
+        "开始",
+        "帮我",
+        "请问",
+    ];
+    if FILLERS.contains(&normalized.as_str()) {
+        return true;
+    }
+    let has_wide = normalized.chars().any(is_title_wide_char);
+    let char_count = normalized.chars().count();
+    if has_wide {
+        char_count <= 2
+    } else {
+        char_count <= 2 && !normalized.contains(' ')
+    }
+}
+
+/// Produces a clean, sidebar-friendly provisional title from a user prompt:
+/// skips code fences, strips Markdown prefixes/inline formatting/bare URLs,
+/// trims dangling punctuation, and breaks cleanly at word/CJK boundaries within
+/// [`PROVISIONAL_TITLE_MAX_COLS`].
+pub fn clean_provisional_title(prompt: &str) -> Option<String> {
+    let candidate = pick_best_prompt_line(prompt)?;
+    let cleaned = strip_title_markdown_and_noise(&candidate);
+    let cleaned = trim_title_outer_quotes_and_trailing_punct(&cleaned);
+    if cleaned.is_empty() {
+        let raw = prompt
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(collapse_title_ws)?;
+        if raw.is_empty() {
+            return None;
+        }
+        return Some(truncate_display_width(&raw, PROVISIONAL_TITLE_MAX_COLS));
+    }
+    Some(truncate_display_width(&cleaned, PROVISIONAL_TITLE_MAX_COLS))
+}
+
+/// Display width of `s` in approximate terminal/sidebar columns (CJK = 2,
+/// Latin = 1).
+pub fn title_display_width(s: &str) -> usize {
+    s.chars()
+        .map(|c| if is_title_wide_char(c) { 2 } else { 1 })
+        .sum()
+}
+
+/// Truncates `s` to at most `max_cols` display columns (CJK = 2, Latin = 1),
+/// preferring clean word boundaries for Latin text and appending `…` when
+/// shortened.
+pub fn truncate_display_width(s: &str, max_cols: usize) -> String {
+    if title_display_width(s) <= max_cols {
+        return s.to_owned();
+    }
+    let budget = max_cols.saturating_sub(1);
+    let mut cols = 0usize;
+    let mut cut_byte = 0usize;
+    let mut last_space_byte: Option<usize> = None;
+    for (byte_idx, ch) in s.char_indices() {
+        let w = if is_title_wide_char(ch) { 2 } else { 1 };
+        if cols + w > budget {
+            break;
+        }
+        cols += w;
+        cut_byte = byte_idx + ch.len_utf8();
+        if ch.is_whitespace() {
+            last_space_byte = Some(byte_idx);
+        }
+    }
+    let final_cut = if let Some(space_at) = last_space_byte
+        && cut_byte < s.len()
+        && s[cut_byte..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && title_display_width(&s[..space_at]) * 2 >= budget
+    {
+        space_at
+    } else {
+        cut_byte
+    };
+    let head = s[..final_cut].trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | '，' | '.' | '。' | ':' | '：' | ';' | '；' | '-')
+    });
+    if head.is_empty() {
+        format!("{}…", s[..cut_byte].trim_end())
+    } else {
+        format!("{head}…")
+    }
+}
+
+pub fn strip_title_markdown_and_noise(input: &str) -> String {
+    let mut s = input.trim();
+    loop {
+        let before = s;
+        s = s.trim_start_matches('#').trim_start();
+        if let Some(rest) = s.strip_prefix("> ") {
+            s = rest.trim_start();
+        } else if let Some(rest) = s.strip_prefix("- ").or_else(|| s.strip_prefix("* ")) {
+            s = rest.trim_start();
+        } else if let Some(rest) = strip_numbered_list_prefix(s) {
+            s = rest.trim_start();
+        }
+        if s == before {
+            break;
+        }
+    }
+    let s = unwrap_markdown_links(s);
+    let s = s.replace(['`', '*'], "");
+    let collapsed = collapse_title_ws(&s);
+    let tokens: Vec<&str> = collapsed.split_whitespace().collect();
+    let without_urls: Vec<&str> = tokens
+        .iter()
+        .copied()
+        .filter(|tok| !tok.starts_with("http://") && !tok.starts_with("https://"))
+        .collect();
+    if !without_urls.is_empty() {
+        without_urls.join(" ")
+    } else {
+        collapsed
+    }
+}
+
+pub fn trim_title_outer_quotes_and_trailing_punct(input: &str) -> String {
+    let mut s = input.trim();
+    const PAIRS: &[(char, char)] = &[
+        ('"', '"'),
+        ('\'', '\''),
+        ('“', '”'),
+        ('‘', '’'),
+        ('「', '」'),
+        ('『', '』'),
+        ('《', '》'),
+        ('【', '】'),
+    ];
+    fn strip_trailing(val: &str) -> &str {
+        val.trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | '。' | ',' | '，' | ';' | '；' | ':' | '：' | '、' | '-' | '—' | '–'
+            )
+        })
+        .trim()
+    }
+    loop {
+        let before = s;
+        s = strip_trailing(s);
+        for &(open, close) in PAIRS {
+            if let Some(inner) = s.strip_prefix(open).and_then(|t| t.strip_suffix(close)) {
+                s = inner.trim();
+            }
+        }
+        s = strip_trailing(s);
+        if s == before {
+            break;
+        }
+    }
+    s.to_owned()
+}
+
+pub fn collapse_title_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn pick_best_prompt_line(prompt: &str) -> Option<String> {
+    let mut in_fence = false;
+    let mut first_non_empty: Option<&str> = None;
+    let mut first_prose: Option<&str> = None;
+    for raw_line in prompt.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if first_non_empty.is_none() {
+            first_non_empty = Some(trimmed);
+        }
+        if !in_fence && first_prose.is_none() {
+            first_prose = Some(trimmed);
+        }
+    }
+    first_prose.or(first_non_empty).map(str::to_owned)
+}
+
+fn strip_numbered_list_prefix(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+        idx += 1;
+    }
+    if idx == 0 || idx > 3 || idx + 1 >= bytes.len() {
+        return None;
+    }
+    if (bytes[idx] == b'.' || bytes[idx] == b')') && bytes[idx + 1] == b' ' {
+        Some(&s[idx + 2..])
+    } else {
+        None
+    }
+}
+
+fn unwrap_markdown_links(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open_bracket) = rest.find('[') {
+        out.push_str(&rest[..open_bracket]);
+        let after_open = &rest[open_bracket + 1..];
+        if let Some(close_bracket) = after_open.find("](") {
+            let label = &after_open[..close_bracket];
+            let after_paren = &after_open[close_bracket + 2..];
+            if let Some(close_paren) = after_paren.find(')') {
+                out.push_str(label);
+                rest = &after_paren[close_paren + 1..];
+                continue;
+            }
+        }
+        out.push('[');
+        rest = after_open;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_title_noise_punct(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(
+            c,
+            '？' | '！' | '。' | '，' | '、' | '；' | '：' | '…' | '—' | '–' | '·' | '～'
+                | '（' | '）' | '【' | '】' | '《' | '》' | '「' | '」' | '“' | '”' | '‘' | '’'
+        )
+        || is_title_emoji(c)
+}
+
+fn is_title_emoji(c: char) -> bool {
+    let cp = c as u32;
+    (0x1F300..=0x1FAFF).contains(&cp)
+        || (0x2600..=0x27BF).contains(&cp)
+        || (0xFE00..=0xFE0F).contains(&cp)
+        || cp == 0x200D
+}
+
+fn is_title_wide_char(c: char) -> bool {
+    let cp = c as u32;
+    (0x4E00..=0x9FFF).contains(&cp)
+        || (0x3400..=0x4DBF).contains(&cp)
+        || (0x3000..=0x30FF).contains(&cp)
+        || (0xAC00..=0xD7AF).contains(&cp)
+        || (0xFF00..=0xFFEF).contains(&cp)
+}
+
 /// The identity field of a display collection.
 pub fn collection_identity(key: &str) -> Option<&'static str> {
     DISPLAY_COLLECTION_KEYS

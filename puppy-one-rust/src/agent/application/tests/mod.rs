@@ -22,3 +22,5 @@ mod history_identity;
 
 #[cfg(test)]
 mod input_policy;
+#[cfg(test)]
+mod session_title;

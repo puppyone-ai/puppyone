@@ -5,6 +5,7 @@ use crate::agent::application::agent_service::{AgentService, AgentServiceOptions
 use crate::agent::application::ports::{
     AttachmentStore, Guard, HistoryCatalog, Logger, Pending, SessionCache,
 };
+use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
 use crate::agent::contract::js::Obj;
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
@@ -483,6 +484,9 @@ pub struct HarnessOptions {
     pub native_sessions: Vec<Value>,
     pub resume_events: Vec<Value>,
     pub historical_events: Vec<Value>,
+    pub title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+    pub title_grace_override: Option<std::time::Duration>,
+    pub default_provider_title: Option<String>,
 }
 
 pub struct Harness {
@@ -511,6 +515,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let native_sessions = options.native_sessions.clone();
     let resume_events = options.resume_events.clone();
     let historical_events = options.historical_events.clone();
+    let default_provider_title = options.default_provider_title.clone();
     let definition = RuntimeDefinition {
         manifest: serde_json::from_str(CODEX_MANIFEST).expect("codex manifest"),
         discovery: Rc::new(ReadyDiscovery),
@@ -528,6 +533,41 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
                 historical_events: historical_events.clone(),
                 history_reads: Rc::default(),
             });
+            if let Some(title) = default_provider_title.clone() {
+                let create_title = title.clone();
+                adapter.always.borrow_mut().insert(
+                    "createSession".into(),
+                    Rc::new(move |_| {
+                        let create_title = create_title.clone();
+                        Box::pin(async move {
+                            Ok(json!({
+                                "providerSessionId": "thread-1",
+                                "title": create_title,
+                                "model": "gpt-5",
+                                "createdAt": now(),
+                                "updatedAt": now(),
+                            }))
+                        })
+                    }),
+                );
+                let resume_title = title;
+                adapter.always.borrow_mut().insert(
+                    "resumeSession".into(),
+                    Rc::new(move |req| {
+                        let resume_title = resume_title.clone();
+                        let thread = req["threadId"].clone();
+                        Box::pin(async move {
+                            Ok(json!({
+                                "providerSessionId": thread,
+                                "title": resume_title,
+                                "model": "gpt-5",
+                                "createdAt": now(),
+                                "updatedAt": now(),
+                            }))
+                        })
+                    }),
+                );
+            }
             factory_adapters.borrow_mut().push(adapter.clone());
             Ok(adapter as Rc<dyn AgentRuntimeAdapter>)
         }),
@@ -536,14 +576,114 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let registry = AgentRuntimeRegistry::new(vec![definition], None, None).expect("registry");
     let persistence = Rc::new(FakePersistence::default());
     let logger = Rc::new(RecordingLogger::default());
-    let service = AgentService::new(AgentServiceOptions {
-        runtime_registry: registry,
-        session_cache: Rc::new(persistence.clone()),
-        conversation_catalog: Some(Rc::new(persistence.clone())),
-        logger: Some(logger.clone()),
-        attachment_store: options.attachment_store,
-        process_supervisor: None,
-    });
+    let service = AgentService::with_title_summarizer(
+        AgentServiceOptions {
+            runtime_registry: registry,
+            session_cache: Rc::new(persistence.clone()),
+            conversation_catalog: Some(Rc::new(persistence.clone())),
+            logger: Some(logger.clone()),
+            attachment_store: options.attachment_store,
+            process_supervisor: None,
+        },
+        options.title_summarizer,
+        options.title_grace_override,
+    );
+    Harness {
+        service,
+        adapters,
+        persistence,
+        logger,
+    }
+}
+
+struct ReadyDiscoveryFor(&'static str);
+
+impl RuntimeDiscovery for ReadyDiscoveryFor {
+    fn discover(
+        &self,
+        _refresh: bool,
+        _signal: CancelSignal,
+    ) -> LocalBoxFuture<'static, AgentResult<Value>> {
+        let id = self.0;
+        Box::pin(async move {
+            Ok(json!({
+                "runtimeId": id,
+                "provider": id,
+                "status": "ready",
+                "code": "READY",
+                "version": "1.0.0",
+                "minimumVersion": "0.1.0",
+                "executablePath": format!("/usr/local/bin/{id}"),
+                "environment": {},
+                "message": "Ready",
+            }))
+        })
+    }
+}
+
+/// Builds an [`AgentService`] hosting both `"claude"` and `"codex"` runtimes
+/// over the same workspace for cross-runtime isolation tests.
+pub fn create_multi_runtime_harness() -> Harness {
+    let adapters: Rc<RefCell<Vec<Rc<FakeAdapter>>>> = Rc::default();
+    let make_def = |id: &'static str, name: &'static str| {
+        let factory_adapters = adapters.clone();
+        RuntimeDefinition {
+            manifest: json!({
+                "id": id,
+                "displayName": name,
+                "description": format!("{name} test runtime"),
+                "iconKey": id,
+                "priority": 50,
+                "execution": { "kind": "local-process", "distribution": "user-installed", "controller": "bundled-adapter" },
+                "protocol": { "kind": "app-server", "transport": "stdio-json-rpc" },
+                "integration": { "kind": "specialized-native", "adapter": "specialized" },
+                "trust": { "level": "first-party", "publisher": name },
+                "ownership": { "harness": "runtime", "credentials": ["runtime"], "models": "runtime", "billing": ["runtime"], "session": "runtime" }
+            }),
+            discovery: Rc::new(ReadyDiscoveryFor(id)),
+            create_adapter: Rc::new(move |adapter_options| {
+                let adapter = Rc::new(FakeAdapter {
+                    options: adapter_options,
+                    capabilities: json!({ "manualApprovals": true }),
+                    disposed: Cell::new(false),
+                    calls: RefCell::default(),
+                    once: RefCell::default(),
+                    always: RefCell::default(),
+                    resume_error: None,
+                    native_sessions: Vec::new(),
+                    resume_events: Vec::new(),
+                    historical_events: Vec::new(),
+                    history_reads: Rc::default(),
+                });
+                factory_adapters.borrow_mut().push(adapter.clone());
+                Ok(adapter as Rc<dyn AgentRuntimeAdapter>)
+            }),
+            dispose: None,
+        }
+    };
+    let registry = AgentRuntimeRegistry::new(
+        vec![
+            make_def("claude", "Claude Agent"),
+            make_def("codex", "Codex"),
+        ],
+        None,
+        None,
+    )
+    .expect("multi-runtime registry");
+    let persistence = Rc::new(FakePersistence::default());
+    let logger = Rc::new(RecordingLogger::default());
+    let service = AgentService::with_title_summarizer(
+        AgentServiceOptions {
+            runtime_registry: registry,
+            session_cache: Rc::new(persistence.clone()),
+            conversation_catalog: Some(Rc::new(persistence.clone())),
+            logger: Some(logger.clone()),
+            attachment_store: None,
+            process_supervisor: None,
+        },
+        None,
+        None,
+    );
     Harness {
         service,
         adapters,

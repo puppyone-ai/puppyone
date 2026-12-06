@@ -158,6 +158,7 @@ impl AgentEventJournal {
                         .unwrap_or_else(|| "default".into()),
                 )
                 .set("title", state.title.as_str())
+                .set("titleSource", state.title_source.as_str())
                 .set("createdAt", state.created_at.as_str())
                 .set("updatedAt", state.updated_at.as_str())
                 .set(

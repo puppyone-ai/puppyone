@@ -348,3 +348,57 @@ impl SpawnClaudeCodeProcess for ClaudeSpawn {
 pub fn create_claude_spawn(options: ClaudeSpawnOptions) -> ClaudeSpawn {
     ClaudeSpawn::new(options)
 }
+
+/// [`SpawnClaudeCodeProcess`] adapter that delegates directly to a remote
+/// [`Spawner`] (such as [`crate::agent::transports::remote_process::remote_process_spawner`])
+/// without probing local host executables or filesystem paths.
+#[derive(Clone)]
+pub struct RemoteClaudeSpawn {
+    spawner: Spawner,
+    on_stderr: Option<super::claude_agent_sdk::StderrSink>,
+}
+
+impl RemoteClaudeSpawn {
+    pub fn new(spawner: Spawner, on_stderr: Option<super::claude_agent_sdk::StderrSink>) -> Self {
+        Self { spawner, on_stderr }
+    }
+}
+
+impl SpawnClaudeCodeProcess for RemoteClaudeSpawn {
+    fn launch(&self, options: SpawnOptions) -> AgentResult<ProcessIo> {
+        options.signal.check()?;
+        let env: Vec<(String, String)> = options.env.into_iter().collect();
+        let connection = ConnectionOptions {
+            executable_path: PathBuf::from(options.command),
+            args: options.args,
+            cwd: PathBuf::from(options.cwd.as_deref().unwrap_or("/workspace/repo")),
+            env: Some(env),
+            ..Default::default()
+        };
+        let mut io = (self.spawner)(&connection)?;
+        let kill = io.kill.clone();
+        let abort_id = options.signal.on_cancel(move || {
+            kill(false);
+        });
+        let signal_for_cleanup = options.signal.clone();
+        let raw_exit = io.exit;
+        io.exit = Box::pin(async move {
+            let outcome = raw_exit.await;
+            signal_for_cleanup.forget(abort_id);
+            outcome
+        });
+        if let Some(sink) = self.on_stderr.clone() {
+            let mut stderr = std::mem::replace(&mut io.stderr, Box::new(tokio::io::empty()));
+            spawn_local(async move {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = stderr.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    sink(&String::from_utf8_lossy(&buf[..n]));
+                }
+            });
+        }
+        Ok(io)
+    }
+}

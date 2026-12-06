@@ -1173,6 +1173,61 @@ fn normalizes_api_retries_as_replaceable_connection_state_instead_of_transcript_
     );
 }
 
+#[test]
+fn normalizes_claude_summary_and_custom_title_events_into_session_updated() {
+    let mut state = ClaudeEventState::new(Some("claude:turn-title"), false);
+    let post_turn = normalize_claude_message(
+        &json!({
+            "type": "system",
+            "subtype": "post_turn_summary",
+            "session_id": "session-1",
+            "title": "Fix OAuth refresh deadlock",
+        }),
+        &mut state,
+    );
+    assert_eq!(post_turn.len(), 1);
+    assert_eq!(post_turn[0]["type"], "session.updated");
+    assert_eq!(post_turn[0]["providerSessionId"], "session-1");
+    assert_eq!(post_turn[0]["payload"]["title"], "Fix OAuth refresh deadlock");
+
+    let task_summary = normalize_claude_message(
+        &json!({
+            "type": "system",
+            "subtype": "task_summary",
+            "session_id": "session-1",
+            "summary": "「修复聊天标题自动总结」",
+        }),
+        &mut state,
+    );
+    assert_eq!(task_summary.len(), 1);
+    assert_eq!(task_summary[0]["type"], "session.updated");
+    assert_eq!(task_summary[0]["payload"]["title"], "修复聊天标题自动总结");
+
+    let custom = normalize_claude_message(
+        &json!({
+            "type": "custom-title",
+            "session_id": "session-1",
+            "customTitle": "Pinned auth investigation",
+        }),
+        &mut state,
+    );
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom[0]["type"], "session.updated");
+    assert_eq!(custom[0]["payload"]["title"], "Pinned auth investigation");
+
+    // Placeholder / low-signal titles are ignored.
+    let ignored = normalize_claude_message(
+        &json!({
+            "type": "system",
+            "subtype": "post_turn_summary",
+            "session_id": "session-1",
+            "title": "New Claude Code session",
+        }),
+        &mut state,
+    );
+    assert!(ignored.is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // Claude Code spawn hook.
 

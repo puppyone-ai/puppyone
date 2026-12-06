@@ -114,6 +114,36 @@ pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
         // Runtime status is lifecycle state, not a diagnostic. The accompanying
         // failed-turn payload carries the actionable message exactly once.
         "thread/status/changed" => Vec::new(),
+        "thread/name/updated" | "thread/updated" => {
+            let resolved_thread_id = if thread_id.is_null() {
+                string_or_null_value(params.pointer("/thread/id"))
+            } else {
+                thread_id.clone()
+            };
+            let raw_title = [
+                params.get("threadName"),
+                params.get("thread_name"),
+                params.get("name"),
+                params.get("title"),
+                params.pointer("/thread/name"),
+                params.pointer("/thread/title"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|raw| {
+                crate::agent::domain::session_title::sanitize_generated_title(raw, "Codex")
+            });
+            match raw_title {
+                Some(title) => vec![event(
+                    "session.updated",
+                    &resolved_thread_id,
+                    &Value::Null,
+                    json!({ "title": title }),
+                )],
+                None => Vec::new(),
+            }
+        }
         "turn/started" => vec![event(
             "turn.started",
             &thread_id,

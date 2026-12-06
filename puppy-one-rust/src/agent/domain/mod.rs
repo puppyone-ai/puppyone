@@ -9,6 +9,7 @@ pub mod agent_reference_error;
 pub mod agent_session_actor;
 pub mod agent_session_control;
 pub mod agent_session_model;
+pub mod session_title;
 #[cfg(test)]
 #[path = "tests/sidebar_contract.rs"]
 mod sidebar_contract_tests;

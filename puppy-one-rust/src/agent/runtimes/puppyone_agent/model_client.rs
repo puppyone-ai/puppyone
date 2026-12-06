@@ -46,20 +46,62 @@ pub async fn complete_with_cancel(
     context: &[Value],
     tool_schema: Value,
     lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    delta: impl FnMut(&str, &str),
+) -> Result<Completion, String> {
+    let body = json!({"model":connection.model,"messages":context,"tools":tool_schema,"stream":true,"stream_options":{"include_usage":true}});
+    stream_body(
+        connection,
+        account,
+        body,
+        std::time::Duration::from_secs(300),
+        lease_cancel,
+        delta,
+    )
+    .await
+}
+
+/// Lightweight zero-tool bounded text completion (used by background tasks
+/// such as conversation title summarization) with a strict request timeout.
+/// Omits `tools`, `temperature`, and `max_tokens` so every OpenAI-compatible
+/// and reasoning-family endpoint (GPT-5/o3/DeepSeek/Ollama/Managed) accepts it.
+pub async fn complete_text(
+    connection: &ModelConnection,
+    account: &dyn crate::agent::model_connections::ComputeAccount,
+    context: &[Value],
+    timeout: std::time::Duration,
+) -> Result<Completion, String> {
+    let body = json!({
+        "model": connection.model,
+        "messages": context,
+        "stream": true,
+    });
+    tokio::time::timeout(
+        timeout,
+        stream_body(connection, account, body, timeout, None, |_, _| {}),
+    )
+    .await
+    .map_err(|_| "Model text completion timed out.".to_owned())?
+}
+
+async fn stream_body(
+    connection: &ModelConnection,
+    account: &dyn crate::agent::model_connections::ComputeAccount,
+    body: Value,
+    timeout: std::time::Duration,
+    lease_cancel: Option<crate::cloud::auth::Cancellation>,
     mut delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
     if lease_cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
         return Err("Model connection: LEASE_REVOKED".into());
     }
     connection.validate()?;
-    let body = json!({"model":connection.model,"messages":context,"tools":tool_schema,"stream":true,"stream_options":{"include_usage":true}});
     if connection.managed {
         return complete_managed(account, body, lease_cancel, delta).await;
     }
     let mut request = crate::platform::proxy::system(reqwest::Client::builder())
         .redirect_policy(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300))
+        .connect_timeout(std::time::Duration::from_secs(15).min(timeout))
+        .timeout(timeout)
         .build()
         .map_err(|_| "Cannot initialize model client")?
         .post(format!(
@@ -587,6 +629,7 @@ mod tests {
                 Diagnostic {
                     retryable: None,
                     request_id: reference.and_then(RequestId::parse),
+                    stage: None,
                 },
             ))
         };
@@ -611,6 +654,7 @@ mod tests {
                 Diagnostic {
                     retryable: None,
                     request_id: RequestId::parse("ref-402"),
+                    stage: None,
                 },
             )),
             "Add credit to use this model. Reference: ref-402"
