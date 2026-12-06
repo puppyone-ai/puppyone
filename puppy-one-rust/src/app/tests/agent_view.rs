@@ -2021,8 +2021,8 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
 
     // 2. Signed-in state: footer switches to avatar + email and opens the
     //    shared Account menu (email / Account / Settings / Sign out).
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed-in account", &|_, cx| {
         account::has_account(cx)
@@ -2085,8 +2085,8 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -2227,8 +2227,8 @@ fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
     draw(cx);
 
     // 2. Signed-in with Cloud enabled: Cloud computer is ready with its projects.
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -2310,8 +2310,8 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -3841,8 +3841,8 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -4142,8 +4142,8 @@ fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_fold
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1360.), px(860.)));
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -4492,4 +4492,198 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
             "right sidebar falls back to This Mac after deleting the active Cloud Computer"
         );
     });
+}
+
+#[gpui::test]
+fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_coachmarks(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::chrome::Popover;
+    use crate::features::settings::{RecentProject, WorkspaceView};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+
+    // Open a real local folder so `shows_project()` is true (the exact
+    // condition that previously leaked IDE's `project_context` into ADE View)
+    // and enable IDE's `project_switcher_rail` to verify strict rail isolation.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("README.md"), "# Isolation Test\n").unwrap();
+    let folder = dir.path().to_path_buf();
+    let folder_name = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repo".into());
+    view.update_in(cx, |s, w, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(
+                |p| {
+                    p.project_switcher_rail = true;
+                    p.experimental.hidden_header = true;
+                    p.recent_projects.push(RecentProject {
+                        path: folder.clone(),
+                        name: folder_name.clone(),
+                        opened_at: 1,
+                        host_folder: None,
+                        fs_identity: None,
+                    });
+                },
+                cx,
+            );
+        });
+        s.session.docs.update(cx, |d, _| {
+            d.begin(Intent::OpenFolder(folder.clone()));
+        });
+        s.receive(w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| s.workspace_root(cx).is_some()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "folder failed to open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let rail_selector: &'static str =
+        Box::leak(format!("rail-project-{folder_name}").into_boxed_str());
+
+    // 1. Headerless ADE View with collapsed left sidebar:
+    // ONLY the clean sidebar expand button appears — zero IDE project_context,
+    // zero ProjectSwitcherRail, zero IDE livery strip.
+    command(&view, cx, Command::ToggleExplorer);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.panes.read(cx).explorer().open, "left sidebar collapsed");
+        assert_eq!(
+            s.active_rail_width(cx),
+            0.,
+            "ADE View never reserves IDE ProjectSwitcherRail width"
+        );
+        assert!(
+            !s.chrome.read(cx).rail_shown_for(WorkspaceView::Agent),
+            "ADE View never shows IDE ProjectSwitcherRail"
+        );
+    });
+    assert!(
+        cx.debug_bounds("expand-explorer").is_some(),
+        "collapsed ADE sidebar keeps its clean expand toggle button"
+    );
+    assert!(
+        cx.debug_bounds("header-project").is_none(),
+        "collapsed ADE sidebar must NEVER render IDE project_context button"
+    );
+    assert!(
+        cx.debug_bounds("project-menu-info").is_none(),
+        "collapsed ADE sidebar must NEVER mount IDE project menu"
+    );
+    assert!(
+        cx.debug_bounds("header-livery-strip").is_none(),
+        "ADE header must NEVER mount IDE titlebar_livery strip"
+    );
+    assert!(
+        cx.debug_bounds(rail_selector).is_none(),
+        "ADE View must NEVER paint IDE ProjectSwitcherRail even when preference is true"
+    );
+
+    // 2. Normal Header mode (`hidden_header == false`) in ADE View:
+    // Neither collapsed nor expanded sidebar ever leaks IDE project_context.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.experimental.hidden_header = false, cx);
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("expand-explorer").is_some());
+    assert!(
+        cx.debug_bounds("header-project").is_none(),
+        "ADE Header (collapsed) must NEVER render IDE project_context"
+    );
+    assert!(cx.debug_bounds(rail_selector).is_none());
+
+    command(&view, cx, Command::ToggleExplorer);
+    draw(cx);
+    assert!(cx.debug_bounds("expand-explorer").is_some());
+    assert!(
+        cx.debug_bounds("header-project").is_none(),
+        "ADE Header (expanded) must NEVER render IDE project_context"
+    );
+
+    // 3. IDE-only menu commands and popovers are rejected inside ADE View.
+    command(&view, cx, Command::ProjectMenu);
+    command(&view, cx, Command::LocationMenu);
+    view.update(cx, |s, cx| {
+        s.set_popover(Some(Popover::Project), cx);
+        assert_eq!(s.chrome.read(cx).popover, None);
+        s.set_popover(Some(Popover::Place), cx);
+        assert_eq!(s.chrome.read(cx).popover, None);
+    });
+
+    // 4. Switching top-level view to IDE View (`WorkspaceView::Files`) restores
+    // IDE rail & project_context cleanly; switching back to ADE View clears
+    // IDE popover, zeroes rail width, and hides HeaderCoachmarks immediately.
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_view(cx), WorkspaceView::Files);
+        assert!(
+            s.active_rail_width(cx) > 0.,
+            "IDE View activates ProjectSwitcherRail width when preference is enabled"
+        );
+    });
+    assert!(
+        cx.debug_bounds(rail_selector).is_some(),
+        "IDE View renders ProjectSwitcherRail when preference is enabled"
+    );
+
+    // Disable rail in IDE View so `header-project` renders, open IDE ProjectMenu,
+    // and verify switching back to ADE View tears it down completely.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.project_switcher_rail = false, cx);
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("header-project").is_some(),
+        "IDE View renders header-project when ProjectSwitcherRail is off"
+    );
+    command(&view, cx, Command::ProjectMenu);
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.chrome.read(cx).popover, Some(Popover::Project));
+    });
+
+    // Re-enable rail preference and switch back to ADE View.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.project_switcher_rail = true, cx);
+        });
+    });
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_view(cx), WorkspaceView::Agent);
+        assert_eq!(
+            s.chrome.read(cx).popover,
+            None,
+            "switching IDE -> ADE dismisses open IDE Popover::Project"
+        );
+        assert_eq!(
+            s.active_rail_width(cx),
+            0.,
+            "switching IDE -> ADE immediately zeroes IDE rail width"
+        );
+        assert!(
+            !s.chrome.read(cx).coachmarks.read(cx).shown(cx),
+            "IDE HeaderCoachmarks never shows inside ADE View"
+        );
+    });
+    assert!(cx.debug_bounds("header-project").is_none());
+    assert!(cx.debug_bounds(rail_selector).is_none());
 }

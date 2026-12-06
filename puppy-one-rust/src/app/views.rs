@@ -1,21 +1,28 @@
-//! Distinct outer layout shells (`WorkspaceView::Files` vs `WorkspaceView::Agent`)
-//! over shared first-class Context (`Explorer`, `EditorArea`, `SourceControl`,
-//! `CloudHistory`, `WindowCloud`) and Agent (`AgentBench`, `Sessions`) kernels.
+//! True top-level outer shell switch (`WorkspaceView::Files` → **IDE Shell**
+//! vs `WorkspaceView::Agent` → **ADE Shell**) over shared headless runtime
+//! kernels (`AgentCore`, `ContextCore`, `CloudCore`).
 //!
-//! Each outer shell is a standalone stateless renderer taking explicit kernel
-//! entity handles so `Shell` stays a lean composition root and switching views
-//! never recreates or interrupts underlying kernels.
+//! Each top-level shell is a standalone stateless renderer taking explicit
+//! kernel entity handles so `Shell` (`src/app/mod.rs`) stays a lean composition
+//! root (`<= 800` lines), switching views never recreates or interrupts
+//! underlying kernels, and IDE-only chrome (`ProjectSwitcherRail`,
+//! `project_context`, `HeaderCoachmarks`, `ProjectActions`, IDE `editor_body`
+//! notices) is structurally unable to leak into ADE View.
 use super::{
     agent_sidebar::{AgentSidebar, AgentSidebarColumn},
-    at, chrome, editor_area, explorer, fill, panes, right_sidebar, sidebar, window_cloud,
+    at, chrome, editor_area, explorer, fill, home, panes, project, right_sidebar, sidebar,
+    window_cloud,
 };
-use crate::features::agent_bench::AgentBench;
+use crate::features::{agent_bench::AgentBench, settings::WorkspaceView};
 use crate::geometry::Rect;
+use crate::ui::components::FloatingNotice;
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
 
 /// Per-frame layout parameters shared by both outer shell renderers.
 pub(super) struct ViewFrame<'a> {
+    pub w: f32,
+    pub h: f32,
     pub home: bool,
     pub opening: bool,
     pub headerless: bool,
@@ -25,40 +32,60 @@ pub(super) struct ViewFrame<'a> {
     pub panes: &'a panes::PaneFrames,
 }
 
-/// Shared handles needed to render the Context-first (`Files`) outer shell.
-pub(super) struct FilesShellHandles<'a> {
+/// Live / flying `CloudScreen` overlays computed for the current frame.
+pub(super) struct ScreenLayers {
+    pub live: Option<AnyElement>,
+    pub flying: Option<AnyElement>,
+}
+
+/// Shared handles needed to render the complete Context-first **IDE Shell**
+/// (`WorkspaceView::Files`).
+pub(super) struct IdeShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
+    pub home: &'a Entity<home::Homepage>,
+    pub project: &'a Entity<project::ProjectLifecycle>,
     pub explorer: &'a Entity<explorer::Explorer>,
+    pub explorer_session: &'a Entity<explorer::ExplorerSession>,
     pub editor: &'a Entity<editor_area::EditorArea>,
     pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
     pub cloud: &'a Entity<window_cloud::WindowCloud>,
     pub footer: sidebar::SidebarFooter,
+    pub folder_notices: Vec<FloatingNotice>,
 }
 
 /// Shared per-frame Row-1 chrome snapshot read by `AgentBench`'s top-chrome
-/// provider (replaces the positional tuple with explicit `PanePhase`).
+/// provider (ADE View only; `rail` is structurally absent because ADE View
+/// never hosts IDE's `ProjectSwitcherRail`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::app) struct TopChromeState {
     pub window_top: bool,
     pub leading: bool,
     pub captions: bool,
     pub right_phase: panes::PanePhaseKind,
-    pub rail: f32,
 }
 
-/// Shared handles needed to render the Agent-first outer shell.
-pub(super) struct AgentShellHandles<'a> {
+/// Shared handles needed to render the complete Agent-first **ADE Shell**
+/// (`WorkspaceView::Agent`).
+pub(super) struct AdeShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
+    pub home: &'a Entity<home::Homepage>,
+    pub project: &'a Entity<project::ProjectLifecycle>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
+    pub explorer_session: &'a Entity<explorer::ExplorerSession>,
+    pub editor: &'a Entity<editor_area::EditorArea>,
     pub sidebar: &'a Entity<right_sidebar::RightSidebar>,
+    pub cloud: &'a Entity<window_cloud::WindowCloud>,
     pub bench_top_state: &'a Rc<Cell<TopChromeState>>,
+    pub preview_open: bool,
+    pub folder_notices: Vec<FloatingNotice>,
 }
 
 /// Installs or clears the Row-1 top-chrome provider on `AgentBench`.
-/// Active only in `WorkspaceView::Agent` (never in `Files` view or File Mode).
+/// Active only in `WorkspaceView::Agent` (never in `Files` view or File Mode),
+/// routed strictly through [`chrome::ade::AdeChrome`].
 pub(super) fn install_agent_bench_top_chrome(
     agent_bench: &Entity<AgentBench>,
     chrome: &Entity<chrome::WindowChrome>,
@@ -83,12 +110,12 @@ pub(super) fn install_agent_bench_top_chrome(
                     .leading
                     .then(|| {
                         chrome_weak
-                            .read_with(cx, |c, cx| c.agent_main_leading(top.rail, cx))
+                            .read_with(cx, |c, cx| c.ade().main_leading(cx))
                             .ok()
                     })
                     .flatten();
                 let trailing_el = chrome_weak
-                    .read_with(cx, |c, cx| c.agent_main_trailing(top, window, cx))
+                    .read_with(cx, |c, cx| c.ade().main_trailing(top, window, cx))
                     .ok()
                     .flatten();
                 crate::features::agent_bench::WindowTopChrome {
@@ -102,25 +129,257 @@ pub(super) fn install_agent_bench_top_chrome(
     });
 }
 
-/// Puppy One's Context-first (`Files`) outer shell:
+/// Complete **IDE Shell** (`WorkspaceView::Files`):
+/// - Body: `ExplorerColumn` + `EditorArea`/`CloudScreen` + `FilesRightShell`
+/// - Chrome: IDE `Header` (or headerless seam bars), `ProjectSwitcherRail`,
+///   `ProjectActions`, `HeaderCoachmarks`
+/// - Overlays: Homepage, IDE opening preparation overlay, editor-body notices
+pub(super) fn render_ide_shell(
+    handles: IdeShellHandles<'_>,
+    frame: ViewFrame<'_>,
+    screens: ScreenLayers,
+    window: &mut Window,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut layers = Vec::with_capacity(12);
+    let footer = handles.footer;
+    layers.push(render_files_body(
+        handles.chrome,
+        handles.panes,
+        handles.explorer,
+        handles.editor,
+        handles.sidebar,
+        handles.cloud,
+        footer,
+        &frame,
+        window,
+        cx,
+    ));
+    if let Some(live) = screens.live {
+        layers.push(live);
+    }
+    if frame.home {
+        layers.push(handles.home.clone().into_any_element());
+    }
+    let chrome_read = handles.chrome.read(cx);
+    if chrome_read.rail_shown_for(WorkspaceView::Files) && !frame.home {
+        layers.push(
+            chrome_read
+                .rail(frame.h, frame.headerless, cx)
+                .into_any_element(),
+        );
+    }
+    if frame.opening {
+        let explorer_rect = handles
+            .panes
+            .read(cx)
+            .explorer()
+            .open
+            .then_some(frame.layout.explorer);
+        let auxiliary = frame.panes.end.is_some().then_some(frame.layout.auxiliary);
+        if let Some(prep) = handles.project.read(cx).preparation(
+            frame.w,
+            frame.h,
+            explorer_rect,
+            auxiliary,
+            frame.layout.editor,
+            cx,
+        ) {
+            layers.push(prep.into_any_element());
+        }
+    }
+    if !frame.headerless {
+        layers.push(
+            at(frame.layout.header)
+                .child(handles.chrome.clone())
+                .into_any_element(),
+        );
+    }
+    if !frame.home {
+        layers.extend(
+            panes::edges(
+                handles.panes,
+                frame.panes,
+                frame.w,
+                frame.rail,
+                false,
+                window,
+                cx,
+            )
+            .into_iter()
+            .map(IntoElement::into_any_element),
+        );
+    }
+    if let Some(flying) = screens.flying {
+        layers.push(flying);
+    }
+    if !frame.home && !frame.opening {
+        let editor_body = chrome::seam::editor_body(frame.layout.editor, frame.headerless);
+        let end = frame.w - frame.layout.editor.right();
+        let project_weak = handles.project.downgrade();
+        if let Some(n) = handles.project.read(cx).notices(
+            editor_body,
+            end,
+            handles.folder_notices,
+            project_weak,
+        ) {
+            layers.push(n);
+        }
+        if let Some(n) = handles.editor.read(cx).notices(editor_body, end, cx) {
+            layers.push(n.into_any_element());
+        }
+        let ew = frame.layout.explorer.w;
+        if let Some(n) = explorer::clipboard_notice::stack(handles.explorer_session, frame.w, ew, cx)
+        {
+            layers.push(n.into_any_element());
+        }
+        if let Some(n) = handles.cloud.read(cx).import_notice_stack(frame.w, ew, cx) {
+            layers.push(n.into_any_element());
+        }
+    }
+    let chrome_read = handles.chrome.read(cx);
+    layers.push(chrome_read.project_actions.clone().into_any_element());
+    layers.push(chrome_read.coachmarks.clone().into_any_element());
+    layers
+}
+
+/// Complete **ADE Shell** (`WorkspaceView::Agent`):
+/// - Body: `AgentSidebarColumn` + global `AgentBench` + right `ContextDrawer`
+/// - Chrome: strictly [`chrome::ade::AdeChrome`] (left sidebar toggle + right
+///   `ComputerMark` drawer trigger). Zero `ProjectSwitcherRail`, zero
+///   `project_context`, zero `HeaderCoachmarks`, zero active-workspace `ProjectActions`.
+/// - Overlays: Homepage (with Homepage-scoped `ProjectActions`), non-silent
+///   opening overlay, drawer-scoped file/clipboard/import notices.
+///
+/// Returns `(layers, bench_has_header)`.
+pub(super) fn render_ade_shell(
+    handles: AdeShellHandles<'_>,
+    frame: ViewFrame<'_>,
+    screens: ScreenLayers,
+    window: &mut Window,
+    cx: &App,
+) -> (Vec<AnyElement>, bool) {
+    debug_assert_eq!(frame.rail, 0., "ADE Shell never reserves IDE ProjectSwitcherRail width");
+    let mut layers = Vec::with_capacity(10);
+    let (body, bench_has_header) = render_agent_body(&handles, &frame, window, cx);
+    layers.push(body);
+    if let Some(live) = screens.live {
+        layers.push(live);
+    }
+    if frame.home {
+        layers.push(handles.home.clone().into_any_element());
+    }
+    if frame.opening {
+        let explorer_rect = handles
+            .panes
+            .read(cx)
+            .explorer()
+            .open
+            .then_some(frame.layout.explorer);
+        let auxiliary = frame.panes.end.is_some().then_some(frame.layout.auxiliary);
+        if let Some(prep) = handles.project.read(cx).preparation(
+            frame.w,
+            frame.h,
+            explorer_rect,
+            auxiliary,
+            frame.layout.editor,
+            cx,
+        ) {
+            layers.push(prep.into_any_element());
+        }
+    }
+    if !frame.headerless {
+        layers.push(
+            at(frame.layout.header)
+                .child(handles.chrome.clone())
+                .into_any_element(),
+        );
+    }
+    if !frame.home {
+        layers.extend(
+            panes::edges(handles.panes, frame.panes, frame.w, 0., true, window, cx)
+                .into_iter()
+                .map(IntoElement::into_any_element),
+        );
+    }
+    if let Some(flying) = screens.flying {
+        layers.push(flying);
+    }
+    if !frame.home && !frame.opening {
+        if frame.panes.end.is_some() {
+            let drawer_body = chrome::seam::end_drawer_body(
+                frame.layout.auxiliary,
+                frame.headerless,
+                right_sidebar::INSPECTOR_HEADER_HEIGHT,
+                window,
+                cx,
+            );
+            let drawer_end = (frame.w - drawer_body.right()).max(0.);
+            let project_weak = handles.project.downgrade();
+            if let Some(n) = handles.project.read(cx).notices(
+                drawer_body,
+                drawer_end,
+                handles.folder_notices,
+                project_weak,
+            ) {
+                layers.push(n);
+            }
+            if handles.preview_open
+                && let Some(n) = handles.editor.read(cx).notices(drawer_body, drawer_end, cx)
+            {
+                layers.push(n.into_any_element());
+            }
+        }
+        if let Some(n) = explorer::clipboard_notice::stack(handles.explorer_session, frame.w, 0., cx)
+        {
+            layers.push(n.into_any_element());
+        }
+        if let Some(n) = handles.cloud.read(cx).import_notice_stack(frame.w, 0., cx) {
+            layers.push(n.into_any_element());
+        }
+    }
+    // Homepage project rows can still open ProjectActions while Homepage is up;
+    // inside active ADE workspace (`!home`), IDE ProjectActions and HeaderCoachmarks
+    // are never mounted.
+    if frame.home {
+        layers.push(
+            handles
+                .chrome
+                .read(cx)
+                .project_actions
+                .clone()
+                .into_any_element(),
+        );
+    }
+    (layers, bench_has_header)
+}
+
+/// Puppy One's Context-first (`Files`) three-pane body:
 /// - Start: `ExplorerColumn` (`Explorer` + `SidebarFooter`)
 /// - Main: `EditorArea` (or `CloudScreen`) with floating scrim bar
 /// - End: `RightSidebar` rendering `FilesRightShell` (`AgentBench` / `Git` / `CloudHistory`)
-pub(super) fn render_files_view(
-    handles: FilesShellHandles<'_>,
-    frame: ViewFrame<'_>,
+#[allow(clippy::too_many_arguments)]
+fn render_files_body(
+    chrome: &Entity<chrome::WindowChrome>,
+    panes_entity: &Entity<panes::PaneLayout>,
+    explorer: &Entity<explorer::Explorer>,
+    editor: &Entity<editor_area::EditorArea>,
+    sidebar: &Entity<right_sidebar::RightSidebar>,
+    cloud: &Entity<window_cloud::WindowCloud>,
+    footer: sidebar::SidebarFooter,
+    frame: &ViewFrame<'_>,
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
     let bar = frame.headerless.then(|| {
-        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, frame.rail)
+        chrome::seam::PaneChrome::new(chrome, panes_entity, frame.panes, frame.rail)
     });
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
-        let column = sidebar::ExplorerColumn::new(handles.explorer.clone())
+        let column = sidebar::ExplorerColumn::new(explorer.clone())
             .header(bar.map(|b| b.files_sidebar_bar(plane, cx)))
-            .footer(handles.footer);
+            .footer(footer);
         stack = stack.start(plane, visible, column);
     }
     if !frame.home
@@ -128,7 +387,7 @@ pub(super) fn render_files_view(
     {
         let end = chrome::seam::end_column(
             bar,
-            handles.sidebar,
+            sidebar,
             frame.opening,
             frame.headerless,
             window,
@@ -136,14 +395,14 @@ pub(super) fn render_files_view(
         );
         stack = stack.end(frame.layout.auxiliary, visible, end);
     }
-    let screen_shown = !frame.home && handles.cloud.read(cx).screen_shown(cx);
+    let screen_shown = !frame.home && cloud.read(cx).screen_shown(cx);
     let main = if screen_shown {
-        handles.cloud.read(cx).screen.clone().into_any_element()
+        cloud.read(cx).screen.clone().into_any_element()
     } else {
-        handles.editor.clone().into_any_element()
+        editor.clone().into_any_element()
     };
     let main = if let Some(b) = bar {
-        let front = (!screen_shown).then(|| handles.editor.read(cx).front.clone());
+        let front = (!screen_shown).then(|| editor.read(cx).front.clone());
         b.files_main_pane(frame.plane.is_none(), main, front, window, cx)
     } else {
         main
@@ -154,20 +413,18 @@ pub(super) fn render_files_view(
     stack.main(frame.layout.editor, main).into_any_element()
 }
 
-/// Puppy Two's Agent-first outer shell (ADE View):
+/// Puppy Two's Agent-first (`Agent`) three-pane body:
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
 /// - Main: global `AgentBench` (cards & split panes — never covered by `CloudScreen`)
 /// - End: `RightSidebar` rendering `ContextDrawer` (`Files | Screen | History`)
-///
-/// Returns `(element, bench_has_header)`.
-pub(super) fn render_agent_view(
-    handles: AgentShellHandles<'_>,
-    frame: ViewFrame<'_>,
+fn render_agent_body(
+    handles: &AdeShellHandles<'_>,
+    frame: &ViewFrame<'_>,
     window: &mut Window,
     cx: &App,
 ) -> (AnyElement, bool) {
     let bar = frame.headerless.then(|| {
-        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, frame.rail)
+        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.)
     });
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
@@ -196,7 +453,6 @@ pub(super) fn render_agent_view(
         leading: frame.plane.is_none(),
         captions: frame.panes.end.is_none(),
         right_phase: frame.panes.end_phase.kind(),
-        rail: frame.rail,
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let main = if top_changed && bench_has_header {

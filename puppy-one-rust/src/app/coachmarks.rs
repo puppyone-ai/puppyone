@@ -260,10 +260,12 @@ impl HeaderCoachmarks {
         }
         cx.notify();
     }
-    /// Whether an introduction is on screen (it waits for its entry's
-    /// measurement, and hides on the Homepage and under dialogs).
+    /// Whether an introduction is on screen (IDE View only; waits for its
+    /// entry's measurement, and hides in ADE View, on the Homepage, and under dialogs).
     pub fn shown(&self, cx: &App) -> bool {
-        self.state.active.is_some()
+        self.preferences.read(cx).state.workspace_view
+            == crate::features::settings::WorkspaceView::Files
+            && self.state.active.is_some()
             && self.state.anchor.is_some()
             && !self.session.home
             // A Cloud project has no Changes, and its empty view hands it to

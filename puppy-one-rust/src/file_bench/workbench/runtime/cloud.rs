@@ -212,31 +212,23 @@ impl Runtime {
             .and_then(|host| host.empty.workspace.as_deref())
             .is_some_and(|ws| in_cloud(ws) && ws.lost())
     }
-    /// Evicts any pooled Cloud workspaces whose lease was lost (idle sleep /
-    /// replacement) and returns every affected Cloud `project_id` (including
-    /// the currently active Cloud project if its lease was lost) so
-    /// `MachinePool` can reset its Compute Plane to `Cold` and detach the stale
-    /// `workbench_id` on its Control-Plane `Hub`.
+    /// Evicts any background pooled Cloud workspaces whose lease was lost (idle
+    /// sleep / replacement) and returns their `project_id`s (edge-triggered,
+    /// once per eviction) so `MachinePool` can reset Compute Plane to `Cold`
+    /// and detach the stale `workbench_id` on its Control-Plane `Hub`.
+    ///
+    /// The currently active Cloud workspace's lease recovery is owned by
+    /// `ProjectLifecycle::reopen_lost` / `reopened`.
     pub fn prune_lost_cloud_projects(&mut self) -> Vec<String> {
+        let active = self.active.as_deref();
         let hosts = &self.hosts;
-        let mut lost = self.cloud_pool.retain_projects(|_, host_key| {
-            hosts
-                .get(host_key)
-                .and_then(|h| h.empty.workspace.as_deref())
-                .is_some_and(|ws| !ws.lost())
-        });
-        if let Some(ws) = self
-            .active
-            .as_ref()
-            .and_then(|key| self.hosts.get(key))
-            .and_then(|host| host.empty.workspace.as_deref())
-            .filter(|ws| in_cloud(ws) && ws.lost())
-            && let Some(target) = ws.agent_target()
-            && !lost.iter().any(|pid| pid == &target.project)
-        {
-            lost.push(target.project);
-        }
-        lost
+        self.cloud_pool.retain_projects(|_, host_key| {
+            active == Some(host_key)
+                || hosts
+                    .get(host_key)
+                    .and_then(|h| h.empty.workspace.as_deref())
+                    .is_some_and(|ws| !ws.lost())
+        })
     }
     /// A quiet reopen is on its way.
     pub fn recovering(&self) -> bool {

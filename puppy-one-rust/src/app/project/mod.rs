@@ -293,7 +293,12 @@ impl ProjectLifecycle {
         if pumped.close_refused {
             self.docs.update(cx, |d, _| d.error = None);
         }
-        let reopened = self.reopened(cx);
+        let (reopened, recovery_failed_project) = self.reopened(cx);
+        if let Some(failed_project) = recovery_failed_project {
+            self.docs
+                .update(cx, |d, _| d.evict_cloud_project(&failed_project));
+            pumped.lost_cloud_projects.push(failed_project);
+        }
         if let Some(nodes) = self.docs.update(cx, |d, _| d.tree_update.take()) {
             let ws = self.files(cx).workspace.clone().unwrap();
             self.record.name = ws.name().to_owned();
@@ -358,14 +363,19 @@ impl ProjectLifecycle {
         {
             self.docs.update(cx, |d, _| d.begin(Intent::OpenFile(path)));
         }
-        pumped.lost_cloud_projects = self.docs.update(cx, |d, _| d.prune_lost_cloud_projects());
+        pumped
+            .lost_cloud_projects
+            .extend(self.docs.update(cx, |d, _| d.prune_lost_cloud_projects()));
         self.reopen_lost(cx);
         pumped
     }
-    /// How a quiet reopen ended: `true` when it rebound the Project shown.
-    fn reopened(&mut self, cx: &mut Context<Self>) -> bool {
+    /// How a quiet reopen ended: `(rebound, failed_project)` where `rebound`
+    /// is `true` when it rebound the Project shown, and `failed_project` is
+    /// `Some(project_id)` once when recovery failed so `MachinePool` resets
+    /// Compute Plane to `Cold` and detaches stale `workbench_id`.
+    fn reopened(&mut self, cx: &mut Context<Self>) -> (bool, Option<String>) {
         let Some(outcome) = self.docs.update(cx, |d, _| d.take_recovery()) else {
-            return false;
+            return (false, None);
         };
         self.record.reconnecting = false;
         let fields = match &outcome {
@@ -376,13 +386,13 @@ impl ProjectLifecycle {
         match outcome {
             Ok(()) => {
                 self.record.notice = None;
-                true
+                (true, None)
             }
             Err(_) => {
                 self.reopen_declined = true;
                 self.record.notice =
                     Some(crate::localization::t("native.cloud.reconnectFailed").into());
-                false
+                (false, self.hosted(cx))
             }
         }
     }

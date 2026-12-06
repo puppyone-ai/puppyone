@@ -571,9 +571,18 @@ impl Shell {
         let name = self.session.project.read(cx).record.name.clone();
         self.session.apply_title(window, file, root, &name);
     }
+    /// Active IDE project-rail width for the current top-level shell: always
+    /// `0.` in File Mode and ADE View (`WorkspaceView::Agent`).
+    pub(super) fn active_rail_width(&self, cx: &App) -> f32 {
+        if self.file_mode() {
+            0.
+        } else {
+            self.chrome.read(cx).rail_width_for(self.workspace_view(cx))
+        }
+    }
     fn constrain_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.file_mode() {
-            let rail = self.chrome.read(cx).rail_width();
+            let rail = self.active_rail_width(cx);
             window_sync::constrain_window_to_panes(&self.panes, rail, window, cx);
         }
     }
@@ -610,11 +619,7 @@ impl Render for Shell {
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let (t, file, home) = (cx.palette(), self.file_mode(), self.home_visible(cx));
         let is_agent = self.is_agent_view(cx);
-        let rail = if file {
-            0.
-        } else {
-            self.chrome.read(cx).rail_width()
-        };
+        let rail = self.active_rail_width(cx);
         let headerless =
             !home && !file && self.prefs.store.read(cx).state.experimental.hidden_header;
         let header_h = if headerless { 0. } else { theme::HEADER };
@@ -667,126 +672,112 @@ impl Render for Shell {
         if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
             cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
         }
-        let mut root = div()
-            .id("gpui-shell")
-            .when(home, |d| d.key_context("Homepage"))
-            .relative()
-            .size_full()
-            .font(crate::ui::fonts::font(
-                crate::typography::fonts::Role::Ui,
-                cx,
-            ))
-            .text_size(px(theme::font_size(theme::FONT)))
-            .text_color(t.text)
-            .track_focus(&self.frame.focus);
-        root = root.child(if file {
-            self.file
-                .clone()
-                .map(|f| f.into_any_element())
-                .unwrap_or_else(|| Empty.into_any_element())
-        } else {
-            let frame = views::ViewFrame {
-                home,
-                opening,
-                headerless,
-                rail,
-                plane,
-                layout: self.frame.layout,
-                panes: &panes,
-            };
-            if is_agent {
-                let (el, has_header) = views::render_agent_view(
-                    views::AgentShellHandles {
-                        chrome: &self.chrome,
-                        panes: &self.panes,
-                        agent_sidebar: &self.agent.sidebar,
-                        agent_bench: &self.agent.bench,
-                        sidebar: &self.sidebar,
-                        bench_top_state: &self.agent.bench_top_state,
-                    },
-                    frame,
-                    window,
+        let weak = cx.weak_entity();
+        let mut root = on_shell_actions(
+            div()
+                .id("gpui-shell")
+                .when(home, |d| d.key_context("Homepage"))
+                .relative()
+                .size_full()
+                .font(crate::ui::fonts::font(
+                    crate::typography::fonts::Role::Ui,
                     cx,
-                );
-                self.agent.bench_has_header = has_header;
-                el
-            } else {
-                let footer = self.footer(cx);
-                views::render_files_view(
-                    views::FilesShellHandles {
-                        chrome: &self.chrome,
-                        panes: &self.panes,
-                        explorer: &self.explorer.view,
-                        editor: &self.editor,
-                        sidebar: &self.sidebar,
-                        cloud: &self.cloud,
-                        footer,
-                    },
-                    frame,
-                    window,
-                    cx,
-                )
+                ))
+                .text_size(px(theme::font_size(theme::FONT)))
+                .text_color(t.text)
+                .track_focus(&self.frame.focus),
+            move |command, window, cx| {
+                let _ = weak.update(cx, |s, cx| s.command(command, window, cx));
+            },
+        );
+        if file {
+            root = root.child(
+                self.file
+                    .clone()
+                    .map(|f| f.into_any_element())
+                    .unwrap_or_else(|| Empty.into_any_element()),
+            );
+            if !opening && html_chat_shown {
+                root = root.children(panes::edges(&self.panes, &panes, w, 0., false, window, cx));
             }
-        });
+            return root.child(self.dialogs.clone());
+        }
         let live = screen
             .as_ref()
             .and_then(|s| self.cloud.read(cx).screen_live(s, cx));
-        let (live, flying) = if crossing { (None, live) } else { (live, None) };
-        root = root.children(live);
-        let weak = cx.weak_entity();
-        root = on_shell_actions(root, move |command, window, cx| {
-            let _ = weak.update(cx, |s, cx| s.command(command, window, cx));
-        });
-        if home {
-            root = root.child(self.home.clone());
-        }
-        if self.chrome.read(cx).rail_shown() && !home && !file {
-            root = root.child(self.chrome.read(cx).rail(h, headerless, cx));
-        }
-        if opening {
-            let explorer = self
-                .panes
-                .read(cx)
-                .explorer()
-                .open
-                .then_some(self.frame.layout.explorer);
-            let auxiliary = panes.end.is_some().then_some(self.frame.layout.auxiliary);
-            root = root.children(self.session.project.read(cx).preparation(
-                w,
-                h,
-                explorer,
-                auxiliary,
-                self.frame.layout.editor,
+        let screens = if crossing {
+            views::ScreenLayers {
+                live: None,
+                flying: live,
+            }
+        } else {
+            views::ScreenLayers {
+                live,
+                flying: None,
+            }
+        };
+        let frame = views::ViewFrame {
+            w,
+            h,
+            home,
+            opening,
+            headerless,
+            rail,
+            plane,
+            layout: self.frame.layout,
+            panes: &panes,
+        };
+        let folder_notices = (!home && !opening)
+            .then(|| self.folder_notices(cx))
+            .unwrap_or_default();
+        let layers = if is_agent {
+            let preview_open = self.right_shows(Surface::Preview, cx);
+            let (layers, has_header) = views::render_ade_shell(
+                views::AdeShellHandles {
+                    chrome: &self.chrome,
+                    panes: &self.panes,
+                    home: &self.home,
+                    project: &self.session.project,
+                    agent_sidebar: &self.agent.sidebar,
+                    agent_bench: &self.agent.bench,
+                    explorer_session: &self.explorer.session,
+                    editor: &self.editor,
+                    sidebar: &self.sidebar,
+                    cloud: &self.cloud,
+                    bench_top_state: &self.agent.bench_top_state,
+                    preview_open,
+                    folder_notices,
+                },
+                frame,
+                screens,
+                window,
                 cx,
-            ));
-        }
-        if !file && !headerless {
-            root = root.child(at(self.frame.layout.header).child(self.chrome.clone()));
-        }
-        if (!home && !file) || (file && !opening && html_chat_shown) {
-            root = root.children(panes::edges(&self.panes, &panes, w, rail, !file && is_agent, window, cx));
-        }
-        root = root.children(flying);
-        if !home && !opening {
-            let end = w - self.frame.layout.editor.right();
-            let folder = self.folder_notices(cx);
-            let project = self.session.project.downgrade();
-            let proj_notices =
-                self.session
-                    .project
-                    .read(cx)
-                    .notices(editor_body, end, folder, project);
-            let (ew, session) = (self.frame.layout.explorer.w, &self.explorer.session);
-            root = root
-                .children(proj_notices)
-                .children(self.editor.read(cx).notices(editor_body, end, cx))
-                .children(explorer::clipboard_notice::stack(session, w, ew, cx))
-                .children(self.cloud.read(cx).import_notice_stack(w, ew, cx));
-        }
-        let chrome = self.chrome.read(cx);
-        root = root.child(chrome.project_actions.clone());
-        root = root.child(chrome.coachmarks.clone());
-        root.child(self.dialogs.clone())
+            );
+            self.agent.bench_has_header = has_header;
+            layers
+        } else {
+            let footer = self.footer(cx);
+            views::render_ide_shell(
+                views::IdeShellHandles {
+                    chrome: &self.chrome,
+                    panes: &self.panes,
+                    home: &self.home,
+                    project: &self.session.project,
+                    explorer: &self.explorer.view,
+                    explorer_session: &self.explorer.session,
+                    editor: &self.editor,
+                    sidebar: &self.sidebar,
+                    cloud: &self.cloud,
+                    footer,
+                    folder_notices,
+                },
+                frame,
+                screens,
+                window,
+                cx,
+            )
+        };
+        root.children(layers).child(self.dialogs.clone())
     }
 }
 

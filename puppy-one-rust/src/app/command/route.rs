@@ -329,6 +329,9 @@ impl Shell {
             }
             #[cfg(any(test, feature = "dev-capture"))]
             Command::ProjectMenu => {
+                if self.is_agent_view(cx) {
+                    return;
+                }
                 let open = self.chrome.read(cx).popover;
                 let next = (open != Some(Popover::Project)).then_some(Popover::Project);
                 self.set_popover(next, cx);
@@ -337,6 +340,9 @@ impl Shell {
             }
             #[cfg(any(test, feature = "dev-capture"))]
             Command::LocationMenu => {
+                if self.is_agent_view(cx) {
+                    return;
+                }
                 let open = self.chrome.read(cx).popover;
                 let next = (open != Some(Popover::Place)).then_some(Popover::Place);
                 self.set_popover(next, cx);

@@ -274,6 +274,67 @@ deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project
 
 ---
 
+## 1.5 Top-Level Outer Shell Isolation (`WindowRoot` → `IdeShell` | `AdeShell`)
+
+**ADE View (`WorkspaceView::Agent`) and IDE View (`WorkspaceView::Files`) are
+mutually exclusive top-level outer shells over the same headless runtime
+kernels — never one IDE shell patched with scattered `if is_agent_view` flags.**
+
+```text
+Shell (Window Composition Root — src/app/mod.rs, <= 800 lines)
+ ├── Shared Headless Runtime Kernels (preserved across view switches with 0 interruption)
+ │    · AgentCore   (AgentBench, Sessions, AgentBenchLauncher, MachinePool)
+ │    · ContextCore (DocumentSession, WorkspacePool, ExplorerSession, EditorArea, SourceControl)
+ │    · CloudCore   (WindowCloud, CloudCatalog, CloudScreen, Presence)
+ │    · WindowInfra (PaneLayout, PreferencesStore, DialogLayer, Homepage)
+ │
+ └── Top-Level Outer Shell Switch (src/app/views.rs)
+      ├── FileModeShell (single-file window)
+      ├── IdeShell (WorkspaceView::Files — views::render_ide_shell)
+      │    ├── IdeChrome (chrome/{mod,seam,project_menu,rail}.rs):
+      │    │    Header, project_context (Popover::Place / Popover::Project),
+      │    │    ProjectSwitcherRail, titlebar_livery, project_actions, HeaderCoachmarks
+      │    ├── IdeBody: ExplorerColumn | EditorArea/CloudScreen | FilesRightShell
+      │    └── IdeOverlays: IDE opening overlay, editor_body floating notices
+      │
+      └── AdeShell (WorkspaceView::Agent — views::render_ade_shell)
+           ├── AdeChrome (chrome/ade.rs — zero imports/calls to IDE project/rail/coachmark APIs):
+           │    Sidebar expand/collapse toggle, window drag strip, top-right ComputerMark trigger
+           ├── AdeBody: AgentSidebarColumn | AgentBench (multi-machine Cards) | ContextDrawer
+           └── AdeOverlays: right-drawer CloudScreen stage, drawer-scoped notices (zero IDE chrome)
+```
+
+### Hard Isolation Invariants
+1. **Dedicated `AdeChrome` boundary (`src/app/chrome/ade.rs`)**:
+   - Collapsing the left `AgentSidebar` in ADE View renders ONLY the traffic-light
+     drag clearance, optional non-macOS app menu, and the clean sidebar expand
+     button (`toggle_sidebar_button`). IDE's `project_context` (`Popover::Place`
+     / `Popover::Project` / `"This Mac"` / `"This project"` menu) and IDE
+     `titlebar_livery` are structurally absent from `AdeChrome` in both
+     `hidden_header = true` and `hidden_header = false`.
+2. **Zero IDE Rail Width in ADE View**:
+   - `WindowChrome::rail_shown_for(view)` / `rail_width_for(view)` and
+     `Shell::active_rail_width(cx)` always return `false` / `0.0` outside IDE
+     View (`WorkspaceView::Files`), so `project_switcher_rail = true` never
+     paints an IDE rail or steals pane width in ADE View.
+3. **Zero IDE Overlays in Active ADE Workspace**:
+   - `HeaderCoachmarks` (mounted only in `render_ide_shell` and additionally
+     guarded in `HeaderCoachmarks::shown()` on `WorkspaceView::Files`) never
+     appears in ADE View.
+   - `ProjectActions` is mounted only inside `IdeShell` or while `Homepage`
+     (`home == true`) is displayed — never inside an active ADE workspace.
+   - File/preview notices in ADE View anchor strictly to the right
+     `ContextDrawer` (`end_drawer_body`) when the drawer is open, never over the
+     main Chat canvas.
+4. **Clean View-Switch State Hygiene**:
+   - `Shell::apply_workspace_view` synchronously dismisses transient popovers,
+     explorer context menus, and `ProjectActions`.
+   - `Shell::set_popover` and `Command::ProjectMenu` / `Command::LocationMenu`
+     reject IDE-only `Popover::Project` / `Popover::Place` whenever active in
+     ADE View.
+
+---
+
 ## 2. Atomic Context Switching (`ActiveContext` — Single Source of Truth)
 
 Left sidebar (`AgentSidebar`), Main canvas (`AgentBench`), and Right drawer

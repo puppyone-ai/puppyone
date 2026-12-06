@@ -377,9 +377,10 @@ impl Shell {
         let home = self.home_visible(cx);
         let view = session::SessionView {
             home,
-            // The space's menu lists this space's projects, so it keeps
+            // The IDE space's menu lists this space's projects, so it keeps
             // the shared project list fresh as the Homepage does.
-            listing: home || self.chrome.read(cx).popover == Some(Popover::Place),
+            listing: home
+                || (!self.is_agent_view(cx) && self.chrome.read(cx).popover == Some(Popover::Place)),
             workspace: files.workspace.is_some(),
             root: self.workspace_root(cx),
             busy: self.session.project.read(cx).picking
@@ -454,7 +455,7 @@ impl Shell {
     ) {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
-        let rail = self.chrome.read(cx).rail_width();
+        let rail = self.active_rail_width(cx);
         let screen_active = self.cloud.read(cx).screen_shown(cx);
         let panes = self.panes.read(cx);
         let (frame, open) = if self.is_agent_view(cx) {

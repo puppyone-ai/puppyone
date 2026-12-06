@@ -109,6 +109,12 @@ impl Shell {
         }
         self.applied_view = view;
         let is_agent = view == WorkspaceView::Agent;
+        // Clear any transient IDE/Homepage popovers and context menus on every
+        // top-level shell transition so no stale menu crosses IDE <-> ADE.
+        self.set_popover(None, cx);
+        self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx));
+        let project_actions = self.chrome.read(cx).project_actions.clone();
+        project_actions.update(cx, |a, cx| a.close(cx));
         if user_triggered && is_agent {
             self.session.project.update(cx, |p, cx| {
                 if p.home {
@@ -182,7 +188,18 @@ impl Shell {
         self.gate_editors(window, cx);
     }
     /// The Header card or menu that is open: one at a time.
+    ///
+    /// IDE-only project/place popovers (`Popover::Project`, `Popover::Place`)
+    /// are rejected while active inside ADE View (`!home && is_agent_view`).
     pub(in crate::app) fn set_popover(&mut self, popover: Option<Popover>, cx: &mut Context<Self>) {
+        let popover = match popover {
+            Some(Popover::Project | Popover::Place)
+                if self.is_agent_view(cx) && !self.home_visible(cx) =>
+            {
+                None
+            }
+            other => other,
+        };
         if self.chrome.read(cx).popover != popover {
             self.chrome.update(cx, |c, cx| c.set_popover(popover, cx));
             self.sync_session_view(cx);
@@ -1870,7 +1887,12 @@ impl Shell {
     /// subscribes again. Both reread what the Explorer has loaded.
     pub(in crate::app) fn retry_workspace_surface(&mut self, cx: &mut Context<Self>) {
         match self.hosted_project(cx) {
-            Some(project) => self.open_cloud(project, cx),
+            Some(project) => {
+                self.session
+                    .docs
+                    .update(cx, |d, _| d.evict_cloud_project(&project));
+                self.open_cloud(project, cx);
+            }
             None => self.explorer.session.update(cx, |e, cx| e.resubscribe(cx)),
         }
         cx.notify();
