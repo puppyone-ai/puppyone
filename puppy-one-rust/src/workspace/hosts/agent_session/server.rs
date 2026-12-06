@@ -987,7 +987,11 @@ impl HostAgentSessionService {
                     "Remote Host folders do not support Cloud team visibility or takeover.",
                 ))
             }
-            SessionControlAction::Steer { .. } | SessionControlAction::AnswerQuestion { .. } => {
+            SessionControlAction::Steer { .. }
+            | SessionControlAction::AnswerQuestion { .. }
+            | SessionControlAction::ResolveQuestion { .. }
+            | SessionControlAction::SetControls { .. }
+            | SessionControlAction::Retry => {
                 let folders = self.folders.lock().unwrap();
                 folders
                     .get(folder_id)

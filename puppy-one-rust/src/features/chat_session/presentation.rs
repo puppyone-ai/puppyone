@@ -10,7 +10,7 @@ use crate::agent::contract::dto::{
     AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
     RuntimeReadiness, SessionMetadata,
 };
-use crate::agent::contract::session_port::DurableRunState;
+use crate::agent::contract::session_port::{ComputeWakeState, DurableRunState};
 use crate::features::desktop_agent::{
     AgentChatTabPresentation, AgentChatViewModel, AgentControllerPhase, AgentControllerState,
     ReplicaStatus,
@@ -23,14 +23,20 @@ pub(super) fn controller_state_from_snapshot(
     projection: AgentProjection,
 ) -> AgentControllerState {
     let active = snapshot.active_provider();
-    let runtime_id = active
-        .map(|p| p.id.clone())
+    let runtime_id = snapshot
+        .selected_provider_id
+        .clone()
+        .or_else(|| active.map(|p| p.id.clone()))
         .unwrap_or_else(|| "puppyone-agent".into());
-    let display_name = active
-        .map(|p| p.display_name.clone())
+    let display_name = snapshot
+        .runtime_label_override
+        .clone()
+        .or_else(|| active.map(|p| p.display_name.clone()))
         .unwrap_or_else(|| t("agent.name").to_owned());
-    let icon_key = active
-        .and_then(|p| p.icon_key.clone())
+    let icon_key = snapshot
+        .runtime_icon_override
+        .clone()
+        .or_else(|| active.and_then(|p| p.icon_key.clone()))
         .or_else(|| Some("puppyone-agent".into()));
     let descriptor = RuntimeDescriptor {
         id: runtime_id.clone(),
@@ -104,6 +110,7 @@ pub(super) fn controller_state_from_snapshot(
         replica_status: ReplicaStatus::Live,
         projection,
         draft: snapshot.draft.clone(),
+        pending_prompt: snapshot.pending_prompt.clone(),
         submitting: snapshot.submitting,
         stopping: snapshot.stopping || snapshot.runs.last().is_some_and(|r| r.stop_requested),
         ..Default::default()
@@ -113,54 +120,96 @@ pub(super) fn controller_state_from_snapshot(
 pub(super) fn apply_capabilities_to_view_model(
     view: &mut AgentChatViewModel,
     snapshot: &UnifiedSessionState,
+    reveal_loading: bool,
 ) {
     let running = snapshot.running();
+    let empty_runs = snapshot.is_empty_conversation();
+    let has_delayed_reveal = snapshot.capabilities.delayed_loading_reveal_ms > 0;
+    let show_loading = if has_delayed_reveal {
+        snapshot.loading && empty_runs && reveal_loading
+    } else {
+        snapshot.loading && empty_runs
+    };
+    let exceptional = snapshot.exceptional_state.is_some();
+
     view.show_runtime_launcher = false;
-    view.show_status = snapshot.error.is_some();
-    view.startup_loading = snapshot.loading && snapshot.runs.is_empty();
+    view.show_status = snapshot.reconnecting
+        || snapshot.error.is_some()
+        || snapshot.diagnostic.is_some()
+        || exceptional;
+    view.startup_loading = show_loading;
     view.working = running;
     view.running = running;
     view.submission_pending = snapshot.submitting;
-    view.composer_disabled = (snapshot.loading && snapshot.runs.is_empty()) || snapshot.submitting;
+    // Delayed-reveal backends (Cloud Control Plane) keep the composer
+    // immediately interactive for draft typing while initial runs hydrate.
+    view.composer_disabled = if has_delayed_reveal {
+        snapshot.submitting
+    } else {
+        (snapshot.loading && empty_runs) || snapshot.submitting
+    };
     view.configuration_disabled = !snapshot.capabilities.supports_provider_picker();
-    view.show_ready_empty_state =
-        !snapshot.loading && snapshot.runs.is_empty() && !snapshot.submitting;
+    view.show_ready_empty_state = !snapshot.loading && empty_runs && !snapshot.submitting;
     view.composer_placeholder = t("agent.composer.placeholder.default").into();
+    view.pending_submission_id = snapshot.pending_request_id.clone();
     view.approval_resolving = snapshot.resolving;
     view.steer_available = snapshot.capabilities.supports_steer;
+    view.model_connections = snapshot.capabilities.supports_model_connections;
     view.read_only = snapshot.is_teammate_readonly();
     view.panel_error = None;
+    if let Some(label) = snapshot.runtime_label_override.as_deref() {
+        view.runtime.runtime_label = label.to_owned();
+    }
+    if let Some(icon) = snapshot.runtime_icon_override.as_deref() {
+        view.runtime.runtime_icon_key = Some(icon.to_owned());
+    }
 }
 
 pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElement> {
-    if !snapshot.capabilities.collaboration.team_visibility
-        || (snapshot.session_id.is_none() && snapshot.runs.is_empty())
-    {
+    if !snapshot.is_team_context() {
         return None;
     }
-    let status = match snapshot.runs.last().map(|r| r.state) {
-        None => TaskBarStatus::Draft,
-        Some(DurableRunState::WaitingApproval) => TaskBarStatus::WaitingApproval,
-        Some(s) if s.is_active() => TaskBarStatus::Running,
-        Some(
-            DurableRunState::Failed | DurableRunState::Conflict | DurableRunState::OutcomeUnknown,
-        ) => TaskBarStatus::Failed,
-        Some(_) => TaskBarStatus::Done,
+    let is_empty_draft =
+        snapshot.session_id.is_none() && snapshot.is_empty_conversation() && !snapshot.submitting;
+    if is_empty_draft {
+        return None;
+    }
+    let status = if snapshot.is_empty_conversation() && !snapshot.submitting {
+        TaskBarStatus::Draft
+    } else if snapshot.waiting_approval() {
+        TaskBarStatus::WaitingApproval
+    } else if snapshot.running() || snapshot.submitting {
+        TaskBarStatus::Running
+    } else if snapshot.exceptional_state.is_some()
+        || matches!(
+            snapshot.runs.last().map(|r| r.state),
+            Some(
+                DurableRunState::Failed
+                    | DurableRunState::Conflict
+                    | DurableRunState::OutcomeUnknown
+            )
+        )
+    {
+        TaskBarStatus::Failed
+    } else {
+        TaskBarStatus::Done
     };
     let visibility = if snapshot.shared {
         TaskVisibility::TeamVisible
     } else {
         TaskVisibility::Private
     };
-    let owner = snapshot.is_teammate_readonly().then(|| TaskOwner {
-        display_name: snapshot
-            .owner_name
-            .clone()
-            .unwrap_or_else(|| t("cloud.agent.sender.teammate").to_owned()),
-        tone_key: snapshot
-            .owner_user_id
-            .clone()
-            .unwrap_or_else(|| "teammate".into()),
+    let owner = snapshot.is_teammate_readonly().then(|| {
+        let display_name = snapshot
+            .effective_owner_name()
+            .unwrap_or_else(|| t("cloud.agent.sender.teammate").to_owned());
+        let tone_key = snapshot
+            .effective_owner_id()
+            .unwrap_or_else(|| display_name.clone());
+        TaskOwner {
+            display_name,
+            tone_key,
+        }
     });
     Some(
         TaskBar::new(status, visibility)
@@ -171,31 +220,46 @@ pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElemen
 
 pub(super) fn build_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentation {
     let provider = snapshot.active_provider();
+    let runtime_label = snapshot
+        .runtime_label_override
+        .clone()
+        .or_else(|| provider.map(|p| p.display_name.clone()));
+    let runtime_icon_key = snapshot
+        .runtime_icon_override
+        .clone()
+        .or_else(|| provider.and_then(|p| p.icon_key.clone()));
     let title = snapshot
-        .runs
-        .first()
-        .map(|r| r.prompt.chars().take(80).collect::<String>())
+        .title_hint
+        .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| provider.map(|p| p.display_name.clone()))
+        .or_else(|| {
+            snapshot
+                .runs
+                .first()
+                .map(|r| r.prompt.chars().take(80).collect::<String>())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| runtime_label.clone())
         .unwrap_or_else(|| t("agent.header.newChat").to_owned());
-    let status = if snapshot.error.is_some() {
+    let status = if snapshot.error.is_some() || snapshot.diagnostic.is_some() {
         "error"
     } else if snapshot.loading {
         "starting"
-    } else if snapshot.waiting_approval() {
+    } else if snapshot.waiting_approval() || snapshot.waiting_question() {
         "waiting"
     } else if snapshot.running() || snapshot.submitting {
         "running"
     } else {
         "idle"
     };
+    let _ = ComputeWakeState::Live;
     AgentChatTabPresentation {
         session_id: snapshot.session_id.clone(),
         title,
-        runtime_label: provider.map(|p| p.display_name.clone()),
-        runtime_icon_key: provider.and_then(|p| p.icon_key.clone()),
+        runtime_label,
+        runtime_icon_key,
         status_code: status.into(),
         running: snapshot.running() || snapshot.submitting,
-        waiting: snapshot.waiting_approval(),
+        waiting: snapshot.waiting_approval() || snapshot.waiting_question(),
     }
 }

@@ -8,6 +8,7 @@ pub mod opencode_native;
 pub mod opencode_protocol;
 pub mod pi;
 pub mod puppyone_agent;
+pub mod remote_byo_runner;
 pub mod workbuddy;
 
 #[cfg(all(test, unix))]

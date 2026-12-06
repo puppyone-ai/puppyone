@@ -52,11 +52,14 @@ impl AgentSessionLifecycle {
             .resolve_runtime_for_operation(request.get("runtimeId"), workspace_root, "create")
             .await?;
         let selected_runtime_id = selected.descriptor["id"].as_str().unwrap_or("");
+        let lease_owner = normalize_optional_id(request.get("itemId"))
+            .or_else(|| normalize_optional_id(request.get("controllerId")));
         let store = self.runtime.store();
         store.discard_retired(
             owner_id,
             workspace_root,
             (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
+            lease_owner.as_deref(),
         );
         let session = create_agent_session_record(SessionRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
@@ -74,6 +77,7 @@ impl AgentSessionLifecycle {
             title: None,
             terminal_state: None,
         })?;
+        session.set_lease_owner(lease_owner);
         store.add(&session)?;
         let result = async {
             let adapter = self
@@ -126,10 +130,13 @@ impl AgentSessionLifecycle {
         let store = self.runtime.store();
         let requested_session_id = normalize_optional_id(request.get("sessionId"));
         let requested_runtime = normalize_runtime_id(request.get("runtimeId"));
+        let lease_owner = normalize_optional_id(request.get("itemId"))
+            .or_else(|| normalize_optional_id(request.get("controllerId")));
         let connected = store.find_owned(
             owner_id,
             workspace_root,
             requested_runtime.as_deref(),
+            lease_owner.as_deref(),
             true,
         );
         let requested_live = requested_session_id.as_deref().and_then(|id| store.get(id));
@@ -149,11 +156,12 @@ impl AgentSessionLifecycle {
             return Ok(session_snapshot(&connected));
         }
         let creation_key = format!(
-            "{owner_id}\0{workspace_root}\0resume\0{}",
+            "{owner_id}\0{workspace_root}\0resume\0{}\0{}",
             requested_session_id
                 .clone()
                 .or_else(|| requested_runtime.clone())
-                .unwrap_or_else(|| "latest".into())
+                .unwrap_or_else(|| "latest".into()),
+            lease_owner.as_deref().unwrap_or("")
         );
         if !self.creations.borrow_mut().insert(creation_key.clone()) {
             return Err(AgentError::new(
@@ -167,6 +175,7 @@ impl AgentSessionLifecycle {
                 workspace_root,
                 requested_session_id,
                 requested_runtime,
+                lease_owner,
             )
             .await;
         self.creations.borrow_mut().remove(&creation_key);
@@ -180,6 +189,7 @@ impl AgentSessionLifecycle {
         workspace_root: &str,
         requested_session_id: Option<String>,
         requested_runtime: Option<String>,
+        lease_owner: Option<String>,
     ) -> AgentResult<Value> {
         let store = self.runtime.store();
         let cache = self.runtime.cache().clone();
@@ -188,6 +198,7 @@ impl AgentSessionLifecycle {
             workspace_root,
             requested_session_id.as_deref(),
             requested_runtime.as_deref(),
+            lease_owner.as_deref(),
         );
         let persisted = match retired {
             Some(retired) => Some(persisted_record_from_session(&retired)),
@@ -220,6 +231,12 @@ impl AgentSessionLifecycle {
                 } else {
                     Ok(Value::Null)
                 };
+            }
+            if requested_session_id.is_none()
+                && let Some(expected_lease) = lease_owner.as_deref()
+                && owned.lease_owner().as_deref() != Some(expected_lease)
+            {
+                return Ok(Value::Null);
             }
             return Ok(session_snapshot(&owned));
         }
@@ -264,6 +281,7 @@ impl AgentSessionLifecycle {
                     .to_string(),
             ),
         })?;
+        session.set_lease_owner(lease_owner);
         {
             let display_name = session.runtime_display_name();
             let mut state = session.state_mut();

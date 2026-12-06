@@ -257,6 +257,7 @@ fn session_port_types_roundtrip_json_cleanly() {
         session_id: Some("sess-1".into()),
         provider_id: Some("pi".into()),
         model_id: Some("claude-sonnet-4".into()),
+        effort: Some("high".into()),
         mode_id: Some("agent".into()),
         visibility: Some(SessionVisibility::Private),
         parts: vec![

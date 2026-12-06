@@ -1,6 +1,7 @@
 //! The Agent host thread and its window bridge.
 pub mod agent_host;
 pub mod create_agent_runtime_host;
+pub mod remote_byo;
 #[cfg(test)]
 mod tests;
 

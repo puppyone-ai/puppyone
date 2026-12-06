@@ -8,7 +8,7 @@ use super::{
     CloudAgentController, CloudAgentState, CloudHistory, CloudTaskStatus, LABEL,
     project_cloud_agent_runs_with_context,
 };
-use crate::agent::application::remote_byo_runner::RemoteByoUpdate;
+use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::dto::{
     Capabilities, DraftReference, EntryType, PromptMention, ReferenceKind, ReferenceStatus,

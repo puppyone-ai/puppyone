@@ -12,15 +12,13 @@
 //!   user's system browser, and relays the callback directly into the caller's
 //!   own Personal Agent VM so credentials never leave their private VM.
 
-use crate::agent::application::remote_byo_runner::{
-    RemoteByoInspection, RemoteByoTurnRequest, RemoteByoUpdate, inspect_remote_byo_local,
-    run_remote_byo_turn_local,
-};
+use crate::agent::agent_error::AgentError;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::agent::domain::agent_error::AgentError;
-use crate::agent::transports::remote_process::{
-    RemoteExecConnector, RemoteExecTransport, RemoteProcessConfig, ScreenSocketExecTransport,
+use crate::agent::host::remote_byo::{
+    RemoteByoInspection, RemoteByoTurnRequest, RemoteByoUpdate, RemoteExecConnector,
+    RemoteExecTransport, RemoteProcessConfig, ScreenSocketExecTransport, inspect_remote_byo_local,
+    run_remote_byo_turn_local,
 };
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::features::cloud::agent::hosted_installation;

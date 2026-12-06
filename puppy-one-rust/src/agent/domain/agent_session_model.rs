@@ -77,6 +77,10 @@ pub struct SessionState {
     pub bootstrap_events: Option<Vec<AdapterEventMessage>>,
     pub bootstrap_error: Option<AgentError>,
     pub close_promise: Option<SharedTask<AgentResult<()>>>,
+    /// Optional exclusive tab/controller lease owner (`itemId` / `controllerId`)
+    /// so multiple concurrent tabs of the same runtime in one workspace never
+    /// hijack each other's live or retired session.
+    pub lease_owner: Option<String>,
     /// Pre-turn bounded snapshot of workspace visual/document artifacts used for
     /// provider-agnostic Turn FS-Diff artifact discovery on turn completion.
     pub active_turn_artifact_snapshot:
@@ -202,6 +206,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             bootstrap_events: None,
             bootstrap_error: None,
             close_promise: None,
+            lease_owner: None,
             active_turn_artifact_snapshot: None,
         }),
     }))
@@ -226,6 +231,12 @@ impl AgentSession {
     }
     pub fn runtime_id(&self) -> String {
         self.state().runtime_id.clone()
+    }
+    pub fn lease_owner(&self) -> Option<String> {
+        self.state().lease_owner.clone()
+    }
+    pub fn set_lease_owner(&self, lease_owner: Option<String>) {
+        self.state_mut().lease_owner = lease_owner;
     }
     pub fn provider_session_id(&self) -> Option<String> {
         self.state().provider_session_id.clone()

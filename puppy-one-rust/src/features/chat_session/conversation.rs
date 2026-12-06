@@ -3,30 +3,46 @@
 //! (Channel 2).
 //!
 //! Renders Local (`This Computer`), Remote Host (`Other Computer` over `russh`),
-//! and Cloud (`PuppyOne Cloud`) identically through [`ChatSessionShell`] with
-//! zero `if is_cloud` / `if is_local` branches.
+//! Cloud Hosted (`cloud-pi`), and Cloud Personal BYO identically through
+//! [`ChatSessionShell`] with zero `if is_cloud` / `if is_local` branches.
 #![allow(dead_code)]
 use super::controller::{UnifiedSessionController, UnifiedSessionState};
 use super::presentation::{
     apply_capabilities_to_view_model, build_presentation, build_task_bar,
     controller_state_from_snapshot,
 };
-use super::{ChatSessionShell, ReadOnlyTaskDock, StatusCard, StatusTone};
-use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceKind, ReferenceStatus};
-use crate::agent::contract::session_port::{
-    AttachmentKind, InlineAttachment, InputPart, MachineCapabilities,
-};
+use super::ChatSessionShell;
+use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceKind};
+use crate::agent::contract::session_port::{AgentSessionPort, InlineAttachment, InputPart};
 use crate::features::desktop_agent::{
-    AgentChatTabPresentation, AgentChatViewModel, AgentControllerState, ComposerEvent,
-    ComposerInput, ComposerView, DockEvent, DocksInput, DocksView, EmptyStateView,
-    ProviderNoticesView, SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView,
-    WorkspaceMediaSource, can_submit, default_chat_view_model,
+    AgentChatTabPresentation, AgentChatViewModel, AgentControllerState, ComposerInput,
+    ComposerView, CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent,
+    ProviderNoticesView, SessionPickers, SubmitPrompt, TranscriptEvent, TranscriptInput,
+    TranscriptView, WorkspaceMediaSource, can_submit, default_chat_view_model,
 };
-use crate::localization::t;
-use crate::ui::form_input::PastedFiles;
-use base64::Engine as _;
+use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Outcome of an optional pre-submit hook (e.g., switching an unstarted Cloud
+/// draft into a Personal BYO port or refusing submission when CLI auth is missing).
+pub enum BeforeSubmitOutcome {
+    Proceed,
+    SwitchPort(Arc<dyn AgentSessionPort>),
+    Block(Option<String>),
+}
+
+/// Optional pre-submit hook evaluated before dispatching a user turn.
+pub type BeforeSubmitHook =
+    Rc<dyn Fn(&UnifiedSessionState, &mut Window, &mut App) -> BeforeSubmitOutcome>;
+
+/// Optional presentation override for unstarted drafts whose custom picker
+/// previews an alternate runtime: `(runtime_label, runtime_icon_key, suppress_compute_wake)`.
+pub type DraftRuntimeOverride =
+    Rc<dyn Fn(&UnifiedSessionState, &App) -> Option<(String, String, bool)>>;
 
 /// Events emitted by [`UnifiedChatConversation`] to its enclosing workbench item.
 #[derive(Clone, Debug)]
@@ -34,26 +50,46 @@ pub enum UnifiedChatEvent {
     Presentation,
     OpenFile(String),
     OpenUrl(String),
+    ForkTask {
+        title: String,
+        owner_name: Option<String>,
+    },
+    ComputeIntent {
+        submit: bool,
+    },
+    OpenModelConnections,
+    OpenAccount,
+    PreferredRuntime(Option<String>),
+    PreferredRoute(crate::features::settings::AgentRoutePatch),
 }
 impl EventEmitter<UnifiedChatEvent> for UnifiedChatConversation {}
 
 /// Single GPUI chat conversation view driven strictly by
 /// [`UnifiedSessionController`] + [`MachineCapabilities`] + Channel 2 media.
 pub struct UnifiedChatConversation {
-    controller: UnifiedSessionController,
+    pub(super) controller: UnifiedSessionController,
+    presented: bool,
     media_source: Option<WorkspaceMediaSource>,
     transcript: Entity<TranscriptView>,
     composer: Entity<ComposerView>,
-    docks: Entity<DocksView>,
+    pickers: Entity<SessionPickers>,
+    pub(super) docks: Entity<DocksView>,
     empty_state: Entity<EmptyStateView>,
-    notices: Entity<ProviderNoticesView>,
-    draft_references: Vec<DraftReference>,
-    draft_mentions: Vec<PromptMention>,
-    draft_images: HashMap<String, InlineAttachment>,
-    draft_previews: HashMap<String, String>,
-    next_ref_id: u64,
-    drop_notice: Option<SharedString>,
-    last_presentation: Option<AgentChatTabPresentation>,
+    pub(super) notices: Entity<ProviderNoticesView>,
+    pub(super) diagnostics_open: bool,
+    pub(super) draft_references: Vec<DraftReference>,
+    pub(super) draft_mentions: Vec<PromptMention>,
+    pub(super) draft_images: HashMap<String, InlineAttachment>,
+    pub(super) draft_previews: HashMap<String, String>,
+    pub(super) next_ref_id: u64,
+    pub(super) drop_notice: Option<SharedString>,
+    pub(super) last_presentation: Option<AgentChatTabPresentation>,
+    pub(super) typing_wake_task: Option<Task<()>>,
+    pub(super) typing_wake_emitted: bool,
+    loading_reveal_task: Option<Task<()>>,
+    loading_reveal_ready: bool,
+    before_submit: Option<BeforeSubmitHook>,
+    pub(super) draft_runtime_override: Option<DraftRuntimeOverride>,
 }
 
 impl UnifiedChatConversation {
@@ -66,6 +102,8 @@ impl UnifiedChatConversation {
     ) -> Self {
         cx.spawn_in(window, async move |this, cx| {
             while changes.recv().await.is_ok() {
+                // Coalesce burst wakes into one view refresh.
+                while changes.try_recv().is_ok() {}
                 if this
                     .update_in(cx, |s, window, cx| s.on_state_change(window, cx))
                     .is_err()
@@ -82,7 +120,25 @@ impl UnifiedChatConversation {
         })
         .detach();
         let pickers = cx.new(|cx| SessionPickers::new(window, cx));
-        let composer = cx.new(|cx| ComposerView::new(pickers, window, cx));
+        cx.subscribe(&pickers, |s: &mut Self, _, event, cx| match event {
+            PickerEvent::Select { id, value } => {
+                use crate::features::desktop_agent::AgentSessionControlId;
+                match id {
+                    AgentSessionControlId::Model => {
+                        s.controller.set_controls(Some(value.clone()), None, None)
+                    }
+                    AgentSessionControlId::Effort => {
+                        s.controller.set_controls(None, Some(value.clone()), None)
+                    }
+                    AgentSessionControlId::Mode => {
+                        s.controller.set_controls(None, None, Some(value.clone()))
+                    }
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        let composer = cx.new(|cx| ComposerView::new(pickers.clone(), window, cx));
         cx.subscribe_in(&composer, window, |s, _, event, window, cx| {
             s.composer_event(event, window, cx)
         })
@@ -92,12 +148,15 @@ impl UnifiedChatConversation {
             .detach();
         let mut view = Self {
             controller,
+            presented: true,
             media_source,
             transcript,
             composer,
+            pickers,
             docks,
             empty_state: cx.new(|_| EmptyStateView::default()),
             notices: cx.new(|_| ProviderNoticesView::default()),
+            diagnostics_open: false,
             draft_references: Vec::new(),
             draft_mentions: Vec::new(),
             draft_images: HashMap::new(),
@@ -105,6 +164,12 @@ impl UnifiedChatConversation {
             next_ref_id: 1,
             drop_notice: None,
             last_presentation: None,
+            typing_wake_task: None,
+            typing_wake_emitted: false,
+            loading_reveal_task: None,
+            loading_reveal_ready: false,
+            before_submit: None,
+            draft_runtime_override: None,
         };
         view.on_state_change(window, cx);
         view
@@ -126,6 +191,31 @@ impl UnifiedChatConversation {
         self.draft_images.len()
     }
 
+    pub fn drop_notice(&self) -> Option<&SharedString> {
+        self.drop_notice.as_ref()
+    }
+
+    pub fn set_custom_picker(
+        &mut self,
+        picker: Option<CustomSessionPicker>,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer
+            .update(cx, |c, cx| c.set_custom_picker(picker, cx));
+    }
+
+    pub fn set_before_submit_hook(&mut self, hook: Option<BeforeSubmitHook>) {
+        self.before_submit = hook;
+    }
+
+    pub fn set_draft_runtime_override(&mut self, hook: Option<DraftRuntimeOverride>) {
+        self.draft_runtime_override = hook;
+    }
+
+    pub fn refresh_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_state_change(window, cx);
+    }
+
     pub fn set_media_source(
         &mut self,
         source: Option<WorkspaceMediaSource>,
@@ -135,7 +225,7 @@ impl UnifiedChatConversation {
             return;
         }
         self.media_source = source;
-        let (_, state, view) = self.read_state();
+        let (_, state, view) = self.read_state_with_cx(cx);
         let mut transcript = TranscriptInput::of(&state, &view);
         transcript.media_source = self.media_source.clone();
         self.transcript
@@ -143,29 +233,108 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
+    pub fn set_presentation(
+        &mut self,
+        presented: bool,
+        _command_target: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.presented != presented {
+            self.presented = presented;
+            self.on_state_change(window, cx);
+        }
+    }
+
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |c, cx| c.focus(window, cx));
     }
 
-    fn read_state(&self) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
-        let snapshot = self.controller.snapshot();
+    pub(super) fn read_state(&self) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
+        self.read_state_inner(None)
+    }
+
+    fn read_state_with_cx(
+        &self,
+        cx: &App,
+    ) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
+        self.read_state_inner(Some(cx))
+    }
+
+    fn read_state_inner(
+        &self,
+        cx: Option<&App>,
+    ) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
+        let mut snapshot = self.controller.snapshot();
+        if let (Some(cx), Some(override_fn)) = (cx, self.draft_runtime_override.as_ref())
+            && let Some((label, icon, _)) = override_fn(&snapshot, cx)
+        {
+            snapshot.runtime_label_override = Some(label);
+            snapshot.runtime_icon_override = Some(icon);
+        }
         let mut state = controller_state_from_snapshot(&snapshot, self.controller.projection());
         state.references = self.draft_references.clone();
         state.draft_mentions = self.draft_mentions.clone();
-        let mut view = default_chat_view_model(&state, true);
-        apply_capabilities_to_view_model(&mut view, &snapshot);
+        let mut view = default_chat_view_model(&state, self.presented);
+        apply_capabilities_to_view_model(&mut view, &snapshot, self.loading_reveal_ready);
         (snapshot, state, view)
     }
 
-    fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (snapshot, state, view) = self.read_state();
+    fn sync_loading_reveal(
+        &mut self,
+        loading_empty: bool,
+        delay_ms: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if delay_ms == 0 || !loading_empty {
+            self.loading_reveal_task = None;
+            self.loading_reveal_ready = false;
+            return;
+        }
+        if self.loading_reveal_ready || self.loading_reveal_task.is_some() {
+            return;
+        }
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(delay_ms))
+                .await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                s.loading_reveal_task = None;
+                let snap = s.controller.snapshot();
+                if snap.loading && snap.is_empty_conversation() {
+                    s.loading_reveal_ready = true;
+                    s.on_state_change(window, cx);
+                }
+            });
+        });
+        self.loading_reveal_task = Some(task);
+    }
+
+    pub(super) fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let initial = self.controller.snapshot();
+        let loading_empty = initial.loading && initial.is_empty_conversation();
+        self.sync_loading_reveal(
+            loading_empty,
+            initial.capabilities.delayed_loading_reveal_ms,
+            window,
+            cx,
+        );
+        if initial.draft.is_empty() && !self.draft_mentions.is_empty() {
+            self.draft_references.retain(|r| {
+                r.kind == ReferenceKind::StagedAttachment && self.draft_images.contains_key(&r.id)
+            });
+            self.draft_mentions.clear();
+        }
+        let (snapshot, state, view) = self.read_state_with_cx(cx);
         let caps = &snapshot.capabilities;
         let mut composer =
             ComposerInput::of(&state, &view, |id| self.draft_previews.get(id).cloned());
-        let can_choose_visibility =
-            snapshot.session_id.is_none() && snapshot.runs.is_empty() && !snapshot.submitting;
+        let can_choose_visibility = snapshot.session_id.is_none()
+            && snapshot.is_empty_conversation()
+            && !snapshot.submitting;
         composer.team_visibility = (can_choose_visibility
-            && caps.collaboration.team_visibility
+            && snapshot.is_team_context()
             && !snapshot.is_teammate_readonly())
         .then_some(snapshot.shared);
         composer.show_runtime_badge = !caps.supports_provider_picker();
@@ -207,121 +376,6 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    /// Stages pasted or picked images strictly against `capabilities.attachments`.
-    pub fn stage_pasted_files(
-        &mut self,
-        pasted: &PastedFiles,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (snapshot, _, view) = self.read_state();
-        let caps = &snapshot.capabilities;
-        if !caps.attachments.images || snapshot.is_teammate_readonly() || view.composer_disabled {
-            return;
-        }
-        let mut added = false;
-        let mut notice: Option<String> = None;
-
-        for (idx, image) in pasted.images.iter().enumerate() {
-            let Some((ext, mime)) = (match image.format {
-                ImageFormat::Png => Some(("png", "image/png")),
-                ImageFormat::Jpeg => Some(("jpg", "image/jpeg")),
-                ImageFormat::Gif => Some(("gif", "image/gif")),
-                ImageFormat::Webp => Some(("webp", "image/webp")),
-                _ => None,
-            }) else {
-                if notice.is_none() {
-                    notice = Some("Supported image formats: PNG, JPEG, GIF, and WebP.".into());
-                }
-                continue;
-            };
-            let name = format!("pasted-image-{}.{ext}", self.next_ref_id + idx as u64);
-            match self.stage_one_image(name, mime, &image.bytes, caps) {
-                Ok(()) => added = true,
-                Err(err) if notice.is_none() => notice = Some(err),
-                Err(_) => {}
-            }
-        }
-        for path in &pasted.paths {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase());
-            let mime = match ext.as_deref() {
-                Some("png") => Some("image/png"),
-                Some("jpg" | "jpeg") => Some("image/jpeg"),
-                Some("gif") => Some("image/gif"),
-                Some("webp") => Some("image/webp"),
-                _ => None,
-            };
-            let Some(mime) = mime else {
-                if notice.is_none() {
-                    notice = Some("Supported image formats: PNG, JPEG, GIF, and WebP.".into());
-                }
-                continue;
-            };
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image")
-                .to_owned();
-            match self.stage_one_image(name, mime, &bytes, caps) {
-                Ok(()) => added = true,
-                Err(err) if notice.is_none() => notice = Some(err),
-                Err(_) => {}
-            }
-        }
-        self.drop_notice = notice.map(SharedString::from);
-        if added {
-            self.on_state_change(window, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    fn stage_one_image(
-        &mut self,
-        name: String,
-        mime: &str,
-        bytes: &[u8],
-        caps: &MachineCapabilities,
-    ) -> Result<(), String> {
-        if self.draft_images.len() >= caps.attachments.max_images {
-            return Err(format!(
-                "At most {} images can be attached per message.",
-                caps.attachments.max_images
-            ));
-        }
-        let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let inline = InlineAttachment {
-            kind: AttachmentKind::Image,
-            name: name.clone(),
-            mime_type: mime.to_owned(),
-            data_base64: data_base64.clone(),
-        };
-        inline
-            .validate_image(caps.attachments.max_image_bytes)
-            .map_err(|err| err.message)?;
-        let id = format!("unified-img-{}", self.next_ref_id);
-        self.next_ref_id += 1;
-        self.draft_previews
-            .insert(id.clone(), format!("data:{mime};base64,{data_base64}"));
-        self.draft_images.insert(id.clone(), inline);
-        self.draft_references.push(DraftReference {
-            id,
-            kind: ReferenceKind::StagedAttachment,
-            display_name: name,
-            mime: Some(mime.to_owned()),
-            size: Some(bytes.len() as f64),
-            status: ReferenceStatus::Ready,
-            ..Default::default()
-        });
-        Ok(())
-    }
-
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .composer
@@ -329,12 +383,25 @@ impl UnifiedChatConversation {
         {
             return;
         }
-        let (_, state, view) = self.read_state();
+        let (snapshot, state, view) = self.read_state_with_cx(cx);
         let has_images = !self.draft_images.is_empty();
         let allowed = can_submit(&state, &view)
             || (has_images && !view.composer_disabled && !view.running && !view.read_only);
         if !allowed || !view.routing_ready {
             return;
+        }
+        if let Some(hook) = self.before_submit.clone() {
+            match hook(&snapshot, window, cx) {
+                BeforeSubmitOutcome::Proceed => {}
+                BeforeSubmitOutcome::SwitchPort(next_port) => {
+                    self.controller.switch_port(next_port);
+                }
+                BeforeSubmitOutcome::Block(notice) => {
+                    self.drop_notice = notice.map(SharedString::from);
+                    cx.notify();
+                    return;
+                }
+            }
         }
         let mut parts = Vec::new();
         if !state.draft.trim().is_empty() {
@@ -353,6 +420,12 @@ impl UnifiedChatConversation {
             }
         }
         self.drop_notice = None;
+        self.typing_wake_task = None;
+        if self.controller.capabilities().supports_compute_wake
+            && !self.controller.has_live_compute()
+        {
+            cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
+        }
         self.transcript.update(cx, |t, _| t.follow_latest());
         self.draft_references.clear();
         self.draft_mentions.clear();
@@ -363,136 +436,45 @@ impl UnifiedChatConversation {
         }
         self.on_state_change(window, cx);
     }
-
-    fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(t("agent.reference.addFromComputer").into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
-            };
-            let pasted = PastedFiles {
-                images: Vec::new(),
-                paths,
-            };
-            let _ = this.update_in(cx, |s, window, cx| {
-                s.stage_pasted_files(&pasted, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn composer_event(
-        &mut self,
-        event: &ComposerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            ComposerEvent::DraftChanged {
-                text,
-                mentions,
-                removed,
-            } => {
-                self.draft_mentions = mentions.clone();
-                if !removed.is_empty() {
-                    self.draft_references.retain(|r| !removed.contains(&r.id));
-                    for id in removed {
-                        self.draft_images.remove(id);
-                        self.draft_previews.remove(id);
-                    }
-                }
-                self.drop_notice = None;
-                self.controller.set_draft(text.clone());
-            }
-            ComposerEvent::RemoveReference(id) => {
-                self.draft_references.retain(|r| r.id != *id);
-                self.draft_images.remove(id);
-                self.draft_previews.remove(id);
-                self.on_state_change(window, cx);
-            }
-            ComposerEvent::Submit => self.submit(window, cx),
-            ComposerEvent::Stop => self.controller.stop(),
-            ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_images(window, cx),
-            ComposerEvent::SetShared(shared) => self.controller.set_shared(*shared),
-            ComposerEvent::RetryReference(_) | ComposerEvent::Command(_) => {}
-        }
-    }
-
-    fn dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
-        if let DockEvent::Approve {
-            request_id,
-            decision,
-        } = event
-        {
-            self.controller.resolve_approval(
-                request_id.clone(),
-                uuid::Uuid::new_v4().to_string(),
-                *decision == "accept",
-            );
-        }
-        cx.notify();
-    }
 }
 
 impl Render for UnifiedChatConversation {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (snapshot, _, view) = self.read_state();
+        let (snapshot, _, view) = self.read_state_with_cx(cx);
         let header = build_task_bar(&snapshot);
-        let mut status_items = Vec::new();
-        if let Some(err) = &snapshot.error {
-            status_items.push(
-                StatusCard::new(err.message.clone())
-                    .tone(StatusTone::Danger)
-                    .into_any_element(),
-            );
-        }
-        if let Some(notice) = &self.drop_notice {
-            status_items.push(
-                StatusCard::new(notice.to_string())
-                    .tone(StatusTone::Neutral)
-                    .into_any_element(),
-            );
-        }
-        let empty = view
-            .show_ready_empty_state
-            .then(|| self.empty_state.clone().into_any_element());
-        let footer = if view.read_only {
-            let owner_name = snapshot.owner_name.clone();
-            let tone_key = snapshot
-                .owner_user_id
-                .clone()
-                .or_else(|| owner_name.clone())
-                .unwrap_or_else(|| "teammate".into());
-            let ctrl = self.controller.clone();
-            Some(
-                ReadOnlyTaskDock::new(
-                    owner_name,
-                    tone_key,
-                    snapshot.taking_over,
-                    |_, _| {},
-                    move |_, _| ctrl.takeover(),
-                )
-                .into_any_element(),
-            )
+        let status_items = if view.show_status {
+            self.build_status_items(&snapshot, cx)
         } else {
-            Some(self.composer.clone().into_any_element())
+            Vec::new()
         };
-        let dock_banners = vec![
-            self.docks.clone().into_any_element(),
-            self.notices.clone().into_any_element(),
-        ];
+        let empty = view.show_ready_empty_state.then(|| {
+            div()
+                .debug_selector(|| "agent-empty-state".into())
+                .absolute()
+                .inset_0()
+                .child(self.empty_state.clone())
+                .into_any_element()
+        });
+        let (dock_banners, footer) = if view.read_only {
+            (Vec::new(), self.build_readonly_dock(&snapshot, cx))
+        } else {
+            (
+                self.build_dock_banners(&snapshot, &view, cx),
+                self.composer.clone().into_any_element(),
+            )
+        };
         ChatSessionShell::new(self.transcript.clone())
             .header(header)
             .status_items(status_items)
             .empty_state(empty)
             .dock_banners(dock_banners)
-            .footer(footer)
+            .footer(Some(footer))
             .build(cx)
+            .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
+            .on_drop(
+                cx.listener(|s, drag: &ResourceDrag, window, cx| {
+                    s.drop_resources(drag, window, cx)
+                }),
+            )
     }
 }

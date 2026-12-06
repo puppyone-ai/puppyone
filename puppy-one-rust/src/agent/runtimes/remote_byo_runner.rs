@@ -992,7 +992,7 @@ mod tests {
                                                         "threadId": "thr-remote-1",
                                                         "turnId": "turn-1",
                                                         "item": {
-                                                            "id": "cmd-1",
+                                                            "id": "exec-call-1",
                                                             "type": "commandExecution",
                                                             "command": "ls -la",
                                                             "status": "inProgress"
@@ -1010,7 +1010,7 @@ mod tests {
                                                         "threadId": "thr-remote-1",
                                                         "turnId": "turn-1",
                                                         "item": {
-                                                            "id": "cmd-1",
+                                                            "id": "exec-call-1",
                                                             "type": "commandExecution",
                                                             "command": "ls -la",
                                                             "status": "completed",
@@ -1111,8 +1111,8 @@ mod tests {
                 let seen = updates.borrow();
                 assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::AssistantDelta(d) if d == "Hello ")));
                 assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::AssistantDelta(d) if d == "from sandbox!")));
-                assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::ToolStarted { call_id, .. } if call_id == "cmd-1")));
-                assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::ToolCompleted { call_id, is_error: false, .. } if call_id == "cmd-1")));
+                assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::ToolStarted { call_id, .. } if call_id == "exec-call-1")));
+                assert!(seen.iter().any(|u| matches!(u, RemoteByoUpdate::ToolCompleted { call_id, is_error: false, .. } if call_id == "exec-call-1")));
             })
             .await;
     }
@@ -1508,7 +1508,7 @@ mod tests {
                 effort: Some("high"),
                 expected_session: Some("thr-docker-1"),
                 expected_greeting: "你好 Docker",
-                expected_tool_id: "cmd-docker-1",
+                expected_tool_id: "exec-docker-1",
             },
             CliMatrixCase {
                 cli: CliAgentId::Claude,

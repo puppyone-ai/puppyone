@@ -205,12 +205,13 @@ impl AgentSessionStore {
         sessions
     }
 
-    /// `store.findOwned(ownerId, workspaceRoot, { runtimeId, connectedOnly })`.
+    /// `store.findOwned(ownerId, workspaceRoot, { runtimeId, leaseOwner, connectedOnly })`.
     pub fn find_owned(
         &self,
         owner_id: u64,
         workspace_root: &str,
         runtime_id: Option<&str>,
+        lease_owner: Option<&str>,
         connected_only: bool,
     ) -> Option<SessionRef> {
         Self::by_recency(
@@ -220,6 +221,7 @@ impl AgentSessionStore {
                     s.owner_id == owner_id
                         && s.workspace_root() == workspace_root
                         && runtime_id.is_none_or(|rt| s.runtime_id() == rt)
+                        && lease_owner.is_none_or(|lo| s.lease_owner().as_deref() == Some(lo))
                         && (!connected_only || !s.provider_exited())
                 })
                 .collect(),
@@ -228,13 +230,14 @@ impl AgentSessionStore {
         .next()
     }
 
-    /// `store.takeRetired(ownerId, workspaceRoot, requestedSessionId, runtimeId)`.
+    /// `store.takeRetired(ownerId, workspaceRoot, requestedSessionId, runtimeId, leaseOwner)`.
     pub fn take_retired(
         &self,
         owner_id: u64,
         workspace_root: &str,
         requested: Option<&str>,
         runtime_id: Option<&str>,
+        lease_owner: Option<&str>,
     ) -> Option<SessionRef> {
         let retired = Self::by_recency(
             self.values()
@@ -246,6 +249,9 @@ impl AgentSessionStore {
                         && s.provider_session_id().is_some()
                         && requested.is_none_or(|id| s.id() == id)
                         && runtime_id.is_none_or(|rt| s.runtime_id() == rt)
+                        && (requested.is_some()
+                            || lease_owner
+                                .is_none_or(|lo| s.lease_owner().as_deref() == Some(lo)))
                 })
                 .collect(),
         )
@@ -258,22 +264,24 @@ impl AgentSessionStore {
         Some(retired)
     }
 
-    /// `store.discardRetired(ownerId, workspaceRoot, runtimeId)`.
-    /// When `runtime_id` is `Some`, only retired sessions belonging to that
-    /// runtime are discarded so creating a session on one runtime (e.g. Codex)
-    /// never discards retired sessions of another runtime (e.g. Claude) sharing
+    /// `store.discardRetired(ownerId, workspaceRoot, runtimeId, leaseOwner)`.
+    /// When `runtime_id` or `lease_owner` is `Some`, only retired sessions
+    /// belonging to that runtime/tab are discarded so creating a session on one
+    /// tab never discards retired sessions of another tab or runtime sharing
     /// the same workspace root.
     pub fn discard_retired(
         &self,
         owner_id: u64,
         workspace_root: &str,
         runtime_id: Option<&str>,
+        lease_owner: Option<&str>,
     ) {
         for session in self.values() {
             if session.owner_id != owner_id
                 || session.workspace_root() != workspace_root
                 || !session.provider_exited()
                 || runtime_id.is_some_and(|rt| session.runtime_id() != rt)
+                || lease_owner.is_some_and(|lo| session.lease_owner().as_deref() != Some(lo))
             {
                 continue;
             }
@@ -394,14 +402,16 @@ mod tests {
                 (8, "/other", None, None),
                 (8, "/workspace", None, Some("claude")),
             ] {
-                assert!(store.take_retired(owner, root, requested, runtime).is_none());
+                assert!(store.take_retired(owner, root, requested, runtime, None).is_none());
                 assert_eq!(store.size(), 1);
             }
-            let taken = store.take_retired(8, "/workspace", None, Some("codex")).unwrap();
+            let taken = store
+                .take_retired(8, "/workspace", None, Some("codex"), None)
+                .unwrap();
             assert!(Rc::ptr_eq(&taken, &retained));
             assert_eq!(store.size(), 0);
             assert_eq!(taken.sender.destroyed_listener_count(), 0);
-            assert!(store.take_retired(8, "/workspace", None, None).is_none());
+            assert!(store.take_retired(8, "/workspace", None, None, None).is_none());
         });
     }
 }

@@ -157,7 +157,11 @@ impl AgentSessionPort for CloudAgentSessionPort {
                     ..DurableRun::default()
                 })
             }
-            SessionControlAction::Steer { .. } | SessionControlAction::AnswerQuestion { .. } => {
+            SessionControlAction::Steer { .. }
+            | SessionControlAction::AnswerQuestion { .. }
+            | SessionControlAction::ResolveQuestion { .. }
+            | SessionControlAction::SetControls { .. }
+            | SessionControlAction::Retry => {
                 Err(SessionPortError::unsupported(
                     "Cloud hosted runs do not support live steer or interactive question answers yet.",
                 ))

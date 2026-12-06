@@ -2029,3 +2029,53 @@ fn multiple_same_runtime_sessions_in_one_workspace_stay_independent_and_resumabl
         harness.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn tab_lease_prevents_same_runtime_tabs_from_hijacking_each_others_sessions() {
+    run(async {
+        let harness = crate::agent::application::tests::harness::create_multi_runtime_harness();
+        let (owner, _) = create_sender(89);
+
+        // Tab A creates a live Codex session leased to `item-tab-a`.
+        let tab_a = harness
+            .service
+            .create_session(
+                &owner,
+                &json!({"runtimeId": "codex", "itemId": "item-tab-a"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        let tab_a_id = tab_a["session"]["id"].as_str().unwrap().to_string();
+
+        // Tab B (also Codex, same workspace!) resuming without sessionId under `item-tab-b`
+        // MUST NOT hijack Tab A's live session.
+        let tab_b_resume = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"runtimeId": "codex", "itemId": "item-tab-b"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert!(
+            tab_b_resume.is_null(),
+            "Tab B must never hijack Tab A's same-runtime live session: {tab_b_resume}"
+        );
+
+        // Tab A resuming under its own lease finds its own session cleanly.
+        let tab_a_resume = harness
+            .service
+            .resume_session(
+                &owner,
+                &json!({"runtimeId": "codex", "itemId": "item-tab-a"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(tab_a_resume["session"]["id"], tab_a_id);
+
+        harness.service.close_all().await.unwrap();
+    });
+}

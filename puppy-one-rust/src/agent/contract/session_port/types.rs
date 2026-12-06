@@ -1,5 +1,6 @@
 //! Typed domain & wire DTOs for Channel 1 (`AgentSessionPort`).
 use super::capabilities::MachineCapabilities;
+use super::interaction::QuestionAnswerEntry;
 use crate::agent::contract::dto::ActivityMedia;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,6 +144,8 @@ pub struct SubmitTurn {
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -507,10 +510,23 @@ pub enum SessionControlAction {
         request_id: String,
         answer: String,
     },
+    ResolveQuestion {
+        request_id: String,
+        answers: Vec<QuestionAnswerEntry>,
+    },
+    SetControls {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+    },
     SetVisibility {
         visibility: SessionVisibility,
     },
     Takeover,
+    Retry,
 }
 
 /// Machine-readable error category returned by [`super::AgentSessionPort`].

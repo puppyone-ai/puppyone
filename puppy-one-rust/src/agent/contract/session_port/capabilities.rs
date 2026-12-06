@@ -2,6 +2,7 @@
 //!
 //! The shared chat UI (`features/chat_session`) adapts strictly from
 //! [`MachineCapabilities`] rather than branching on machine-type conditionals.
+use super::controls::SessionClosePolicy;
 use serde::{Deserialize, Serialize};
 
 /// Default per-turn image attachment count cap across all machines.
@@ -78,6 +79,16 @@ pub struct MachineCapabilities {
     pub supports_questions: bool,
     pub supports_approvals: bool,
     pub supports_durable_cursor: bool,
+    #[serde(default)]
+    pub supports_compute_wake: bool,
+    #[serde(default)]
+    pub supports_model_connections: bool,
+    #[serde(default)]
+    pub supports_slash_commands: bool,
+    #[serde(default)]
+    pub delayed_loading_reveal_ms: u64,
+    #[serde(default)]
+    pub close_policy: SessionClosePolicy,
 }
 
 impl Default for MachineCapabilities {
@@ -91,6 +102,11 @@ impl Default for MachineCapabilities {
             supports_questions: false,
             supports_approvals: true,
             supports_durable_cursor: true,
+            supports_compute_wake: false,
+            supports_model_connections: false,
+            supports_slash_commands: false,
+            delayed_loading_reveal_ms: 0,
+            close_policy: SessionClosePolicy::AlwaysAllow,
         }
     }
 }
@@ -112,6 +128,11 @@ impl MachineCapabilities {
             supports_questions,
             supports_approvals: true,
             supports_durable_cursor: false,
+            supports_compute_wake: false,
+            supports_model_connections: true,
+            supports_slash_commands: true,
+            delayed_loading_reveal_ms: 0,
+            close_policy: SessionClosePolicy::ConfirmWhileRunning,
         }
     }
 
@@ -132,6 +153,11 @@ impl MachineCapabilities {
             supports_questions: false,
             supports_approvals: true,
             supports_durable_cursor: true,
+            supports_compute_wake: false,
+            supports_model_connections: false,
+            supports_slash_commands: false,
+            delayed_loading_reveal_ms: 0,
+            close_policy: SessionClosePolicy::AlwaysAllow,
         }
     }
 
@@ -161,6 +187,36 @@ impl MachineCapabilities {
             supports_questions: false,
             supports_approvals: true,
             supports_durable_cursor: true,
+            supports_compute_wake: true,
+            supports_model_connections: false,
+            supports_slash_commands: false,
+            delayed_loading_reveal_ms: 150,
+            close_policy: SessionClosePolicy::BlockWhileUnconfirmed,
+        }
+    }
+
+    /// Standard capability profile for a Cloud Personal BYO Agent running
+    /// inside the caller's own Personal Agent VM over `execd`.
+    pub fn cloud_byo(provider: ProviderCapability) -> Self {
+        Self {
+            machine_kind: MachineKind::Cloud,
+            providers: vec![provider],
+            attachments: AttachmentCapabilities {
+                images: true,
+                files: false,
+                max_images: DEFAULT_MAX_IMAGES_PER_TURN,
+                max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+            },
+            collaboration: CollaborationCapabilities::default(),
+            supports_steer: false,
+            supports_questions: false,
+            supports_approvals: false,
+            supports_durable_cursor: false,
+            supports_compute_wake: false,
+            supports_model_connections: false,
+            supports_slash_commands: false,
+            delayed_loading_reveal_ms: 0,
+            close_policy: SessionClosePolicy::ConfirmWhileRunning,
         }
     }
 

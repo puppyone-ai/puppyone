@@ -1,13 +1,15 @@
 //! Shared Chat Session UI architecture (`features/chat_session`):
-//! the single presentation shell, status/diagnostic cards, collaboration header,
-//! read-only takeover dock, and composer primitives consumed by BOTH Local Agent
-//! (`features/desktop_agent`), Cloud Agent (`features/cloud/agent`), and the
-//! New Chat Launcher (`app/agent_bench`).
+//! the single presentation shell, controller, conversation view, workbench tab,
+//! status/diagnostic cards, collaboration header, read-only takeover dock, and
+//! composer primitives consumed across Local, Remote Host (`russh`), Cloud
+//! Hosted (`cloud-pi`), and Cloud Personal BYO.
 //!
-//! Layout tokens live here so Local, Cloud, and Launcher cannot drift apart.
+//! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod composer;
 mod controller;
 mod conversation;
+mod conversation_ingestion;
+mod conversation_status;
 mod item;
 mod presentation;
 mod readonly_dock;
@@ -41,9 +43,12 @@ pub use composer::{
 #[allow(unused_imports)]
 pub use controller::{UnifiedSessionController, UnifiedSessionState};
 #[allow(unused_imports)]
-pub use conversation::{UnifiedChatConversation, UnifiedChatEvent};
+pub use conversation::{
+    BeforeSubmitHook, BeforeSubmitOutcome, DraftRuntimeOverride, UnifiedChatConversation,
+    UnifiedChatEvent,
+};
 #[allow(unused_imports)]
-pub use item::UnifiedChatItem;
+pub use item::{CommitCloseFn, UnifiedChatItem};
 pub use readonly_dock::ReadOnlyTaskDock;
 pub use shell::ChatSessionShell;
 pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};

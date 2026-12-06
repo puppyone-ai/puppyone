@@ -8,9 +8,12 @@
 //! typed vocabulary with zero reverse dependencies.
 pub mod artifact_policy;
 mod capabilities;
+mod controls;
+mod interaction;
 mod port;
 mod stream;
 mod types;
+mod wake;
 #[cfg(test)]
 mod tests;
 
@@ -25,10 +28,16 @@ pub use capabilities::{
     AttachmentCapabilities, CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES,
     DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind, ProviderCapability,
 };
-pub use port::{AgentSessionPort, apply_run_event, project_durable_runs};
+pub use controls::{
+    SessionBindingMode, SessionClosePolicy, SessionControlChoice, SessionControlKind,
+    SessionControlSpec, SessionRouteSelection, SlashCommandSpec,
+};
+pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
+pub use port::{AgentSessionPort, SessionBackendSnapshot, apply_run_event, project_durable_runs};
 pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
     ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
     InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
     SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
 };
+pub use wake::{ComputeWakeState, TeamSessionMeta};

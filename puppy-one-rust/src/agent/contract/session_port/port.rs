@@ -1,14 +1,57 @@
 //! The unified Channel 1 [`AgentSessionPort`] trait plus pure cursor-event
 //! application and `DurableRun -> AgentProjection` projection helpers.
 use super::capabilities::MachineCapabilities;
+use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
+use super::interaction::SessionDiagnostic;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
     RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
     SessionVisibility, SubmitTurn,
 };
+use super::wake::{ComputeWakeState, TeamSessionMeta};
 use crate::agent::contract::display_types::AgentDisplay;
 use crate::agent::contract::dto::AgentProjection;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// Optional rich live snapshot supplied by production Channel 1 drivers
+/// (`CloudHostedSessionPort`, `CloudByoSessionPort`, `LocalHostSessionPort`).
+///
+/// Backends that only implement the 7 core [`AgentSessionPort`] methods return
+/// `None` from [`AgentSessionPort::live_snapshot`], in which case
+/// `UnifiedSessionController` projects everything automatically from
+/// [`DurableRun`]s via [`project_durable_runs`].
+#[derive(Clone, Debug, Default)]
+pub struct SessionBackendSnapshot {
+    pub session_id: Option<String>,
+    pub title_hint: Option<String>,
+    pub runtime_id: Option<String>,
+    pub runtime_label: Option<String>,
+    pub runtime_icon_key: Option<String>,
+    pub binding_mode: SessionBindingMode,
+    pub projection: AgentProjection,
+    pub runs_empty: bool,
+    pub loading: bool,
+    pub submitting: bool,
+    pub running: bool,
+    pub stopping: bool,
+    pub resolving: bool,
+    pub taking_over: bool,
+    pub reconnecting: bool,
+    pub wake_state: ComputeWakeState,
+    pub can_release: bool,
+    pub pending_request_id: Option<String>,
+    pub pending_prompt: Option<String>,
+    pub draft_override: Option<String>,
+    pub team: TeamSessionMeta,
+    pub diagnostic: Option<SessionDiagnostic>,
+    pub exceptional_state: Option<String>,
+    pub exceptional_code: Option<String>,
+    pub controls: Vec<SessionControlSpec>,
+    pub commands: Vec<SlashCommandSpec>,
+    pub waiting_approval: bool,
+    pub waiting_question: bool,
+}
 
 /// Unified Channel 1 session port implemented identically across:
 /// - **Local** (`This Computer` in-process adapter),
@@ -39,6 +82,44 @@ pub trait AgentSessionPort: Send + Sync {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError>;
+
+    /// Optional rich live snapshot for reactive production drivers (Cloud Hub,
+    /// Cloud Personal BYO, Local AgentHost). Simple ports return `None`.
+    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
+        None
+    }
+
+    /// Optional push-based wake subscription for reactive production drivers.
+    /// Returns an unsubscribe closure called on drop.
+    fn subscribe_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+        None
+    }
+
+    /// Whether the backend's compute sandbox is already live (Cloud Dual-Plane
+    /// returns `false` while sleeping so typing/submit emits `ComputeIntent`).
+    fn has_live_compute(&self) -> bool {
+        true
+    }
+
+    /// Optional Cloud project / machine ID for workspace drag-and-drop validation.
+    fn project_id(&self) -> Option<String> {
+        None
+    }
+
+    /// Optional draft synchronization hook for drivers that persist or inspect
+    /// the live composer draft.
+    fn sync_draft(&self, _draft: &str) {}
+
+    /// Optional explicit retry hook (e.g., re-submitting a pending Cloud receipt
+    /// or re-running failed local readiness discovery).
+    fn retry(&self) -> Result<(), SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Backend does not support explicit retry.",
+        ))
+    }
+
+    /// Optional cleanup hook invoked when the enclosing tab closes.
+    fn close_session(&self) {}
 }
 
 /// Applies one cursor-ordered [`RunEvent`] onto a [`DurableRun`] snapshot.
