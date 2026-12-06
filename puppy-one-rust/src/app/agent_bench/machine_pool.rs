@@ -321,7 +321,7 @@ impl MachinePool {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<crate::features::cloud::CloudAgentItem, String> {
+    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
         self.hosted.chat_for_project(
             project_id,
             tab_root,
@@ -348,7 +348,7 @@ impl MachinePool {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<crate::features::cloud::CloudAgentItem, String> {
+    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
         self.hosted.chat_for_project_with_attachments(
             project_id,
             tab_root,
@@ -371,16 +371,22 @@ impl MachinePool {
         restore_session_id: Option<&str>,
         fallback_cli: Option<crate::workspace::cloud::personal_agent::CliAgentId>,
         fallback_title: Option<&str>,
+        model: Option<String>,
+        reasoning_effort: Option<crate::workspace::cloud::personal_agent::ReasoningEffort>,
+        initial_prompt: Option<String>,
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<crate::features::cloud::CloudAgentItem, String> {
+    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
         self.hosted.personal_byo_chat_for_project(
             project_id,
             tab_root,
             restore_session_id,
             fallback_cli,
             fallback_title,
+            model,
+            reasoning_effort,
+            initial_prompt,
             shared,
             window,
             cx,

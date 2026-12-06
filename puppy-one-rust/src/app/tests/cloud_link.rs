@@ -2,7 +2,7 @@
 //! conversations (`<scheme>://cloud/projects/{id}?session={id}`).
 use super::*;
 use crate::cloud::auth::{Error as AuthError, Responder};
-use crate::features::cloud::CloudAgentConversation;
+use crate::features::chat_session::UnifiedChatConversation;
 use crate::features::agent_bench::ItemKind;
 use core::prelude::v1::test;
 use serde_json::json;
@@ -120,9 +120,9 @@ fn shown_session(view: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<Str
             .bench
             .read(cx)
             .active_item_view(ItemKind::Chat)?
-            .downcast::<CloudAgentConversation>()
+            .downcast::<UnifiedChatConversation>()
             .ok()?;
-        chat.read(cx).chat().snapshot().session_id
+        chat.read(cx).controller().snapshot().session_id
     })
 }
 

@@ -397,6 +397,34 @@ impl Hub {
             .map(|(_, s)| s.clone())
             .collect()
     }
+    /// Allocates an actor id for a Personal BYO tab and optionally claims
+    /// `session_id` in `hub.open` so duplicate-open and History guards stay accurate.
+    pub(super) fn register_open_actor(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<u64, String> {
+        let actor = self.next_actor.fetch_add(1, Ordering::SeqCst);
+        if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
+            if self.open_elsewhere(actor).contains(sid) {
+                return Err("This conversation is already open.".into());
+            }
+            self.open.lock().unwrap().insert(actor, sid.to_owned());
+        }
+        Ok(actor)
+    }
+    /// Updates the open session id recorded for `actor`.
+    pub(super) fn set_open_session(&self, actor: u64, session_id: &str) {
+        if !session_id.trim().is_empty() {
+            self.open
+                .lock()
+                .unwrap()
+                .insert(actor, session_id.to_owned());
+        }
+    }
+    /// Releases `actor` from `hub.open` when its tab drops.
+    pub(super) fn unregister_actor(&self, actor: u64) {
+        self.open.lock().unwrap().remove(&actor);
+    }
 }
 fn agents_path(dir: &std::path::Path, storage: &str) -> PathBuf {
     dir.join(format!(
@@ -1674,73 +1702,6 @@ impl CloudAgentController {
         let observer = core.clone();
         std::thread::spawn(move || observer.observe());
         Ok(Self { core })
-    }
-
-    /// Creates a dormant controller for a **Personal BYO Agent** conversation
-    /// (fresh or restored from [`super::byo_store`]).
-    ///
-    /// Unlike [`Self::new_with_shared`], this never reads stale `tab:{id}.json`
-    /// Hosted receipt files, never sets `loading = true`, and never spawns a
-    /// Hosted Control Plane `/runs` polling thread — honoring Dual-Plane
-    /// zero-wake isolation while still tracking duplicate-open guards in
-    /// `hub.open`.
-    pub fn new_dormant(
-        hub: Arc<Hub>,
-        shared: bool,
-        open_session_id: Option<&str>,
-        wake: Wake,
-    ) -> Result<Self, String> {
-        let actor = hub.next_actor.fetch_add(1, Ordering::SeqCst);
-        if let Some(session_id) = open_session_id
-            && !session_id.trim().is_empty()
-            && hub.open_elsewhere(actor).contains(session_id)
-        {
-            return Err("This conversation is already open.".into());
-        }
-        if let Some(session_id) = open_session_id
-            && !session_id.trim().is_empty()
-        {
-            hub.open
-                .lock()
-                .unwrap()
-                .insert(actor, session_id.to_owned());
-        }
-        hub.wakes.lock().unwrap().insert(actor, wake.clone());
-        let saved = Saved {
-            visibility: shared.then(|| "project".into()),
-            ..Default::default()
-        };
-        let path = hub.dir.join(format!(
-            "{}.json",
-            blake3::hash(format!("{}\u{0}dormant-{actor}", hub.storage).as_bytes()).to_hex()
-        ));
-        let core = Arc::new(Core {
-            hub,
-            actor,
-            path,
-            state: Mutex::new(CoreState {
-                saved,
-                loading: false,
-                ..Default::default()
-            }),
-            wake,
-            cancel: Cancellation::default(),
-        });
-        Ok(Self { core })
-    }
-
-    /// Marks `session_id` as open in this controller's [`Hub`] so History
-    /// browsers and duplicate-open checks recognize an active Personal BYO tab.
-    pub fn register_open_session(&self, session_id: &str) {
-        if session_id.trim().is_empty() {
-            return;
-        }
-        self.core
-            .hub
-            .open
-            .lock()
-            .unwrap()
-            .insert(self.core.actor, session_id.to_owned());
     }
 
     fn spawn(&self, f: impl FnOnce(Arc<Core>) + Send + 'static) {

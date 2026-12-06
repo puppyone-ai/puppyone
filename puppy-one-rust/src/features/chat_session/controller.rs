@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 const EMPTY_POLL_BACKOFF: Duration = Duration::from_millis(25);
 
 /// Immutable UI snapshot projected from [`UnifiedSessionController`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct UnifiedSessionState {
     pub capabilities: MachineCapabilities,
     pub session_id: Option<String>,

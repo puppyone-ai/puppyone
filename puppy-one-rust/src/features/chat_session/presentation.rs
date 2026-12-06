@@ -18,7 +18,7 @@ use crate::features::desktop_agent::{
 use crate::localization::t;
 use gpui::{AnyElement, IntoElement as _};
 
-pub(super) fn controller_state_from_snapshot(
+pub(crate) fn controller_state_from_snapshot(
     snapshot: &UnifiedSessionState,
     projection: AgentProjection,
 ) -> AgentControllerState {
@@ -117,7 +117,7 @@ pub(super) fn controller_state_from_snapshot(
     }
 }
 
-pub(super) fn apply_capabilities_to_view_model(
+pub(crate) fn apply_capabilities_to_view_model(
     view: &mut AgentChatViewModel,
     snapshot: &UnifiedSessionState,
     reveal_loading: bool,

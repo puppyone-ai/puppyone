@@ -22,15 +22,16 @@ mod workspace_presence;
 
 #[cfg(test)]
 pub use agent::{
-    CloudAgentController, CloudAgentConversation, LABEL as HOSTED_AGENT_LABEL,
+    LABEL as HOSTED_AGENT_LABEL,
     byo_store::{
         clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test,
     },
 };
 #[allow(unused_imports)]
 pub use agent::{
-    ByoSessionRecord, ByoSessionSummary, CloudAgentItem, CloudAgentSessionPort, HostedChats, Hub,
-    hosted_installation, is_byo_retained, is_byo_session_id,
+    ByoSessionRecord, ByoSessionSummary, CloudAgentSessionPort, CloudByoSessionPort,
+    CloudHostedSessionPort, HostedChats, Hub, hosted_installation, is_byo_retained,
+    is_byo_session_id,
 };
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,

@@ -1,19 +1,24 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
+use super::byo_port_adapter::CloudByoSessionPort;
 use super::byo_store::{self, ByoSessionRecord, ByoSessionSummary};
-use super::conversation::CloudAgentConversation;
-use super::item::CloudAgentItem;
-use super::{CloudAgentController, HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
+use super::picker::{attach_cloud_picker, capture_byo_exec_context};
+use super::session_port_adapter::{CloudHostedSessionPort, HOSTED_RUNTIME_ID};
+use super::{HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
+use crate::features::chat_session::{
+    UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
+};
 use crate::features::desktop_agent::{HistoryBrowser, WorkspaceMediaSource};
 use crate::wake::Wake;
 use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{
     AgentTarget, BrokerTransport, Client, CloudAttachment, Session,
 };
-use crate::workspace::cloud::personal_agent::CliAgentId;
+use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,7 +57,7 @@ pub struct HostedChats {
     media_sources: HashMap<String, WorkspaceMediaSource>,
     /// Live Cloud conversations indexed by `project_id` so newly attached
     /// Cloud Workspaces immediately unlock inline/viewed images.
-    conversations: RefCell<HashMap<String, Vec<WeakEntity<CloudAgentConversation>>>>,
+    conversations: RefCell<HashMap<String, Vec<WeakEntity<UnifiedChatConversation>>>>,
 }
 
 impl HostedChats {
@@ -168,7 +173,7 @@ impl HostedChats {
         let source = WorkspaceMediaSource::from_workspace(workspace);
         self.media_sources
             .insert(project_id.to_owned(), source.clone());
-        let mut live: Vec<Entity<CloudAgentConversation>> = Vec::new();
+        let mut live: Vec<Entity<UnifiedChatConversation>> = Vec::new();
         if let Some(entries) = self.conversations.borrow_mut().get_mut(project_id) {
             entries.retain(|weak| {
                 if let Some(entity) = weak.upgrade() {
@@ -261,7 +266,7 @@ impl HostedChats {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         self.chat_for_project_with_attachments(
             project_id,
             tab_root,
@@ -289,7 +294,7 @@ impl HostedChats {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         let hub = self
             .hub_for(project_id)
             .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
@@ -318,22 +323,21 @@ impl HostedChats {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         let project_id = hub.project().to_owned();
+        let current_user = hub.current_user().map(str::to_owned);
         let media_source = self.media_sources.get(&project_id).cloned();
-        let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
+        let initial_sid = session.as_ref().map(|s| s.id.clone());
+        let port = Arc::new(CloudHostedSessionPort::new(hub.clone(), key, session, shared)?);
         let prompt = initial_prompt.unwrap_or_default();
-        if !initial_attachments.is_empty() {
-            chat.submit_with_attachments(prompt, initial_attachments);
-        } else if !prompt.trim().is_empty() {
-            chat.submit(prompt);
-        }
+        port.submit_initial_with_attachments(prompt, initial_attachments);
+        let (wake, changes) = Wake::channel();
+        let port_dyn: Arc<dyn AgentSessionPort> = port;
+        let controller = UnifiedSessionController::new(port_dyn, initial_sid, current_user, wake);
         let conversation = cx.new(|cx| {
-            let mut conv = CloudAgentConversation::new(chat, changes, window, cx);
-            if let Some(source) = media_source {
-                conv.set_media_source(Some(source), cx);
-            }
+            let mut conv =
+                UnifiedChatConversation::new(controller, changes, media_source, window, cx);
+            attach_cloud_picker(&mut conv, hub, None, window, cx);
             conv
         });
         {
@@ -342,12 +346,13 @@ impl HostedChats {
             list.retain(|weak| weak.upgrade().is_some());
             list.push(conversation.downgrade());
         }
-        Ok(CloudAgentItem::new(conversation, root.to_path_buf()))
+        Ok(UnifiedChatItem::new(conversation, root.to_path_buf()))
     }
 
     /// Opens a fresh or restored **Personal BYO Agent** chat tab for `project_id`
-    /// using a dormant [`CloudAgentController`] (zero Hosted Control Plane `/runs`
-    /// polling, zero stale `tab:{id}.json` receipt reads, zero Hosted sandbox wake).
+    /// backed directly by [`CloudByoSessionPort`] (zero Hosted Control Plane
+    /// `/runs` polling, zero stale `tab:{id}.json` receipt reads, zero Hosted
+    /// sandbox wake).
     #[allow(clippy::too_many_arguments)]
     pub fn personal_byo_chat_for_project(
         &self,
@@ -356,36 +361,60 @@ impl HostedChats {
         restore_session_id: Option<&str>,
         fallback_cli: Option<CliAgentId>,
         fallback_title: Option<&str>,
-        shared: bool,
+        model: Option<String>,
+        reasoning_effort: Option<ReasoningEffort>,
+        initial_prompt: Option<String>,
+        _shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         let hub = self
             .hub_for(project_id)
             .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
+        let current_user = hub.current_user().map(str::to_owned);
         let media_source = self.media_sources.get(project_id).cloned();
-        let (wake, changes) = Wake::channel();
-        let chat = CloudAgentController::new_dormant(hub.clone(), shared, restore_session_id, wake)?;
-        let restored = restore_session_id.map(|sid| {
-            byo_store::load(hub.dir(), hub.storage(), sid).unwrap_or_else(|| {
-                ByoSessionRecord::fallback(
-                    sid.to_owned(),
-                    project_id.to_owned(),
-                    fallback_cli.unwrap_or(CliAgentId::Codex),
-                    fallback_title,
-                )
-            })
-        });
-        let conversation = cx.new(|cx| {
-            let mut conv = match restored {
-                Some(record) => {
-                    CloudAgentConversation::new_restored_byo(chat, changes, record, window, cx)
-                }
-                None => CloudAgentConversation::new(chat, changes, window, cx),
-            };
-            if let Some(source) = media_source {
-                conv.set_media_source(Some(source), cx);
+        let exec_ctx = capture_byo_exec_context(project_id, cx);
+        let byo_port = match restore_session_id {
+            Some(sid) => {
+                let record = byo_store::load(hub.dir(), hub.storage(), sid).unwrap_or_else(|| {
+                    ByoSessionRecord::fallback(
+                        sid.to_owned(),
+                        project_id.to_owned(),
+                        fallback_cli.unwrap_or(CliAgentId::Codex),
+                        fallback_title,
+                    )
+                });
+                Arc::new(CloudByoSessionPort::from_restored(
+                    hub.clone(),
+                    record,
+                    exec_ctx,
+                )?)
             }
+            None => Arc::new(CloudByoSessionPort::new_fresh(
+                hub.clone(),
+                fallback_cli.unwrap_or(CliAgentId::Codex),
+                model,
+                reasoning_effort,
+                exec_ctx,
+            )?),
+        };
+        let (wake, changes) = Wake::channel();
+        let port_dyn: Arc<dyn AgentSessionPort> = byo_port.clone();
+        let controller = UnifiedSessionController::new(
+            port_dyn,
+            restore_session_id.map(str::to_owned),
+            current_user,
+            wake,
+        );
+        if let Some(prompt) = initial_prompt
+            && !prompt.trim().is_empty()
+        {
+            let _ = controller.submit(vec![InputPart::Text { text: prompt }]);
+        }
+        let conversation = cx.new(|cx| {
+            let mut conv =
+                UnifiedChatConversation::new(controller, changes, media_source, window, cx);
+            attach_cloud_picker(&mut conv, hub, Some(byo_port), window, cx);
             conv
         });
         {
@@ -394,7 +423,7 @@ impl HostedChats {
             list.retain(|weak| weak.upgrade().is_some());
             list.push(conversation.downgrade());
         }
-        Ok(CloudAgentItem::new(conversation, tab_root.to_path_buf()))
+        Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
     /// All locally persisted Personal BYO sessions for `project_id`, newest
@@ -416,7 +445,7 @@ impl HostedChats {
         session: Option<Session>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         self.chat_with_prompt(root, key, session, None, window, cx)
     }
 
@@ -430,7 +459,7 @@ impl HostedChats {
         initial_prompt: Option<String>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         self.chat_with_options(root, key, session, initial_prompt, false, window, cx)
     }
 
@@ -446,7 +475,7 @@ impl HostedChats {
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<CloudAgentItem, String> {
+    ) -> Result<UnifiedChatItem, String> {
         let hub = self
             .hosted
             .clone()
@@ -535,7 +564,7 @@ impl HostedChats {
                 title: s.title.unwrap_or_else(|| LABEL.into()),
                 updated_at: s.updated_at,
                 updated_at_known: Some(true),
-                runtime_id: Some(super::conversation::HOSTED_RUNTIME_ID.into()),
+                runtime_id: Some(HOSTED_RUNTIME_ID.into()),
                 ..Default::default()
             })
             .collect();

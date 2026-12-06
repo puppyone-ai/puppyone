@@ -7,7 +7,9 @@ use std::cell::{Cell, RefCell};
 fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppContext) {
     use crate::cloud::auth::Cancellation;
     use crate::cloud::auth::model::ApiRequest;
-    use crate::features::cloud::{CloudAgentConversation, HostedChats, Hub};
+    use crate::agent::contract::session_port::InputPart;
+    use crate::features::chat_session::{UnifiedChatConversation, UnifiedSessionController};
+    use crate::features::cloud::{HostedChats, Hub};
     use crate::workspace::cloud::agent::Client;
     use crate::workspace::cloud::agent::Error;
     use crate::workspace::cloud::agent::Event;
@@ -81,7 +83,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
             .find_map(|(id, c)| match c {
                 Content::Item { item, .. } => item
                     .view()
-                    .downcast::<CloudAgentConversation>()
+                    .downcast::<UnifiedChatConversation>()
                     .ok()
                     .map(|chat| (*id, chat)),
                 _ => None,
@@ -99,14 +101,20 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    let hosted = |cx: &App, f: &dyn Fn(&crate::features::cloud::CloudAgentController) -> bool| {
-        f(chat.read(cx).chat())
+    let hosted = |cx: &App, f: &dyn Fn(&UnifiedSessionController) -> bool| {
+        f(chat.read(cx).controller())
     };
-    chat.update(cx, |c, _| c.chat().submit("hello".into()));
+    chat.update(cx, |c, _| {
+        let _ = c.controller().submit(vec![InputPart::Text {
+            text: "hello".into(),
+        }]);
+    });
     settle(cx, "the lost receipt", &|cx| {
         hosted(cx, &|c| {
             let state = c.snapshot();
-            state.error.is_some() && !state.submitting && !c.can_release()
+            (state.error.is_some() || state.diagnostic.is_some())
+                && !state.submitting
+                && !c.can_release()
         })
     });
     // The conversation draws its status, transcript and composer.
@@ -124,7 +132,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
     });
     // The retry confirms; the running tab now closes without asking.
     script.accept.store(true, Ordering::SeqCst);
-    chat.update(cx, |c, _| c.chat().retry());
+    chat.update(cx, |c, _| c.controller().retry());
     settle(cx, "the confirmation", &|cx| {
         hosted(cx, &|c| c.can_release())
     });

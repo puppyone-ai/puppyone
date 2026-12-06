@@ -466,9 +466,8 @@ for name, crates in sorted(mounted.items()):
 # reported, not refused; split it along the product's components.
 large_views = []
 view_roots = [*(root / 'src/features').glob('*/ui'), root / 'src/features/agent_bench',
-              root / 'src/app/right_sidebar']
+              root / 'src/features/chat_session', root / 'src/app/right_sidebar']
 view_files = [path for base in view_roots for path in base.rglob('*.rs')]
-view_files += [root / 'src/features/cloud/agent' / name for name in ('conversation.rs', 'item.rs')]
 for path in view_files:
     if fixture(path):
         continue

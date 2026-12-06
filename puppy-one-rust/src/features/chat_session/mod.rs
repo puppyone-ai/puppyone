@@ -49,6 +49,8 @@ pub use conversation::{
 };
 #[allow(unused_imports)]
 pub use item::{CommitCloseFn, UnifiedChatItem};
+#[cfg(test)]
+pub(crate) use presentation::{apply_capabilities_to_view_model, controller_state_from_snapshot};
 pub use readonly_dock::ReadOnlyTaskDock;
 pub use shell::ChatSessionShell;
 pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};

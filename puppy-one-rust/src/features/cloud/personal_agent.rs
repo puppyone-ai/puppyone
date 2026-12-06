@@ -393,6 +393,12 @@ pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<CliAgentId> {
         .and_then(|g| g.0.read(cx).selected_agent(project_id))
 }
 
+/// Reads whether `project_id`'s Personal Agent VM is already known to be running.
+pub fn try_is_vm_running(cx: &App, project_id: &str) -> bool {
+    cx.try_global::<GlobalPersonalAgent>()
+        .is_some_and(|g| g.0.read(cx).is_vm_running(project_id))
+}
+
 #[derive(Debug)]
 enum WakeError {
     Api(ServiceError),

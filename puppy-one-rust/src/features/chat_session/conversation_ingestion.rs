@@ -27,7 +27,7 @@ impl UnifiedChatConversation {
         let mut added = false;
         let mut notice: Option<String> = None;
 
-        for (idx, image) in pasted.images.iter().enumerate() {
+        for image in &pasted.images {
             let Some((ext, mime)) = (match image.format {
                 ImageFormat::Png => Some(("png", "image/png")),
                 ImageFormat::Jpeg => Some(("jpg", "image/jpeg")),
@@ -40,7 +40,7 @@ impl UnifiedChatConversation {
                 }
                 continue;
             };
-            let name = format!("pasted-image-{}.{ext}", self.next_ref_id + idx as u64);
+            let name = format!("pasted-image-{}.{ext}", self.next_ref_id);
             match self.stage_one_image(name, mime, &image.bytes, caps) {
                 Ok(()) => added = true,
                 Err(err) if notice.is_none() => notice = Some(err),

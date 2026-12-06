@@ -1,17 +1,431 @@
-//! Cloud Channel 1 adapter implementing the unified [`AgentSessionPort`]
-//! contract over [`crate::workspace::cloud::agent::Client`].
+//! Cloud Channel 1 adapters implementing the unified [`AgentSessionPort`]
+//! contract:
+//! - [`CloudHostedSessionPort`]: production Dual-Plane driver backed by
+//!   [`super::Hub`] + durable receipts + SWR `transcript_cache` + SSE streaming
+//!   + team collaboration + structured error diagnostics.
+//! - [`CloudAgentSessionPort`]: lightweight direct [`Client`] adapter for
+//!   stateless Channel 1 unit/parity tests.
 #![allow(dead_code)]
+use super::controller::{CloudAgentController, CloudAgentState, CloudHistory, Hub, LABEL};
+use super::projection::project_cloud_agent_runs_with_context;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, RunEvent,
-    RunEventKind, SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary,
-    SessionVisibility, SubmitTurn,
+    AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, DurableToolCall,
+    MachineCapabilities, RunEvent, RunEventKind, SessionBackendSnapshot, SessionBindingMode,
+    SessionControlAction, SessionDiagnostic, SessionPortError, SessionPortErrorCode,
+    SessionSummary, SessionVisibility, SubmitTurn, TeamSessionMeta,
 };
 use crate::cloud::auth::Cancellation;
+use crate::wake::Wake;
 use crate::workspace::cloud::agent::{
     Client, CloudAttachment, Error as CloudError, Event as CloudEvent, Run as CloudRun,
     Session as CloudSession, Submission, Tool as CloudTool,
 };
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+/// The hosted runtime's id (`CloudAgentHistory`'s `cloud-pi`).
+pub const HOSTED_RUNTIME_ID: &str = "cloud-pi";
+/// `iconKey: "puppyone-agent"`.
+pub const HOSTED_ICON_KEY: &str = "puppyone-agent";
+
+/// Classify a hosted Agent refusal strictly by `(status, allowlisted code)` so
+/// an unrelated HTTP 409 (e.g. unconfigured model, unready project, stale
+/// workbench) is never mislabeled as `cloud.agent.busy`.
+pub(crate) fn error_label_key(status: Option<u16>, code: Option<&str>) -> &'static str {
+    match (status, code) {
+        (Some(401), _) => "cloud.auth.signInRequired",
+        (Some(403), _) => "cloud.agent.permissionDenied",
+        (Some(409), Some("agent_session_busy")) => "cloud.agent.busy",
+        (Some(409), Some("agent_model_unconfigured")) => "native.cloudAgent.modelUnconfigured",
+        (Some(409), Some("project_agent_not_ready")) => "native.cloudAgent.projectNotReady",
+        (Some(409), Some("agent_unavailable")) => "native.cloudAgent.unavailable",
+        (Some(409), Some("agent_request_conflict")) => "native.cloudAgent.requestConflict",
+        (
+            Some(409 | 404),
+            Some(
+                "interactive_workspace_required"
+                | "workbench_not_running"
+                | "workbench_generation_changed"
+                | "workbench_not_found",
+            ),
+        ) => "native.cloudAgent.workspaceChanged",
+        (Some(503), Some("managed_agent_inference_disabled" | "cloud_workbench_unavailable")) => {
+            "native.cloudAgent.serviceUnavailable"
+        }
+        (Some(409), _) => "native.cloudAgent.conflict",
+        (Some(422), _) => "cloud.agent.channel.upgradeRequired",
+        _ => "cloud.agent.connectionError",
+    }
+}
+
+pub(crate) fn error_diagnostic_lines(chat: &CloudAgentState, error: String) -> Vec<String> {
+    let mut lines = Vec::new();
+    match (chat.error_status, chat.error_code) {
+        (Some(status), Some(code)) => lines.push(format!("HTTP {status} · {code}")),
+        (Some(status), None) => lines.push(format!("HTTP {status}")),
+        (None, Some(code)) => lines.push(code.to_owned()),
+        (None, None) => {}
+    }
+    if let Some(request_id) = &chat.error_request_id {
+        lines.push(format!("Request ID: {request_id}"));
+    }
+    if !error.is_empty() {
+        lines.push(error);
+    }
+    lines
+}
+
+fn hosted_title_hint(chat: &CloudAgentState, history: &CloudHistory) -> String {
+    let titled = |id: &str| {
+        history
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.title.clone())
+            .filter(|t| !t.is_empty())
+    };
+    chat.runs
+        .first()
+        .map(|run| run.prompt.chars().take(80).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .or_else(|| chat.session_id.as_deref().and_then(titled))
+        .or_else(|| chat.seed_title.clone().filter(|t| !t.trim().is_empty()))
+        .unwrap_or_else(|| LABEL.into())
+}
+
+struct HostedBridge {
+    controller: CloudAgentController,
+    listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>>,
+    next_listener: AtomicU64,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for HostedBridge {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Production Dual-Plane Cloud Hosted (`cloud-pi`) Channel 1 driver over [`Hub`]
+/// implementing [`AgentSessionPort`] with SWR cache, durable receipts, SSE
+/// resumption, team visibility, takeover, and structured error diagnostics.
+#[derive(Clone)]
+pub struct CloudHostedSessionPort {
+    bridge: Arc<HostedBridge>,
+}
+
+impl CloudHostedSessionPort {
+    pub fn new(
+        hub: Arc<Hub>,
+        key: &str,
+        session: Option<CloudSession>,
+        shared: bool,
+    ) -> Result<Self, String> {
+        let (wake, rx) = Wake::channel();
+        let controller = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
+        let listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>> = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        let listeners_bg = listeners.clone();
+        let closed_bg = closed.clone();
+        std::thread::spawn(move || {
+            while rx.recv_blocking().is_ok() {
+                if closed_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                while rx.try_recv().is_ok() {}
+                let cbs: Vec<Arc<dyn Fn() + Send + Sync>> = listeners_bg
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(_, cb)| cb.clone())
+                    .collect();
+                for cb in cbs {
+                    cb();
+                }
+            }
+        });
+        Ok(Self {
+            bridge: Arc::new(HostedBridge {
+                controller,
+                listeners,
+                next_listener: AtomicU64::new(1),
+                closed,
+            }),
+        })
+    }
+
+    pub fn submit_initial_with_attachments(
+        &self,
+        prompt: String,
+        attachments: Vec<CloudAttachment>,
+    ) {
+        if !attachments.is_empty() {
+            self.bridge
+                .controller
+                .submit_with_attachments(prompt, attachments);
+        } else if !prompt.trim().is_empty() {
+            self.bridge.controller.submit(prompt);
+        }
+    }
+
+    pub fn hub(&self) -> &Arc<Hub> {
+        self.bridge.controller.hub()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hosted_state_for_test(&self) -> CloudAgentState {
+        self.bridge.controller.snapshot()
+    }
+}
+
+impl AgentSessionPort for CloudHostedSessionPort {
+    fn capabilities(&self) -> MachineCapabilities {
+        MachineCapabilities::cloud_hosted()
+    }
+
+    fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+        let mut sessions: Vec<SessionSummary> = self
+            .bridge
+            .controller
+            .hub()
+            .history()
+            .sessions
+            .into_iter()
+            .map(map_session)
+            .collect();
+        if limit > 0 {
+            sessions.truncate(limit);
+        }
+        Ok(sessions)
+    }
+
+    fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        let snap = self.bridge.controller.snapshot();
+        Ok(snap.runs.into_iter().map(map_run).collect())
+    }
+
+    fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        let caps = self.capabilities();
+        turn.validate_for(&caps)?;
+        let prompt = turn.prompt_text();
+        let attachments: Vec<CloudAttachment> = turn
+            .image_attachments()
+            .into_iter()
+            .map(|att| CloudAttachment {
+                kind: "image".into(),
+                name: att.name.clone(),
+                mime_type: att.mime_type.clone(),
+                data_base64: att.data_base64.clone(),
+            })
+            .collect();
+        self.bridge
+            .controller
+            .submit_with_attachments(prompt, attachments);
+        Ok(DurableRun {
+            session_id: self
+                .bridge
+                .controller
+                .snapshot()
+                .session_id
+                .unwrap_or_default(),
+            request_id: turn.request_id,
+            state: DurableRunState::Queued,
+            ..Default::default()
+        })
+    }
+
+    fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        Ok(Vec::new())
+    }
+
+    fn control(
+        &self,
+        _: &str,
+        action: SessionControlAction,
+    ) -> Result<DurableRun, SessionPortError> {
+        match action {
+            SessionControlAction::Stop => {
+                self.bridge.controller.stop();
+                Ok(DurableRun::default())
+            }
+            SessionControlAction::ResolveApproval { call_id, allow, .. } => {
+                self.bridge.controller.approve(call_id, allow);
+                Ok(DurableRun::default())
+            }
+            SessionControlAction::SetVisibility { visibility } => {
+                let shared = visibility == SessionVisibility::Project;
+                let snap = self.bridge.controller.snapshot();
+                if snap.session_id.is_none() && snap.runs.is_empty() && !snap.submitting {
+                    self.bridge.controller.set_shared(shared);
+                } else {
+                    self.bridge.controller.update_visibility(shared);
+                }
+                Ok(DurableRun {
+                    visibility,
+                    ..Default::default()
+                })
+            }
+            SessionControlAction::Takeover => {
+                self.bridge.controller.takeover_task();
+                Ok(DurableRun::default())
+            }
+            SessionControlAction::Retry => {
+                self.bridge.controller.retry();
+                Ok(DurableRun::default())
+            }
+            _ => Err(SessionPortError::unsupported(
+                "Cloud hosted sessions do not support this control action.",
+            )),
+        }
+    }
+
+    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
+        let chat = self.bridge.controller.snapshot();
+        let hub = self.bridge.controller.hub();
+        let history = hub.history();
+        let is_team_context = chat.team_machine
+            || chat.is_shared()
+            || chat.is_teammate_task()
+            || chat.runs.iter().any(|r| {
+                r.user_id.as_deref().is_some_and(|uid| {
+                    chat.current_user
+                        .as_deref()
+                        .is_some_and(|me| !me.is_empty() && uid != me)
+                })
+            });
+        let projection = project_cloud_agent_runs_with_context(
+            &chat.runs,
+            chat.current_user.as_deref(),
+            is_team_context,
+        );
+        let waiting_approval = !projection.approvals.is_empty();
+        let exceptional_state = chat
+            .runs
+            .last()
+            .map(|r| r.state.as_str())
+            .filter(|s| matches!(*s, "conflict" | "outcome_unknown" | "failed"))
+            .map(str::to_owned);
+        let exceptional_code = chat
+            .runs
+            .last()
+            .and_then(|r| r.snapshot.code.clone());
+        let diagnostic = chat.error.clone().map(|error| SessionDiagnostic {
+            label_key: Some(error_label_key(chat.error_status, chat.error_code).to_owned()),
+            summary: error.clone(),
+            status_code: chat.error_status,
+            error_code: chat.error_code.map(str::to_owned),
+            request_id: chat.error_request_id.clone(),
+            lines: error_diagnostic_lines(&chat, error),
+            retryable: true,
+            blocking: true,
+        });
+        let wake_state = if chat.waking_compute {
+            ComputeWakeState::Waking
+        } else if hub.has_workbench() {
+            ComputeWakeState::Live
+        } else {
+            ComputeWakeState::Sleeping
+        };
+        let visibility = if chat.is_shared() {
+            SessionVisibility::Project
+        } else {
+            SessionVisibility::Private
+        };
+        let effective_owner_id = chat
+            .owner_user_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                chat.runs
+                    .last()
+                    .and_then(|r| r.session_owner_user_id.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                chat.runs
+                    .first()
+                    .and_then(|r| r.user_id.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_owned);
+        let team = TeamSessionMeta {
+            team_machine: chat.team_machine,
+            visibility,
+            owner_user_id: effective_owner_id,
+            owner_name: chat.owner_display_name(),
+            taken_over_notice: chat.taken_over_notice.clone(),
+        };
+        let run = chat.runs.last();
+        Some(SessionBackendSnapshot {
+            session_id: chat.session_id.clone(),
+            title_hint: Some(hosted_title_hint(&chat, &history)),
+            runtime_id: Some(HOSTED_RUNTIME_ID.into()),
+            runtime_label: Some(LABEL.into()),
+            runtime_icon_key: Some(HOSTED_ICON_KEY.into()),
+            binding_mode: SessionBindingMode::Unbound,
+            projection,
+            runs_empty: chat.runs.is_empty(),
+            loading: chat.loading,
+            submitting: chat.submitting,
+            running: chat.running(),
+            stopping: run.is_some_and(|r| r.stop_requested)
+                || matches!(chat.resolving.as_deref(), Some("stop" | "takeover")),
+            resolving: chat.resolving.is_some(),
+            taking_over: chat.resolving.as_deref() == Some("takeover"),
+            reconnecting: chat.reconnecting,
+            wake_state,
+            can_release: self.bridge.controller.can_release(),
+            pending_request_id: chat.pending.as_ref().map(|p| p.request_id.clone()),
+            pending_prompt: chat
+                .pending
+                .as_ref()
+                .filter(|_| chat.submitting)
+                .map(|p| p.prompt.clone()),
+            draft_override: None,
+            team,
+            diagnostic,
+            exceptional_state,
+            exceptional_code,
+            controls: Vec::new(),
+            commands: Vec::new(),
+            waiting_approval,
+            waiting_question: false,
+        })
+    }
+
+    fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+        let id = self.bridge.next_listener.fetch_add(1, Ordering::SeqCst);
+        self.bridge.listeners.lock().unwrap().push((id, wake));
+        let listeners = self.bridge.listeners.clone();
+        Some(Box::new(move || {
+            listeners.lock().unwrap().retain(|(k, _)| *k != id);
+        }))
+    }
+
+    fn has_live_compute(&self) -> bool {
+        self.bridge.controller.hub().has_workbench()
+    }
+
+    fn project_id(&self) -> Option<String> {
+        Some(self.bridge.controller.hub().project().to_owned())
+    }
+
+    fn sync_draft(&self, draft: &str) {
+        self.bridge.controller.set_draft(draft.to_owned());
+    }
+
+    fn retry(&self) -> Result<(), SessionPortError> {
+        self.bridge.controller.retry();
+        Ok(())
+    }
+}
 
 /// Cloud implementation of Channel 1 (`AgentSessionPort`) backed by PuppyOne
 /// Cloud's durable HTTP/SSE Agent API.

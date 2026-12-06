@@ -2043,21 +2043,14 @@ impl AgentBenchLauncher {
             None,
             Some(selection.agent_id),
             None,
+            selection.model,
+            selection.reasoning_effort,
+            Some(prompt),
             shared,
             window,
             cx,
         ) {
             Ok(item) => {
-                item.conversation().update(cx, |conv, cx| {
-                    conv.submit_personal_byo(
-                        selection.agent_id,
-                        selection.model,
-                        selection.reasoning_effort,
-                        prompt,
-                        window,
-                        cx,
-                    );
-                });
                 self.hosted_locked = false;
                 self.remove_page(slot);
                 self.remove_page(LauncherSlot::Tab(id));
@@ -2664,6 +2657,9 @@ impl AgentBenchLauncher {
                         thread.as_deref(),
                         fallback_cli,
                         Some(title.as_str()),
+                        None,
+                        None,
+                        None,
                         false,
                         window,
                         cx,
