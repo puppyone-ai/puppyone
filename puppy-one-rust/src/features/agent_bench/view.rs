@@ -15,7 +15,10 @@ impl AgentBench {
         let entity = cx.entity();
         crate::ui::layout::with_bounds(("group-bounds", id), move |bounds, window, cx| {
             let width = f32::from(bounds.size.width);
-            entity.update(cx, |s, cx| s.render_group_body(id, width, edges, window, cx))
+            let height = f32::from(bounds.size.height);
+            entity.update(cx, |s, cx| {
+                s.render_group_body(id, width, height, edges, window, cx)
+            })
         })
         .size_full()
         .min_w_0()
@@ -27,6 +30,7 @@ impl AgentBench {
         &mut self,
         id: Id,
         width: f32,
+        height: f32,
         edges: GroupEdges,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -54,7 +58,8 @@ impl AgentBench {
             let leading = edges.left.then_some(top_chrome.leading).flatten();
             let trailing = edges.right.then_some(top_chrome.trailing).flatten();
             if panes {
-                self.render_pane_bar(id, g.active, window_top, leading, trailing, cx)
+                let content_size = (width, (height - theme::HEADER).max(0.));
+                self.render_pane_bar(id, g.active, content_size, window_top, leading, trailing, cx)
             } else {
                 self.render_header(id, width, window_top, leading, trailing, cx)
                     .into_any_element()
@@ -143,7 +148,6 @@ impl AgentBench {
         };
         let group = v_flex()
             .id(("group", id))
-            .group(pane::pane_hover(id))
             .size_full()
             .min_w_0()
             .min_h_0()

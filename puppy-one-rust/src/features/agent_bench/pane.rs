@@ -1,19 +1,19 @@
 //! Puppy Two's panes: the window's global tabs show one card at a time,
 //! each of its chats in a group of its own, side by side, under a name bar
-//! (its Agent's mark and its name) like a terminal's pane title. With the
-//! pointer in a pane, its bar offers, right to left, to close it, to open a
-//! new chat under it and one beside it. Only the mark moves the pane: with
-//! the pointer on the bar it turns into a grip, and dragged by it the pane
-//! drops on another pane's half to move there, or on the sidebar to leave
-//! the card. The rest of the name bar is the window's title bar. A sidebar
-//! card dropped on a pane brings its chats in beside it. The shell's sidebar
-//! keeps the order: the workbench only reports what was dropped where.
+//! (its Agent's mark and its name) like a terminal's pane title. Its bar
+//! offers quiet, low-contrast controls, right to left, to close the pane,
+//! open a new chat under it and one beside it (only showing split directions
+//! that currently fit). Only the mark moves the pane: hovered, the 22px mark
+//! turns into a grip, and dragged by it the pane drops on another pane's half
+//! to move there, or on the sidebar to leave the card. The rest of the name
+//! bar is the window's title bar. A sidebar card dropped on a pane brings its
+//! chats in beside it. The shell's sidebar keeps the order: the workbench only
+//! reports what was dropped where.
 use super::header::window_drag_area;
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
 use crate::ui::components::{Icon, IconButton};
-use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
 
 /// A pane picked up by its grip.
@@ -74,11 +74,11 @@ const GRIP: f32 = 22.;
 /// Panes one card shows at most.
 pub const MAX_PANES: usize = 6;
 
-/// The hover group of pane `group`, name bar and content alike: its
-/// actions show while the pointer is anywhere in it.
-pub(super) fn pane_hover(group: Id) -> SharedString {
-    format!("workbench-pane-{group}").into()
-}
+/// Quiet icon stroke weight for secondary pane header controls so they stay
+/// visually subordinate to the pane title and the top-right Computer trigger.
+const PANE_ACTION_STROKE: f32 = 1.4;
+/// Quiet icon size for secondary pane header controls (`22×22px` button).
+const PANE_ACTION_ICON: f32 = 13.;
 
 /// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
 /// reads any other key as the shell), or a chat bubble for none: tinted to the
@@ -101,7 +101,7 @@ pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement 
     }
 }
 
-/// What a pane's name bar offers while the pointer is in the pane.
+/// Secondary actions offered at the end of a pane's name bar.
 #[derive(Clone, Copy)]
 enum PaneAction {
     SplitRight,
@@ -109,7 +109,7 @@ enum PaneAction {
     Close,
 }
 impl PaneAction {
-    /// Its name in ids and debug selectors, its icon and its label.
+    /// Its name in ids and debug selectors, its icon and its default label key.
     fn parts(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::SplitRight => ("split-right", "columns-2", "puppytwo.pane.splitRight"),
@@ -119,25 +119,30 @@ impl PaneAction {
     }
 }
 
-/// Pane `group`'s `action`, asking `event` (dimmed while it can't: the
-/// card is full, or the pane too small to halve).
+/// Quiet `22×22px` pane header action (`13px` icon at `1.4` stroke).
 fn pane_action(
     group: Id,
     action: PaneAction,
-    event: Option<AgentBenchEvent>,
+    event: AgentBenchEvent,
+    label_override: Option<&'static str>,
+    color: Rgba,
     cx: &mut Context<AgentBench>,
 ) -> IconButton {
-    let (name, icon, label) = action.parts();
-    IconButton::new((name, group), icon)
-        .debug_selector(move || format!("workbench-pane-{name}-{group}"))
-        .label(crate::localization::t(label))
-        .when(matches!(action, PaneAction::Close), |b| b.no_tooltip())
-        .disabled(event.is_none())
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if let Some(event) = event.clone() {
-                cx.emit(event);
-            }
-        }))
+    let (name, icon, default_label) = action.parts();
+    let label = label_override.unwrap_or(default_label);
+    IconButton::new(
+        (name, group),
+        Icon::new(icon)
+            .with_size(px(PANE_ACTION_ICON))
+            .stroke(PANE_ACTION_STROKE),
+    )
+    .xsmall()
+    .color(color)
+    .debug_selector(move || format!("workbench-pane-{name}-{group}"))
+    .label(crate::localization::t(label))
+    .on_click(cx.listener(move |_, _, _, cx| {
+        cx.emit(event.clone());
+    }))
 }
 
 impl AgentBench {
@@ -174,25 +179,37 @@ impl AgentBench {
     }
 
     /// Whether pane `group` has room for a new chat on `edge`: the card is
-    /// not full and both halves keep their minimum size.
-    fn can_split_pane(&self, group: Id, edge: Edge) -> bool {
+    /// not full and both halves keep their minimum size. Uses the current
+    /// frame's `content_size` from `with_bounds` so resize / drawer-toggle /
+    /// split updates take effect on frame 0 without waiting on cached bounds.
+    fn can_split_pane(&self, group: Id, edge: Edge, content_size: (f32, f32)) -> bool {
         let panes = self.project().map_or(0, |p| p.layout.groups.len());
+        if panes >= MAX_PANES {
+            return false;
+        }
         let (axis, _) = edge.split();
-        panes < MAX_PANES
-            && self.bounds.get(&group).is_none_or(|b| {
-                let size = (f32::from(b.size.width), f32::from(b.size.height));
-                let chat = ItemKind::Chat.minimum_size();
-                Layout::fits(axis, size, chat, self.group_minimum(group))
-            })
+        let size = if content_size.0 > 0. && content_size.1 > 0. {
+            Some(content_size)
+        } else {
+            self.bounds
+                .get(&group)
+                .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+        };
+        size.is_none_or(|size| {
+            let chat = ItemKind::Chat.minimum_size();
+            Layout::fits(axis, size, chat, self.group_minimum(group))
+        })
     }
 
-    /// The name bar over pane `group` (showing `tab`): its grip, then its
-    /// name over window drag space and, while the pointer is in the pane,
-    /// its actions.
+    /// The name bar over pane `group` (showing `tab`): isolated window-level
+    /// `leading` / `trailing` chrome around the pane's own grip, title drag
+    /// area, and quiet, non-flickering pane actions.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_pane_bar(
         &mut self,
         group: Id,
         tab: Option<Id>,
+        content_size: (f32, f32),
         window_top: bool,
         leading: Option<AnyElement>,
         trailing: Option<AnyElement>,
@@ -203,21 +220,18 @@ impl AgentBench {
         let active = self
             .project()
             .is_some_and(|p| p.layout.active_group == group && panes > 1);
-        let hover = SharedString::from(format!("workbench-pane-bar-{group}"));
+        let has_leading = leading.is_some();
         let has_trailing = trailing.is_some();
         let mut bar = h_flex()
             .id(("pane-bar", group))
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
-            .group(hover.clone())
             .h(px(theme::HEADER))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
             .items_center()
-            .pl(px(if leading.is_some() { 0. } else { 8. }))
-            .pr(px(if has_trailing { 0. } else { 10. }))
-            .gap(px(2.))
             .children(leading);
+        let mut has_pane_actions = false;
         if let Some(tab) = tab {
             let content = self.project().and_then(|p| p.content.get(&tab));
             // An empty, unsent launcher page carries no provider logo or title
@@ -228,15 +242,32 @@ impl AgentBench {
                 content,
                 Some(Content::Launcher) | Some(Content::Retained(RetainedItem::Launcher)) | None
             );
+            let is_terminal = matches!(
+                content,
+                Some(Content::Item { item, .. }) if item.kind() == ItemKind::Terminal
+            ) || matches!(content, Some(Content::Retained(RetainedItem::Terminal { .. })));
+            let action_color = if active || panes <= 1 {
+                theme::alpha(t.subtle, 0.72)
+            } else {
+                theme::alpha(t.subtle, 0.45)
+            };
             let title_bar = if window_top {
                 window_drag_area(("pane-name", group))
             } else {
                 div().id(("pane-name", group)).h_full()
             };
-            bar = bar.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |s, _, _, cx| s.activate_group(group, cx)),
-            );
+            let mut pane_bar = h_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .pl(px(if has_leading { 0. } else { 8. }))
+                .pr(px(if has_trailing { 0. } else { 8. }))
+                .gap(px(2.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, _, cx| s.activate_group(group, cx)),
+                );
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
                 // Match left-sidebar card ink (`t.sidebar_text`) for both the
@@ -247,11 +278,9 @@ impl AgentBench {
                 } else {
                     t.muted
                 };
-                // Only the grip moves the pane, as in a terminal's pane title:
-                // with the pointer on the bar the Agent's mark turns into a
-                // grip to drag. The rest of the bar is the window's title bar
-                // (dragged, it moves the window; double-clicked, it zooms it),
-                // so a press there never picks the pane up.
+                // Only the 22px grip itself swaps from the Agent's mark into a
+                // drag handle on hover, so hovering the window title drag strip
+                // or the top-right Computer trigger never disturbs the mark.
                 let mark = agent_mark(icon.as_deref(), header_color, &t);
                 let drag = PaneDrag {
                     tab,
@@ -259,8 +288,10 @@ impl AgentBench {
                     icon: icon.clone(),
                     grab: Point::default(),
                 };
+                let grip_hover = SharedString::from(format!("workbench-pane-grip-{group}"));
                 let handle = div()
                     .id(("pane-grip", group))
+                    .group(grip_hover.clone())
                     .debug_selector(move || format!("workbench-pane-grip-{group}"))
                     .relative()
                     .flex_shrink_0()
@@ -276,7 +307,7 @@ impl AgentBench {
                     )))
                     .child(
                         div()
-                            .group_hover(hover.clone(), |s| s.invisible())
+                            .group_hover(grip_hover.clone(), |s| s.invisible())
                             .child(mark),
                     )
                     .child(
@@ -287,11 +318,11 @@ impl AgentBench {
                             .items_center()
                             .justify_center()
                             .invisible()
-                            .group_hover(hover.clone(), |s| s.visible())
+                            .group_hover(grip_hover, |s| s.visible())
                             .child(
                                 Icon::new("grip-vertical")
-                                    .with_size(px(14.))
-                                    .stroke(1.8)
+                                    .with_size(px(PANE_ACTION_ICON))
+                                    .stroke(PANE_ACTION_STROKE)
                                     .color(header_color),
                             ),
                     )
@@ -308,7 +339,7 @@ impl AgentBench {
                     .text_size(px(theme::ty().left.content))
                     .text_color(header_color)
                     .child(title);
-                bar = bar.child(div().pl(px(3.)).child(handle)).child(
+                pane_bar = pane_bar.child(div().pl(px(3.)).child(handle)).child(
                     title_bar
                         .debug_selector(move || format!("workbench-pane-name-{group}"))
                         .flex()
@@ -319,7 +350,7 @@ impl AgentBench {
                         .child(name),
                 );
             } else {
-                bar = bar.child(
+                pane_bar = pane_bar.child(
                     title_bar
                         .debug_selector(move || format!("workbench-pane-name-{group}"))
                         .flex_1()
@@ -330,24 +361,32 @@ impl AgentBench {
                 Some(Content::Item { item, .. }) => item.restartable(cx),
                 _ => false,
             };
-            // An ended terminal offers to start again, without hovering.
+            // An ended terminal offers to start again.
             if restartable {
-                bar = bar.child(
-                    IconButton::new(("pane-restart", group), "rotate-ccw")
-                        .debug_selector(move || format!("workbench-pane-restart-{group}"))
-                        .label(crate::localization::t("puppytwo.pane.restartTerminal"))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let item = match s.project().and_then(|p| p.content.get(&tab)) {
-                                Some(Content::Item { item, .. }) => item.clone(),
-                                _ => return,
-                            };
-                            item.restart(cx);
-                        })),
+                has_pane_actions = true;
+                pane_bar = pane_bar.child(
+                    IconButton::new(
+                        ("pane-restart", group),
+                        Icon::new("rotate-ccw")
+                            .with_size(px(PANE_ACTION_ICON))
+                            .stroke(PANE_ACTION_STROKE),
+                    )
+                    .xsmall()
+                    .color(action_color)
+                    .debug_selector(move || format!("workbench-pane-restart-{group}"))
+                    .label(crate::localization::t("puppytwo.pane.restartTerminal"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let item = match s.project().and_then(|p| p.content.get(&tab)) {
+                            Some(Content::Item { item, .. }) => item.clone(),
+                            _ => return,
+                        };
+                        item.restart(cx);
+                    })),
                 );
             }
             // A new chat not sent offers only its launcher's own action
-            // (Switch to terminal), without hovering; standalone empty chats
-            // show no pane chrome (`+` / split / close) in the header.
+            // (Switch to terminal); standalone empty chats show no pane chrome
+            // (`split` / `close`) in the header.
             if !started {
                 let tab_root = self.tab_root(tab).cloned().or_else(|| self.root().cloned());
                 let can_terminal = tab_root.as_deref().map_or_else(
@@ -359,7 +398,7 @@ impl AgentBench {
                     .as_ref()
                     .and_then(|h| h.launcher_bar_action(group, tab, can_terminal, cx))
                 {
-                    bar = bar.child(
+                    pane_bar = pane_bar.child(
                         div()
                             .flex_shrink_0()
                             .when(has_trailing && panes <= 1, |d| d.mr(px(4.)))
@@ -367,50 +406,93 @@ impl AgentBench {
                     );
                 }
                 if panes > 1 {
-                    let close = h_flex()
-                        .flex_shrink_0()
-                        .gap(px(2.))
-                        .invisible()
-                        .group_hover(pane_hover(group), |s| s.visible())
-                        .when(has_trailing, |a| a.mr(px(6.)))
-                        .child(pane_action(
-                            group,
-                            PaneAction::Close,
-                            Some(AgentBenchEvent::Close(tab)),
-                            cx,
-                        ));
-                    bar = bar.child(close);
+                    has_pane_actions = true;
+                    pane_bar = pane_bar.child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(1.))
+                            .child(pane_action(
+                                group,
+                                PaneAction::Close,
+                                AgentBenchEvent::Close(tab),
+                                None,
+                                action_color,
+                                cx,
+                            )),
+                    );
                 }
             } else {
-                // Right to left: close the pane, a new chat under it, one beside
-                // it.
-                let split = |edge| {
-                    self.can_split_pane(group, edge)
-                        .then_some(AgentBenchEvent::Split { tab, edge })
-                };
-                let (beside, under) = (split(Edge::Right), split(Edge::Bottom));
+                // Quiet persistent controls, right to left: close the pane,
+                // split under, split beside (omitting directions that do not
+                // fit the pane's current frame bounds).
+                has_pane_actions = true;
+                let beside = self
+                    .can_split_pane(group, Edge::Right, content_size)
+                    .then_some(AgentBenchEvent::Split {
+                        tab,
+                        edge: Edge::Right,
+                    });
+                let under = self
+                    .can_split_pane(group, Edge::Bottom, content_size)
+                    .then_some(AgentBenchEvent::Split {
+                        tab,
+                        edge: Edge::Bottom,
+                    });
+                let close_label = is_terminal.then_some("puppytwo.pane.closeTerminal");
                 let actions = h_flex()
                     .flex_shrink_0()
-                    .gap(px(2.))
-                    .invisible()
-                    .group_hover(pane_hover(group), |s| s.visible())
-                    // Apart from the window's own controls after them.
-                    .when(has_trailing, |a| a.mr(px(6.)))
-                    .child(pane_action(group, PaneAction::SplitRight, beside, cx))
-                    .child(pane_action(group, PaneAction::SplitDown, under, cx))
+                    .items_center()
+                    .gap(px(1.))
+                    .when_some(beside, |a, event| {
+                        a.child(pane_action(
+                            group,
+                            PaneAction::SplitRight,
+                            event,
+                            None,
+                            action_color,
+                            cx,
+                        ))
+                    })
+                    .when_some(under, |a, event| {
+                        a.child(pane_action(
+                            group,
+                            PaneAction::SplitDown,
+                            event,
+                            None,
+                            action_color,
+                            cx,
+                        ))
+                    })
                     .child(pane_action(
                         group,
                         PaneAction::Close,
-                        Some(AgentBenchEvent::Close(tab)),
+                        AgentBenchEvent::Close(tab),
+                        close_label,
+                        action_color,
                         cx,
                     ));
-                bar = bar.child(actions);
+                pane_bar = pane_bar.child(actions);
             }
+            bar = bar.child(pane_bar);
         } else if window_top {
             bar = bar.child(
                 window_drag_area(("pane-bar-drag", group))
                     .flex_1()
                     .min_w(px(8.)),
+            );
+        }
+        // Short vertical divider separating secondary pane controls from the
+        // primary top-right Computer drawer trigger.
+        if has_trailing && has_pane_actions {
+            bar = bar.child(
+                div()
+                    .debug_selector(move || format!("workbench-pane-trailing-divider-{group}"))
+                    .flex_none()
+                    .w(px(1.))
+                    .h(px(14.))
+                    .mx(px(6.))
+                    .bg(t.shell_divider),
             );
         }
         bar.children(trailing).into_any_element()
