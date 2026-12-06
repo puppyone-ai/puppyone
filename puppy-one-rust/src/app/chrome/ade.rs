@@ -59,9 +59,12 @@ impl<'a> AdeChrome<'a> {
         } else {
             "puppytwo.sidebar.expand"
         });
+        let shortcut =
+            crate::platform::conventions::Conventions::current().format_primary_shortcut("\\");
         IconButton::new("expand-explorer", "panel-left")
             .debug_selector(|| "expand-explorer".into())
             .label(label)
+            .tooltip_shortcut(shortcut)
             .w(px(theme::control()))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .on_click(

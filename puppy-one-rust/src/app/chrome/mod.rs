@@ -299,9 +299,12 @@ impl WindowChrome {
     /// (Files shell).
     pub(super) fn expand_explorer(&self) -> AnyElement {
         use crate::localization::t as tr;
+        let shortcut = crate::platform::conventions::Conventions::current()
+            .format_primary_shortcut("\\");
         IconButton::new("expand-explorer", "panel-left")
             .debug_selector(|| "expand-explorer".into())
             .label(tr("shared-ui.explorer.expandSidebar"))
+            .tooltip_shortcut(shortcut)
             .w(px(theme::control()))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleExplorer, cx)))
@@ -309,20 +312,19 @@ impl WindowChrome {
     }
 
     /// Active computer identity badge shared by `AdeChrome`.
+    ///
+    /// `RightSidebar` is the single source of truth for the active computer in
+    /// ADE View (`ActiveContext` -> `begin_context_switch` / `set_window_context`),
+    /// so the collapsed top-right trigger stays in frame-0 lockstep with the
+    /// open drawer — including `Cloud -> This Mac` switches and Dual-Plane
+    /// browsing of sleeping Cloud Computers where the underlying
+    /// `DocumentSession` may still hold another workspace.
     pub(super) fn active_computer_badge(&self, cx: &App) -> ActiveComputerBadge {
-        let hosted_override = self.session.hosted.as_deref().or_else(|| {
-            self.session
-                .cloud_opening
-                .then(|| self.owners.project.read(cx).record.cloud.as_deref())
-                .flatten()
-        });
-        let hosted_fallback =
-            self.session.cloud_opening || self.owners.cloud.read(cx).capture_hosted();
-        self.owners.sidebar.read(cx).active_computer_badge(
-            hosted_override,
-            hosted_fallback,
-            cx,
-        )
+        let capture_hosted = self.owners.cloud.read(cx).capture_hosted();
+        self.owners
+            .sidebar
+            .read(cx)
+            .active_computer_badge(None, capture_hosted, cx)
     }
 
     /// `enableEditorTabsInHeader`: the editor's tabs when placed at the top.
@@ -572,4 +574,3 @@ impl Render for WindowChrome {
         div().size_full().child(self.header(cx))
     }
 }
-

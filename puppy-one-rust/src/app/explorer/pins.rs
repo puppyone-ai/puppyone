@@ -48,6 +48,14 @@ impl Explorer {
             (self.host.frame.w - metric::SIDEBAR_ROW_LEFT_GAP - metric::SIDEBAR_ROW_RIGHT_GAP)
                 .max(PIN_MIN);
         let columns = (((width + PIN_GAP) / (PIN_MIN + PIN_GAP)).floor() as usize).max(1);
+        let col_width =
+            ((width - PIN_GAP * (columns.saturating_sub(1) as f32)) / columns as f32).max(PIN_MIN);
+        let text_budget = (col_width
+            - metric::SIDEBAR_ROW_CONTENT_LEFT
+            - metric::SIDEBAR_ROW_CONTENT_RIGHT
+            - metric::SIDEBAR_ICON_SLOT
+            - metric::SIDEBAR_ICON_LABEL_GAP)
+            .max(24.);
         let active = self.host.opened.as_deref().map(relative);
         // The tree's own row fills, so a pin reads as a row, not a button.
         let tint = theme::alpha(t.hover, 0.86);
@@ -85,7 +93,22 @@ impl Explorer {
                         s.bg(tint)
                     }
                 })
-                .tooltip(crate::ui::components::tooltip(file.name.clone()))
+                .maybe_tooltip({
+                    let full_name = file.name.clone();
+                    let shown_label = label.clone();
+                    let font_size = ty.content;
+                    move |window, cx| {
+                        let truncated = full_name != shown_label
+                            || crate::ui::components::text_exceeds_width(
+                                &shown_label,
+                                font_size,
+                                text_budget,
+                                window,
+                            );
+                        truncated
+                            .then(|| crate::ui::components::tooltip(full_name.clone())(window, cx))
+                    }
+                })
                 .child(
                     div()
                         .size(px(metric::SIDEBAR_ICON_SLOT))

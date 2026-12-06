@@ -22,6 +22,7 @@ impl ContextDrawer {
     /// any file never morphs the header path format into a separate back bar.
     pub(super) fn render_preview_path(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         let hover_bg = if t.agent_stage {
             theme::alpha(t.hover, 0.65)
         } else {
@@ -100,7 +101,8 @@ impl ContextDrawer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(px(ty.left.content))
+                .line_height(px(ty.left.line_height))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .when(self.preview_crumbs_menu_open, |d| {
@@ -157,7 +159,8 @@ impl ContextDrawer {
             trail = trail.child(ellipsis_menu).child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(13.))
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
                     .text_color(sep_color)
                     .child("›"),
             );
@@ -169,7 +172,8 @@ impl ContextDrawer {
                 trail = trail.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.))
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
                         .text_color(sep_color)
                         .child("›"),
                 );
@@ -196,7 +200,8 @@ impl ContextDrawer {
                 .px(px(5.))
                 .py(px(1.))
                 .rounded(px(5.))
-                .text_size(px(13.))
+                .text_size(px(ty.left.content))
+                .line_height(px(ty.left.line_height))
                 .font_weight(if is_here {
                     FontWeight::MEDIUM
                 } else {
@@ -239,6 +244,7 @@ impl ContextDrawer {
 
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         v_flex()
             .id("inspector-empty-preview")
             .debug_selector(|| "inspector-empty-preview".into())
@@ -258,8 +264,8 @@ impl ContextDrawer {
                 div()
                     .max_w(px(260.))
                     .text_center()
-                    .text_size(px(13.))
-                    .line_height(px(19.))
+                    .text_size(px(ty.right.meta))
+                    .line_height(px(ty.right.meta_line_height))
                     .text_color(t.muted)
                     .child(tr("puppytwo.inspector.noOpenFile")),
             )

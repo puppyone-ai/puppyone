@@ -1,3 +1,4 @@
+use super::div::TooltipHoverDismiss;
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
@@ -1042,6 +1043,7 @@ pub struct InteractiveTextState {
     hovered_index: Rc<Cell<Option<usize>>>,
     active_tooltip: Rc<RefCell<Option<ActiveTooltip>>>,
     long_press_tooltip_active: Rc<Cell<bool>>,
+    tooltip_hover_dismiss: Rc<Cell<TooltipHoverDismiss>>,
 }
 
 /// InteractiveTest is a wrapper around StyledText that adds mouse interactions.
@@ -1295,10 +1297,12 @@ impl Element for InteractiveText {
                     register_tooltip_mouse_handlers(
                         &active_tooltip,
                         self.tooltip_id,
+                        None,
                         build_tooltip,
                         check_is_hovered,
                         check_is_hovered_during_prepaint,
                         interactive_state.long_press_tooltip_active.clone(),
+                        interactive_state.tooltip_hover_dismiss.clone(),
                         None,
                         window,
                     );
@@ -1327,7 +1331,8 @@ mod tests {
 
     #[test]
     fn test_into_element_for() {
-        use crate::{ParentElement as _, SharedString, div};
+        use super::div::TooltipHoverDismiss;
+use crate::{ParentElement as _, SharedString, div};
         use std::borrow::Cow;
 
         let _ = div().child("static str");

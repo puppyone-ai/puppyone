@@ -29,6 +29,7 @@ impl ContextDrawer {
         }
 
         let t = cx.palette();
+        let ty = theme::ty();
         let a = crate::features::desktop_agent::AgentTheme::new(&t);
         let zebra = theme::alpha(t.hover, if t.dark { 0.42 } else { 0.58 });
         let screen = self.context.cloud_screen.read(cx);
@@ -70,7 +71,8 @@ impl ContextDrawer {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
                         .text_color(t.text)
                         .child(key_label.to_owned()),
                 )
@@ -78,7 +80,8 @@ impl ContextDrawer {
                     div()
                         .flex_shrink_0()
                         .max_w(px(220.))
-                        .text_size(px(12.))
+                        .text_size(px(ty.left.meta))
+                        .line_height(px(ty.right.caption_line_height))
                         .text_color(t.muted)
                         .child(value),
                 )
@@ -170,7 +173,8 @@ impl ContextDrawer {
                     .rounded(px(6.))
                     .when(active, |d| d.bg(active_bg))
                     .cursor(theme::clickable_cursor())
-                    .text_size(px(11.5))
+                    .text_size(px(ty.right.micro))
+                    .line_height(px(ty.right.micro_line_height))
                     .text_color(if active { t.text } else { t.muted })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.files_browser
@@ -259,8 +263,8 @@ impl ContextDrawer {
                         .debug_selector(|| "inspector-screen-install-error".into())
                         .px(px(10.))
                         .py(px(6.))
-                        .text_size(px(11.5))
-                        .line_height(px(16.))
+                        .text_size(px(ty.right.caption))
+                        .line_height(px(ty.right.caption_line_height))
                         .text_color(t.danger)
                         .child(err_msg),
                 );
@@ -271,8 +275,8 @@ impl ContextDrawer {
                         .debug_selector(|| "inspector-screen-installing".into())
                         .px(px(10.))
                         .py(px(6.))
-                        .text_size(px(11.5))
-                        .line_height(px(16.))
+                        .text_size(px(ty.right.caption))
+                        .line_height(px(ty.right.caption_line_height))
                         .text_color(t.muted)
                         .child(tr("cloud.settings.computer.installing")),
                 );
@@ -339,7 +343,8 @@ impl ContextDrawer {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.))
+                            .text_size(px(ty.left.content))
+                            .line_height(px(ty.left.line_height))
                             .text_color(t.text)
                             .child(tr("settings.appearance.title")),
                     )
@@ -355,7 +360,8 @@ impl ContextDrawer {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(px(ty.left.meta))
+                                    .line_height(px(ty.right.caption_line_height))
                                     .text_color(t.muted)
                                     .child(tr(computer.identity.shape.label_key())),
                             )
@@ -403,7 +409,8 @@ impl ContextDrawer {
                             .gap(px(8.))
                             .items_center()
                             .rounded(px(7.))
-                            .text_size(px(13.))
+                            .text_size(px(ty.left.content))
+                            .line_height(px(ty.left.line_height))
                             .text_color(t.danger)
                             .cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(danger_hover))

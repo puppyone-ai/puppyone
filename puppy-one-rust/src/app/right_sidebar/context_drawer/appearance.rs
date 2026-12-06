@@ -80,6 +80,7 @@ impl ContextDrawer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         let a = crate::features::desktop_agent::AgentTheme::new(&t);
         let current_shape = computer.identity.shape;
         let current_color = computer.identity.color;
@@ -118,7 +119,8 @@ impl ContextDrawer {
                     .gap(px(4.))
                     .items_center()
                     .rounded(px(7.))
-                    .text_size(px(12.5))
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
                     .text_color(back_fg)
                     .cursor(theme::navigation_cursor())
                     .hover(move |s| s.bg(tint).text_color(t.text))
@@ -131,13 +133,21 @@ impl ContextDrawer {
                     )
                     .child(tr("puppytwo.inspector.settings")),
             )
-            .child(div().flex_shrink_0().text_color(sep_color).child("/"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
+                    .text_color(sep_color)
+                    .child("/"),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
                     .child(tr("settings.appearance.title")),
@@ -180,8 +190,8 @@ impl ContextDrawer {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(px(ty.left.meta))
+                                .line_height(px(ty.right.caption_line_height))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(fg.ink)
                                 .child(computer.label.clone()),
@@ -213,8 +223,8 @@ impl ContextDrawer {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(px(ty.left.meta))
+                                .line_height(px(ty.right.caption_line_height))
                                 .text_color(s.ink)
                                 .child(computer.label.clone()),
                         )
@@ -248,8 +258,8 @@ impl ContextDrawer {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(px(ty.left.meta))
+                                .line_height(px(ty.right.caption_line_height))
                                 .text_color(t.text)
                                 .child(computer.label.clone()),
                         )
@@ -480,8 +490,8 @@ impl ContextDrawer {
                             div()
                                 .max_w_full()
                                 .truncate()
-                                .text_size(px(10.5))
-                                .line_height(px(13.))
+                                .text_size(px(ty.right.micro))
+                                .line_height(px(ty.right.micro_line_height))
                                 .font_weight(if selected {
                                     FontWeight::MEDIUM
                                 } else {
@@ -511,7 +521,8 @@ impl ContextDrawer {
                 .rounded(px(6.))
                 .border_1()
                 .border_color(t.border_subtle)
-                .text_size(px(11.))
+                .text_size(px(ty.right.micro))
+                .line_height(px(ty.right.micro_line_height))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(t.hover).text_color(t.text))
@@ -547,13 +558,15 @@ impl ContextDrawer {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(ty.left.meta))
+                                    .line_height(px(ty.right.caption_line_height))
                                     .text_color(t.muted)
                                     .child(tr("puppytwo.computer.looksLike")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(px(ty.right.micro))
+                                    .line_height(px(ty.right.micro_line_height))
                                     .text_color(t.subtle)
                                     .child(tr(current_shape.label_key())),
                             ),
@@ -578,7 +591,8 @@ impl ContextDrawer {
                                     .gap(px(6.))
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(ty.left.meta))
+                                            .line_height(px(ty.right.caption_line_height))
                                             .text_color(t.muted)
                                             .child(tr("puppytwo.computer.bannerColor")),
                                     )
@@ -592,7 +606,8 @@ impl ContextDrawer {
                                             .when(active_livery.is_some(), |d| {
                                                 d.font_family(theme::mono())
                                             })
-                                            .text_size(px(11.))
+                                            .text_size(px(ty.right.micro))
+                                            .line_height(px(ty.right.micro_line_height))
                                             .text_color(t.subtle)
                                             .child(active_banner_label),
                                     ),

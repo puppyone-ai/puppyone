@@ -49,7 +49,6 @@ use std::{
     any::{Any, TypeId},
     borrow::Cow,
     cell::{Cell, RefCell},
-    cmp,
     fmt::{Debug, Display},
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -1252,6 +1251,11 @@ pub struct Window {
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
+    tooltip_warm: Rc<Cell<bool>>,
+    tooltip_warmup_epoch: Rc<Cell<u64>>,
+    tooltip_escape_epoch: Rc<Cell<u64>>,
+    tooltip_cooldown_task: Option<Task<()>>,
+    tooltip_building_warm_switch: bool,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
@@ -2153,6 +2157,11 @@ impl Window {
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
+            tooltip_warm: Rc::new(Cell::new(false)),
+            tooltip_warmup_epoch: Rc::new(Cell::new(0)),
+            tooltip_escape_epoch: Rc::new(Cell::new(0)),
+            tooltip_cooldown_task: None,
+            tooltip_building_warm_switch: false,
             dirty_views: FxHashSet::default(),
             focus_listeners: SubscriberSet::new(),
             focus_lost_listeners: SubscriberSet::new(),
@@ -3813,36 +3822,71 @@ impl Window {
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
 
-            let mut tooltip_bounds =
-                Bounds::new(mouse_position + point(px(1.), px(1.)), tooltip_size);
+            const TOOLTIP_TRIGGER_GAP: Pixels = px(6.);
+            const TOOLTIP_VIEWPORT_MARGIN: Pixels = px(8.);
+            const MAX_ANCHOR_TRIGGER_WIDTH: Pixels = px(360.);
+            const MAX_ANCHOR_TRIGGER_HEIGHT: Pixels = px(96.);
+
             let window_bounds = Bounds {
                 origin: Point::default(),
                 size: self.viewport_size(),
             };
+            let clamp_x = |x: Pixels| {
+                let max_x = (window_bounds.right() - tooltip_size.width - TOOLTIP_VIEWPORT_MARGIN)
+                    .max(TOOLTIP_VIEWPORT_MARGIN);
+                x.max(TOOLTIP_VIEWPORT_MARGIN).min(max_x)
+            };
+            let clamp_y = |y: Pixels| {
+                let max_y = (window_bounds.bottom() - tooltip_size.height - TOOLTIP_VIEWPORT_MARGIN)
+                    .max(TOOLTIP_VIEWPORT_MARGIN);
+                y.max(TOOLTIP_VIEWPORT_MARGIN).min(max_y)
+            };
 
-            if tooltip_bounds.right() > window_bounds.right() {
-                let new_x = mouse_position.x - tooltip_bounds.size.width - px(1.);
-                if new_x >= Pixels::ZERO {
-                    tooltip_bounds.origin.x = new_x;
+            let tooltip_bounds = if let Some(anchor) = tooltip_request.tooltip.trigger_bounds.filter(
+                |b| {
+                    b.size.width <= MAX_ANCHOR_TRIGGER_WIDTH
+                        && b.size.height <= MAX_ANCHOR_TRIGGER_HEIGHT
+                },
+            ) {
+                let preferred_x = anchor.center().x - tooltip_size.width * 0.5;
+                let below_y = anchor.bottom() + TOOLTIP_TRIGGER_GAP;
+                let above_y = anchor.top() - TOOLTIP_TRIGGER_GAP - tooltip_size.height;
+                let origin_y = if below_y + tooltip_size.height
+                    <= window_bounds.bottom() - TOOLTIP_VIEWPORT_MARGIN
+                {
+                    below_y
+                } else if above_y >= TOOLTIP_VIEWPORT_MARGIN {
+                    above_y
                 } else {
-                    tooltip_bounds.origin.x = cmp::max(
-                        Pixels::ZERO,
-                        tooltip_bounds.origin.x - tooltip_bounds.right() - window_bounds.right(),
-                    );
-                }
-            }
-
-            if tooltip_bounds.bottom() > window_bounds.bottom() {
-                let new_y = mouse_position.y - tooltip_bounds.size.height - px(1.);
-                if new_y >= Pixels::ZERO {
-                    tooltip_bounds.origin.y = new_y;
+                    clamp_y(below_y)
+                };
+                Bounds::new(point(clamp_x(preferred_x), origin_y), tooltip_size)
+            } else {
+                let mut origin = mouse_position + point(px(10.), px(18.));
+                if origin.x + tooltip_size.width > window_bounds.right() - TOOLTIP_VIEWPORT_MARGIN {
+                    let flipped_x = mouse_position.x - tooltip_size.width - px(8.);
+                    origin.x = if flipped_x >= TOOLTIP_VIEWPORT_MARGIN {
+                        flipped_x
+                    } else {
+                        clamp_x(origin.x)
+                    };
                 } else {
-                    tooltip_bounds.origin.y = cmp::max(
-                        Pixels::ZERO,
-                        tooltip_bounds.origin.y - tooltip_bounds.bottom() - window_bounds.bottom(),
-                    );
+                    origin.x = clamp_x(origin.x);
                 }
-            }
+                if origin.y + tooltip_size.height
+                    > window_bounds.bottom() - TOOLTIP_VIEWPORT_MARGIN
+                {
+                    let flipped_y = mouse_position.y - tooltip_size.height - px(8.);
+                    origin.y = if flipped_y >= TOOLTIP_VIEWPORT_MARGIN {
+                        flipped_y
+                    } else {
+                        clamp_y(origin.y)
+                    };
+                } else {
+                    origin.y = clamp_y(origin.y);
+                }
+                Bounds::new(origin, tooltip_size)
+            };
 
             // It's possible for an element to have an active tooltip while not being painted (e.g.
             // via the `visible_on_hover` method). Since mouse listeners are not active in this
@@ -3852,6 +3896,7 @@ impl Window {
             if !is_visible {
                 continue;
             }
+            self.mark_tooltip_warm();
 
             self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
                 element.prepaint(window, cx)
@@ -4153,6 +4198,54 @@ impl Window {
             .tooltip_requests
             .push(Some(TooltipRequest { id, tooltip }));
         id
+    }
+
+    /// Returns whether a tooltip is currently open or closed within the warmup grace period.
+    pub fn is_tooltip_warm(&self) -> bool {
+        self.tooltip_warm.get()
+    }
+
+    /// Returns `true` while building a tooltip triggered via an instant warm switch.
+    pub fn tooltip_was_warm_switch(&self) -> bool {
+        self.tooltip_building_warm_switch
+    }
+
+    pub(crate) fn set_tooltip_building_warm_switch(&mut self, warm: bool) {
+        self.tooltip_building_warm_switch = warm;
+    }
+
+    pub(crate) fn mark_tooltip_warm(&mut self) {
+        self.tooltip_warmup_epoch
+            .set(self.tooltip_warmup_epoch.get().wrapping_add(1));
+        self.tooltip_warm.set(true);
+        self.tooltip_cooldown_task = None;
+    }
+
+    pub(crate) fn schedule_tooltip_cooldown(&mut self, duration: std::time::Duration, cx: &mut App) {
+        if !self.tooltip_warm.get() {
+            return;
+        }
+        let epoch = self.tooltip_warmup_epoch.get().wrapping_add(1);
+        self.tooltip_warmup_epoch.set(epoch);
+        let warm_cell = self.tooltip_warm.clone();
+        let epoch_cell = self.tooltip_warmup_epoch.clone();
+        self.tooltip_cooldown_task = Some(self.spawn(cx, async move |cx| {
+            cx.background_executor().timer(duration).await;
+            if epoch_cell.get() == epoch {
+                warm_cell.set(false);
+            }
+        }));
+    }
+
+    pub(crate) fn cool_down_tooltip(&mut self) {
+        self.tooltip_warmup_epoch
+            .set(self.tooltip_warmup_epoch.get().wrapping_add(1));
+        self.tooltip_warm.set(false);
+        self.tooltip_cooldown_task = None;
+    }
+
+    pub(crate) fn tooltip_escape_epoch(&self) -> u64 {
+        self.tooltip_escape_epoch.get()
     }
 
     /// Invoke the given function with the given content mask after intersecting it
@@ -5721,7 +5814,16 @@ impl Window {
                 self.mouse_position = touch_drag.start_position;
                 PlatformInput::TouchDrag(touch_drag)
             }
-            PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
+            PlatformInput::KeyDown(key_down) => {
+                if key_down.keystroke.key == "escape" {
+                    self.tooltip_escape_epoch
+                        .set(self.tooltip_escape_epoch.get().wrapping_add(1));
+                    self.cool_down_tooltip();
+                    self.refresh();
+                }
+                PlatformInput::KeyDown(key_down)
+            }
+            PlatformInput::KeyUp(_) => event,
         };
 
         if let Some(any_mouse_event) = event.mouse_event() {

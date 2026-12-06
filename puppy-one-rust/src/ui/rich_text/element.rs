@@ -185,6 +185,7 @@ pub struct RichText {
     runs: Arc<Vec<TextRun>>,
     runs_fingerprint: Option<u64>,
     cache_width: Option<f32>,
+    skip_layout_cache: bool,
     styled: Option<StyledText>,
     style: TextStyleRefinement,
     links: Vec<(Range<usize>, SharedString)>,
@@ -233,6 +234,7 @@ impl RichText {
             runs: Arc::new(runs),
             runs_fingerprint: None,
             cache_width: None,
+            skip_layout_cache: false,
             styled: None,
             text,
             style,
@@ -263,6 +265,7 @@ impl RichText {
             runs,
             runs_fingerprint: Some(runs_fingerprint),
             cache_width: None,
+            skip_layout_cache: false,
             styled: None,
             text,
             style,
@@ -278,6 +281,14 @@ impl RichText {
     /// keys invalidate immediately on window resize or sidebar toggle.
     pub fn cache_width(mut self, width: f32) -> Self {
         self.cache_width = Some(width);
+        self
+    }
+
+    /// Bypasses the global `TEXT_LAYOUT_CACHE` for transient frames (such as
+    /// active streaming/fading tail blocks) so 60Hz intermediate states never
+    /// evict settled historical paragraphs from the shared layout cache.
+    pub fn skip_layout_cache(mut self, skip: bool) -> Self {
+        self.skip_layout_cache = skip;
         self
     }
 
@@ -448,29 +459,33 @@ impl Element for RichText {
                 (out, state)
             },
         );
-        let width_px = self
-            .cache_width
-            .unwrap_or_else(|| f32::from(window.viewport_size().width));
-        let runs_fp = self
-            .runs_fingerprint
-            .unwrap_or_else(|| hash_runs(self.text.as_ref(), &self.runs));
-        let key_hash = hash_layout_key(
-            self.text.as_ref(),
-            runs_fp,
-            &self.style,
-            width_px,
-            window.scale_factor(),
-        );
-        let cache_key = (self.id.clone(), key_hash);
-        let cached = TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| cache.get(&cache_key));
-        let mut styled = if let Some(layout) = cached {
-            StyledText::new(self.text.clone()).with_layout(layout)
+        let mut styled = if self.skip_layout_cache {
+            StyledText::new(self.text.clone()).with_runs((*self.runs).clone())
         } else {
-            let styled = StyledText::new(self.text.clone()).with_runs((*self.runs).clone());
-            TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| {
-                cache.insert(cache_key, styled.layout().clone());
-            });
-            styled
+            let width_px = self
+                .cache_width
+                .unwrap_or_else(|| f32::from(window.viewport_size().width));
+            let runs_fp = self
+                .runs_fingerprint
+                .unwrap_or_else(|| hash_runs(self.text.as_ref(), &self.runs));
+            let key_hash = hash_layout_key(
+                self.text.as_ref(),
+                runs_fp,
+                &self.style,
+                width_px,
+                window.scale_factor(),
+            );
+            let cache_key = (self.id.clone(), key_hash);
+            let cached = TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| cache.get(&cache_key));
+            if let Some(layout) = cached {
+                StyledText::new(self.text.clone()).with_layout(layout)
+            } else {
+                let styled = StyledText::new(self.text.clone()).with_runs((*self.runs).clone());
+                TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| {
+                    cache.insert(cache_key, styled.layout().clone());
+                });
+                styled
+            }
         };
         let (layout_id, ()) = window.with_text_style(Some(self.style.clone()), |window| {
             styled.request_layout(global_id, inspector_id, window, cx)

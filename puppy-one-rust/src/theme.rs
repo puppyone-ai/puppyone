@@ -192,6 +192,13 @@ pub fn sidebar_machine_ink(dark: bool) -> Rgba {
 pub fn sidebar_machine_name(color: u32, dark: bool) -> Rgba {
     if dark { tint(rgb(color), 0.62) } else { rgb(color) }
 }
+/// Softer computer name ink for refined experimental sidebar layouts
+/// (`ComputerGrid`, `MachineSections`, `TwoLine`, `ComputerRail`): lifts the
+/// computer's signature hue further toward white in dark mode (`42%` colour /
+/// `58%` white) so headings stay calm and legible without shouting.
+pub fn sidebar_machine_name_soft(color: u32, dark: bool) -> Rgba {
+    if dark { tint(rgb(color), 0.42) } else { rgb(color) }
+}
 /// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
 pub const fn sidebar_machine_mark(dark: bool) -> u32 {
     if dark { 0x9D9890 } else { 0x857F76 }

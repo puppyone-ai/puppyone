@@ -361,9 +361,10 @@ impl RowActionButton {
             button: IconButton::new(id, icon).with_size(px(metric::TREE_ROW_ACTION_SIZE)),
         }
     }
-    /// The "⋮" more-actions trigger (`po-overflow-dots--vertical`).
+    /// The horizontal "⋯" more-actions trigger, matching the app's Lucide
+    /// `ellipsis` icon language with a refined compact size for sidebar rows.
     pub fn more(id: impl Into<ElementId>) -> Self {
-        Self::new(id, Icon::new("overflow-dots").with_size(px(10.)))
+        Self::new(id, Icon::new("ellipsis").with_size(px(13.)))
     }
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.button = self.button.label(label);

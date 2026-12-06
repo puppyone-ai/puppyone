@@ -48,34 +48,37 @@ pub(super) fn open(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
         })
 }
 
-/// `id`'s hint `text`, below it on the overlay layer; the hint is the same
-/// view a hover opens.
+/// `id`'s hint `text` (with optional `shortcut`), below it on the overlay
+/// layer; the hint is the same product tooltip view a hover opens.
 pub(super) fn below(
     id: &ElementId,
     text: SharedString,
+    shortcut: Option<SharedString>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let name = text.clone();
     let shown = window.use_keyed_state(child_id(id, "focus-hint"), cx, |_, _| {
-        None::<(SharedString, AnyView)>
+        None::<(SharedString, Option<SharedString>, AnyView)>
     });
-    let view = match shown.read(cx).as_ref().filter(|(was, _)| *was == text) {
-        Some((_, view)) => view.clone(),
+    let view = match shown
+        .read(cx)
+        .as_ref()
+        .filter(|(was, was_shortcut, _)| *was == text && *was_shortcut == shortcut)
+    {
+        Some((_, _, view)) => view.clone(),
         None => {
-            let view = super::tooltip(text.clone())(window, cx);
-            shown.update(cx, |shown, _| *shown = Some((text, view.clone())));
+            let instant = cx.reduce_motion();
+            let view = super::tooltip::tooltip_view(text.clone(), shortcut.clone(), instant, cx);
+            shown.update(cx, |shown, _| *shown = Some((text, shortcut, view.clone())));
             view
         }
     };
     div()
         .id(child_id(id, "hint"))
-        .role(Role::Tooltip)
-        .aria_label(name)
-        .test_support()
         .absolute()
         .top_full()
         .left_0()
+        .mt(px(6.))
         .child(
             deferred(anchored().snap_to_window_with_margin(px(8.)).child(view))
                 .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),

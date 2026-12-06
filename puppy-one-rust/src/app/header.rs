@@ -288,12 +288,15 @@ pub(super) fn agent_entry(open: bool) -> Button {
     } else {
         "shell.titlebar.showAgent"
     });
+    let shortcut =
+        crate::platform::conventions::Conventions::current().format_primary_shortcut("J");
     Button::new("right")
         .debug_selector(|| "header-agent".into())
         .variant(ButtonVariant::Titlebar)
         .icon("agent-entry")
         .accessibility_label(label)
         .tooltip(label)
+        .tooltip_shortcut(shortcut)
         .selected(open)
         .w(px(metric::TITLEBAR_TOOL_ACTION_WIDTH))
 }

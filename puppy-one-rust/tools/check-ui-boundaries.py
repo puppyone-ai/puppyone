@@ -424,6 +424,18 @@ for path in (root / 'src').rglob('*.rs'):
                 f'{rel}:{idx + 1}: anonymous boolean-tuple Rc<Cell<...>> — '
                 'use a named state struct (e.g. TopChromeState)'
             )
+        if (
+            rel.startswith('src/app/right_sidebar/')
+            and not line.lstrip().startswith('//')
+            and (
+                re.search(r'\.(?:text_size|line_height)\s*\(\s*px\s*\(\s*\d', line)
+                or re.search(r'\.text_(?:xs|sm|base|lg|xl|2xl|3xl)\s*\(\s*\)', line)
+            )
+        ):
+            errors.append(
+                f'{rel}:{idx + 1}: hardcoded typography literal in right_sidebar — '
+                'use theme::ty() roles instead'
+            )
 # Crates: every source module belongs to one crate. `crates/*/lib.rs`
 # mount theirs from src/ by `#[path]` (an inline module mounts a subtree's
 # children), the window (`main.rs`) declares the rest; `bench.rs` holds the

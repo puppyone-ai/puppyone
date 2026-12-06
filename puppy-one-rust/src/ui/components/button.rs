@@ -1,7 +1,7 @@
 //! Buttons: labelled commands and square icon commands, on GPUI Kit's
 //! headless button (focus, keyboard activation, accessibility). A hint
 //! opens on hover, and when the keyboard focuses the button ([`hint`]).
-use super::{Icon, hint, surface::child_id, tooltip};
+use super::{Icon, hint, surface::child_id, tooltip, tooltip_with_shortcut};
 use crate::{
     theme::{self, Theme, metric},
     ui::appearance::ActiveAppearance,
@@ -398,6 +398,7 @@ pub struct Button {
     open: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
+    tooltip_shortcut: Option<SharedString>,
     /// A focus handle its owner keeps.
     focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
@@ -421,6 +422,7 @@ impl Button {
             open: false,
             disabled: false,
             tooltip: None,
+            tooltip_shortcut: None,
             focus: None,
             on_click: None,
         }
@@ -455,6 +457,11 @@ impl Button {
     }
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+    /// Optional right-aligned shortcut badge displayed inside the tooltip pill.
+    pub fn tooltip_shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.tooltip_shortcut = Some(shortcut.into());
         self
     }
     /// The accessible name when it differs from the visible label (or there
@@ -521,7 +528,7 @@ impl RenderOnce for Button {
             .tooltip
             .clone()
             .filter(|_| !self.disabled && hint::open(&focus, window, cx))
-            .map(|text| hint::below(&self.id, text, window, cx));
+            .map(|text| hint::below(&self.id, text, self.tooltip_shortcut.clone(), window, cx));
         let t = cx.palette();
         let variant = self.variant;
         let disabled = self.disabled;
@@ -690,7 +697,10 @@ impl RenderOnce for Button {
                 b.cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             })
-            .when_some(self.tooltip, |b, text| b.tooltip(tooltip(text)))
+            .when_some(self.tooltip, |b, text| match self.tooltip_shortcut {
+                Some(shortcut) => b.tooltip(tooltip_with_shortcut(text, shortcut)),
+                None => b.tooltip(tooltip(text)),
+            })
             .when_some(self.on_click.filter(|_| !disabled), |b, handler| {
                 b.on_click(move |event, window, cx| handler(event, window, cx))
             })
@@ -723,6 +733,7 @@ pub struct IconButton {
     size: Size,
     label: Option<SharedString>,
     tooltip: Option<SharedString>,
+    tooltip_shortcut: Option<SharedString>,
     show_tooltip: bool,
     selected: bool,
     /// Its popover is open (`aria-expanded`): the control-hover backplate.
@@ -745,6 +756,7 @@ impl IconButton {
             size: Size::Medium,
             label: None,
             tooltip: None,
+            tooltip_shortcut: None,
             show_tooltip: true,
             selected: false,
             open: false,
@@ -762,6 +774,11 @@ impl IconButton {
     /// A tooltip other than the accessible name.
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+    /// Optional right-aligned shortcut badge displayed inside the tooltip pill.
+    pub fn tooltip_shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.tooltip_shortcut = Some(shortcut.into());
         self
     }
     /// Keep the accessible name but show no tooltip.
@@ -839,7 +856,7 @@ impl RenderOnce for IconButton {
             .clone()
             .or(self.label.clone())
             .filter(|_| self.show_tooltip && !self.disabled && hint::open(&focus, window, cx))
-            .map(|text| hint::below(&self.id, text, window, cx));
+            .map(|text| hint::below(&self.id, text, self.tooltip_shortcut.clone(), window, cx));
         let t = cx.palette();
         let disabled = self.disabled;
         let (fg, hover_bg, hover_fg) = if self.danger {
@@ -889,7 +906,10 @@ impl RenderOnce for IconButton {
             })
             .when_some(
                 self.tooltip.or(label).filter(|_| self.show_tooltip),
-                |b, text| b.tooltip(tooltip(text)),
+                |b, text| match self.tooltip_shortcut {
+                    Some(shortcut) => b.tooltip(tooltip_with_shortcut(text, shortcut)),
+                    None => b.tooltip(tooltip(text)),
+                },
             )
             .when_some(self.on_click.filter(|_| !disabled), |b, handler| {
                 b.on_click(move |event, window, cx| handler(event, window, cx))

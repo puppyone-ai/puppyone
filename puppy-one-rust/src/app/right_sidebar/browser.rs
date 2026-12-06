@@ -145,6 +145,7 @@ impl Render for BrowserPane {
                     .child(
                         div()
                             .text_size(px(theme::ty().left.meta))
+                            .line_height(px(theme::ty().right.caption_line_height))
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr("puppytwo.inspector.files")),
                     ),
@@ -174,6 +175,7 @@ impl Render for BrowserPane {
                             .min_w_0()
                             .truncate()
                             .text_size(px(theme::ty().right.code))
+                            .line_height(px(theme::ty().left.line_height))
                             .text_color(t.muted)
                             .child(display),
                     ),
