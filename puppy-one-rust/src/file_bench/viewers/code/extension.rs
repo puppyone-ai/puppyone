@@ -225,6 +225,7 @@ impl CodeExtension {
             inline_code_background: None,
             inline_code_padding: None,
             language: None,
+            placeholder: None,
         }
     }
 

@@ -445,5 +445,139 @@ fn companion_sync_preserves_read_only_maps_cursor_and_records_minimal_delta_weig
     });
 }
 
+#[gpui::test]
+fn empty_markdown_shows_upright_placeholder_and_hides_on_input_ime_and_read_only(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::ime::init(cx);
+        crate::file_bench::engines::view::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let surface = open_markdown(
+            &SurfaceRequest {
+                id: "placeholder",
+                name: "Untitled.md",
+                input: SurfaceInput::Text(""),
+                format: registry::resolve(&EditorDocument::local("Untitled.md")).format,
+                resolved_extension: None,
+                dark: true,
+                scale: Scale::Medium,
+                workspace: None,
+                file_mode: false,
+                folder: None,
+                web_source: None,
+                assets: None,
+                references: None,
+                source_kind: SourceKind::Local,
+                models: Default::default(),
+            },
+            window,
+            cx,
+        );
+        let subscription = surface.subscribe(Rc::new(|_, _| {}), cx).unwrap();
+        Host {
+            surface,
+            _subscription: subscription,
+        }
+    });
+    draw(cx);
+
+    // Empty editable Markdown shows the upright muted placeholder in Live mode.
+    host.read_with(cx, |h, cx| {
+        let view = h
+            .surface
+            .as_test_probe()
+            .unwrap()
+            .editor_view()
+            .unwrap()
+            .read(cx);
+        let ph = view
+            .surface()
+            .placeholder
+            .as_ref()
+            .expect("Markdown surface provides placeholder");
+        assert_eq!(ph.text.as_ref(), crate::localization::t("editor.text.placeholder"));
+        assert!(!ph.italic, "placeholder must render upright (non-italic)");
+    });
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_some(),
+        "empty editable Markdown must render placeholder"
+    );
+
+    // Source mode also shows the placeholder when empty.
+    host.update_in(cx, |h, w, cx| h.surface.command(HostCommand::Source, w, cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_some(),
+        "empty Markdown in Source mode must render placeholder"
+    );
+    host.update_in(cx, |h, w, cx| h.surface.command(HostCommand::Source, w, cx));
+    draw(cx);
+
+    // Read-only empty Markdown must not invite editing.
+    host.update_in(cx, |h, w, cx| {
+        h.surface.apply(true, true, Scale::Medium, w, cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_none(),
+        "read-only empty Markdown must hide placeholder"
+    );
+    host.update_in(cx, |h, w, cx| {
+        h.surface.apply(false, true, Scale::Medium, w, cx);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("editor-placeholder").is_some());
+
+    // IME preedit hides the placeholder on the first marked keystroke, and clearing restores it.
+    host.update_in(cx, |h, w, cx| {
+        h.surface
+            .as_test_probe()
+            .unwrap()
+            .editor_view()
+            .unwrap()
+            .update(cx, |v, cx| {
+                v.focus(w, cx);
+                v.replace_and_mark_text_in_range(None, "nihao", None, w, cx);
+            });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_none(),
+        "IME preedit must hide placeholder immediately"
+    );
+    host.update_in(cx, |h, w, cx| {
+        h.surface
+            .as_test_probe()
+            .unwrap()
+            .editor_view()
+            .unwrap()
+            .update(cx, |v, cx| {
+                v.replace_text_in_range(None, "", w, cx);
+            });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_some(),
+        "cancelling IME back to empty doc must restore placeholder"
+    );
+
+    // Direct text input hides the placeholder, and replacing with empty restores it.
+    cx.simulate_input("Hello");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_none(),
+        "typing text must hide placeholder"
+    );
+    host.update_in(cx, |h, w, cx| h.surface.replace_text("", w, cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("editor-placeholder").is_some(),
+        "clearing text must restore placeholder"
+    );
+}
+
 #[path = "viewer_companion_tests.rs"]
 mod companion;

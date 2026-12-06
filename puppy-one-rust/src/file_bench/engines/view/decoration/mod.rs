@@ -106,6 +106,14 @@ impl Block {
     }
 }
 
+/// Placeholder text drawn on line 0 when the document is empty and editable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placeholder {
+    pub text: SharedString,
+    pub color: Rgba,
+    pub italic: bool,
+}
+
 /// Scrollport-level presentation.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surface {
@@ -132,6 +140,8 @@ pub struct Surface {
     /// The content's language (the surface's `lang`), which picks the
     /// script fallback faces of its text; `None` follows the interface.
     pub language: Option<SharedString>,
+    /// Placeholder drawn on line 0 when the document is empty and editable.
+    pub placeholder: Option<Placeholder>,
 }
 
 /// `text-decoration` in a dotted or dashed style: 1px segments `dash` long,

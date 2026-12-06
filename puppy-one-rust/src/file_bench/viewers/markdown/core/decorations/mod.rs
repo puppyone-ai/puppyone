@@ -30,7 +30,7 @@ use crate::file_bench::{
     registry::DocumentAssets,
     engines::text::buffer::Buffer,
     engines::view::{
-        decoration::{Block, Decorations, Surface},
+        decoration::{Block, Decorations, Placeholder, Surface},
         widget::{BlockId, BlockIdRegistry, BlockWidget},
     },
 };
@@ -76,6 +76,11 @@ pub fn surface(theme: &MarkdownTheme) -> Surface {
         // `.cm-md-syntax-link` has no text decoration.
         link_plain: true,
         language: s.language.clone(),
+        placeholder: Some(Placeholder {
+            text: crate::localization::t("editor.text.placeholder").into(),
+            color: theme.inline.markup_color,
+            italic: false,
+        }),
     }
 }
 

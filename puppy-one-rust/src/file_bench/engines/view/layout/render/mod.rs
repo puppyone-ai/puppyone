@@ -568,6 +568,38 @@ impl RenderCx<'_> {
         label.child(text.clone()).into_any_element()
     }
 
+    /// Non-source placeholder on an empty editable document's first line,
+    /// sharing the line's baseline and clipped to the text column.
+    fn placeholder(
+        &mut self,
+        rect: Rect,
+        text: &SharedString,
+        style: &TextStyle,
+        block_top: f32,
+    ) -> AnyElement {
+        let (a, d) = self.primary_metrics(style);
+        let metrics = TextMetrics {
+            rows: 1,
+            ascent: a,
+            descent: d,
+            end: 0.,
+        };
+        let row_top = rect.y + (rect.height - style.line_height_px()) / 2.;
+        let top = self.baseline_top(style, metrics, block_top, block_top + row_top);
+        let mut label = div()
+            .debug_selector(|| "editor-placeholder".to_owned())
+            .absolute()
+            .left(px(rect.x))
+            .top(px(top))
+            .w(px(rect.width))
+            .overflow_hidden()
+            .flex()
+            .justify_start()
+            .whitespace_nowrap();
+        style.apply_for(label.style(), self.language());
+        label.child(text.clone()).into_any_element()
+    }
+
     /// A box decoration (background, border, polygon) or label.
     pub fn paint(&mut self, paint: &Paint, block_top: f32) -> AnyElement {
         match paint {
@@ -1047,6 +1079,26 @@ impl RenderCx<'_> {
             }
         }
         line = line.child(text);
+        if source.start == 0
+            && source.end == 0
+            && self.doc.len() == 0
+            && !state.read_only
+            && embed.is_none()
+            && let Some(placeholder) = self.decorations.surface().placeholder.clone()
+            && !placeholder.text.is_empty()
+        {
+            let placeholder_style = TextStyle {
+                color: placeholder.color,
+                italic: placeholder.italic,
+                ..style.text.clone()
+            };
+            line = line.child(self.placeholder(
+                Rect::new(x, y, column, style.text.line_height_px()),
+                &placeholder.text,
+                &placeholder_style,
+                top,
+            ));
+        }
         if let Some((placed, _)) = embed {
             line = line.child(placed);
         }
