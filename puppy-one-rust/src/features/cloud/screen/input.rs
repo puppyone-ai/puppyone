@@ -1,11 +1,18 @@
-//! Aspect-fit screen geometry and GPUI keyboard/mouse translation to X11
-//! keysyms and RFB button masks (`RFC 6143` §7.5.4–7.5.5).
-use super::rfb::RfbCommand;
+//! Aspect-fit screen geometry, GPUI keyboard/mouse translation to X11 keysyms
+//! & button masks, and pointer-move coalescing.
+use super::transport::ScreenCommand;
 use gpui::{Bounds, Keystroke, Modifiers, MouseButton, Pixels, Point};
+use std::time::{Duration, Instant};
 
 pub(super) const XK_SHIFT_L: u32 = 0xffe1;
 pub(super) const XK_CONTROL_L: u32 = 0xffe3;
 pub(super) const XK_ALT_L: u32 = 0xffe9;
+
+/// Cap passive hover pointer updates to ~60Hz so high-refresh macOS trackpads
+/// do not flood the upstream channel with redundant pointer messages.
+const HOVER_MOVE_INTERVAL: Duration = Duration::from_millis(16);
+/// Keep active drag motion crisp at ~120Hz while still avoiding bursts.
+const DRAG_MOVE_INTERVAL: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct FitRect {
@@ -64,11 +71,13 @@ pub(super) fn button_bit(button: MouseButton) -> Option<u8> {
     }
 }
 
-/// Tracks depressed modifier/key state so focus loss cleanly releases held keys.
+/// Tracks depressed modifier/key state and pointer pacing so focus loss cleanly
+/// releases held keys and high-DPI pointer motion stays responsive without flooding.
 #[derive(Default)]
 pub(super) struct InputState {
     pub buttons: u8,
     pub last_pos: (u16, u16),
+    pub last_move_sent: Option<Instant>,
     pub shift: bool,
     pub control: bool,
     pub alt: bool,
@@ -78,7 +87,28 @@ pub(super) struct InputState {
 }
 
 impl InputState {
-    pub fn sync_modifiers(&mut self, m: Modifiers, out: &mut Vec<RfbCommand>) {
+    /// Returns true if enough time has elapsed since the previous pointer move
+    /// to emit a new wire packet; always allows moves under unit tests.
+    pub fn should_send_move(&mut self, now: Instant) -> bool {
+        if cfg!(test) {
+            self.last_move_sent = Some(now);
+            return true;
+        }
+        let interval = if self.buttons != 0 {
+            DRAG_MOVE_INTERVAL
+        } else {
+            HOVER_MOVE_INTERVAL
+        };
+        if let Some(prev) = self.last_move_sent
+            && now.saturating_duration_since(prev) < interval
+        {
+            return false;
+        }
+        self.last_move_sent = Some(now);
+        true
+    }
+
+    pub fn sync_modifiers(&mut self, m: Modifiers, out: &mut Vec<ScreenCommand>) {
         for (held, next, sym) in [
             (&mut self.shift, m.shift, XK_SHIFT_L),
             (&mut self.control, m.control, XK_CONTROL_L),
@@ -86,7 +116,7 @@ impl InputState {
         ] {
             if *held != next {
                 *held = next;
-                out.push(RfbCommand::Key {
+                out.push(ScreenCommand::Key {
                     down: next,
                     keysym: sym,
                 });
@@ -94,7 +124,7 @@ impl InputState {
         }
     }
 
-    pub fn key_down(&mut self, stroke: &Keystroke) -> Vec<RfbCommand> {
+    pub fn key_down(&mut self, stroke: &Keystroke) -> Vec<ScreenCommand> {
         let mut out = Vec::new();
         self.sync_modifiers(stroke.modifiers, &mut out);
         if let Some(sym) = keysym_for_stroke(stroke) {
@@ -103,7 +133,7 @@ impl InputState {
             } else {
                 self.held_keys.push((stroke.key.clone(), sym));
             }
-            out.push(RfbCommand::Key {
+            out.push(ScreenCommand::Key {
                 down: true,
                 keysym: sym,
             });
@@ -111,7 +141,7 @@ impl InputState {
         out
     }
 
-    pub fn key_up(&mut self, stroke: &Keystroke) -> Vec<RfbCommand> {
+    pub fn key_up(&mut self, stroke: &Keystroke) -> Vec<ScreenCommand> {
         let mut out = Vec::new();
         let sym = if let Some(idx) = self.held_keys.iter().position(|(k, _)| *k == stroke.key) {
             Some(self.held_keys.remove(idx).1)
@@ -119,7 +149,7 @@ impl InputState {
             keysym_for_stroke(stroke)
         };
         if let Some(sym) = sym {
-            out.push(RfbCommand::Key {
+            out.push(ScreenCommand::Key {
                 down: false,
                 keysym: sym,
             });
@@ -128,10 +158,10 @@ impl InputState {
         out
     }
 
-    pub fn release_all(&mut self) -> Vec<RfbCommand> {
+    pub fn release_all(&mut self) -> Vec<ScreenCommand> {
         let mut out = Vec::new();
         for (_, sym) in self.held_keys.drain(..).rev() {
-            out.push(RfbCommand::Key {
+            out.push(ScreenCommand::Key {
                 down: false,
                 keysym: sym,
             });
@@ -140,8 +170,9 @@ impl InputState {
         if self.buttons != 0 {
             self.buttons = 0;
             let (x, y) = self.last_pos;
-            out.push(RfbCommand::Pointer { mask: 0, x, y });
+            out.push(ScreenCommand::Pointer { mask: 0, x, y });
         }
+        self.last_move_sent = None;
         out
     }
 }
@@ -150,7 +181,6 @@ pub(super) fn keysym_for_stroke(stroke: &Keystroke) -> Option<u32> {
     if let Some(special) = named_keysym(stroke.key.as_str()) {
         return Some(special);
     }
-    // Prefer `key_char` for printable characters when Ctrl/Alt are not held so shifted symbols match layout.
     if !stroke.modifiers.control
         && !stroke.modifiers.alt
         && let Some(text) = stroke.key_char.as_deref()
@@ -262,7 +292,6 @@ mod tests {
                 height: px(1000.),
             },
         };
-        // 1920x1080 inside 1000x1000 -> 1000x562.5 centered at y = 218.75.
         let fit = fit_rect(1000., 1000., 1920, 1080).unwrap();
         assert!((fit.width - 1000.).abs() < 0.01);
         assert!((fit.height - 562.5).abs() < 0.01);
@@ -297,11 +326,11 @@ mod tests {
         assert_eq!(
             cmds,
             vec![
-                RfbCommand::Key {
+                ScreenCommand::Key {
                     down: true,
                     keysym: XK_SHIFT_L
                 },
-                RfbCommand::Key {
+                ScreenCommand::Key {
                     down: true,
                     keysym: u32::from(b'A')
                 },
@@ -313,15 +342,15 @@ mod tests {
         assert_eq!(
             released,
             vec![
-                RfbCommand::Key {
+                ScreenCommand::Key {
                     down: false,
                     keysym: u32::from(b'A')
                 },
-                RfbCommand::Key {
+                ScreenCommand::Key {
                     down: false,
                     keysym: XK_SHIFT_L
                 },
-                RfbCommand::Pointer {
+                ScreenCommand::Pointer {
                     mask: 0,
                     x: 10,
                     y: 20

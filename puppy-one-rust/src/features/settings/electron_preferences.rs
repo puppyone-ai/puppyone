@@ -483,6 +483,11 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         // The product has no such experiment.
         hidden_header: true,
         home_space_layout: Default::default(),
+        left_sidebar_layout: Default::default(),
+        left_sidebar_hide_computer_logo: false,
+        left_sidebar_section_preview_cap: true,
+        left_sidebar_rail_two_line: false,
+        left_sidebar_grid_two_line: false,
         left_sidebar_card_mark: Default::default(),
         hide_home_view_controls: true,
         start_with_agent: false,

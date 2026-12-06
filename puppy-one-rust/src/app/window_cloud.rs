@@ -622,6 +622,12 @@ impl WindowCloud {
     pub fn screen_shown(&self, cx: &App) -> bool {
         self.screen.read(cx).is_shown(cx)
     }
+    pub fn screen_expanded(&self, cx: &App) -> bool {
+        self.screen.read(cx).is_expanded()
+    }
+    pub fn set_screen_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        self.screen.update(cx, |s, cx| s.set_expanded(expanded, cx));
+    }
     pub fn screen_interactive(&self, cx: &App) -> bool {
         self.screen.read(cx).is_interactive(cx)
     }

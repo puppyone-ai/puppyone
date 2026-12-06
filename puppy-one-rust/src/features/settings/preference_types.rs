@@ -173,6 +173,28 @@ impl SetupSuggestions {
     }
 }
 
+/// Experimental ADE View left-sidebar layout strategy:
+/// routes the left sidebar's arrangement while preserving every existing Agent
+/// brand mark, retro computer silhouette, theme token, and session workflow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftSidebarLayout {
+    /// Existing default: computer tree with vertical indent guides and Spaces.
+    #[default]
+    Default,
+    /// Scheme H: vertical computer rail on the left + flat chat list on the right.
+    ComputerRail,
+    /// Scheme I: top 2-column computer tile grid + selected computer's chat list below.
+    ComputerGrid,
+    /// Scheme E: clean computer sections without vertical guides, showing up to
+    /// 3 chats per section with an inline "More" toggle.
+    MachineSections,
+    /// Scheme E2: clean computer sections with two-line chat rows
+    /// (leading dot + title on line 1; provider logo, status, and time on line 2).
+    #[serde(alias = "machine_devin")]
+    TwoLine,
+}
+
 /// Experimental left-sidebar multi-session card mark (`ade-card-marks/v1.html`):
 /// how a card containing multiple split chats renders its leading 16×16 mark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +239,21 @@ pub struct Experimental {
     pub hidden_header: bool,
     /// Native only: experimental Home Space switching style (Classic / Arc / Tabs).
     pub home_space_layout: HomeSpaceLayout,
+    /// Native only: experimental ADE View left-sidebar layout routing
+    /// (`Default` tree, `ComputerRail`, `ComputerGrid`, `MachineSections`, or `TwoLine`).
+    pub left_sidebar_layout: LeftSidebarLayout,
+    /// Native only: hide computer logos on computer headings in
+    /// `MachineSections` and `TwoLine` layouts for a quieter sidebar.
+    pub left_sidebar_hide_computer_logo: bool,
+    /// Native only: cap each computer section to 3 preview chats + "More (N)"
+    /// in `MachineSections` and `TwoLine` layouts (default: true).
+    pub left_sidebar_section_preview_cap: bool,
+    /// Native only: use two-line chat rows inside `ComputerRail` when filtered
+    /// to a single computer (default: false = single-line).
+    pub left_sidebar_rail_two_line: bool,
+    /// Native only: use two-line chat rows below the top computer grid in
+    /// `ComputerGrid` layout (default: false = single-line).
+    pub left_sidebar_grid_two_line: bool,
     /// Native only: how multi-session cards in ADE View's left sidebar mark
     /// their split layout (`ade-card-marks/v1.html`: Scheme D split minimap
     /// default, Scheme A corner badge).
@@ -247,6 +284,11 @@ impl Default for Experimental {
             editor_tabs_in_header: false,
             hidden_header: true,
             home_space_layout: HomeSpaceLayout::Arc,
+            left_sidebar_layout: LeftSidebarLayout::Default,
+            left_sidebar_hide_computer_logo: false,
+            left_sidebar_section_preview_cap: true,
+            left_sidebar_rail_two_line: false,
+            left_sidebar_grid_two_line: false,
             left_sidebar_card_mark: LeftSidebarCardMark::Minimap,
             hide_home_view_controls: true,
             start_with_agent: false,

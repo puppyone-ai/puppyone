@@ -5,7 +5,7 @@ use crate::theme;
 use gpui::{IntoElement, ParentElement, PathBuilder, Rgba, Styled, canvas, div, point, px};
 use std::f32::consts::PI;
 
-pub(super) fn screen_glyph(
+pub(in crate::features::cloud::screen) fn screen_glyph(
     width: f32,
     height: f32,
     stroke: Rgba,

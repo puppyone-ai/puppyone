@@ -48,6 +48,10 @@ pub const RESOLUTION_PRESETS: &[(u16, u16, &str)] = &[
 pub const STAGE_BEZEL: f32 = 12.;
 /// Vertical room reserved below the black bezel band for the restrained toolbar.
 pub const STAGE_BOTTOM_RESERVE: f32 = 44.;
+/// Margins for the full-window expanded lightbox modal.
+pub const MODAL_PAD_X: f32 = 44.;
+pub const MODAL_PAD_TOP: f32 = 52.;
+pub const MODAL_PAD_BOTTOM: f32 = 60.;
 /// Sharp inner display corners so zero desktop pixels are clipped.
 pub const STAGE_RADIUS: f32 = 0.;
 
@@ -59,6 +63,16 @@ pub fn bezel_rect(stage: Rect, display: Rect) -> Rect {
         stage.y,
         stage.w,
         (display.h + 2. * STAGE_BEZEL).min(stage.h),
+    )
+}
+
+/// Tight pure-black monitor bezel around `display` in expanded fullscreen modal mode.
+pub fn modal_bezel_rect(display: Rect) -> Rect {
+    Rect::new(
+        (display.x - STAGE_BEZEL).round(),
+        (display.y - STAGE_BEZEL).round(),
+        (display.w + 2. * STAGE_BEZEL).round(),
+        (display.h + 2. * STAGE_BEZEL).round(),
     )
 }
 
@@ -94,6 +108,28 @@ pub fn on_stage(stage: Rect, aspect: f32) -> Rect {
     )
 }
 
+/// Centered enlarged viewport inside the full-window lightbox modal, leaving
+/// clean room for the top-right `×` close button, pure-black bezel, and bottom toolbar.
+pub fn on_stage_modal(window: Rect, aspect: f32) -> Rect {
+    let side = MODAL_PAD_X + STAGE_BEZEL;
+    let top = MODAL_PAD_TOP + STAGE_BEZEL;
+    let bottom = MODAL_PAD_BOTTOM + STAGE_BEZEL;
+    let (room_w, room_h) = ((window.w - 2. * side).max(1.), (window.h - top - bottom).max(1.));
+    let (w, h) = if room_h / room_w > aspect {
+        (room_w, room_w * aspect)
+    } else {
+        (room_h / aspect, room_h)
+    };
+    let total_block_h = h + 2. * STAGE_BEZEL + STAGE_BOTTOM_RESERVE;
+    let block_y = window.y + ((window.h - total_block_h) / 2.).max(MODAL_PAD_TOP - STAGE_BEZEL);
+    Rect::new(
+        (window.x + (window.w - w) / 2.).round(),
+        (block_y + STAGE_BEZEL).round(),
+        w.round(),
+        h.round(),
+    )
+}
+
 /// Where the screen belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -117,7 +153,14 @@ impl Pose {
     /// Where `place` puts the screen on the main area at `stage`, the
     /// desktop at `aspect`.
     pub fn at(place: Place, stage: Rect, aspect: f32) -> Self {
-        let open = on_stage(stage, aspect);
+        Self::at_rect(place, on_stage(stage, aspect))
+    }
+
+    pub fn at_modal(place: Place, window: Rect, aspect: f32) -> Self {
+        Self::at_rect(place, on_stage_modal(window, aspect))
+    }
+
+    fn at_rect(place: Place, open: Rect) -> Self {
         match place {
             Place::Stage => Self {
                 rect: open,
@@ -271,7 +314,6 @@ mod tests {
         assert_eq!(shown.pose, away);
         assert!(!shown.moving);
 
-        // Opening: the first frame still shows it closed, then it grows in.
         let stage = Pose::at(Place::Stage, STAGE, 0.625);
         let first = motion.frame(Place::Stage, stage, true, start);
         assert_eq!(first.pose, away);
@@ -285,7 +327,6 @@ mod tests {
         assert!(mid.pose.rect.w > away.rect.w && mid.pose.rect.w < stage.rect.w);
         assert!(mid.pose.opacity > 0. && mid.pose.opacity < 1.);
 
-        // Closing half way: it turns back from where it is.
         let back = motion.frame(Place::Away, away, true, at);
         assert_eq!(back.pose, mid.pose);
         for _ in 0..40 {
@@ -311,7 +352,6 @@ mod tests {
 
     #[test]
     fn the_main_area_shows_all_of_the_picture_centred() {
-        // A 4:3 picture on a 16:10 screen shows all of it, centred.
         let stage = Pose::at(Place::Stage, STAGE, 0.625);
         let whole = stage.picture(1200, 900).unwrap();
         assert_eq!(whole.h, stage.rect.h);
@@ -322,8 +362,6 @@ mod tests {
 
     #[test]
     fn the_open_screen_keeps_its_shape_and_margin_whatever_the_window() {
-        // Wide, tall and square stages: always 16:10, horizontally centred,
-        // aligned snugly to the top margin, leaving bottom space for controls.
         for stage in [
             STAGE,
             Rect::new(260., 40., 700., 900.),
@@ -349,7 +387,6 @@ mod tests {
                 (left - STAGE_BEZEL).abs() <= 0.5 || (bottom - STAGE_BOTTOM_RESERVE).abs() <= 0.5
             );
         }
-        // The desktop's own shape wins when the server keeps one (including tall).
         assert_eq!(aspect(Some((1024, 768))), 0.75);
         assert_eq!(aspect(Some((1280, 800))), 0.625);
         assert!((aspect(Some((900, 1200))) - 1.3333).abs() < 0.001);

@@ -20,6 +20,7 @@ impl ContextDrawer {
     /// installs the desktop profile in place while preserving workspace files.
     pub(super) fn render_screen_activation(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
+        let ty = theme::ty();
         let screen = self.context.cloud_screen.read(cx);
         let has_target = screen.has_target();
         let activating = screen.is_installing_screen();
@@ -85,8 +86,8 @@ impl ContextDrawer {
                 div()
                     .max_w(px(280.))
                     .text_center()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_size(px(ty.right.content))
+                    .line_height(px(ty.right.control_line_height))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
                     .child(title),
@@ -95,8 +96,8 @@ impl ContextDrawer {
                 div()
                     .max_w(px(300.))
                     .text_center()
-                    .text_size(px(12.5))
-                    .line_height(px(19.))
+                    .text_size(px(ty.right.meta))
+                    .line_height(px(ty.right.meta_line_height))
                     .text_color(t.muted)
                     .child(detail),
             );
@@ -146,8 +147,8 @@ impl ContextDrawer {
                     .max_w(px(300.))
                     .pt(px(2.))
                     .text_center()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
+                    .text_size(px(ty.right.caption))
+                    .line_height(px(ty.right.caption_line_height))
                     .text_color(t.danger)
                     .child(err_msg),
             );

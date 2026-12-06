@@ -448,7 +448,10 @@ impl Render for ContextDrawer {
             },
             Surface::Browser => self.browser.clone().into_any_element(),
             Surface::Screen => {
-                if self.screen_live_available(cx) {
+                if self.screen_live_available(cx)
+                    || (self.screen_tab_available(cx)
+                        && !self.context.cloud_screen.read(cx).has_target())
+                {
                     self.context.cloud_screen.clone().into_any_element()
                 } else if self.screen_tab_available(cx) {
                     self.render_screen_activation(cx)

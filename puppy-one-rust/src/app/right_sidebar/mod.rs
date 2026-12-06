@@ -496,8 +496,16 @@ impl RightSidebar {
         if !self.is_agent_shell() {
             return;
         }
-        let wants_screen =
-            !self.home_visible && self.shows(Surface::Screen, cx) && self.screen_live_available(cx);
+        let connecting_cloud = !self.home_visible
+            && self.shows(Surface::Screen, cx)
+            && self.screen_tab_available(cx)
+            && !self.context.cloud_screen.read(cx).has_target();
+        self.context
+            .cloud_screen
+            .update(cx, |s, cx| s.set_pending_cloud_project(connecting_cloud, cx));
+        let wants_screen = !self.home_visible
+            && self.shows(Surface::Screen, cx)
+            && (self.screen_live_available(cx) || connecting_cloud);
         let screen = self.context.cloud_screen.read(cx);
         if wants_screen {
             if !screen.is_shown(cx) {

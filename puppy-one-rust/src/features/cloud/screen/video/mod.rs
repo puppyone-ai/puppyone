@@ -1,0 +1,145 @@
+//! Display surface abstraction decoupling GPU presentation and screenshot capture
+//! from whether frames arrived as CPU BGRA8 buffers (accelerated RFB) or macOS
+//! hardware VideoToolbox `CVPixelBuffer`s (WebRTC H.264 zero-copy Metal path).
+#[cfg(target_os = "macos")]
+pub(super) mod videotoolbox;
+
+use super::transport::{FramePayload, ScreenFrame};
+use crate::geometry::Rect;
+use gpui::{App, Bounds, Canvas, Corners, RenderImage, canvas, point, px, size};
+use image::{Frame as ImageFrame, RgbaImage};
+use std::sync::Arc;
+
+/// A painted video surface ready for GPUI rendering and PNG snapshot capture.
+#[derive(Clone)]
+pub(super) enum ScreenSurface {
+    /// CPU-decoded BGRA8 GPU texture (accelerated RFB / software fallback).
+    Cpu {
+        image: Arc<RenderImage>,
+        dims: (u32, u32),
+    },
+    /// Zero-copy macOS VideoToolbox IOSurface-backed NV12 `CVPixelBuffer`
+    /// painted directly by GPUI's Metal YCbCr shader (`window.paint_surface`).
+    #[cfg(target_os = "macos")]
+    Hardware(videotoolbox::HardwarePixelBuffer),
+}
+
+impl ScreenSurface {
+    pub fn from_payload(payload: FramePayload) -> Option<Self> {
+        match payload {
+            FramePayload::Cpu(frame) => Self::from_bgra_frame(frame),
+            #[cfg(target_os = "macos")]
+            FramePayload::Hardware(buf) => Some(Self::Hardware(buf)),
+        }
+    }
+
+    pub fn from_bgra_frame(frame: ScreenFrame) -> Option<Self> {
+        let dims = (frame.width, frame.height);
+        let rgba = RgbaImage::from_raw(frame.width, frame.height, frame.bgra)?;
+        Some(Self::Cpu {
+            image: Arc::new(RenderImage::new(vec![ImageFrame::new(rgba)])),
+            dims,
+        })
+    }
+
+    pub fn dims(&self) -> (u32, u32) {
+        match self {
+            Self::Cpu { dims, .. } => *dims,
+            #[cfg(target_os = "macos")]
+            Self::Hardware(buf) => buf.dims(),
+        }
+    }
+
+    pub fn preview_render_image(&self) -> Option<(Arc<RenderImage>, (u32, u32))> {
+        match self {
+            Self::Cpu { image, dims } => Some((image.clone(), *dims)),
+            #[cfg(target_os = "macos")]
+            Self::Hardware(buf) => {
+                let pb = buf.pixel_buffer();
+                let (w, h, bgra) = videotoolbox::pixel_buffer_to_pixels(&pb, true)?;
+                let img = RgbaImage::from_raw(w, h, bgra)?;
+                Some((Arc::new(RenderImage::new(vec![ImageFrame::new(img)])), (w, h)))
+            }
+        }
+    }
+
+    pub fn drop_gpu_resources(self, cx: &mut App) {
+        match self {
+            Self::Cpu { image, .. } => cx.drop_image(image, None),
+            #[cfg(target_os = "macos")]
+            Self::Hardware(_) => {}
+        }
+    }
+
+    /// Encodes the current frame as standard RGBA PNG bytes for clipboard copy.
+    pub fn encode_png(&self) -> Option<Vec<u8>> {
+        let (w, h, rgba) = match self {
+            Self::Cpu { image, dims: (w, h) } => {
+                let bgra = image.as_bytes(0)?;
+                let expected = (*w as usize).saturating_mul(*h as usize).saturating_mul(4);
+                if expected == 0 || bgra.len() < expected {
+                    return None;
+                }
+                let mut rgba = bgra[..expected].to_vec();
+                for pixel in rgba.chunks_exact_mut(4) {
+                    pixel.swap(0, 2); // BGRA -> RGBA
+                    pixel[3] = 0xff;
+                }
+                (*w, *h, rgba)
+            }
+            #[cfg(target_os = "macos")]
+            Self::Hardware(buf) => {
+                let pb = buf.pixel_buffer();
+                videotoolbox::pixel_buffer_to_pixels(&pb, false)?
+            }
+        };
+        let img = RgbaImage::from_raw(w, h, rgba)?;
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .ok()?;
+        Some(encoded.into_inner())
+    }
+
+    /// Paints the surface into `picture` (window coordinates) inside the element at `rect`.
+    pub fn paint(&self, rect: Rect, picture: Rect, radius: f32) -> Canvas<()> {
+        let offset = point(px(picture.x - rect.x), px(picture.y - rect.y));
+        let extent = size(px(picture.w), px(picture.h));
+        match self {
+            Self::Cpu { image, .. } => {
+                let image = image.clone();
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let picture = Bounds {
+                            origin: bounds.origin + offset,
+                            size: extent,
+                        };
+                        let _ = window.paint_image(
+                            bounds,
+                            picture,
+                            Corners::all(px(radius)),
+                            image,
+                            0,
+                            false,
+                        );
+                    },
+                )
+            }
+            #[cfg(target_os = "macos")]
+            Self::Hardware(buf) => {
+                let pixel_buffer = buf.pixel_buffer();
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let picture = Bounds {
+                            origin: bounds.origin + offset,
+                            size: extent,
+                        };
+                        window.paint_surface(picture, pixel_buffer.clone());
+                    },
+                )
+            }
+        }
+    }
+}

@@ -1569,3 +1569,90 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_none());
     hold_open.store(false, Ordering::Release);
 }
+
+#[gpui::test]
+fn ade_screen_tab_mounts_monitor_stage_immediately_while_cloud_connecting(
+    cx: &mut TestAppContext,
+) {
+    let hold_open = Arc::new(AtomicBool::new(true));
+    let hold_ws = hold_open.clone();
+    let api: Responder = Arc::new(|req| {
+        let path = req.path.as_str();
+        Ok(if path.ends_with("/workbench/screen/session") {
+            json!({
+                "ticket": "tok-connecting",
+                "protocol": "puppyone.screen.v1",
+                "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                "transport": "vnc",
+            })
+        } else if path.ends_with("/repository-context") {
+            repository_context_json()
+        } else if path.ends_with("/workbench/files") {
+            json!({"entries": [{"name": "cloud.md", "kind": "file", "size": 5}]})
+        } else if path.ends_with("/workbench") {
+            json!({
+                "workspace": {
+                    "id": "ws-a",
+                    "project_id": "project-a",
+                    "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                    "state": "running",
+                    "target_ref": "refs/heads/main",
+                    "sandbox": sandbox_json(true, true, true),
+                }
+            })
+        } else {
+            json!({})
+        })
+    });
+    let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        let (client_sock, server_sock) = ScreenSocket::pair();
+        spawn_rfb_frame_server(server_sock, hold_ws.clone());
+        Ok(client_sock)
+    });
+
+    let (view, cx) = open_cloud_project_window(cx, true, api, screen_ws);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+
+    // Open Screen tab, then simulate cold-connecting Cloud Computer (target not yet attached).
+    let screen_tab = cx
+        .debug_bounds("inspector-tab-screen")
+        .expect("Screen tab visible beside Files");
+    cx.simulate_click(screen_tab.center(), Modifiers::none());
+    draw(cx);
+    view.update(cx, |s, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.set_screen_target(None, cx));
+    });
+    draw(cx);
+
+    // Must mount the full physical monitor chassis + connecting glass + toolbar on Frame 0,
+    // NEVER the old centered "Connecting to Cloud Computer" placeholder page.
+    assert!(
+        cx.debug_bounds("inspector-screen-activate").is_none(),
+        "connecting Cloud Computer must not render the placeholder activation card"
+    );
+    assert!(
+        cx.debug_bounds("cloud-screen-bezel").is_some(),
+        "monitor bezel must be prepared immediately while connecting"
+    );
+    assert!(
+        cx.debug_bounds("cloud-screen-live").is_some(),
+        "monitor screen glass must be mounted immediately while connecting"
+    );
+    assert!(
+        cx.debug_bounds("cloud-screen-connecting").is_some(),
+        "screen glass must display Connecting to this computer"
+    );
+    assert!(
+        cx.debug_bounds("cloud-screen-toolbar").is_some(),
+        "monitor hardware control strip must be mounted immediately while connecting"
+    );
+    hold_open.store(false, Ordering::Release);
+}

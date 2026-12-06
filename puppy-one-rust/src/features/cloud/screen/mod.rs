@@ -6,12 +6,11 @@
 //! In Computer Mode the same screen shows a computer on this computer
 //! (`DesktopLocalComputerWorkspace`): its desktop's display over loopback
 //! VNC, or what keeps it from showing — asleep, starting, or no desktop yet.
-mod glyph;
-mod keys;
-mod motion;
-mod rfb;
+mod input;
 mod session;
-mod stage;
+mod transport;
+mod ui;
+mod video;
 
 use crate::{
     cloud::auth::Cancellation,
@@ -30,15 +29,18 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
-use keys::{InputState, map_pointer};
-use motion::{Place, Pose, ScreenMotion, Shown};
-use rfb::RfbCommand;
-pub use stage::ScreenState;
+use input::{InputState, map_pointer};
 use std::{
-    cell::RefCell,
-    sync::Arc,
+    cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
+use transport::ScreenCommand;
+pub use ui::ScreenState;
+use ui::{
+    glyph,
+    motion::{self, Place, Pose, ScreenMotion, Shown},
+};
+use video::ScreenSurface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudScreenEvent {
@@ -55,6 +57,13 @@ pub(super) enum StreamPhase {
     Connected,
     Asleep,
     Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ActiveTransport {
+    WebRtc,
+    Rfb,
+    LocalVnc,
 }
 
 /// The screen's place in one frame of the window.
@@ -87,8 +96,23 @@ pub struct CloudScreen {
     local_path: Option<std::path::PathBuf>,
     local: Option<Record>,
     sandbox: CloudSandbox,
+    /// True while the ADE Screen tab is active on a Cloud Computer whose
+    /// `SandboxTarget` has not finished connecting yet — keeps the physical
+    /// monitor bezel + dark glass + toolbar mounted from Frame 0.
+    pending_cloud_project: bool,
     shown: bool,
+    /// Full-window lightbox modal state (enlarged screen with top-right `×`).
+    expanded: bool,
     interactive: bool,
+    /// Active transport and rolling FPS / bitrate / loss telemetry for diagnostics.
+    transport: Option<ActiveTransport>,
+    fallback_note: Option<&'static str>,
+    stream_stats: transport::StreamStats,
+    fps_window_start: Instant,
+    fps_frames: u32,
+    fps: u32,
+    /// Exact last painted display viewport in window coordinates (docked or modal).
+    live_display_rect: Cell<Option<Rect>>,
     /// The Agent at work in this computer now, by name.
     operator: Option<SharedString>,
     /// Sampled once per painted frame by the window (`ScreenMotion`).
@@ -101,14 +125,16 @@ pub struct CloudScreen {
     reconnect_delay: Duration,
     session_task: Option<Task<()>>,
     stream_cancel: Option<Cancellation>,
-    command_tx: Option<async_channel::Sender<RfbCommand>>,
-    frame_image: Option<Arc<RenderImage>>,
-    frame_dims: Option<(u32, u32)>,
-    /// Remembers the remote desktop aspect while the display is asleep (VNC paused).
+    command_tx: Option<async_channel::Sender<ScreenCommand>>,
+    surface: Option<ScreenSurface>,
+    /// Remembers the remote desktop aspect while the display is asleep (stream paused).
     last_frame_dims: Option<(u32, u32)>,
-    /// User-selected desktop resolution sent via RFB `SetDesktopSize`.
-    /// Never follows window/drawer resizes automatically.
+    /// User-selected desktop resolution sent via XRandR / RFB `SetDesktopSize`.
     requested_resolution: (u16, u16),
+    /// True once the user explicitly picks a preset from `⋯`; otherwise fullscreen
+    /// modal automatically steps up to crisp `1440×900` and restores on close.
+    user_locked_resolution: bool,
+    pre_expand_resolution: Option<(u16, u16)>,
     /// Whether the low-frequency `⋯` display options menu below the screen is open.
     resolution_menu_open: bool,
     /// Local display power sleep: pauses VNC streaming while the cloud computer
@@ -145,8 +171,8 @@ impl CloudScreen {
         })
         .detach();
         cx.on_release(|s, cx| {
-            if let Some(old) = s.frame_image.take() {
-                cx.drop_image(old, None);
+            if let Some(old) = s.surface.take() {
+                old.drop_gpu_resources(cx);
             }
         })
         .detach();
@@ -161,8 +187,17 @@ impl CloudScreen {
             local_path: None,
             local: None,
             sandbox: CloudSandbox::default(),
+            pending_cloud_project: false,
             shown: false,
+            expanded: false,
             interactive: false,
+            transport: None,
+            fallback_note: None,
+            stream_stats: transport::StreamStats::default(),
+            fps_window_start: Instant::now(),
+            fps_frames: 0,
+            fps: 0,
+            live_display_rect: Cell::new(None),
             operator: None,
             motion: RefCell::default(),
             saving: false,
@@ -174,10 +209,11 @@ impl CloudScreen {
             session_task: None,
             stream_cancel: None,
             command_tx: None,
-            frame_image: None,
-            frame_dims: None,
+            surface: None,
             last_frame_dims: None,
             requested_resolution: motion::DESKTOP,
+            user_locked_resolution: false,
+            pre_expand_resolution: None,
             resolution_menu_open: false,
             display_sleeping: false,
             display_transition: None,
@@ -192,11 +228,31 @@ impl CloudScreen {
     }
 
     pub fn is_shown(&self, cx: &App) -> bool {
-        self.shown && self.entry_available(cx)
+        self.shown && (self.entry_available(cx) || self.is_connecting_cloud(cx))
     }
 
     pub fn is_interactive(&self, cx: &App) -> bool {
         self.interactive && self.is_shown(cx)
+    }
+
+    /// True while the ADE Screen tab is open for a Cloud Computer whose
+    /// `SandboxTarget` has not attached yet so the physical monitor stage stays
+    /// mounted from Frame 0 with "Connecting to this computer" on the glass.
+    pub fn is_connecting_cloud(&self, cx: &App) -> bool {
+        self.local.is_none()
+            && self.target.is_none()
+            && self.pending_cloud_project
+            && flags::cloud_screen_enabled(&self.preferences, cx)
+    }
+
+    pub fn set_pending_cloud_project(&mut self, pending: bool, cx: &mut Context<Self>) {
+        if self.pending_cloud_project == pending {
+            return;
+        }
+        let was_shown = self.is_shown(cx);
+        self.pending_cloud_project = pending;
+        self.settle_visibility(was_shown, cx);
+        cx.notify();
     }
 
     /// There is a computer screen to offer here (the Header shows its
@@ -305,6 +361,7 @@ impl CloudScreen {
         if !same {
             self.teardown_session(cx);
             self.shown = false;
+            self.expanded = false;
             self.interactive = false;
         }
         let port = |r: &Option<Record>| {
@@ -321,8 +378,9 @@ impl CloudScreen {
     }
 
     fn settle_visibility(&mut self, was_shown: bool, cx: &mut Context<Self>) {
-        if !self.entry_available(cx) {
+        if !self.entry_available(cx) && !self.is_connecting_cloud(cx) {
             self.shown = false;
+            self.expanded = false;
             self.interactive = false;
         }
         self.reconcile_stream(cx);
@@ -351,6 +409,8 @@ impl CloudScreen {
             _ => false,
         };
         let was_shown = self.is_shown(cx);
+        let handoff_from_connecting =
+            self.target.is_none() && target.is_some() && self.pending_cloud_project && self.shown;
         self.teardown_session(cx);
         self.saving = false;
         self.open_after_install = false;
@@ -361,7 +421,8 @@ impl CloudScreen {
             .unwrap_or_default();
         self.target = target;
         if !same_project {
-            self.shown = false;
+            self.shown = handoff_from_connecting;
+            self.expanded = false;
             self.interactive = false;
             self.resolution_menu_open = false;
             self.display_sleeping = false;
@@ -401,7 +462,7 @@ impl CloudScreen {
     }
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
-        if !self.entry_available(cx) {
+        if !self.entry_available(cx) && !self.is_connecting_cloud(cx) {
             return;
         }
         let changed = !self.shown;
@@ -425,6 +486,7 @@ impl CloudScreen {
             return;
         }
         self.shown = false;
+        self.expanded = false;
         self.resolution_menu_open = false;
         self.screenshot_copied = false;
         self.shutter_flash = None;
@@ -433,6 +495,87 @@ impl CloudScreen {
         self.reconcile_stream(cx);
         cx.emit(CloudScreenEvent::VisibilityChanged);
         cx.notify();
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded && self.shown
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        let next = expanded && self.shown;
+        if self.expanded == next {
+            return;
+        }
+        self.expanded = next;
+        self.resolution_menu_open = false;
+        // Fullscreen adaptive resolution: step up automatically to crisp 1440×900
+        // in fullscreen modal when the user hasn't locked a custom preset, and
+        // restore cleanly when returning to the narrow sidebar.
+        if !self.user_locked_resolution {
+            if next {
+                if self.requested_resolution == motion::DESKTOP {
+                    self.pre_expand_resolution = Some(self.requested_resolution);
+                    self.requested_resolution = (1440, 900);
+                    self.send_cmd(ScreenCommand::Resize {
+                        width: 1440,
+                        height: 900,
+                    });
+                }
+            } else if let Some((w, h)) = self.pre_expand_resolution.take() {
+                self.requested_resolution = (w, h);
+                self.send_cmd(ScreenCommand::Resize {
+                    width: w,
+                    height: h,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
+        self.set_expanded(!self.expanded, cx);
+    }
+
+    pub(super) fn transport_status_line(&self) -> String {
+        let label = match self.transport {
+            Some(ActiveTransport::WebRtc) => {
+                if cfg!(target_os = "macos") {
+                    "WebRTC H.264 · VideoToolbox"
+                } else {
+                    "WebRTC H.264"
+                }
+            }
+            Some(ActiveTransport::Rfb) => "RFB · Tight/JPEG",
+            Some(ActiveTransport::LocalVnc) => "Local VNC",
+            None => match self.phase {
+                StreamPhase::Connecting => "Connecting…",
+                StreamPhase::Asleep => "Asleep",
+                StreamPhase::Failed => "Disconnected",
+                StreamPhase::Idle | StreamPhase::Connected => "Idle",
+            },
+        };
+        if self.phase != StreamPhase::Connected {
+            return label.to_owned();
+        }
+        let mut parts = vec![label.to_owned()];
+        if self.fps > 0 {
+            parts.push(format!("{} fps", self.fps));
+        }
+        if self.transport == Some(ActiveTransport::WebRtc) {
+            if self.stream_stats.bitrate_kbps > 0 {
+                parts.push(format!(
+                    "{:.1} Mbps",
+                    f64::from(self.stream_stats.bitrate_kbps) / 1000.0
+                ));
+            }
+            if self.stream_stats.loss_permille > 0 {
+                parts.push(format!(
+                    "{:.1}% loss",
+                    f64::from(self.stream_stats.loss_permille) / 10.0
+                ));
+            }
+        }
+        parts.join(" · ")
     }
 
     pub fn take_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -451,11 +594,13 @@ impl CloudScreen {
         let width = (width & !1).clamp(320, 4096);
         let height = (height & !1).clamp(240, 4096);
         self.requested_resolution = (width, height);
+        self.user_locked_resolution = true;
+        self.pre_expand_resolution = None;
         self.resolution_menu_open = false;
         if self.display_sleeping {
             self.wake_display(cx);
         }
-        self.send_cmd(RfbCommand::Resize { width, height });
+        self.send_cmd(ScreenCommand::Resize { width, height });
         cx.notify();
     }
 
@@ -519,6 +664,9 @@ impl CloudScreen {
     /// Unified hardware monitor power button: sleeps/wakes the display, wakes a
     /// sleeping computer, turns screen streaming back on, or retries a dropped stream.
     pub fn press_power(&mut self, cx: &mut Context<Self>) {
+        if self.local.is_none() && self.target.is_none() {
+            return;
+        }
         if let Some(local) = self.local_screen(cx) {
             match local {
                 computer_mode::Screen::Asleep => {
@@ -558,10 +706,19 @@ impl CloudScreen {
         }
     }
 
+    pub(super) fn frame_dims(&self) -> Option<(u32, u32)> {
+        self.surface.as_ref().map(ScreenSurface::dims)
+    }
+
     pub fn current_resolution(&self) -> (u16, u16) {
-        self.frame_dims
+        self.frame_dims()
             .or(self.last_frame_dims)
-            .map(|(w, h)| (w.min(u32::from(u16::MAX)) as u16, h.min(u32::from(u16::MAX)) as u16))
+            .map(|(w, h)| {
+                (
+                    w.min(u32::from(u16::MAX)) as u16,
+                    h.min(u32::from(u16::MAX)) as u16,
+                )
+            })
             .unwrap_or(self.requested_resolution)
     }
 
@@ -589,7 +746,7 @@ impl CloudScreen {
             && self.streams(cx)
             && !self.display_sleeping
             && matches!(self.phase, StreamPhase::Connecting | StreamPhase::Connected)
-            && self.frame_image.is_some()
+            && self.surface.is_some()
     }
 
     /// True whenever the physical monitor chassis (pure-black bezel + viewport +
@@ -598,6 +755,9 @@ impl CloudScreen {
     /// display-sleep, machine-asleep, stream-off, or disconnected states —
     /// inactive controls simply appear dimmed and non-clickable.
     pub(super) fn surface_ready(&self, cx: &App) -> bool {
+        if self.is_connecting_cloud(cx) {
+            return true;
+        }
         if !self.entry_available(cx) {
             return false;
         }
@@ -653,7 +813,7 @@ impl CloudScreen {
     /// Where the screen is this frame over the main area at `stage`.
     /// Samples the motion, so the window calls it once per frame.
     pub fn layout(&self, stage: Rect, animate: bool, cx: &App) -> ScreenLayout {
-        let aspect = motion::aspect(self.frame_dims.or(self.last_frame_dims));
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
         let now = Instant::now();
         let ready = self.surface_ready(cx);
         let shown = if ready {
@@ -662,7 +822,11 @@ impl CloudScreen {
             } else {
                 Place::Away
             };
-            let target = Pose::at(place, stage, aspect);
+            let target = if self.expanded {
+                Pose::at_modal(place, stage, aspect)
+            } else {
+                Pose::at(place, stage, aspect)
+            };
             Some(self.motion.borrow_mut().frame(place, target, animate, now))
         } else {
             self.motion.borrow_mut().forget();
@@ -675,6 +839,7 @@ impl CloudScreen {
             .display_transition
             .is_some_and(|(_, s)| now.saturating_duration_since(s) < Duration::from_millis(280));
         let led_breathing = self.display_sleeping
+            || self.is_connecting_cloud(cx)
             || self.operator.is_some()
             || matches!(self.phase, StreamPhase::Connecting | StreamPhase::Asleep)
             || matches!(
@@ -701,6 +866,7 @@ impl CloudScreen {
         if !enabled {
             let was_shown = self.shown;
             self.shown = false;
+            self.expanded = false;
             self.interactive = false;
             self.teardown_session(cx);
             if was_shown {
@@ -771,6 +937,9 @@ impl CloudScreen {
     /// The open screen where the main area measured last (window
     /// coordinates).
     pub(super) fn screen_bounds(&self) -> Option<Rect> {
+        if let Some(rect) = self.live_display_rect.get() {
+            return Some(rect);
+        }
         let stage = self.viewport_bounds?;
         let stage = Rect::new(
             f32::from(stage.origin.x),
@@ -778,10 +947,12 @@ impl CloudScreen {
             f32::from(stage.size.width),
             f32::from(stage.size.height),
         );
-        Some(motion::on_stage(
-            stage,
-            motion::aspect(self.frame_dims.or(self.last_frame_dims)),
-        ))
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        Some(if self.expanded {
+            motion::on_stage_modal(stage, aspect)
+        } else {
+            motion::on_stage(stage, aspect)
+        })
     }
 
     /// The desktop pixel under `position`; none in the margin around it.
@@ -791,7 +962,7 @@ impl CloudScreen {
         if x < screen.x || y < screen.y || x >= screen.right() || y >= screen.bottom() {
             return None;
         }
-        let (fw, fh) = self.frame_dims?;
+        let (fw, fh) = self.frame_dims()?;
         let bounds = Bounds {
             origin: point(px(screen.x), px(screen.y)),
             size: size(px(screen.w), px(screen.h)),
@@ -934,7 +1105,7 @@ impl CloudScreen {
 
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn has_live_frame(&self) -> bool {
-        self.frame_image.is_some()
+        self.surface.is_some()
     }
 
     #[cfg(feature = "dev-capture")]
@@ -960,7 +1131,7 @@ impl CloudScreen {
 
     #[cfg(test)]
     pub fn frame_dimensions(&self) -> Option<(u32, u32)> {
-        self.frame_dims
+        self.frame_dims()
     }
 
     #[cfg(test)]
