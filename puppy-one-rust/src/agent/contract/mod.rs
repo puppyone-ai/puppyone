@@ -16,6 +16,7 @@ pub mod local_connection_schema;
 pub mod native_session_id;
 pub mod operation_error;
 pub mod protocol;
+pub mod provider_catalog;
 pub mod reference_identity;
 pub mod reference_input;
 pub mod runtime_schema;

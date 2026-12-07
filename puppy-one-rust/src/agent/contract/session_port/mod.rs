@@ -24,6 +24,10 @@ pub use artifact_policy::{
     is_ignored_directory_segment, is_ignored_workspace_artifact_path, normalize_artifact_rel_path,
     policy_for_artifact_kind, policy_for_path, policy_for_url,
 };
+pub use crate::agent::contract::provider_catalog::{
+    CANONICAL_PROVIDERS, CanonicalProvider, ProviderBillingMode, canonical_display_name,
+    canonical_icon_key, is_billed_provider, lookup_provider, provider_billing_mode,
+};
 pub use capabilities::{
     AttachmentCapabilities, CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES,
     DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind, ProviderCapability,

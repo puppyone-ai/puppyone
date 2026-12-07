@@ -202,7 +202,7 @@ def code(path):
 agent_concrete = {'runtimes', 'tooling', 'storage', 'protocols', 'security', 'transports'}
 for path in (root / 'src/agent').rglob('*.rs'):
     rel = path.relative_to(root / 'src/agent')
-    if fixture(path) or rel.parts[0] in agent_concrete or rel.as_posix() == 'host/create_agent_runtime_host.rs':
+    if fixture(path) or rel.parts[0] in agent_concrete or rel.as_posix() in ('host/create_agent_runtime_host.rs', 'contract/provider_catalog.rs'):
         continue
     if provider_name.search(code(path)):
         errors.append(f'{path.relative_to(root)}: names a concrete runtime outside a runtime implementation, composition root or migration edge')

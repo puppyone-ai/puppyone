@@ -60,6 +60,7 @@ impl HostAgentExecutor for ParityHostExecutor {
                 icon_key: Some("puppyone-agent".into()),
                 models: vec!["claude-sonnet-4".into()],
                 modes: vec!["agent".into()],
+                ..ProviderCapability::default()
             },
             ProviderCapability {
                 id: "codex".into(),
@@ -67,6 +68,7 @@ impl HostAgentExecutor for ParityHostExecutor {
                 icon_key: Some("codex".into()),
                 models: vec!["o3".into()],
                 modes: vec!["agent".into()],
+                ..ProviderCapability::default()
             },
         ]
     }

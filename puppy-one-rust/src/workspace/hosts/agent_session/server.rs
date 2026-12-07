@@ -363,13 +363,13 @@ impl HostAgentExecutor for DefaultHostAgentExecutor {
                 continue;
             }
             if executable_on_path(launcher) {
-                providers.push(ProviderCapability {
-                    id: launcher.to_owned(),
-                    display_name: launcher.to_owned(),
-                    icon_key: Some(launcher.to_owned()),
-                    models: Vec::new(),
-                    modes: Vec::new(),
-                });
+                providers.push(ProviderCapability::from_catalog(
+                    launcher,
+                    launcher,
+                    Some(launcher.to_owned()),
+                    Vec::new(),
+                    Vec::new(),
+                ));
             }
         }
         providers

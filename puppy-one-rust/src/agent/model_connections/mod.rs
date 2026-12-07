@@ -9,6 +9,7 @@ pub mod wallet;
 #[cfg(test)]
 mod tests;
 
+pub use crate::agent::runtimes::puppyone_agent::native_model_connections::catalog_revision;
 pub use service::{ModelConnectionService, ServiceComputeAccount};
 pub use snapshot::{
     CatalogStatus, ConnectionCatalog, ManagedComputeSnapshot, ModelConnectionSnapshot,

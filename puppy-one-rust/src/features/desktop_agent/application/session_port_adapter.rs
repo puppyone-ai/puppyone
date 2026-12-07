@@ -43,22 +43,22 @@ pub fn derive_local_machine_capabilities(state: &AgentControllerState) -> Machin
             .unwrap_or_default();
         if let Some(catalog) = &inspection.runtimes {
             for entry in catalog {
-                providers.push(ProviderCapability {
-                    id: entry.descriptor.id.clone(),
-                    display_name: entry.descriptor.display_name.clone(),
-                    icon_key: entry.descriptor.icon_key.clone(),
-                    models: Vec::new(),
-                    modes: modes.clone(),
-                });
+                providers.push(ProviderCapability::from_catalog(
+                    entry.descriptor.id.clone(),
+                    entry.descriptor.display_name.clone(),
+                    entry.descriptor.icon_key.clone(),
+                    Vec::new(),
+                    modes.clone(),
+                ));
             }
         } else if let Some(runtime) = &inspection.runtime {
-            providers.push(ProviderCapability {
-                id: runtime.id.clone(),
-                display_name: runtime.display_name.clone(),
-                icon_key: runtime.icon_key.clone(),
-                models: Vec::new(),
+            providers.push(ProviderCapability::from_catalog(
+                runtime.id.clone(),
+                runtime.display_name.clone(),
+                runtime.icon_key.clone(),
+                Vec::new(),
                 modes,
-            });
+            ));
         }
     }
     MachineCapabilities::local(providers, supports_steer, supports_questions)

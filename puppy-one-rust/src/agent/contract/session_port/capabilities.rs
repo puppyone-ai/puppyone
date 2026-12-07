@@ -3,6 +3,7 @@
 //! The shared chat UI (`features/chat_session`) adapts strictly from
 //! [`MachineCapabilities`] rather than branching on machine-type conditionals.
 use super::controls::SessionClosePolicy;
+use crate::agent::contract::provider_catalog::{ProviderBillingMode, provider_billing_mode};
 use serde::{Deserialize, Serialize};
 
 /// Default per-turn image attachment count cap across all machines.
@@ -32,6 +33,49 @@ pub struct ProviderCapability {
     pub models: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<String>,
+    /// Billing ownership follows the Provider (Built-in = `ManagedBilled`,
+    /// third-party CLIs = `BringOwn`), orthogonal to Local/Remote/Cloud host.
+    #[serde(default)]
+    pub billing: ProviderBillingMode,
+    /// Whether this Provider exposes client-side `ModelConnections` wallet /
+    /// custom-route selection.
+    #[serde(default)]
+    pub supports_model_connections: bool,
+}
+
+impl ProviderCapability {
+    /// Builds a [`ProviderCapability`] whose billing mode and client-side
+    /// `ModelConnections` support follow the canonical provider catalog
+    /// (`ManagedBilled` for PuppyOne Built-in, `BringOwn` for third-party CLIs).
+    pub fn from_catalog(
+        id: impl Into<String>,
+        display_name: impl Into<String>,
+        icon_key: Option<String>,
+        models: Vec<String>,
+        modes: Vec<String>,
+    ) -> Self {
+        let id = id.into();
+        let billing = provider_billing_mode(&id);
+        Self {
+            id,
+            display_name: display_name.into(),
+            icon_key,
+            models,
+            modes,
+            billing,
+            supports_model_connections: billing.is_billed(),
+        }
+    }
+
+    /// Derives billing mode from the canonical provider catalog when not
+    /// explicitly set.
+    pub fn resolved_billing(&self) -> ProviderBillingMode {
+        if self.billing.is_billed() {
+            ProviderBillingMode::ManagedBilled
+        } else {
+            provider_billing_mode(&self.id)
+        }
+    }
 }
 
 /// Attachment affordances advertised by a machine's Channel 1 adapter.
@@ -171,6 +215,8 @@ impl MachineCapabilities {
                 icon_key: Some("puppyone-agent".into()),
                 models: Vec::new(),
                 modes: Vec::new(),
+                billing: ProviderBillingMode::ManagedBilled,
+                supports_model_connections: false,
             }],
             attachments: AttachmentCapabilities {
                 images: true,
@@ -223,5 +269,36 @@ impl MachineCapabilities {
     /// Whether this machine exposes more than one selectable Agent provider.
     pub fn supports_provider_picker(&self) -> bool {
         self.providers.len() > 1
+    }
+
+    /// Whether the active Provider (or any advertised Provider when unset) is
+    /// PuppyOne's managed-billed Built-in Provider.
+    pub fn active_provider_is_billed(&self, selected_provider_id: Option<&str>) -> bool {
+        if let Some(id) = selected_provider_id {
+            if let Some(p) = self.providers.iter().find(|p| p.id == id) {
+                return p.resolved_billing().is_billed();
+            }
+            return provider_billing_mode(id).is_billed();
+        }
+        self.providers
+            .first()
+            .is_some_and(|p| p.resolved_billing().is_billed())
+    }
+
+    /// Whether the active Provider enables the client-side `ModelConnections`
+    /// compute & wallet dock.
+    pub fn active_provider_supports_model_connections(
+        &self,
+        selected_provider_id: Option<&str>,
+    ) -> bool {
+        if let Some(id) = selected_provider_id
+            && let Some(p) = self.providers.iter().find(|p| p.id == id)
+        {
+            return p.supports_model_connections;
+        }
+        self.providers
+            .first()
+            .map(|p| p.supports_model_connections)
+            .unwrap_or(self.supports_model_connections)
     }
 }

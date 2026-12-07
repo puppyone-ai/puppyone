@@ -166,7 +166,9 @@ pub(crate) fn apply_capabilities_to_view_model(
     view.pending_submission_id = snapshot.pending_request_id.clone();
     view.approval_resolving = snapshot.resolving;
     view.steer_available = snapshot.capabilities.supports_steer;
-    view.model_connections = snapshot.capabilities.supports_model_connections;
+    view.model_connections = snapshot
+        .capabilities
+        .active_provider_supports_model_connections(snapshot.selected_provider_id.as_deref());
     view.read_only = snapshot.is_teammate_readonly();
     view.panel_error = None;
     if let Some(label) = snapshot.runtime_label_override.as_deref() {

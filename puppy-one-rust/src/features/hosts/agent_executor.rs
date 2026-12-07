@@ -902,12 +902,14 @@ pub fn providers_from_inspection(inspection: &RuntimeInspection) -> Vec<Provider
         return catalog
             .iter()
             .filter(|entry| entry.readiness.selectable.unwrap_or(true))
-            .map(|entry| ProviderCapability {
-                id: entry.descriptor.id.clone(),
-                display_name: entry.descriptor.display_name.clone(),
-                icon_key: entry.descriptor.icon_key.clone(),
-                models: models.clone(),
-                modes: modes.clone(),
+            .map(|entry| {
+                ProviderCapability::from_catalog(
+                    entry.descriptor.id.clone(),
+                    entry.descriptor.display_name.clone(),
+                    entry.descriptor.icon_key.clone(),
+                    models.clone(),
+                    modes.clone(),
+                )
             })
             .collect();
     }
@@ -915,13 +917,13 @@ pub fn providers_from_inspection(inspection: &RuntimeInspection) -> Vec<Provider
         .runtime
         .as_ref()
         .map(|rt| {
-            vec![ProviderCapability {
-                id: rt.id.clone(),
-                display_name: rt.display_name.clone(),
-                icon_key: rt.icon_key.clone(),
+            vec![ProviderCapability::from_catalog(
+                rt.id.clone(),
+                rt.display_name.clone(),
+                rt.icon_key.clone(),
                 models,
                 modes,
-            }]
+            )]
         })
         .unwrap_or_default()
 }
@@ -1057,6 +1059,7 @@ mod tests {
                     icon_key: Some("puppyone-agent".into()),
                     models: vec!["claude-sonnet-4".into()],
                     modes: vec!["agent".into()],
+                    ..ProviderCapability::default()
                 },
                 ProviderCapability {
                     id: "codex".into(),
@@ -1064,6 +1067,7 @@ mod tests {
                     icon_key: Some("codex".into()),
                     models: vec!["o3".into()],
                     modes: vec!["agent".into()],
+                    ..ProviderCapability::default()
                 },
             ])
         }

@@ -11,10 +11,12 @@ pub enum Runtime {
     WorkBuddy,
 }
 impl Runtime {
-    /// The runtime whose product mark `key` names (`agentBrandCatalog`).
+    /// The runtime whose product mark `key` names (`agentBrandCatalog`),
+    /// resolved via [`crate::agent::contract::provider_catalog`].
     pub fn from_icon_key(key: &str) -> Option<Self> {
-        Some(match key {
-            "built-in-agent" | "puppyone-agent" => Self::PuppyOne,
+        let icon = crate::agent::contract::provider_catalog::canonical_icon_key(key)?;
+        Some(match icon {
+            "puppyone-agent" => Self::PuppyOne,
             "codex" => Self::Codex,
             "claude" => Self::Claude,
             "cursor" => Self::Cursor,

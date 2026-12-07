@@ -241,13 +241,13 @@ impl CloudByoSessionPort {
 impl AgentSessionPort for CloudByoSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
         let cli = self.cli();
-        MachineCapabilities::cloud_byo(ProviderCapability {
-            id: cloud_byo_installation_id(cli).to_owned(),
-            display_name: cli_label(cli).to_owned(),
-            icon_key: Some(cli_icon_key(cli).to_owned()),
-            models: Vec::new(),
-            modes: Vec::new(),
-        })
+        MachineCapabilities::cloud_byo(ProviderCapability::from_catalog(
+            cloud_byo_installation_id(cli),
+            cli_label(cli),
+            Some(cli_icon_key(cli).to_owned()),
+            Vec::new(),
+            Vec::new(),
+        ))
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
