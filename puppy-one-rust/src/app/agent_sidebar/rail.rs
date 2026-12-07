@@ -82,6 +82,8 @@ impl AgentSidebar {
                 let tip = format!("{} · {}", m.display_name, tr("ade.newMachine.creatingBadge"));
                 let selector = format!("agent-sidebar-rail-machine-{}", m.key);
                 let creating_sel = format!("agent-sidebar-rail-creating-{}", m.key);
+                let tile_group: SharedString = format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
+                let hover_bg = t.hover;
                 let mark = ComputerMark::from_identity(&m.identity)
                     .size(RAIL_MARK_SIZE)
                     .still(true)
@@ -92,6 +94,7 @@ impl AgentSidebar {
                         m.key
                     )))
                     .debug_selector(move || selector.clone())
+                    .group(tile_group.clone())
                     .relative()
                     .size(px(RAIL_TILE_SIZE))
                     .flex_shrink_0()
@@ -99,8 +102,19 @@ impl AgentSidebar {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
                     .tooltip(tooltip(tip))
-                    .child(div().opacity(0.48).child(mark))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+                    }))
+                    .child(
+                        div()
+                            .opacity(0.48)
+                            .group_hover(tile_group, |s| s.opacity(0.78))
+                            .child(mark),
+                    )
                     .child(
                         div()
                             .debug_selector(move || creating_sel.clone())
@@ -353,45 +367,50 @@ impl AgentSidebar {
                 let tip = format!("{} · {}", m.display_name, badge);
                 let selector = format!("agent-sidebar-grid-machine-{}", m.key);
                 let creating_sel = format!("agent-sidebar-grid-creating-{}", m.key);
+                let tile_group: SharedString =
+                    format!("agent-sidebar-grid-creating-tile-{}", m.key).into();
+                let hover_bg = t.hover;
                 let mark = ComputerMark::from_identity(&m.identity)
-                    .size(15.)
+                    .size(GRID_MARK_SIZE)
                     .still(true)
                     .into_any_element();
-                let pill_bg = theme::alpha(t.text, if t.dark { 0.06 } else { 0.045 });
-                return h_flex()
+                return div()
                     .id(SharedString::from(format!(
                         "agent-sidebar-grid-machine-{}",
                         m.key
                     )))
                     .debug_selector(move || selector.clone())
-                    .h(px(GRID_TILE_SIZE))
+                    .group(tile_group.clone())
+                    .relative()
+                    .size(px(GRID_TILE_SIZE))
                     .flex_shrink_0()
-                    .px(px(8.))
-                    .gap(px(5.))
                     .rounded(px(8.))
-                    .bg(pill_bg)
+                    .flex()
                     .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
                     .tooltip(tooltip(tip))
-                    .child(div().opacity(0.55).child(mark))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+                    }))
                     .child(
-                        h_flex()
-                            .debug_selector(move || creating_sel.clone())
+                        div()
+                            .flex()
                             .items_center()
-                            .gap(px(4.))
-                            .child(Spinner::new(
-                                SharedString::from(format!(
-                                    "agent-sidebar-grid-creating-spinner-{}",
-                                    m.key
-                                )),
-                                theme::alpha(t.muted, 0.35),
-                                t.text,
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
-                                    .text_color(t.muted)
-                                    .child(badge),
-                            ),
+                            .justify_center()
+                            .opacity(0.48)
+                            .group_hover(tile_group, |s| s.opacity(0.78))
+                            .child(mark),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || creating_sel.clone())
+                            .absolute()
+                            .top(px(-1.))
+                            .right(px(-1.))
+                            .child(Self::tile_creating_disc(&format!("grid-{}", m.key), t)),
                     )
                     .into_any_element();
             }

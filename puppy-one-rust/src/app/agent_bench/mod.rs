@@ -82,6 +82,8 @@ pub(crate) enum LauncherEvent {
     SetupCloudComputer,
     /// Add/create a folder (project) on the Cloud computer.
     AddCloudFolder,
+    /// Show the live provisioning status sheet for the currently creating Cloud Machine.
+    ShowCreatingMachineStatus,
     /// Open Space livery settings directly from the ADE place tray or members popover.
     OpenSpaceLivery { space_id: Option<String> },
 }

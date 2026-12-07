@@ -352,8 +352,15 @@ impl Shell {
                 self.receive(window, cx);
             }
             home::HomeEvent::OpenCloud(project) => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project) {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.open_cloud_entry(project.clone(), window, cx);
+            }
+            home::HomeEvent::ShowCreatingMachineStatus => {
+                self.show_creating_cloud_machine_status(window, cx);
             }
             home::HomeEvent::OpenDevice(remote, name) => {
                 self.set_popover(None, cx);
@@ -1191,6 +1198,20 @@ impl Shell {
         );
     }
 
+    /// Brings the live provisioning status sheet for the currently creating
+    /// Cloud Machine to the foreground without switching workspaces.
+    pub(in crate::app) fn show_creating_cloud_machine_status(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_popover(None, cx);
+        self.agent
+            .new_machine
+            .update(cx, |m, cx| m.show_creating_status(window, cx));
+        cx.notify();
+    }
+
     /// Opens ADE View's own "New cloud machine" sheet (`ade-new-machine/v1.html`),
     /// completely separate from IDE View's `CreateProject` dialog.
     pub(in crate::app) fn open_new_cloud_machine(
@@ -1284,6 +1305,9 @@ impl Shell {
             AgentSidebarEvent::NewCloudMachine => {
                 return self.open_new_cloud_machine(window, cx);
             }
+            AgentSidebarEvent::ShowCreatingMachineStatus => {
+                return self.show_creating_cloud_machine_status(window, cx);
+            }
             AgentSidebarEvent::DeleteCloudMachine { project_id, name } => {
                 return self.confirm_delete_cloud_computer(
                     project_id.clone(),
@@ -1300,6 +1324,7 @@ impl Shell {
                 if let sessions::Machine::Cloud(project_id) = machine
                     && self.cloud.read(cx).catalog.read(cx).is_creating(project_id)
                 {
+                    self.show_creating_cloud_machine_status(window, cx);
                     return;
                 }
                 self.set_popover(None, cx);
@@ -1379,6 +1404,7 @@ impl Shell {
                 new_chat,
             } => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
+                    self.show_creating_cloud_machine_status(window, cx);
                     return;
                 }
                 self.set_popover(None, cx);
@@ -1621,6 +1647,10 @@ impl Shell {
                 cx.notify();
             }
             LauncherEvent::OpenCloudProject { project_id } => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
@@ -1647,6 +1677,9 @@ impl Shell {
             }
             LauncherEvent::SetupCloudComputer | LauncherEvent::AddCloudFolder => {
                 self.open_new_cloud_machine(window, cx);
+            }
+            LauncherEvent::ShowCreatingMachineStatus => {
+                self.show_creating_cloud_machine_status(window, cx);
             }
             LauncherEvent::OpenSpaceLivery { space_id } => {
                 return self.open_space_livery_settings(space_id.clone(), window, cx);

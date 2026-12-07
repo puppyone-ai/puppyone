@@ -191,6 +191,21 @@ impl NewCloudMachine {
             s.observe_boot_connection(cx);
         })
         .detach();
+        cx.observe(&catalog, |s, catalog, cx| {
+            let creating_cleared = catalog.read(cx).creating.is_none();
+            if creating_cleared
+                && let Some(sheet) = s.sheet.as_ref()
+                && matches!(sheet.phase, Phase::Booting { error: None, .. })
+            {
+                let minimized = sheet.minimized;
+                s.sheet = None;
+                if !minimized {
+                    s.close_on_dialog_layer(cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             catalog,
             sessions,
@@ -202,6 +217,98 @@ impl NewCloudMachine {
             next_attempt: 0,
             last_roll: None,
         }
+    }
+
+    /// Brings the live provisioning status sheet for the currently creating
+    /// Cloud Machine to the foreground immediately (never switches workspaces).
+    /// If this window has not yet instantiated a local `NewMachineSheet` (e.g.
+    /// creation started in another window), synthesizes a `Phase::Booting` sheet
+    /// from [`CloudCatalog::creating`] so the user still sees live boot progress.
+    pub fn show_creating_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.sheet.as_mut()
+            && matches!(sheet.phase, Phase::Booting { .. })
+        {
+            sheet.minimized = false;
+            sheet.focus.focus(window, cx);
+            self.present_on_dialog_layer(cx);
+            cx.notify();
+            return;
+        }
+        let Some(cm) = self.catalog.read(cx).creating.clone() else {
+            return;
+        };
+        let (step, detail) = cm
+            .project_id
+            .as_deref()
+            .and_then(|id| self.launcher.read(cx).cloud_boot_stage(id))
+            .map(step_for_boot_stage)
+            .unwrap_or_else(|| {
+                if cm.project_id.is_some() {
+                    (BootStep::GettingMachine, BootDetail::Queueing)
+                } else {
+                    (BootStep::GettingMachine, BootDetail::CreatingRecord)
+                }
+            });
+        let name_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                tr("puppytwo.computer.namePlaceholder"),
+                false,
+                60,
+                window,
+                cx,
+            );
+            input.appearance = false;
+            input.set_text(&cm.name, cx);
+            input
+        });
+        let invite_input = cx.new(|cx| {
+            let mut input = TextInput::new(
+                tr("ade.newMachine.invitePlaceholder"),
+                false,
+                160,
+                window,
+                cx,
+            );
+            input.appearance = false;
+            input
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let attempt = cm.attempt;
+        self.sheet = Some(NewMachineSheet {
+            focus,
+            name_input,
+            editing_name: false,
+            named: true,
+            shape: cm.shape,
+            color: cm.color,
+            customizing_appearance: false,
+            swap_gen: 0,
+            owner: OwnerChoice::Personal,
+            selected_team_id: None,
+            team_menu_open: false,
+            invited_user_ids: HashSet::new(),
+            invite_input,
+            invited_emails: Vec::new(),
+            cloud_operation: None,
+            error: None,
+            phase: Phase::Booting {
+                step,
+                detail,
+                project_id: cm.project_id.clone(),
+                connect_started: cm.project_id.is_some(),
+                started_at: Instant::now(),
+                name: cm.name,
+                shared_count: None,
+                error: None,
+            },
+            minimized: false,
+            attempt,
+        });
+        self.present_on_dialog_layer(cx);
+        self.start_boot_ticker(attempt, window, cx);
+        self.observe_boot_connection(cx);
+        cx.notify();
     }
 
     /// Opens the ADE "New cloud machine" modal sheet. If a machine is currently

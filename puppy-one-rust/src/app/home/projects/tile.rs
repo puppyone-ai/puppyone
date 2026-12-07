@@ -162,7 +162,7 @@ impl Homepage {
                 })
         };
         let tile = self
-            .open_control(("home-tile", index), item, focus, blocked, keys, cx)
+            .open_control(("home-tile", index), item, focus, busy, keys, cx)
             .w_full()
             .min_w_0()
             .flex()
@@ -174,8 +174,8 @@ impl Homepage {
             .px(px(6.))
             .rounded(px(metric::CARD_RADIUS))
             .text_color(t.text)
-            .when(lit && !blocked, |d| d.bg(t.hover))
-            .when(blocked, |d| d.opacity(0.58))
+            .when(lit && !busy, |d| d.bg(t.hover))
+            .when(blocked, |d| d.opacity(0.65))
             .when(self.dragging_item(item, cx), |d| d.opacity(0.62))
             .tooltip(crate::ui::components::tooltip(tooltip))
             .child(
