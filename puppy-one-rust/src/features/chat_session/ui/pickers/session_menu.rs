@@ -41,6 +41,8 @@ pub const COMPOSER_ACTION: f32 = 28.;
 pub type ChooseControl = Rc<dyn Fn(AgentSessionControlId, String, &mut Window, &mut App)>;
 /// The Agent the person switched to.
 pub type ChooseAgent = Rc<dyn Fn(String, &mut Window, &mut App)>;
+/// A button's action: the setup card's sign-in, the footer's sign-out.
+pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One Agent the menu can switch to.
 #[derive(Clone)]
@@ -69,7 +71,7 @@ pub struct SessionMenuNotice {
     /// Optional footer action button label (e.g. "Sign out").
     pub footer_action_label: Option<SharedString>,
     /// Callback invoked when the footer action button is clicked.
-    pub on_footer_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_footer_action: Option<MenuAction>,
     /// Show an inline spinner beside [`Self::message`].
     pub loading: bool,
     /// Tint [`Self::message`] in the danger colour.
@@ -87,7 +89,7 @@ pub struct SessionMenuSetup {
     pub body: SharedString,
     /// `登录 ChatGPT`.
     pub action_label: SharedString,
-    pub on_action: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_action: MenuAction,
 }
 
 /// What the session menu shows. `prefix` names its rows for tests
@@ -806,7 +808,7 @@ fn render_setup_card(
     prefix: &'static str,
     selector: &'static str,
     setup: &SessionMenuSetup,
-    dismiss: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    dismiss: Option<MenuAction>,
     disabled: bool,
     cx: &App,
 ) -> AnyElement {
