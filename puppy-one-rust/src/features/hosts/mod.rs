@@ -10,10 +10,14 @@ mod computer_access;
 mod link;
 mod recents;
 mod tools;
+mod window_bridge;
 #[allow(unused_imports)]
 pub use agent_executor::{
-    HostRuntimeDriver, RuntimeHostAgentExecutor, build_runtime_host_agent_executor,
+    HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
+    build_runtime_host_agent_executor, build_window_host_agent_executor,
 };
+#[allow(unused_imports)]
+pub use window_bridge::{SharedAgentScope, shared_agent_scope, start_window_agent_bridge};
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]
 pub use link::HostStatus;

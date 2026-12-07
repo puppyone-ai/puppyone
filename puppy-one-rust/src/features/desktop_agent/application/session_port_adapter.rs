@@ -144,6 +144,9 @@ impl LocalRunSink {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_local_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::QuestionsUpdated { questions } => {
+                    run.questions = questions.clone();
+                }
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_local_artifact(&mut run.artifacts, artifact.clone());
                 }

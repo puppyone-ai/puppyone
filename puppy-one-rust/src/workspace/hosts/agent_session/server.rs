@@ -130,6 +130,9 @@ impl HostRunSink {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_durable_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::QuestionsUpdated { questions } => {
+                    run.questions = questions.clone();
+                }
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_durable_artifact(&mut run.artifacts, artifact.clone());
                 }
@@ -348,6 +351,54 @@ pub trait HostAgentExecutor: Send + Sync {
 
     fn stop(&self, _folder_id: &str, _run_id: &str) -> Result<(), SessionPortError> {
         Ok(())
+    }
+
+    /// Optional authoritative session catalog for `folder_root` (backed by the
+    /// Window process's `AgentHostHandle`). Returning `Ok(None)` falls back to
+    /// `HostAgentSessionService`'s in-memory session index.
+    fn list_sessions(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _limit: usize,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        Ok(None)
+    }
+
+    /// Optional authoritative run history & live state for `session_id` inside
+    /// `folder_root` (including sessions/turns initiated locally on this machine).
+    fn get_runs(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        Ok(None)
+    }
+
+    /// Optional pre-allocation of a real runtime `session_id` when a remote
+    /// caller starts a brand-new session (`turn.session_id` is `None`).
+    fn prepare_session(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _turn: &SubmitTurn,
+    ) -> Result<Option<String>, SessionPortError> {
+        Ok(None)
+    }
+
+    /// Resolves a pending structured question on `run_id`, optionally streaming
+    /// subsequent deltas into `sink`.
+    fn start_resolve_question(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _run_id: &str,
+        _request_id: &str,
+        _answers: Vec<Vec<String>>,
+        _sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        Ok(HostExecutionMode::Completed)
     }
 }
 
@@ -737,11 +788,39 @@ impl HostAgentSessionService {
                 capabilities: self.capabilities(),
             }),
             AgentSessionRequest::ListSessions { limit } => {
-                let folders = self.folders.lock().unwrap();
-                let mut sessions: Vec<SessionSummary> = folders
-                    .get(folder_id)
-                    .map(|store| store.sessions.values().cloned().collect())
-                    .unwrap_or_default();
+                let mut merged: HashMap<String, SessionSummary> = {
+                    let folders = self.folders.lock().unwrap();
+                    folders
+                        .get(folder_id)
+                        .map(|store| store.sessions.clone())
+                        .unwrap_or_default()
+                };
+                if let Some(live_sessions) =
+                    self.executor
+                        .list_sessions(folder_id, folder_root.as_deref(), limit)?
+                {
+                    for session in live_sessions {
+                        merged
+                            .entry(session.id.clone())
+                            .and_modify(|existing| {
+                                if session.updated_at >= existing.updated_at {
+                                    if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
+                                        existing.title = session.title.clone();
+                                    }
+                                    if session.provider_id.is_some() {
+                                        existing.provider_id = session.provider_id.clone();
+                                    }
+                                    existing.updated_at = session.updated_at.clone();
+                                } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
+                                    && session.title.is_some()
+                                {
+                                    existing.title = session.title.clone();
+                                }
+                            })
+                            .or_insert(session);
+                    }
+                }
+                let mut sessions: Vec<SessionSummary> = merged.into_values().collect();
                 sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
                 if limit > 0 {
                     sessions.truncate(limit);
@@ -749,6 +828,32 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Sessions { sessions })
             }
             AgentSessionRequest::GetRuns { session_id } => {
+                if let Some(live_runs) =
+                    self.executor
+                        .get_runs(folder_id, folder_root.as_deref(), &session_id)?
+                {
+                    let mut folders = self.folders.lock().unwrap();
+                    let store = folders.entry(folder_id.to_owned()).or_default();
+                    let mut out = Vec::with_capacity(live_runs.len());
+                    let mut ids = Vec::with_capacity(live_runs.len());
+                    for mut run in live_runs {
+                        if let Some(existing) = store.runs_by_id.get(&run.id) {
+                            if existing.sequence > run.sequence {
+                                run.sequence = existing.sequence;
+                            }
+                            if !existing.request_id.is_empty() && run.request_id.is_empty() {
+                                run.request_id = existing.request_id.clone();
+                            }
+                        }
+                        ids.push(run.id.clone());
+                        store.runs_by_id.insert(run.id.clone(), run.clone());
+                        out.push(run);
+                    }
+                    if !ids.is_empty() {
+                        store.runs_by_session.insert(session_id.clone(), ids);
+                    }
+                    return Ok(AgentSessionResponse::Runs { runs: out });
+                }
                 let folders = self.folders.lock().unwrap();
                 let runs = folders
                     .get(folder_id)
@@ -785,7 +890,7 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Run { run })
             }
             AgentSessionRequest::Control { run_id, action } => {
-                let run = self.control_run(folder_id, &run_id, action)?;
+                let run = self.control_run(folder_id, folder_root.as_deref(), &run_id, action)?;
                 Ok(AgentSessionResponse::Run { run })
             }
         }
@@ -808,6 +913,33 @@ impl HostAgentSessionService {
             .collect::<Vec<_>>();
         let now = now_rfc3339();
 
+        // Fast-path idempotency check before allocating a new runtime session.
+        {
+            let folders = self.folders.lock().unwrap();
+            if let Some(store) = folders.get(folder_id)
+                && let Some(existing_id) = store.runs_by_request.get(&turn.request_id)
+                && let Some(existing) = store.runs_by_id.get(existing_id)
+            {
+                if existing.prompt != prompt || existing.attachments != attachments {
+                    return Err(SessionPortError::conflict(
+                        "Request ID already bound to a different turn payload.",
+                    ));
+                }
+                return Ok(existing.clone());
+            }
+        }
+
+        let prepared_session_id = if turn
+            .session_id
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            self.executor
+                .prepare_session(folder_id, folder_root.as_deref(), &turn)?
+        } else {
+            None
+        };
+
         let (run_id, session_id) = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(folder_id.to_owned()).or_default();
@@ -826,6 +958,7 @@ impl HostAgentSessionService {
                 .session_id
                 .clone()
                 .filter(|s| !s.trim().is_empty())
+                .or(prepared_session_id)
                 .unwrap_or_else(|| store.alloc_id("host-session"));
             let run_id = store.alloc_id("host-run");
             store
@@ -900,6 +1033,7 @@ impl HostAgentSessionService {
     fn control_run(
         &self,
         folder_id: &str,
+        folder_root: Option<&std::path::Path>,
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
@@ -982,14 +1116,28 @@ impl HostAgentSessionService {
                 notify_signal(&self.signal);
                 Ok(run)
             }
+            SessionControlAction::AnswerQuestion { request_id, answer } => {
+                self.resolve_question_run(
+                    folder_id,
+                    folder_root,
+                    run_id,
+                    &request_id,
+                    vec![vec![answer]],
+                )
+            }
+            SessionControlAction::ResolveQuestion {
+                request_id,
+                answers,
+            } => {
+                let answer_rows = answers.into_iter().map(|entry| entry.answers).collect();
+                self.resolve_question_run(folder_id, folder_root, run_id, &request_id, answer_rows)
+            }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
                 Err(SessionPortError::unsupported(
                     "Remote Host folders do not support Cloud team visibility or takeover.",
                 ))
             }
             SessionControlAction::Steer { .. }
-            | SessionControlAction::AnswerQuestion { .. }
-            | SessionControlAction::ResolveQuestion { .. }
             | SessionControlAction::SetControls { .. }
             | SessionControlAction::Retry => {
                 let folders = self.folders.lock().unwrap();
@@ -1000,6 +1148,62 @@ impl HostAgentSessionService {
                     .ok_or_else(|| SessionPortError::not_found("Run not found."))
             }
         }
+    }
+
+    fn resolve_question_run(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&std::path::Path>,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+    ) -> Result<DurableRun, SessionPortError> {
+        {
+            let folders = self.folders.lock().unwrap();
+            let exists = folders
+                .get(folder_id)
+                .and_then(|s| s.runs_by_id.get(run_id))
+                .is_some();
+            if !exists {
+                return Err(SessionPortError::not_found("Run not found."));
+            }
+        }
+        let sink = self.sink_for(folder_id, run_id);
+        let mode = self.executor.start_resolve_question(
+            folder_id,
+            folder_root,
+            run_id,
+            request_id,
+            answers,
+            sink,
+        )?;
+        let run = {
+            let mut folders = self.folders.lock().unwrap();
+            let store = folders
+                .get_mut(folder_id)
+                .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+            if let Some(run) = store.runs_by_id.get_mut(run_id) {
+                let before = run.questions.len();
+                run.questions.retain(|q| q.request_id != request_id);
+                if run.questions.len() != before && mode == HostExecutionMode::Streaming {
+                    let remaining = run.questions.clone();
+                    run.updated_at = now_rfc3339();
+                    store.append_event(
+                        run_id,
+                        RunEventKind::QuestionsUpdated {
+                            questions: remaining,
+                        },
+                    );
+                }
+            }
+            store
+                .runs_by_id
+                .get(run_id)
+                .cloned()
+                .ok_or_else(|| SessionPortError::not_found("Run not found."))?
+        };
+        notify_signal(&self.signal);
+        Ok(run)
     }
 }
 

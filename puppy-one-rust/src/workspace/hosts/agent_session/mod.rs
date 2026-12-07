@@ -6,6 +6,7 @@
 //! (`puppyone-files`), reusing [`crate::agent::contract::session_port`] with
 //! zero duplicated DTOs.
 pub mod artifact_discovery;
+pub mod bridge;
 pub mod client;
 pub mod protocol;
 pub mod server;
@@ -13,6 +14,7 @@ pub mod server;
 mod tests;
 
 pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
+pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_window_bridge};
 pub use client::{RemoteAgentSessionClient, RemoteAgentSessionPort};
 pub use protocol::AGENT_SESSION_SUBSYSTEM;
 pub use server::{

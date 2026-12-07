@@ -282,6 +282,8 @@ impl HostLink {
                 if let Ok((peer, status)) = result {
                     s.peer = Some(peer);
                     s.status = serde_json::from_value(status).ok();
+                    super::window_bridge::shared_agent_scope(cx)
+                        .sync_from_status(s.status.as_ref());
                 }
                 cx.notify();
             });
@@ -301,6 +303,8 @@ impl HostLink {
                         status.folders = folders;
                     }
                     self.status = Some(status);
+                    super::window_bridge::shared_agent_scope(cx)
+                        .sync_from_status(self.status.as_ref());
                 }
                 self.refresh(cx);
             }
@@ -343,11 +347,13 @@ impl HostLink {
     /// Reads the host's status again (with its folders).
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let since = self.status_events;
-        self.call("status", json!({}), cx, move |s, result, _| {
+        self.call("status", json!({}), cx, move |s, result, cx| {
             if let Ok(status) =
                 result.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
             {
                 s.read_status(since, status);
+                super::window_bridge::shared_agent_scope(cx)
+                    .sync_from_status(s.status.as_ref());
             }
         });
     }

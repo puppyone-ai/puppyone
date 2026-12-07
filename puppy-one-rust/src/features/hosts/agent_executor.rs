@@ -16,27 +16,28 @@ use crate::agent::contract::dto::{
 };
 use crate::agent::contract::protocol::{
     AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, FeedAck,
-    InterruptTurn, ResolveApproval, ResumeSession, RuntimeQuery, SessionTarget, StageFile,
-    StageReferences, StartTurn,
+    InterruptTurn, ListSessions, ResolveApproval, ResolveQuestion, ResumeSession, RuntimeQuery,
+    SessionTarget, StageFile, StageReferences, StartTurn,
 };
-#[cfg(test)]
-use crate::agent::contract::session_port::DurableToolCall;
 use crate::agent::contract::session_port::{
-    DurableRunState, IncrementalRunProjector, IncrementalStep, ProviderCapability, SessionPortError,
+    DurableRun, DurableRunState, DurableToolCall, IncrementalRunProjector, IncrementalStep,
+    ProviderCapability, SessionPortError, SessionSummary, SubmitTurn,
 };
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
 use crate::workspace::hosts::agent_session::{
     HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
+    is_home_directory,
 };
 use crate::workspace::hosts::remote::runtime;
 use base64::Engine as _;
-#[cfg(test)]
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
-const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
+/// Virtual window ID used by the Window process's Channel 1 remote proxy when
+/// operating on `po-agent`'s single `AgentHostHandle`.
+pub const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
 
 /// Abstract host-side runtime driver seam separating [`RuntimeHostAgentExecutor`]'s
 /// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
@@ -86,6 +87,43 @@ pub trait HostRuntimeDriver: Send + Sync {
     }
 
     fn stop_run(&self, root_path: &Path, run_id: &str) -> Result<(), SessionPortError>;
+
+    fn list_sessions(
+        &self,
+        _root_path: &Path,
+        _limit: usize,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn get_runs(
+        &self,
+        _root_path: &Path,
+        _folder_id: &str,
+        _session_id: &str,
+    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn prepare_session(
+        &self,
+        _root_path: &Path,
+        _folder_id: &str,
+        _turn: &SubmitTurn,
+    ) -> Result<Option<String>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn start_resolve_question(
+        &self,
+        _root_path: &Path,
+        _run_id: &str,
+        _request_id: &str,
+        _answers: Vec<Vec<String>>,
+        _sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        Ok(HostExecutionMode::Completed)
+    }
 }
 
 /// Host-side Channel 1 [`HostAgentExecutor`] wired at the composition root.
@@ -105,16 +143,13 @@ impl RuntimeHostAgentExecutor {
         }
     }
 
-    fn validate_and_record_root(
-        &self,
-        ctx: &HostExecutionContext,
-    ) -> Result<PathBuf, SessionPortError> {
-        let Some(root) = ctx.folder_root.clone() else {
+    fn validate_root(root: Option<&Path>) -> Result<PathBuf, SessionPortError> {
+        let Some(root) = root else {
             return Err(SessionPortError::permission_denied(
                 "Folder is not shared or lacks folder.agent capability.",
             ));
         };
-        let canonical = crate::platform::paths::canonical_user_path(&root).map_err(|_| {
+        let canonical = crate::platform::paths::canonical_user_path(root).map_err(|_| {
             SessionPortError::permission_denied("Shared folder root is unavailable on this host.")
         })?;
         if !canonical.is_dir() {
@@ -122,6 +157,19 @@ impl RuntimeHostAgentExecutor {
                 "Shared folder root is not a directory.",
             ));
         }
+        if is_home_directory(&canonical) {
+            return Err(SessionPortError::permission_denied(
+                "Home directory sessions are not available remotely.",
+            ));
+        }
+        Ok(canonical)
+    }
+
+    fn validate_and_record_root(
+        &self,
+        ctx: &HostExecutionContext,
+    ) -> Result<PathBuf, SessionPortError> {
+        let canonical = Self::validate_root(ctx.folder_root.as_deref())?;
         self.run_roots
             .lock()
             .unwrap()
@@ -186,6 +234,60 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
             return Ok(());
         };
         self.driver.stop_run(&root, run_id)
+    }
+
+    fn list_sessions(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        limit: usize,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.list_sessions(&canonical, limit)
+    }
+
+    fn get_runs(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: &str,
+    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        let runs = self.driver.get_runs(&canonical, folder_id, session_id)?;
+        if let Some(runs) = &runs {
+            let mut roots = self.run_roots.lock().unwrap();
+            for run in runs {
+                roots.insert(run.id.clone(), canonical.clone());
+            }
+        }
+        Ok(runs)
+    }
+
+    fn prepare_session(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&Path>,
+        turn: &SubmitTurn,
+    ) -> Result<Option<String>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.prepare_session(&canonical, folder_id, turn)
+    }
+
+    fn start_resolve_question(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let root = match self.run_roots.lock().unwrap().get(run_id).cloned() {
+            Some(root) => root,
+            None => Self::validate_root(folder_root)?,
+        };
+        self.driver
+            .start_resolve_question(&root, run_id, request_id, answers, sink)
     }
 }
 
@@ -594,6 +696,7 @@ pub struct AgentHostRuntimeDriver {
 }
 
 impl AgentHostRuntimeDriver {
+    #[allow(dead_code)]
     pub fn new(user_data_path: PathBuf, app_version: String) -> Self {
         Self {
             user_data_path,
@@ -604,6 +707,49 @@ impl AgentHostRuntimeDriver {
             runs: Mutex::default(),
             dispatcher: Arc::new(SessionFrameDispatcher::new()),
         }
+    }
+
+    /// Creates a driver attached to the Window process's existing
+    /// [`AgentHostHandle`] without starting a second Agent runtime (Phase 1).
+    pub fn with_handle(handle: AgentHostHandle) -> Self {
+        let dispatcher = Arc::new(SessionFrameDispatcher::new());
+        Self::attach_virtual_window(&handle, &dispatcher);
+        let cell = OnceLock::new();
+        let _ = cell.set(Ok(handle));
+        Self {
+            user_data_path: PathBuf::new(),
+            app_version: String::new(),
+            handle: cell,
+            authorized_roots: Mutex::default(),
+            sessions: Mutex::default(),
+            runs: Mutex::default(),
+            dispatcher,
+        }
+    }
+
+    fn attach_virtual_window(
+        handle: &AgentHostHandle,
+        dispatcher: &Arc<SessionFrameDispatcher>,
+    ) {
+        let (tx, rx) = mpsc::channel::<SessionFrame>();
+        let dispatcher = dispatcher.clone();
+        let control = HandleFeedControl {
+            handle: handle.clone(),
+        };
+        let _ = std::thread::Builder::new()
+            .name("puppyone-host-stream-dispatcher".into())
+            .spawn(move || {
+                while let Ok(frame) = rx.recv() {
+                    dispatcher.handle_frame(frame, &control);
+                }
+            });
+        handle.open_window(
+            HOST_VIRTUAL_WINDOW_ID,
+            Box::new(move |event: AgentEvent| {
+                let AgentEvent::SessionFrame(frame) = event;
+                let _ = tx.send(frame);
+            }),
+        );
     }
 
     fn handle(&self) -> Result<AgentHostHandle, SessionPortError> {
@@ -617,25 +763,7 @@ impl AgentHostRuntimeDriver {
                 ..AgentHostOptions::default()
             };
             let handle = AgentHostHandle::start_production(options).map_err(|e| e.to_string())?;
-            let (tx, rx) = mpsc::channel::<SessionFrame>();
-            let dispatcher = self.dispatcher.clone();
-            let control = HandleFeedControl {
-                handle: handle.clone(),
-            };
-            let _ = std::thread::Builder::new()
-                .name("puppyone-host-stream-dispatcher".into())
-                .spawn(move || {
-                    while let Ok(frame) = rx.recv() {
-                        dispatcher.handle_frame(frame, &control);
-                    }
-                });
-            handle.open_window(
-                HOST_VIRTUAL_WINDOW_ID,
-                Box::new(move |event: AgentEvent| {
-                    let AgentEvent::SessionFrame(frame) = event;
-                    let _ = tx.send(frame);
-                }),
-            );
+            Self::attach_virtual_window(&handle, &self.dispatcher);
             Ok(handle)
         });
         match result {
@@ -662,6 +790,45 @@ impl AgentHostRuntimeDriver {
         Ok(root_str)
     }
 
+    fn bind_snapshot(
+        &self,
+        folder_id: &str,
+        host_session_id: &str,
+        root_str: &str,
+        snapshot: Box<SessionSnapshot>,
+    ) -> Result<BoundSession, SessionPortError> {
+        let agent_session_id = snapshot.session.id.clone();
+        let instance_id = snapshot.session.instance_id.clone();
+        let attach_resp = self.request(AgentRequest::AttachSession(SessionTarget {
+            root_path: root_str.to_owned(),
+            session_id: agent_session_id.clone(),
+            instance_id: instance_id.clone(),
+        }))?;
+        let AgentResponse::FeedReceipt(receipt) = attach_resp else {
+            return Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected attach-session response.",
+            ));
+        };
+        let baseline = receipt.snapshot.unwrap_or(snapshot);
+        let subscription_id = receipt.subscription_id;
+        self.dispatcher.register_subscription(
+            root_str.to_owned(),
+            agent_session_id.clone(),
+            instance_id,
+            subscription_id.clone(),
+            &baseline,
+        )?;
+        let bound = BoundSession {
+            root_path: root_str.to_owned(),
+            agent_session_id: agent_session_id.clone(),
+            subscription_id,
+        };
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.insert((folder_id.to_owned(), host_session_id.to_owned()), bound.clone());
+        sessions.insert((folder_id.to_owned(), agent_session_id), bound.clone());
+        Ok(bound)
+    }
+
     fn ensure_session(
         &self,
         folder_id: &str,
@@ -672,6 +839,19 @@ impl AgentHostRuntimeDriver {
         let key = (folder_id.to_owned(), host_session_id.to_owned());
         if let Some(existing) = self.sessions.lock().unwrap().get(&key).cloned() {
             return Ok(existing);
+        }
+        // If `host_session_id` names an existing live or historical session on
+        // this machine, attach directly to it instead of spawning a duplicate.
+        if !host_session_id.trim().is_empty() && !host_session_id.starts_with("host-session-") {
+            if let Ok(AgentResponse::Snapshot(resumed)) =
+                self.request(AgentRequest::ResumeSession(ResumeSession {
+                    root_path: root_str.to_owned(),
+                    session_id: Some(host_session_id.to_owned()),
+                    ..ResumeSession::default()
+                }))
+            {
+                return self.bind_snapshot(folder_id, host_session_id, root_str, resumed);
+            }
         }
         let resp = self.request(AgentRequest::CreateSession(CreateSession {
             root_path: root_str.to_owned(),
@@ -685,35 +865,7 @@ impl AgentHostRuntimeDriver {
                 "Host Agent runtime returned unexpected create-session response.",
             ));
         };
-        let agent_session_id = created_snapshot.session.id.clone();
-        let instance_id = created_snapshot.session.instance_id.clone();
-
-        let attach_resp = self.request(AgentRequest::AttachSession(SessionTarget {
-            root_path: root_str.to_owned(),
-            session_id: agent_session_id.clone(),
-            instance_id: instance_id.clone(),
-        }))?;
-        let AgentResponse::FeedReceipt(receipt) = attach_resp else {
-            return Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected attach-session response.",
-            ));
-        };
-        let baseline = receipt.snapshot.unwrap_or(created_snapshot);
-        let subscription_id = receipt.subscription_id;
-        self.dispatcher.register_subscription(
-            root_str.to_owned(),
-            agent_session_id.clone(),
-            instance_id,
-            subscription_id.clone(),
-            &baseline,
-        )?;
-        let bound = BoundSession {
-            root_path: root_str.to_owned(),
-            agent_session_id,
-            subscription_id,
-        };
-        self.sessions.lock().unwrap().insert(key, bound.clone());
-        Ok(bound)
+        self.bind_snapshot(folder_id, host_session_id, root_str, created_snapshot)
     }
 
     fn stage_inline_images(
@@ -886,6 +1038,262 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         }))?;
         Ok(())
     }
+
+    fn list_sessions(
+        &self,
+        root_path: &Path,
+        limit: usize,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let resp = self.request(AgentRequest::ListSessions(ListSessions {
+            root_path: root_str,
+            include_archived: Some(false),
+            limit: (limit > 0).then_some(limit as i64),
+            ..ListSessions::default()
+        }))?;
+        let AgentResponse::Sessions(page) = resp else {
+            return Ok(Some(Vec::new()));
+        };
+        let summaries = page
+            .sessions
+            .into_iter()
+            .map(|item| SessionSummary {
+                id: item.id,
+                title: (!item.title.trim().is_empty()).then_some(item.title),
+                provider_id: item
+                    .runtime_id
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| (!item.provider.trim().is_empty()).then_some(item.provider)),
+                updated_at: item.updated_at,
+                ..SessionSummary::default()
+            })
+            .collect();
+        Ok(Some(summaries))
+    }
+
+    fn prepare_session(
+        &self,
+        root_path: &Path,
+        folder_id: &str,
+        turn: &SubmitTurn,
+    ) -> Result<Option<String>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let resp = self.request(AgentRequest::CreateSession(CreateSession {
+            root_path: root_str.clone(),
+            runtime_id: turn.provider_id.clone(),
+            model: turn.model_id.clone(),
+            mode: turn.mode_id.clone(),
+            ..CreateSession::default()
+        }))?;
+        let AgentResponse::Snapshot(created_snapshot) = resp else {
+            return Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected create-session response.",
+            ));
+        };
+        let real_id = created_snapshot.session.id.clone();
+        self.bind_snapshot(folder_id, &real_id, &root_str, created_snapshot)?;
+        Ok(Some(real_id))
+    }
+
+    fn get_runs(
+        &self,
+        root_path: &Path,
+        folder_id: &str,
+        session_id: &str,
+    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let resp = self.request(AgentRequest::ResumeSession(ResumeSession {
+            root_path: root_str.clone(),
+            session_id: Some(session_id.to_owned()),
+            ..ResumeSession::default()
+        }))?;
+        let snapshot = match resp {
+            AgentResponse::Snapshot(snapshot) => snapshot,
+            AgentResponse::NoSnapshot => return Ok(Some(Vec::new())),
+            _ => {
+                return Err(SessionPortError::unavailable(
+                    "Host Agent runtime returned unexpected resume-session response.",
+                ));
+            }
+        };
+        let projection = AgentProjection::project(&snapshot.display, None).map_err(|err| {
+            SessionPortError::unavailable(format!(
+                "Host Agent session snapshot failed projection: {err}"
+            ))
+        })?;
+        let provider_id = snapshot
+            .session
+            .runtime_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                (!snapshot.session.provider.trim().is_empty())
+                    .then(|| snapshot.session.provider.clone())
+            });
+        let real_session_id = snapshot.session.id.clone();
+        let runs = project_projection_to_durable_runs(
+            &real_session_id,
+            provider_id.as_deref(),
+            &snapshot.session.updated_at,
+            snapshot.last_sequence,
+            &projection,
+        );
+        // Ensure the session is attached and any active run (including turns
+        // started locally on Machine A) is bound so remote Approve / Answer / Stop
+        // work immediately.
+        let key = (folder_id.to_owned(), real_session_id.clone());
+        let bound = match self.sessions.lock().unwrap().get(&key).cloned() {
+            Some(existing) => existing,
+            None => self.bind_snapshot(folder_id, &real_session_id, &root_str, snapshot)?,
+        };
+        {
+            let mut run_map = self.runs.lock().unwrap();
+            for run in &runs {
+                if run.state.is_active() {
+                    run_map.entry(run.id.clone()).or_insert_with(|| BoundRun {
+                        root_path: bound.root_path.clone(),
+                        agent_session_id: bound.agent_session_id.clone(),
+                        subscription_id: bound.subscription_id.clone(),
+                        turn_id: run.id.clone(),
+                    });
+                }
+            }
+        }
+        Ok(Some(runs))
+    }
+
+    fn start_resolve_question(
+        &self,
+        _root_path: &Path,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
+            return Ok(HostExecutionMode::Completed);
+        };
+        self.dispatcher
+            .resume_after_approval(&bound.subscription_id, run_id, &bound.turn_id, sink);
+        self.request(AgentRequest::ResolveQuestion(ResolveQuestion {
+            root_path: bound.root_path.clone(),
+            session_id: bound.agent_session_id.clone(),
+            turn_id: bound.turn_id.clone(),
+            request_id: request_id.to_owned(),
+            command_id: None,
+            preconditions: Default::default(),
+            answers: Some(answers),
+            rejected: Some(false),
+        }))?;
+        Ok(HostExecutionMode::Streaming)
+    }
+}
+
+/// Projects a full `po-agent` [`AgentProjection`] snapshot (including turns
+/// initiated locally on Machine A) into chronological Channel 1 [`DurableRun`]s.
+pub fn project_projection_to_durable_runs(
+    session_id: &str,
+    provider_id: Option<&str>,
+    updated_at: &str,
+    last_sequence: i64,
+    projection: &AgentProjection,
+) -> Vec<DurableRun> {
+    let mut runs = Vec::with_capacity(projection.turns.len());
+    for turn in &projection.turns {
+        let turn_id = turn.id.as_str();
+        let prompt = projection
+            .messages
+            .iter()
+            .find(|m| m.role == "user" && m.turn_id.as_deref() == Some(turn_id))
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let assistant_text = projection
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant" && m.turn_id.as_deref() == Some(turn_id))
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let mut tools: Vec<DurableToolCall> = projection
+            .activities
+            .iter()
+            .filter(|a| a.turn_id.as_deref() == Some(turn_id))
+            .map(|a| DurableToolCall {
+                call_id: a.item_id.clone().unwrap_or_else(|| a.id.clone()),
+                name: a.label.clone(),
+                input: serde_json::to_value(&a.detail).unwrap_or(Value::Null),
+                state: match a.status.as_str() {
+                    "running" => "executing".into(),
+                    "failed" => "failed".into(),
+                    "cancelled" => "rejected".into(),
+                    _ => "completed".into(),
+                },
+                output_text: a.output.clone(),
+                media: a.media.clone(),
+                is_error: a.status == "failed",
+            })
+            .collect();
+        let mut has_pending_approval = false;
+        for approval in projection
+            .approvals
+            .iter()
+            .filter(|a| a.turn_id.as_str() == turn_id)
+        {
+            has_pending_approval = true;
+            if let Some(existing) = tools.iter_mut().find(|t| t.call_id == approval.request_id) {
+                existing.state = "waiting".into();
+            } else {
+                tools.push(DurableToolCall {
+                    call_id: approval.request_id.clone(),
+                    name: approval.title.clone(),
+                    input: serde_json::json!({
+                        "command": approval.command,
+                        "path": approval.grant_root,
+                    }),
+                    state: "waiting".into(),
+                    output_text: String::new(),
+                    media: Vec::new(),
+                    is_error: false,
+                });
+            }
+        }
+        let questions = projection
+            .questions
+            .iter()
+            .filter(|q| q.turn_id.as_str() == turn_id)
+            .map(|q| (**q).clone())
+            .collect::<Vec<_>>();
+        let is_running = projection.running_turn_id.as_deref() == Some(turn_id)
+            || turn.status == "running";
+        let state = if has_pending_approval {
+            DurableRunState::WaitingApproval
+        } else if !questions.is_empty() || is_running {
+            DurableRunState::Running
+        } else {
+            match turn.status.as_str() {
+                "interrupted" | "cancelled" | "canceled" => DurableRunState::Stopped,
+                "failed" => DurableRunState::Failed,
+                "outcome-unknown" => DurableRunState::OutcomeUnknown,
+                _ => DurableRunState::Succeeded,
+            }
+        };
+        runs.push(DurableRun {
+            id: turn.id.clone(),
+            session_id: session_id.to_owned(),
+            request_id: String::new(),
+            provider_id: provider_id.map(str::to_owned),
+            prompt,
+            state,
+            sequence: last_sequence.max(0) as u64,
+            assistant_text,
+            tools,
+            questions,
+            created_at: updated_at.to_owned(),
+            updated_at: updated_at.to_owned(),
+            ..DurableRun::default()
+        });
+    }
+    runs
 }
 
 /// Converts a `po-agent` [`RuntimeInspection`] into Channel 1 [`ProviderCapability`] entries.
@@ -1006,13 +1414,23 @@ pub fn project_to_host_output(
     }
 }
 
-/// Composition-root factory constructing the real [`HostAgentExecutor`] for
-/// `--puppyone-host`.
+/// Composition-root factory constructing a standalone [`HostAgentExecutor`] for
+/// `--puppyone-host` (retained for Phase 3; unused in Phase 1).
+#[allow(dead_code)]
 pub fn build_runtime_host_agent_executor(
     user_data_path: PathBuf,
     app_version: String,
 ) -> Arc<dyn HostAgentExecutor> {
     let driver = Arc::new(AgentHostRuntimeDriver::new(user_data_path, app_version));
+    Arc::new(RuntimeHostAgentExecutor::new(driver))
+}
+
+/// Phase 1 Window-process factory constructing a [`HostAgentExecutor`] backed
+/// by the Window process's single shared [`AgentHostHandle`].
+pub fn build_window_host_agent_executor(
+    handle: AgentHostHandle,
+) -> Arc<dyn HostAgentExecutor> {
+    let driver = Arc::new(AgentHostRuntimeDriver::with_handle(handle));
     Arc::new(RuntimeHostAgentExecutor::new(driver))
 }
 
