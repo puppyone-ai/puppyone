@@ -67,6 +67,9 @@ pub struct ComposerInput {
     /// Optional `团队可见 | 只有我` toggle shown in the leading toolbar slot for
     /// empty Team Cloud drafts (when `!accepts_files`).
     pub team_visibility: Option<bool>,
+    /// Optional platform sync badge shown in the leading toolbar slot ONLY for
+    /// Cloud Agent sessions linked to a chat thread (Slack / Telegram / WeCom).
+    pub chat_sync: Option<crate::features::chat_session::ChatSyncState>,
     /// Renders a quiet fixed-runtime badge beside Send when `session_controls`
     /// is empty (e.g. Cloud Agent sessions), keeping toolbar density consistent.
     pub show_runtime_badge: bool,
@@ -108,6 +111,7 @@ impl ComposerInput {
             accepts_resource_drop: !view.read_only,
             inline_only_references: false,
             team_visibility: None,
+            chat_sync: None,
             show_runtime_badge: false,
             commands: view.commands.clone(),
         }
@@ -136,6 +140,8 @@ pub enum ComposerEvent {
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
     SetShared(bool),
+    /// Toggled chat-thread bidirectional sync (`true` = post replies to chat, `false` = off).
+    SetChatSync(bool),
 }
 impl EventEmitter<ComposerEvent> for ComposerView {}
 

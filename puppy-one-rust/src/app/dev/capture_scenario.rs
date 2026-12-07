@@ -131,6 +131,10 @@ enum Step {
     Agents(String),
     /// `chats-fixture`: the hosted project's chat apps, none added yet.
     ChatsFixture,
+    /// `chat-card-fixture`: ADE sidebar with a Slack-origin Cloud session card.
+    ChatCardFixture,
+    /// `chat-sync-fixture[:on|:off]`: Cloud conversation with Slack avatar badge and sync toggle.
+    ChatSyncFixture(bool),
     /// `agents-add[:<place>]`: the Agents dialog on the list of where an
     /// Agent can come in from, or on that place's steps.
     AgentsAdd(String),
@@ -258,6 +262,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agents-fixture" => Step::AgentsFixture(arg.to_string()),
                 "agents" => Step::Agents(arg.to_string()),
                 "chats-fixture" => Step::ChatsFixture,
+                "chat-card-fixture" => Step::ChatCardFixture,
+                "chat-sync-fixture" => Step::ChatSyncFixture(arg.trim() != "off"),
                 "agents-add" => Step::AgentsAdd(arg.to_string()),
                 "agents-panel" => Step::AgentsPanel,
                 "computer-peek" => Step::ComputerPeek,
@@ -861,6 +867,55 @@ impl Shell {
                         chats.attach_client("lab-project", client, cx)
                     })
                 });
+            }
+            Step::ChatCardFixture => {
+                use crate::workspace::cloud::chat_apps::{ChatSessions, Platform, SessionLink};
+                self.command(
+                    Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+                    window,
+                    cx,
+                );
+                self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+                self.agent.sessions.update(cx, |s, cx| {
+                    let card_id =
+                        s.ensure_cloud_session_card("lab-puppy-issues", "sess-slack-1", cx);
+                    s.rename_card(&card_id, "Update pricing from #launch", cx);
+                });
+                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| {
+                    idx.set_fixture_sessions(
+                        "lab-puppy-issues",
+                        ChatSessions {
+                            can_manage: true,
+                            sessions: vec![SessionLink {
+                                thread_id: "th-slack-1".into(),
+                                conversation_id: "conv-slack-1".into(),
+                                session_id: "sess-slack-1".into(),
+                                platform: Platform::Slack,
+                                chat_name: "#launch".into(),
+                                chat_kind: "group".into(),
+                                synced: true,
+                                muted: false,
+                                active: true,
+                            }],
+                            runs: Vec::new(),
+                        },
+                        cx,
+                    );
+                });
+            }
+            Step::ChatSyncFixture(synced) => {
+                self.command(
+                    Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+                    window,
+                    cx,
+                );
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_chat_sync(*synced, window, cx))
+                {
+                    return false;
+                }
             }
             Step::AgentsAdd(place) => {
                 use crate::app::cloud_agents_ui::AddTarget;

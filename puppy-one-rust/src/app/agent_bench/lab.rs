@@ -144,6 +144,23 @@ impl AgentBenchLauncher {
             .update(cx, |w, cx| w.place(group, Some(tab), item, cx))
             .is_some()
     }
+    /// Dev captures (`chat-sync-fixture`): places a Slack-linked Cloud Agent
+    /// conversation showing the IM speaker badge and composer sync toggle.
+    pub(crate) fn capture_chat_sync(
+        &mut self,
+        synced: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return false;
+        };
+        let item: Rc<dyn AgentBenchItem> = Rc::new(UnifiedChatItem::visual_fixture_chat_sync(
+            synced, window, cx,
+        ));
+        workbench.update(cx, |w, cx| w.lab_single(item, cx));
+        true
+    }
     /// Dev captures: History in the active group, discovery allowed.
     pub(crate) fn capture_history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(workbench) = self.workbench.upgrade() else {

@@ -181,6 +181,9 @@ impl AgentSidebar {
             None => row.label(info.title.clone()),
         };
 
+        if let Some(chat_badge) = Self::chat_origin_element(&id, info, ghost, t) {
+            row = row.child(chat_badge);
+        }
         if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
             row = row.child(owner_el);
         }
@@ -342,6 +345,7 @@ impl AgentSidebar {
                             .line_height(px(theme::ty().left.line_height))
                             .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(title_el)
+                            .children(Self::chat_origin_element(&id, info, ghost, t))
                             .children(Self::teammate_owner_element(&id, info, ghost))
                             .children(line1_unread),
                     )
@@ -590,6 +594,61 @@ impl AgentSidebar {
                             .color(t.subtle),
                     ),
             )
+    }
+
+    fn chat_origin_element(
+        id: &str,
+        info: &CardPresentation,
+        ghost: bool,
+        t: &Theme,
+    ) -> Option<AnyElement> {
+        let (platform, chat_name) = info.chat_origin.as_ref()?;
+        let (logo, fills) = crate::features::cloud::chat_platform_logo(*platform);
+        let app = crate::features::cloud::chat_platform_name(*platform);
+        let tip = tf(
+            "native.chatApps.cardFromApp",
+            &[
+                ("app", Arg::Text(app)),
+                ("chat", Arg::Text(chat_name.clone())),
+            ],
+        );
+        let badge_sel = format!("agent-sidebar-chat-origin-{id}");
+        let plat_sel = format!("agent-sidebar-chat-platform-{id}:{}", platform.wire());
+        let badge_id = if ghost {
+            SharedString::from(format!("agent-sidebar-ghost-chat-origin-{id}"))
+        } else {
+            SharedString::from(format!("agent-sidebar-chat-origin-{id}"))
+        };
+        let size = 15.;
+        let scale = if fills { 1. } else { 0.66 };
+        Some(
+            div()
+                .id(badge_id)
+                .when(!ghost, |d| {
+                    d.debug_selector(move || badge_sel.clone())
+                        .tooltip(tooltip(tip))
+                })
+                .size(px(size))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .when(!fills, |d| {
+                    d.bg(t.panel_raised)
+                        .border_1()
+                        .border_color(theme::alpha(t.text, 0.08))
+                })
+                .child(
+                    div()
+                        .when(!ghost, |d| d.debug_selector(move || plat_sel.clone()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(img(logo).size(px(size * scale)).flex_none()),
+                )
+                .into_any_element(),
+        )
     }
 
     fn teammate_owner_element(

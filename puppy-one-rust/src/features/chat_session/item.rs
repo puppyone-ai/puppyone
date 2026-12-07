@@ -140,6 +140,15 @@ impl UnifiedChatItem {
             PathBuf::new(),
         )
     }
+
+    #[cfg(feature = "dev-capture")]
+    pub fn visual_fixture_chat_sync(synced: bool, window: &mut Window, cx: &mut App) -> Self {
+        use gpui::AppContext as _;
+        Self::new(
+            cx.new(|cx| UnifiedChatConversation::visual_fixture_chat_sync(synced, window, cx)),
+            PathBuf::new(),
+        )
+    }
 }
 
 impl AgentBenchItem for UnifiedChatItem {

@@ -181,6 +181,44 @@ pub struct Chats {
     pub mentions: std::collections::HashMap<Platform, String>,
 }
 
+/// One Cloud Agent session that originated from (and optionally syncs with) a chat thread.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SessionLink {
+    pub thread_id: String,
+    pub conversation_id: String,
+    pub session_id: String,
+    pub platform: Platform,
+    pub chat_name: String,
+    pub chat_kind: String,
+    pub synced: bool,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+/// Attribution for one Run submitted from a chat app.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RunOrigin {
+    pub run_id: String,
+    pub session_id: String,
+    pub platform: Platform,
+    #[serde(default)]
+    pub asker_label: Option<String>,
+    pub chat_name: String,
+}
+
+/// Project-wide chat-origin sessions and IM-originated Run attributions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ChatSessions {
+    #[serde(default)]
+    pub can_manage: bool,
+    #[serde(default, deserialize_with = "known")]
+    pub sessions: Vec<SessionLink>,
+    #[serde(default, deserialize_with = "known")]
+    pub runs: Vec<RunOrigin>,
+}
+
 /// Where one wait for a chat stands.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Link {
@@ -282,6 +320,21 @@ impl Client {
     }
     pub fn chats(&self, project: &str) -> Result<Chats> {
         decode(self.send(Method::GET, Self::base(project)?, None)?, "chats")
+    }
+    pub fn sessions(&self, project: &str) -> Result<ChatSessions> {
+        let path = format!("{}/sessions", Self::base(project)?);
+        decode(self.send(Method::GET, path, None)?, "chat sessions")
+    }
+    pub fn set_sync(&self, project: &str, session_id: &str, synced: bool) -> Result<SessionLink> {
+        let path = format!(
+            "{}/sessions/{}/sync",
+            Self::base(project)?,
+            segment(session_id)?
+        );
+        decode(
+            self.send(Method::PATCH, path, Some(json!({"synced": synced})))?,
+            "chat session",
+        )
     }
     /// Telegram and WeCom wait for a knock; Slack installs once per
     /// workspace (no connection) or waits in an installed one.
@@ -449,6 +502,58 @@ mod tests {
         let client = Client::new(Arc::new(Recorded(Default::default(), Default::default())));
         assert!(client.chats("../x").is_err());
         assert!(client.remove("p1", "a/b").is_err());
+    }
+
+    #[test]
+    fn sessions_and_set_sync_follow_the_contract() {
+        let link = json!({
+            "thread_id": "t1",
+            "conversation_id": "c1",
+            "session_id": "sess-1",
+            "platform": "slack",
+            "chat_name": "#launch",
+            "chat_kind": "group",
+            "synced": true,
+            "muted": false,
+            "active": true
+        });
+        let updated = json!({
+            "thread_id": "t1",
+            "conversation_id": "c1",
+            "session_id": "sess-1",
+            "platform": "slack",
+            "chat_name": "#launch",
+            "chat_kind": "group",
+            "synced": false,
+            "muted": false,
+            "active": true
+        });
+        let transport = Arc::new(Recorded(
+            Default::default(),
+            Mutex::new(vec![
+                json!({
+                    "can_manage": true,
+                    "sessions": [link, {"thread_id": "t2", "conversation_id": "c2", "session_id": "sess-2", "platform": "whatsapp", "chat_name": "W", "chat_kind": "group", "synced": true}],
+                    "runs": [{"run_id": "r1", "session_id": "sess-1", "platform": "slack", "asker_label": "Alex", "chat_name": "#launch"}]
+                }),
+                updated,
+            ]),
+        ));
+        let client = Client::new(transport.clone());
+        let listed = client.sessions("p1").unwrap();
+        assert!(listed.can_manage);
+        assert_eq!(listed.sessions.len(), 1);
+        assert_eq!(listed.sessions[0].platform, Platform::Slack);
+        assert!(listed.sessions[0].synced);
+        assert_eq!(listed.runs.len(), 1);
+        assert_eq!(listed.runs[0].asker_label.as_deref(), Some("Alex"));
+        let toggled = client.set_sync("p1", "sess-1", false).unwrap();
+        assert!(!toggled.synced);
+        assert!(client.set_sync("p1", "../bad", false).is_err());
+        let seen = transport.0.lock().unwrap();
+        assert_eq!(seen[0].path, "/projects/p1/chat-apps/sessions");
+        assert_eq!(seen[1].path, "/projects/p1/chat-apps/sessions/sess-1/sync");
+        assert_eq!(seen[1].body, Some(json!({"synced": false})));
     }
 
     #[test]

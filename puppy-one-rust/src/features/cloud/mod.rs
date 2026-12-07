@@ -47,6 +47,8 @@ pub use catalog::{CloudCatalog, State as CatalogState, global as global_catalog,
 pub use chat_apps::lab_client as lab_chats_client;
 pub use chat_apps::{
     AddFlow, CloudChats, FlowError, NAME_MAX as CHAT_NAME_MAX, Stage as ChatStage,
+    global_sessions as global_chat_sessions, platform_logo as chat_platform_logo,
+    platform_name as chat_platform_name, read_global_sessions as read_global_chat_sessions,
 };
 #[allow(unused_imports)]
 pub use clients::personal_agent_client;

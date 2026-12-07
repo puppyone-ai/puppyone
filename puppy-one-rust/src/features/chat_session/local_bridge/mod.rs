@@ -486,7 +486,7 @@ impl UnifiedChatConversation {
             ComposerEvent::Command(name) => {
                 controller.set_draft_document(&format!("/{name} "), &[])
             }
-            ComposerEvent::SetShared(_) => {}
+            ComposerEvent::SetShared(_) | ComposerEvent::SetChatSync(_) => {}
         }
         cx.notify();
     }

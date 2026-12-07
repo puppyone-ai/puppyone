@@ -605,3 +605,196 @@ fn open_cloud_link_in_ade_view_opens_the_session_card(cx: &mut TestAppContext) {
     });
     assert!(view.read_with(cx, |s, cx| s.is_agent_view(cx)));
 }
+
+/// Phase 1: chat-origin Cloud sessions show a platform badge on their sidebar
+/// card, a platform avatar badge + "{name} (from Slack)" on IM-originated user
+/// messages, and a clickable thread sync toggle in the composer. Non-chat and
+/// local sessions never show any IM badges or controls.
+#[gpui::test]
+fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let base = cloud_project_responder();
+    let sync_patches: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+    let patches_log = sync_patches.clone();
+    let responder = with_catalog(Arc::new(move |request| {
+        if request.path == "/projects/project-a/chat-apps/sessions" {
+            return Ok(json!({
+                "can_manage": true,
+                "sessions": [{
+                    "thread_id": "th-1",
+                    "conversation_id": "conv-1",
+                    "session_id": "sess-slack-1",
+                    "platform": "slack",
+                    "chat_name": "#launch",
+                    "chat_kind": "group",
+                    "synced": true,
+                    "muted": false,
+                    "active": true
+                }],
+                "runs": [{
+                    "run_id": "run-slack-1",
+                    "session_id": "sess-slack-1",
+                    "platform": "slack",
+                    "asker_label": "Alex",
+                    "chat_name": "#launch"
+                }]
+            }));
+        }
+        if request.path == "/projects/project-a/chat-apps/sessions/sess-slack-1/sync"
+            && request.method == reqwest::Method::PATCH
+        {
+            let synced = request
+                .body
+                .as_ref()
+                .and_then(|b| b["synced"].as_bool())
+                .unwrap_or(false);
+            patches_log.lock().unwrap().push(synced);
+            return Ok(json!({
+                "thread_id": "th-1",
+                "conversation_id": "conv-1",
+                "session_id": "sess-slack-1",
+                "platform": "slack",
+                "chat_name": "#launch",
+                "chat_kind": "group",
+                "synced": synced,
+                "muted": false,
+                "active": true
+            }));
+        }
+        if request.path == "/agents/sessions/sess-slack-1/runs" {
+            return Ok(json!({"data": [{
+                "id": "run-slack-1",
+                "project_id": "project-a",
+                "agent_id": "agent-1",
+                "session_id": "sess-slack-1",
+                "request_id": "req-slack-1",
+                "prompt": "[Slack · #launch · Alex]\nUpdate pricing",
+                "state": "succeeded",
+                "sequence": 3,
+                "snapshot": {"text": "Updated pricing.md"},
+                "created_at": "2026-12-08T00:00:00Z",
+                "updated_at": "2026-12-08T00:01:00Z"
+            }]}));
+        }
+        if request.path == "/agents/sessions/sess-plain-1/runs" {
+            return Ok(json!({"data": [{
+                "id": "run-plain-1",
+                "project_id": "project-a",
+                "agent_id": "agent-1",
+                "session_id": "sess-plain-1",
+                "request_id": "req-plain-1",
+                "prompt": "Check README",
+                "state": "succeeded",
+                "sequence": 3,
+                "snapshot": {"text": "README looks fine."},
+                "created_at": "2026-12-08T00:02:00Z",
+                "updated_at": "2026-12-08T00:03:00Z"
+            }]}));
+        }
+        base(request)
+    }));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "catalog loaded", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .projects()
+            .iter()
+            .any(|e| e.id == "project-a")
+    });
+
+    // Open both a Slack-origin session and a plain Cloud session in ADE.
+    let (slack_card_id, plain_card_id) = view.update_in(cx, |s, window, cx| {
+        s.open_cloud_entry("project-a".into(), window, cx);
+        let plain = s.agent.sessions.update(cx, |sess, cx| {
+            sess.ensure_cloud_session_card("project-a", "sess-plain-1", cx)
+        });
+        s.open_cloud_link("project-a".into(), Some("sess-slack-1".into()), window, cx);
+        let slack = s.agent.sessions.update(cx, |sess, cx| {
+            sess.ensure_cloud_session_card("project-a", "sess-slack-1", cx)
+        });
+        (slack, plain)
+    });
+
+    settle_cloud(&view, cx, "chat sessions metadata loaded", &|_, cx| {
+        crate::features::cloud::read_global_chat_sessions(cx)
+            .and_then(|idx| idx.session_link("project-a", "sess-slack-1"))
+            .is_some()
+    });
+    settle_cloud(&view, cx, "slack run rendered", &|s, cx| {
+        s.agent.sessions.read(cx).shown() == Some(slack_card_id.as_str())
+    });
+    draw(cx);
+
+    // 1. Sidebar card badge appears ONLY on the Slack-origin card, never on plain Cloud cards.
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-chat-origin-{slack_card_id}")))
+            .is_some(),
+        "Slack-origin card must display trailing chat platform badge"
+    );
+    assert!(
+        cx.debug_bounds(leak(format!(
+            "agent-sidebar-chat-platform-{slack_card_id}:slack"
+        )))
+        .is_some()
+    );
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-chat-origin-{plain_card_id}")))
+            .is_none(),
+        "Plain Cloud session card must never display a chat platform badge"
+    );
+
+    // 2. Message avatar platform badge + "{name} (from Slack)" header appears on IM-originated turn.
+    assert!(
+        cx.debug_bounds("agent-user-chat-origin:run-slack-1:user")
+            .is_some(),
+        "IM-originated user message must display speaker origin header"
+    );
+    assert!(
+        cx.debug_bounds("agent-user-chat-platform:run-slack-1:user:slack")
+            .is_some(),
+        "IM-originated user message avatar must display Slack logo badge"
+    );
+
+    // 3. Composer sync toggle appears ON and clicking it toggles sync OFF via PATCH.
+    let toggle = cx
+        .debug_bounds("chat-sync-toggle")
+        .expect("Slack-linked conversation must display composer sync toggle");
+    assert!(cx.debug_bounds("chat-sync-toggle:on").is_some());
+    assert!(cx.debug_bounds("chat-sync-platform:slack").is_some());
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    settle_cloud(&view, cx, "sync toggled off", &|_, cx| {
+        crate::features::cloud::read_global_chat_sessions(cx)
+            .and_then(|idx| idx.session_link("project-a", "sess-slack-1"))
+            .is_some_and(|link| !link.synced)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-sync-toggle:off").is_some());
+    assert_eq!(*sync_patches.lock().unwrap(), vec![false]);
+
+    // 4. Switching to a plain Cloud session hides the composer sync toggle completely.
+    view.update_in(cx, |s, window, cx| {
+        s.open_cloud_link("project-a".into(), Some("sess-plain-1".into()), window, cx);
+    });
+    settle_cloud(&view, cx, "plain cloud card shown", &|s, cx| {
+        s.agent.sessions.read(cx).shown() == Some(plain_card_id.as_str())
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-sync-toggle").is_none(),
+        "Non-chat Cloud session must not render a composer sync toggle"
+    );
+}

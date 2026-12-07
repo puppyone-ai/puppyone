@@ -25,7 +25,7 @@ mod view;
 
 use gpui::{App, KeyBinding};
 
-pub use view::{TranscriptEvent, TranscriptInput, TranscriptView};
+pub use view::{ChatMessageOrigin, TranscriptEvent, TranscriptInput, TranscriptView};
 
 /// Binds keyboard shortcuts scoped to the `"AgentTranscript"` key context.
 pub fn bind_keys(cx: &mut App) {

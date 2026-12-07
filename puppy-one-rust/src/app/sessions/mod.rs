@@ -553,6 +553,23 @@ impl Sessions {
         self.open_machine(Machine::cloud(project_id.to_owned()), window, cx);
     }
 
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub(in crate::app) fn ensure_cloud_session_card(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let (card_id, _, changed) = self
+            .library
+            .ensure_cloud_session_card(project_id, session_id);
+        if changed {
+            self.persist();
+            cx.notify();
+        }
+        card_id
+    }
+
     /// Opens (or inserts as a sleeping Card and immediately activates) a
     /// specific hosted Cloud Agent `session_id` under `project_id` in ADE View
     /// (used by `"Open in PuppyOne"` deep links from Slack / IM).

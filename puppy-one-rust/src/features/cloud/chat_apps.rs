@@ -9,12 +9,19 @@
 use crate::{
     features::cloud::account,
     workspace::cloud::{
-        chat_apps::{Change, Chat, Chats, Client, Connection, Link, Platform, Started, WhoCanAsk},
+        chat_apps::{
+            Change, Chat, ChatSessions, Chats, Client, Connection, Link, Platform, RunOrigin,
+            SessionLink, Started, WhoCanAsk,
+        },
         services::{self, Error},
     },
 };
 use gpui::*;
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 const REFRESH: Duration = Duration::from_secs(10);
 /// While a chat may knock, or the dialog is open, it appears about at once.
@@ -116,7 +123,11 @@ pub struct CloudChats {
     pub chats: Vec<Chat>,
     pub connections: Vec<Connection>,
     pub platforms: Vec<Platform>,
-    pub mentions: std::collections::HashMap<Platform, String>,
+    pub mentions: HashMap<Platform, String>,
+    /// Cloud Agent sessions that came from a chat thread (`session_id -> link`).
+    pub session_links: HashMap<String, SessionLink>,
+    /// Runs submitted from a chat app (`run_id -> origin`).
+    pub run_origins: HashMap<String, RunOrigin>,
     pub can_manage: bool,
     pub known: bool,
     latest: u64,
@@ -143,6 +154,8 @@ impl CloudChats {
             connections: vec![],
             platforms: vec![],
             mentions: Default::default(),
+            session_links: HashMap::new(),
+            run_origins: HashMap::new(),
             can_manage: false,
             known: false,
             latest: 0,
@@ -330,14 +343,19 @@ impl CloudChats {
             .map(|s| s.link.id.clone());
         let task = cx.background_spawn(async move {
             let chats = client.chats(&project);
+            let sessions = if chats.is_ok() {
+                client.sessions(&project).ok()
+            } else {
+                None
+            };
             let link = link.map(|id| client.link(&project, &id));
-            (chats, link)
+            (chats, sessions, link)
         });
         cx.spawn(async move |this, cx| {
-            let (chats, link) = task.await;
+            let (chats, sessions, link) = task.await;
             let _ = this.update(cx, |s, cx| {
                 if request == s.latest {
-                    s.receive(chats, link, cx);
+                    s.receive(chats, sessions, link, cx);
                 }
             });
         })
@@ -346,6 +364,7 @@ impl CloudChats {
     fn receive(
         &mut self,
         chats: services::Result<Chats>,
+        sessions: Option<ChatSessions>,
         link: Option<services::Result<Link>>,
         cx: &mut Context<Self>,
     ) {
@@ -357,6 +376,9 @@ impl CloudChats {
                 self.connections = chats.connections;
                 self.chats = chats.conversations;
                 self.known = true;
+                if let Some(data) = sessions {
+                    self.apply_sessions(data, cx);
+                }
                 let ids: HashSet<&str> = self.chats.iter().map(|c| c.id.as_str()).collect();
                 self.pending
                     .retain(|id| !id.starts_with("decide:") || ids.contains(&id[7..]));
@@ -381,6 +403,8 @@ impl CloudChats {
                 self.chats.clear();
                 self.connections.clear();
                 self.platforms.clear();
+                self.session_links.clear();
+                self.run_origins.clear();
                 self.can_manage = false;
                 self.known = true;
                 self.poll = None;
@@ -880,11 +904,308 @@ impl CloudChats {
         .detach();
         cx.notify();
     }
+    fn apply_sessions(&mut self, data: ChatSessions, cx: &mut Context<Self>) {
+        self.session_links = data
+            .sessions
+            .iter()
+            .cloned()
+            .map(|s| (s.session_id.clone(), s))
+            .collect();
+        self.run_origins = data
+            .runs
+            .iter()
+            .cloned()
+            .map(|r| (r.run_id.clone(), r))
+            .collect();
+        if let Some(project) = self.scope.as_ref().map(|s| s.project.clone()) {
+            let index = global_sessions(cx);
+            index.update(cx, |idx, cx| idx.store_project(&project, data, cx));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn session_link(&self, session_id: &str) -> Option<&SessionLink> {
+        self.session_links.get(session_id)
+    }
+
+    #[allow(dead_code)]
+    pub fn run_origin(&self, run_id: &str) -> Option<&RunOrigin> {
+        self.run_origins.get(run_id)
+    }
+
+    #[allow(dead_code)]
+    pub fn set_session_sync(&mut self, session_id: &str, synced: bool, cx: &mut Context<Self>) {
+        let Some(scope) = &self.scope else {
+            return;
+        };
+        let (client, project) = (scope.client.clone(), scope.project.clone());
+        let sid = session_id.to_owned();
+        let previous = self.session_links.get(&sid).map(|s| s.synced);
+        if let Some(link) = self.session_links.get_mut(&sid) {
+            link.synced = synced;
+            cx.notify();
+        }
+        let sid_req = sid.clone();
+        let proj_req = project.clone();
+        let task = cx.background_spawn(async move { client.set_sync(&proj_req, &sid_req, synced) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                match result {
+                    Ok(updated) => {
+                        s.session_links.insert(sid.clone(), updated.clone());
+                        global_sessions(cx)
+                            .update(cx, |idx, cx| idx.upsert_session(&project, updated, cx));
+                    }
+                    Err(_) => {
+                        if let (Some(prev), Some(link)) = (previous, s.session_links.get_mut(&sid))
+                        {
+                            link.synced = prev;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 impl Default for CloudChats {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Account-scoped multi-project index of chat-origin Cloud sessions and IM run
+/// attributions so ADE's sidebar (which shows all Cloud Computers at once) and
+/// active Cloud conversations can read platform badges and toggle thread sync
+/// without switching IDE's single `WindowCloud` hosted project.
+#[derive(Default)]
+struct ProjectChatSessions {
+    can_manage: bool,
+    sessions: HashMap<String, SessionLink>,
+    runs: HashMap<String, RunOrigin>,
+}
+
+pub struct ChatSessionIndex {
+    account_key: Option<String>,
+    projects: HashMap<String, ProjectChatSessions>,
+    in_flight: HashSet<String>,
+    #[cfg(any(test, feature = "dev-capture"))]
+    fixture_projects: HashSet<String>,
+}
+
+struct ChatSessionIndexGlobal(Entity<ChatSessionIndex>);
+impl Global for ChatSessionIndexGlobal {}
+
+/// Localized display name for a chat platform (WeCom is 企业微信 in Chinese).
+pub fn platform_name(platform: Platform) -> String {
+    match platform {
+        Platform::Wecom => crate::localization::t("native.chatApps.wecomName").to_owned(),
+        other => other.name().to_owned(),
+    }
+}
+
+/// Official bundled asset path and whether it fills a circular badge.
+pub fn platform_logo(platform: Platform) -> (&'static str, bool) {
+    match platform {
+        Platform::Telegram => ("integrations/telegram.svg", true),
+        Platform::Slack => ("integrations/slack.png", false),
+        Platform::Wecom => ("integrations/wecom.png", false),
+    }
+}
+
+pub fn global_sessions(cx: &mut App) -> Entity<ChatSessionIndex> {
+    if let Some(g) = cx.try_global::<ChatSessionIndexGlobal>() {
+        return g.0.clone();
+    }
+    let entity = cx.new(|_| ChatSessionIndex {
+        account_key: None,
+        projects: HashMap::new(),
+        in_flight: HashSet::new(),
+        #[cfg(any(test, feature = "dev-capture"))]
+        fixture_projects: HashSet::new(),
+    });
+    cx.set_global(ChatSessionIndexGlobal(entity.clone()));
+    entity
+}
+
+pub fn read_global_sessions(cx: &App) -> Option<&ChatSessionIndex> {
+    cx.try_global::<ChatSessionIndexGlobal>()
+        .map(|g| g.0.read(cx))
+}
+
+impl ChatSessionIndex {
+    fn sync_account(&mut self, key: &str) {
+        if self.account_key.as_deref() != Some(key) {
+            self.account_key = Some(key.to_owned());
+            self.projects.clear();
+            self.in_flight.clear();
+        }
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.account_key = None;
+        self.projects.clear();
+        self.in_flight.clear();
+        #[cfg(any(test, feature = "dev-capture"))]
+        self.fixture_projects.clear();
+        cx.notify();
+    }
+
+    pub fn session_link(&self, project_id: &str, session_id: &str) -> Option<&SessionLink> {
+        self.projects
+            .get(project_id)
+            .and_then(|p| p.sessions.get(session_id))
+    }
+
+    pub fn can_manage(&self, project_id: &str) -> bool {
+        self.projects.get(project_id).is_some_and(|p| p.can_manage)
+    }
+
+    pub fn run_origins_for_project(&self, project_id: &str) -> HashMap<String, RunOrigin> {
+        self.projects
+            .get(project_id)
+            .map(|p| p.runs.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn store_project(&mut self, project_id: &str, data: ChatSessions, cx: &mut Context<Self>) {
+        let entry = ProjectChatSessions {
+            can_manage: data.can_manage,
+            sessions: data
+                .sessions
+                .into_iter()
+                .map(|s| (s.session_id.clone(), s))
+                .collect(),
+            runs: data
+                .runs
+                .into_iter()
+                .map(|r| (r.run_id.clone(), r))
+                .collect(),
+        };
+        self.projects.insert(project_id.to_owned(), entry);
+        cx.notify();
+    }
+
+    pub fn upsert_session(&mut self, project_id: &str, link: SessionLink, cx: &mut Context<Self>) {
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
+        entry.sessions.insert(link.session_id.clone(), link);
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "dev-capture"))]
+    #[allow(dead_code)]
+    pub fn set_fixture_sessions(
+        &mut self,
+        project_id: &str,
+        data: ChatSessions,
+        cx: &mut Context<Self>,
+    ) {
+        self.fixture_projects.insert(project_id.to_owned());
+        self.store_project(project_id, data, cx);
+    }
+
+    /// Fetches `/projects/{project_id}/chat-apps/sessions` in the background.
+    /// Silently ignores 403/404 or network failures (e.g. older Cloud deployments).
+    pub fn refresh_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        #[cfg(any(test, feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return;
+        }
+        let Some((broker, binding)) = account::broker_and_binding(cx) else {
+            return;
+        };
+        let key = format!(
+            "{}\n{}\n{}",
+            binding.environment.api(),
+            binding.user,
+            binding.epoch
+        );
+        self.sync_account(&key);
+        if !self.in_flight.insert(project_id.to_owned()) {
+            return;
+        }
+        let client = Client::new(Arc::new(services::BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+        }));
+        let pid = project_id.to_owned();
+        let pid_req = pid.clone();
+        let expected_key = key;
+        let task = cx.background_spawn(async move { client.sessions(&pid_req) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.in_flight.remove(&pid);
+                if s.account_key.as_deref() != Some(expected_key.as_str()) {
+                    return;
+                }
+                if let Ok(data) = result {
+                    s.store_project(&pid, data, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Toggles bidirectional thread sync for a chat-origin Cloud session.
+    pub fn set_sync(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        synced: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self
+            .projects
+            .get(project_id)
+            .and_then(|p| p.sessions.get(session_id))
+            .map(|s| s.synced);
+        if let Some(link) = self
+            .projects
+            .get_mut(project_id)
+            .and_then(|p| p.sessions.get_mut(session_id))
+        {
+            link.synced = synced;
+            cx.notify();
+        }
+        #[cfg(any(test, feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return;
+        }
+        let Some((broker, binding)) = account::broker_and_binding(cx) else {
+            return;
+        };
+        let client = Client::new(Arc::new(services::BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+        }));
+        let pid = project_id.to_owned();
+        let sid = session_id.to_owned();
+        let (pid_req, sid_req) = (pid.clone(), sid.clone());
+        let task = cx.background_spawn(async move { client.set_sync(&pid_req, &sid_req, synced) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| match result {
+                Ok(updated) => s.upsert_session(&pid, updated, cx),
+                Err(_) => {
+                    if let (Some(prev), Some(link)) = (
+                        previous,
+                        s.projects
+                            .get_mut(&pid)
+                            .and_then(|p| p.sessions.get_mut(&sid)),
+                    ) {
+                        link.synced = prev;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 }
 

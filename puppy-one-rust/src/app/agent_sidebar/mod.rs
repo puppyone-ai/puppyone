@@ -253,9 +253,13 @@ impl AgentSidebar {
         let cloud_machines = crate::features::cloud::global_machines(cx);
         cx.observe(&cloud_machines, |s, _, cx| s.mark_dirty(cx))
             .detach();
+        let chat_sessions = crate::features::cloud::global_chat_sessions(cx);
+        cx.observe(&chat_sessions, |s, _, cx| s.mark_dirty(cx))
+            .detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
             if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
                 s.account_menu_open = false;
+                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| idx.clear(cx));
             } else {
                 s.ensure_cloud_loaded(cx);
             }

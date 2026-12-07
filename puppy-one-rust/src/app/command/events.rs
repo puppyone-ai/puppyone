@@ -936,6 +936,8 @@ impl Shell {
                 hub.refresh_history();
             }
         });
+        crate::features::cloud::global_chat_sessions(cx)
+            .update(cx, |idx, cx| idx.refresh_project(&project_id, cx));
     }
     /// Whether `project_id` already has a live, authorized `Arc<Workspace>` in
     /// `WorkspacePool` (0ms warm hit without waking compute).
