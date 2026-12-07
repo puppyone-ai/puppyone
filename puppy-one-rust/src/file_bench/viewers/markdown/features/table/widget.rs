@@ -449,7 +449,11 @@ impl BlockWidget for TableWidget {
                 size: size(view_geometry.viewport, scrollport),
             };
             block = block
-                .child(scroll::wheel(link.clone(), area))
+                .child(scroll::wheel(
+                    link.clone(),
+                    area,
+                    cx.render.scroll_latch.clone(),
+                ))
                 .child(scroll::rail(
                     cx.id("md-table-scrollbar"),
                     rail,

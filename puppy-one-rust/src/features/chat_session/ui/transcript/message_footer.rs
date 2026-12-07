@@ -199,6 +199,7 @@ impl TranscriptModel {
                 "agent.message.copy"
             });
             gpui_kit::base::Button::new(btn_id)
+                .focusable(false)
                 .accessibility_label(tip)
                 .debug_selector(move || copy_selector)
                 .group(btn_group)

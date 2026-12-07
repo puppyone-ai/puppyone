@@ -54,7 +54,7 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
         .flex()
         .items_center()
         .justify_center()
-        .overflow_scroll();
+        .overflow_hidden();
     let stage = match state {
         State::Failed(_) | State::Unavailable => return code_block("mermaid", source, cx, path),
         State::Ready(r) => {

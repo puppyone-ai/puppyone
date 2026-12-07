@@ -30,9 +30,19 @@ pub fn compile_blocks(cx: &CompileCx, out: &mut Vec<Plan>) {
             });
             continue;
         }
+        let code_lines = if fence.code.is_empty() {
+            1
+        } else {
+            cx.doc
+                .slice_cow(fence.code.clone())
+                .split('\n')
+                .count()
+                .max(1)
+        };
         let block = CodeBlock {
             range: fence.range.clone(),
             code: fence.code.clone(),
+            code_lines,
             language: fence.language.clone(),
         };
         out.push(Plan {

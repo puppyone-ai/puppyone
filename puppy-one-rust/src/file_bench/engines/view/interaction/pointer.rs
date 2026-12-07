@@ -324,6 +324,11 @@ impl EditorView {
             .as_ref()
             .and_then(|l| l.leaves.first())
             .map_or(px(20.), |l| px(l.entry.style.line_height_px()));
+        // Suppress tiny vertical finger wobble while an active trackpad gesture
+        // is explicitly latched to horizontal panning (or Shift+Wheel).
+        if self.scroll_latch.horizontal_delta(event, line).is_some() {
+            return;
+        }
         let delta = event.delta.pixel_delta(line);
         self.scroll_by(-f32::from(delta.y), window, cx);
     }

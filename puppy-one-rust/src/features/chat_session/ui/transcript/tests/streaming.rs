@@ -464,3 +464,115 @@ fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
         "60Hz stream pacer must stop once text and ink reveal settle"
     );
 }
+
+#[gpui::test]
+fn chat_code_block_has_no_vertical_scroll_trap_and_locks_horizontal_axis(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    cx.simulate_resize(size(px(680.), px(420.)));
+
+    let wide_line = "const chat_wide_code_identifier = ".to_owned() + &"z".repeat(180) + ";";
+    let mut code = format!("{wide_line}\n");
+    for i in 1..40 {
+        code.push_str(&format!("let step_{i:02} = {i};\n"));
+    }
+    let mut events: Vec<_> = (0..4)
+        .map(|i| {
+            json!({
+                "type": "assistant.completed",
+                "turnId": format!("turn-{i}"),
+                "itemId": format!("item-{i}"),
+                "payload": {"text": format!("Earlier message {i}\n\nParagraph {i}.")}
+            })
+        })
+        .collect();
+    events.push(json!({
+        "type": "assistant.completed",
+        "turnId": "turn-code",
+        "itemId": "item-code",
+        "payload": {"text": format!("Here is the snippet:\n\n```rust\n{code}```\n\nDone.")}
+    }));
+
+    show(&view, projected(events), cx);
+    draw(cx);
+
+    let scroll_bounds = cx
+        .debug_bounds("agent-code-scroll")
+        .expect("chat code block scrollport");
+    let content_bounds = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content");
+
+    // 40-line code block expands naturally (> 500px) instead of clamping at 360px.
+    assert!(
+        f32::from(scroll_bounds.size.height) > 500.0,
+        "chat code block must expand naturally with transcript (no 360px vertical trap): got {:?}",
+        scroll_bounds.size.height
+    );
+    assert!(
+        f32::from(content_bounds.size.width) > f32::from(scroll_bounds.size.width) + 150.0,
+        "wide code line must overflow horizontally ({:?} > {:?})",
+        content_bounds.size.width,
+        scroll_bounds.size.width
+    );
+
+    let initial_x = content_bounds.origin.x;
+    let visible_code_pt = point(scroll_bounds.center().x, px(210.));
+
+    // 1. Vertical scroll wheel over the wide code block scrolls the transcript
+    //    and leaves the code block's horizontal origin untouched (0px drift).
+    let before_y = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(0.), px(140.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let after_y = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    assert_ne!(
+        before_y, after_y,
+        "vertical wheel over chat code block must scroll the transcript"
+    );
+    let x_after_vert = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content after vertical scroll")
+        .origin
+        .x;
+    assert_eq!(
+        x_after_vert, initial_x,
+        "vertical wheel over chat code block must NEVER drift code horizontally"
+    );
+
+    // 2. Intentional horizontal swipe over the wide code block pans the code
+    //    block horizontally without moving the transcript vertically.
+    let y_before_horiz = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(-70.), px(-2.))),
+        touch_phase: TouchPhase::Started,
+        ..Default::default()
+    });
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(0.), px(0.))),
+        touch_phase: TouchPhase::Ended,
+        ..Default::default()
+    });
+    draw(cx);
+    let x_after_horiz = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content after horizontal pan")
+        .origin
+        .x;
+    assert!(
+        (f32::from(initial_x - x_after_horiz) - 70.0).abs() <= 1.0,
+        "horizontal swipe should pan chat code block ~70px (initial={initial_x:?}, after={x_after_horiz:?})"
+    );
+    let y_after_horiz = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    assert_eq!(
+        y_after_horiz, y_before_horiz,
+        "horizontal pan inside chat code block must not scroll transcript vertically"
+    );
+}

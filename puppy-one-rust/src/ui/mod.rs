@@ -24,6 +24,7 @@ pub mod native_surface;
 pub use native_surface as native_cover;
 pub mod resource_drag;
 pub mod rich_text;
+pub mod scroll_axis;
 pub mod scroll_edge;
 pub mod scrollbar;
 pub use fractional_text::fractional_text;

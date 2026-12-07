@@ -161,6 +161,9 @@ impl Render for EditorView {
             .w_full()
             .track_focus(&self.focus)
             .child(EditorElement { view: cx.entity() })
+            .child(crate::ui::scroll_axis::scroll_gesture_capture(
+                self.scroll_latch.clone(),
+            ))
             .children(overlays);
 
         let body = if headers.is_empty() {

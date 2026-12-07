@@ -352,6 +352,39 @@ fn an_answer_names_its_language_and_its_table_viewport_takes_the_keyboard(
     draw(cx);
     assert_eq!(grid(cx), start, "never before the start");
 
+    // Pure vertical wheel over a wide table must NOT drift it horizontally;
+    // explicit horizontal swipe / Shift+Wheel must pan it cleanly.
+    let table_center = cx.debug_bounds("agent-markdown-table-scroll").unwrap().center();
+    cx.simulate_event(ScrollWheelEvent {
+        position: table_center,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert_eq!(
+        grid(cx),
+        start,
+        "vertical wheel over wide chat table must never slide it horizontally"
+    );
+    cx.simulate_event(ScrollWheelEvent {
+        position: table_center,
+        delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert_eq!(grid(cx), start - px(50.));
+    cx.simulate_event(ScrollWheelEvent {
+        position: table_center,
+        delta: ScrollDelta::Pixels(point(px(0.), px(50.))),
+        modifiers: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    draw(cx);
+    assert_eq!(grid(cx), start);
+
     // A narrow table that fits inside the column does not claim a tab stop or
     // focus box when clicked.
     let narrow = "| Col | N |\n| --- | --- |\n| Foo | 9 |";
@@ -503,6 +536,7 @@ fn codex_chip_row_and_local_inline_image_route_clicks_to_sidebar(cx: &mut gpui::
         on_open_url: Some(Rc::new(move |url, _, _| {
             urls_sink.borrow_mut().push(url);
         })),
+        ..Default::default()
     };
 
     let md = format!(
@@ -612,6 +646,7 @@ fn inline_image_loads_through_channel2_media_source_without_local_disk(
         media_source: Some(source),
         on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
         on_open_url: None,
+        ..Default::default()
     };
 
     cx.update(gpui_kit::init);
@@ -659,6 +694,7 @@ fn mixed_text_and_multi_image_paragraph_renders_both_prose_and_images(
         media_source: Some(source),
         on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
         on_open_url: None,
+        ..Default::default()
     };
 
     cx.update(gpui_kit::init);
@@ -727,6 +763,7 @@ fn fenced_svg_and_html_render_visual_artifact_cards_toggle_source_and_open_previ
         media_source: None,
         on_open_file: Some(Rc::new(move |p, _, _| opened_cb.borrow_mut().push(p))),
         on_open_url: None,
+        ..Default::default()
     };
 
     let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {

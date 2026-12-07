@@ -212,30 +212,66 @@ impl BlockWidget for MathBlockWidget {
             y += ((MIN_HEIGHT - (2. * PADDING_BLOCK + row)) / 2.).max(0.);
         }
         match typeset {
-            State::Ready(formula) => children.push(
-                div()
-                    .id(cx.id("math-formula"))
-                    .absolute()
-                    .left(px(PADDING_INLINE))
-                    .top(px(y))
-                    .w(px(inner))
-                    .h(px(row))
-                    .overflow_x_scroll()
-                    .child(
-                        div()
-                            .min_w_full()
-                            .w(px(formula.width.max(inner)))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                img(ImageSource::Render(formula.image.clone()))
-                                    .w(px(formula.width))
-                                    .h(px(formula.height))
-                                    .flex_none(),
-                            ),
-                    )
-                    .into_any_element(),
-            ),
+            State::Ready(formula) => {
+                let content_w = formula.width.max(inner);
+                let overflows_x = content_w > inner + 0.5;
+                let scroll_state = cx.with_widget_state::<crate::ui::scroll_axis::HorizontalScrollState, _>(|st| {
+                    st.set_known_widths(inner, content_w);
+                    st.clone()
+                });
+                let offset_x = if overflows_x {
+                    scroll_state.offset_x()
+                } else {
+                    scroll_state.reset();
+                    0.
+                };
+                let view_for_scroll = cx.render.view.clone();
+                let scroll_latch = cx.render.scroll_latch.clone();
+                let scrollbar = overflows_x
+                    .then(|| {
+                        crate::ui::scroll_axis::horizontal_scrollbar_overlay(
+                            cx.id("math-scrollbar"),
+                            scroll_state.clone(),
+                        )
+                    })
+                    .flatten();
+                children.push(
+                    div()
+                        .id(cx.id("math-formula"))
+                        .absolute()
+                        .left(px(PADDING_INLINE))
+                        .top(px(y))
+                        .w(px(inner))
+                        .h(px(row))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .relative()
+                                .left(px(-offset_x))
+                                .min_w_full()
+                                .w(px(content_w))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    img(ImageSource::Render(formula.image.clone()))
+                                        .w(px(formula.width))
+                                        .h(px(formula.height))
+                                        .flex_none(),
+                                ),
+                        )
+                        .when(overflows_x, |d| {
+                            d.child(crate::ui::scroll_axis::horizontal_wheel_overlay(
+                                scroll_state.clone(),
+                                scroll_latch,
+                                move |_, cx| {
+                                    let _ = view_for_scroll.update(cx, |_, cx| cx.notify());
+                                },
+                            ))
+                        })
+                        .children(scrollbar)
+                        .into_any_element(),
+                );
+            }
             State::Failed(error) => {
                 let src_h = (self.block.source.lines().count() as f32 + 2.)
                     * self.fallback.line_height_px();

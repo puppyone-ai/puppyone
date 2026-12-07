@@ -46,7 +46,7 @@ fn diff_body(
         }
         None => Vec::new(),
     };
-    let mut rows = div().w_full().flex().flex_col();
+    let mut rows = div().min_w_full().w_full().flex().flex_col();
     let mut line_offset = 0usize;
     for (idx, line) in source.split('\n').enumerate() {
         let line_end = line_offset + line.len();
@@ -117,7 +117,6 @@ pub(super) fn code_block(
         .is_some_and(|l| l.eq_ignore_ascii_case("diff"));
     let code = theme::ty().right.code;
     let line_height = code * 1.6;
-    let label: SharedString = crate::localization::t("common.action.copy").into();
     let font = Font {
         family: theme::mono().into(),
         fallbacks: Some(crate::ui::fonts::fallbacks(
@@ -193,47 +192,163 @@ pub(super) fn code_block(
     };
 
     let group_name = SharedString::from(format!("{}:{path}:code-group", cx.key));
-    let copy_btn =
-        gpui_kit::base::Button::new(SharedString::from(format!("{}:{path}:copy", cx.key)))
-            .accessibility_label(label.clone())
-            .debug_selector(|| "agent-code-copy".into())
-            .h(px(22.))
-            .px(px(7.))
-            .gap(px(4.))
-            .rounded(px(6.))
-            .bg(t.panel_raised)
-            .border_1()
-            .border_color(a.border_subtle)
-            .text_size(px((code - 0.5).max(11.)))
-            .text_color(a.text_muted)
-            .cursor(theme::clickable_cursor())
-            .opacity(0.)
-            .group_hover(group_name.clone(), move |s| s.opacity(1.))
-            .hover(move |s| s.bg(t.hover).text_color(a.text))
+    let btn_group = SharedString::from(format!("{}:{path}:copy-btn-group", cx.key));
+    let copy_key = format!("{}:{path}:copy", cx.key);
+    let local_copied = cx.on_copy.is_none().then(|| {
+        cx.window.use_keyed_state(
+            SharedString::from(format!("{copy_key}:local-copied")),
+            cx.app,
+            |_, _| (false, 0u64),
+        )
+    });
+    let copied = cx.copied_key.as_deref() == Some(copy_key.as_str())
+        || local_copied.as_ref().is_some_and(|s| s.read(cx.app).0);
+    let label: SharedString = crate::localization::t(if copied {
+        "agent.message.copied"
+    } else {
+        "common.action.copy"
+    })
+    .into();
+    let rest_bg = t.panel_raised;
+    let hover_bg = theme::mix(t.panel_raised, t.hover, 0.72);
+    let active_bg = theme::mix(t.panel_raised, t.hover, 1.0);
+    let rest_border = theme::alpha(a.text, if t.dark { 0.14 } else { 0.10 });
+    let hover_border = theme::alpha(a.text, if t.dark { 0.24 } else { 0.18 });
+    let copied_bg = theme::mix(t.panel_raised, t.success, if t.dark { 0.14 } else { 0.08 });
+    let copied_border = theme::alpha(t.success, if t.dark { 0.42 } else { 0.34 });
+    let pill_shadow = vec![BoxShadow {
+        color: theme::alpha(t.shadow, if t.dark { 0.28 } else { 0.06 }).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: false,
+    }];
+    let icon_el: AnyElement = if copied {
+        div()
+            .debug_selector(|| "agent-code-copied".into())
+            .flex()
+            .items_center()
             .child(
-                Icon::new("copy")
-                    .with_size(px(11.5))
-                    .stroke(1.85)
-                    .color(a.text_muted),
+                Icon::new("check")
+                    .with_size(px(12.))
+                    .stroke(2.1)
+                    .color(t.success),
             )
-            .child(label)
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-            });
+            .into_any_element()
+    } else {
+        Icon::new("copy")
+            .with_size(px(12.))
+            .stroke(1.8)
+            .color(a.text_muted)
+            .group_hover_color(btn_group.clone(), a.text)
+            .into_any_element()
+    };
+    let on_copy = cx.on_copy.clone();
+    let copy_key_for_click = copy_key.clone();
+    let copy_btn = gpui_kit::base::Button::new(SharedString::from(copy_key))
+        .focusable(false)
+        .accessibility_label(label.clone())
+        .debug_selector(|| "agent-code-copy".into())
+        .group(btn_group)
+        .h(px(24.))
+        .px(px(8.))
+        .gap(px(5.))
+        .rounded(px(6.))
+        .border_1()
+        .shadow(pill_shadow)
+        .text_size(px((code - 0.5).max(11.)))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor(theme::clickable_cursor())
+        .when(copied, |d| {
+            d.bg(copied_bg)
+                .border_color(copied_border)
+                .text_color(t.success)
+        })
+        .when(!copied, |d| {
+            d.bg(rest_bg)
+                .border_color(rest_border)
+                .text_color(a.text_muted)
+                .opacity(0.)
+                .group_hover(group_name.clone(), |s| s.opacity(1.))
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(a.text))
+                .active(move |s| s.bg(active_bg))
+        })
+        .child(icon_el)
+        .child(label)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+            if let Some(cb) = &on_copy {
+                cb(copy_key_for_click.clone(), window, cx);
+            } else if let Some(state) = &local_copied {
+                let epoch = state.update(cx, |s, cx| {
+                    s.0 = true;
+                    s.1 = s.1.wrapping_add(1);
+                    cx.notify();
+                    s.1
+                });
+                let weak = state.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1600))
+                            .await;
+                        let _ = cx.update(|window, cx| {
+                            if let Some(entity) = weak.upgrade() {
+                                entity.update(cx, |s, cx| {
+                                    if s.1 == epoch {
+                                        s.0 = false;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                            window.refresh();
+                        });
+                    })
+                    .detach();
+                window.refresh();
+            }
+        });
 
     let lang_el = display_lang.map(|lang| {
         let selector = format!("agent-code-language:{lang}");
         div()
+            .id(SharedString::from(format!("{}:{path}:lang", cx.key)))
             .debug_selector(move || selector)
             .absolute()
             .top(px(7.))
             .right(px(10.))
             .text_size(px((code - 1.).max(11.)))
             .text_color(a.text_subtle)
-            .group_hover(group_name.clone(), |s| s.opacity(0.))
+            .when(copied, |d| d.opacity(0.))
+            .when(!copied, |d| {
+                d.group_hover(group_name.clone(), |s| s.opacity(0.))
+            })
             .child(lang)
     });
 
+    let scroll_id = SharedString::from(format!("{}:{path}:code-hscroll", cx.key));
+    let scroll_state = cx
+        .window
+        .use_keyed_state(scroll_id.clone(), cx.app, |_, _| {
+            crate::ui::scroll_axis::HorizontalScrollState::new()
+        })
+        .read(cx.app)
+        .clone();
+    let offset_x = scroll_state.offset_x();
+    let scroll_latch = cx.scroll_latch.clone();
+    let on_hscroll = cx.on_horizontal_scroll.clone();
+    let scrollbar = crate::ui::scroll_axis::horizontal_scrollbar_overlay(
+        SharedString::from(format!("{}:{path}:code-scrollbar", cx.key)),
+        scroll_state.clone(),
+    );
+
+    // Best-practice vertical flow: NO nested `max_h` vertical scroll trap inside
+    // the transcript list. Vertical wheel gestures always stay with the transcript,
+    // while wide lines pan smoothly via strict axis-locked horizontal scroll.
     div()
         .group(group_name)
         .relative()
@@ -245,11 +360,38 @@ pub(super) fn code_block(
         .child(
             div()
                 .id(SharedString::from(format!("{}:{path}:pre", cx.key)))
-                .max_h(px(360.))
-                .overflow_scroll()
-                .when(is_diff, |d| d.py(px(8.)))
-                .when(!is_diff, |d| d.px(px(14.)).py(px(10.)))
-                .child(body),
+                .debug_selector(|| "agent-code-scroll".into())
+                .relative()
+                .w_full()
+                .overflow_hidden()
+                .child(
+                    div().flex().child(
+                        div()
+                            .debug_selector(|| "agent-code-scroll-content".into())
+                            .relative()
+                            .left(px(-offset_x))
+                            .min_w_full()
+                            .flex_none()
+                            .when(is_diff, |d| d.py(px(8.)))
+                            .when(!is_diff, |d| d.px(px(14.)).py(px(10.)))
+                            .child(body)
+                            .child(crate::ui::scroll_axis::content_width_probe(
+                                scroll_state.clone(),
+                            )),
+                    ),
+                )
+                .child(crate::ui::scroll_axis::horizontal_wheel_overlay(
+                    scroll_state,
+                    scroll_latch,
+                    move |window, cx| {
+                        if let Some(cb) = &on_hscroll {
+                            cb(window, cx);
+                        } else {
+                            window.refresh();
+                        }
+                    },
+                ))
+                .children(scrollbar),
         )
         .children(lang_el)
         .child(div().absolute().top(px(6.)).right(px(8.)).child(copy_btn))

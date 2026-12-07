@@ -168,6 +168,11 @@ pub struct EditorView {
     pub(in crate::file_bench::engines::view) pointer: PointerState,
     pub(in crate::file_bench::engines::view) ime: ImeState,
     pub(in crate::file_bench::engines::view) scroll_y: f32,
+    /// Host-level scroll-axis session latch (`Capture` phase) shared with all
+    /// nested horizontal block widgets (code blocks, math, tables) so vertical
+    /// document scrolls and macOS momentum never nudge wide blocks sideways.
+    pub(in crate::file_bench::engines::view) scroll_latch:
+        crate::ui::scroll_axis::ScrollGestureLatch,
     /// The anchor a frame held at the viewport top, with the scroll and
     /// revision it held it at: kept while neither changes, so a run of
     /// relayouts (a window resize) holds one text still instead of
@@ -260,6 +265,7 @@ impl EditorView {
             pointer: PointerState::default(),
             ime: ImeState::default(),
             scroll_y,
+            scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch::new(),
             held_anchor: None,
             bounds: None,
             blur: None,

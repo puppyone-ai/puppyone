@@ -35,6 +35,8 @@ use cache::{cached_parse, cached_parse_split};
 
 pub type OpenFileCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type OpenUrlCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type HorizontalScrollCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type CopyFeedbackCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// Interactive navigation handlers and workspace media source passed into
 /// Markdown rendering so file/web chips and inline images open directly in
@@ -45,6 +47,15 @@ pub struct RenderActions {
     pub media_source: Option<WorkspaceMediaSource>,
     pub on_open_file: Option<OpenFileCallback>,
     pub on_open_url: Option<OpenUrlCallback>,
+    /// Shared host-level vertical/horizontal scroll-gesture latch from `TranscriptView`.
+    pub scroll_latch: Option<crate::ui::scroll_axis::ScrollGestureLatch>,
+    /// Notifies the cached transcript list when a nested wide code block or table pans horizontally.
+    pub on_horizontal_scroll: Option<HorizontalScrollCallback>,
+    /// Key of the code/artifact block currently showing transient `Copied` feedback.
+    pub copied_key: Option<String>,
+    /// Notifies the host (e.g. `TranscriptView`) that `copy_key` was just copied
+    /// so the cached list repaints its checkmark confirmation and auto-resets it.
+    pub on_copy: Option<CopyFeedbackCallback>,
 }
 
 pub struct Context<'a> {
@@ -78,6 +89,15 @@ pub struct Context<'a> {
     pub on_open_file: Option<OpenFileCallback>,
     /// Opens a mentioned web URL in Right Sidebar `Surface::Browser`.
     pub on_open_url: Option<OpenUrlCallback>,
+    /// Shared host-level gesture latch preventing vertical scroll from drifting
+    /// nested code blocks and tables sideways.
+    pub scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
+    /// Repaints the enclosing cached list when an inline horizontal scrollport moves.
+    pub on_horizontal_scroll: Option<HorizontalScrollCallback>,
+    /// Key of the code/artifact block currently showing transient `Copied` feedback.
+    pub copied_key: Option<String>,
+    /// Notifies the host when a code/artifact block was copied.
+    pub on_copy: Option<CopyFeedbackCallback>,
 }
 
 /// Renders an Agent answer `width` wide. `key` identifies the message.
@@ -244,6 +264,10 @@ fn render_impl(
         media_source: actions.media_source,
         on_open_file: actions.on_open_file,
         on_open_url: actions.on_open_url,
+        scroll_latch: actions.scroll_latch.unwrap_or_default(),
+        on_horizontal_scroll: actions.on_horizontal_scroll,
+        copied_key: actions.copied_key,
+        on_copy: actions.on_copy,
     };
     let first_block = split.stable.first().or_else(|| split.tail.first());
     let last_block = split.tail.last().or_else(|| split.stable.last());

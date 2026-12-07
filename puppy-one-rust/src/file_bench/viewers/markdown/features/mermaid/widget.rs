@@ -212,6 +212,9 @@ impl MermaidBlockWidget {
         cx: &WidgetCx,
     ) -> (AnyElement, f32) {
         let (w, h) = (r.width * scale, r.height * scale);
+        let viewport_h = f32::from(cx.render.window.viewport_size().height);
+        let height = clamped_preview_height(h, viewport_h);
+        let needs_scroll = w > inner_width + 1.0 || h > height + 1.0;
         let image = img(ImageSource::Render(r.image.clone()))
             .debug_selector(|| "md-mermaid-image".into())
             .w(px(w))
@@ -221,7 +224,10 @@ impl MermaidBlockWidget {
             .id(cx.id("mermaid-scroll"))
             .debug_selector(|| "md-mermaid-canvas".into())
             .size_full()
-            .overflow_scroll()
+            .when(needs_scroll, |d| {
+                d.overflow_scroll().restrict_scroll_to_axis()
+            })
+            .when(!needs_scroll, |d| d.overflow_hidden())
             .child(
                 div()
                     .min_w_full()
@@ -230,8 +236,6 @@ impl MermaidBlockWidget {
                     .justify_center()
                     .child(image),
             );
-        let viewport_h = f32::from(cx.render.window.viewport_size().height);
-        let height = clamped_preview_height(h, viewport_h);
         (content.into_any_element(), height)
     }
 }

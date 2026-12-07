@@ -57,13 +57,22 @@ pub fn detail_copy_button(
     id: impl Into<SharedString>,
     text_to_copy: String,
     tooltip_key: &'static str,
+    copied: bool,
+    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
     a: &AgentTheme,
 ) -> gpui_kit::base::Button {
     let a = *a;
     let id: SharedString = id.into();
+    let copy_key = id.to_string();
     let group = SharedString::from(format!("{id}-group"));
+    let tip = t(if copied {
+        "agent.message.copied"
+    } else {
+        tooltip_key
+    });
     gpui_kit::base::Button::new(id)
-        .accessibility_label(t(tooltip_key))
+        .focusable(false)
+        .accessibility_label(tip)
         .group(group.clone())
         .size(px(22.))
         .rounded(px(ROW_RADIUS))
@@ -73,16 +82,28 @@ pub fn detail_copy_button(
         .justify_center()
         .cursor(theme::clickable_cursor())
         .hover(move |s| s.bg(a.row_hover))
-        .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text_to_copy.clone()));
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
         })
-        .child(
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(text_to_copy.clone()));
+            if let Some(cb) = &on_copy {
+                cb(copy_key.clone(), window, cx);
+            }
+        })
+        .child(if copied {
+            Icon::new("check")
+                .with_size(px(13.))
+                .stroke(2.0)
+                .color(a.tool_ok)
+        } else {
             Icon::new("copy")
                 .with_size(px(13.))
                 .stroke(1.65)
                 .color(a.text_subtle)
-                .group_hover_color(group, a.text_muted),
-        )
+                .group_hover_color(group, a.text_muted)
+        })
 }
 
 /// Counts display lines in a detail text block.
@@ -211,10 +232,12 @@ pub fn clipped_mono_block(
             .overflow_hidden()
         })
         .when(!clipped && total_lines > 18, |d| {
-            d.max_h(px(EXPANDED_DETAIL_MAX_HEIGHT)).overflow_scroll()
+            d.max_h(px(EXPANDED_DETAIL_MAX_HEIGHT))
+                .overflow_scroll()
+                .restrict_scroll_to_axis()
         })
         .when(!clipped && total_lines <= 18 && !wrap, |d| {
-            d.overflow_x_scroll()
+            d.overflow_x_scroll().restrict_scroll_to_axis()
         })
         .child(body);
 
