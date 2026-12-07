@@ -6,8 +6,11 @@
 //! (in colour) on the left, beside the chosen Agent's flat model list with the
 //! reasoning bar at its foot. A conversation keeps its Agent to the end, so its
 //! menu is the model list and the bar alone. No captions, no Mode, nothing that
-//! opens on hover. Choosing a model keeps the popover open so its reasoning can
-//! be set at once; clicking outside or pressing Escape closes it.
+//! opens on hover, no search. Choosing a model keeps the popover open so its
+//! reasoning can be set at once; clicking outside or pressing Escape closes it.
+//!
+//! The card is one fixed height whatever Agent or model is chosen, so the rail's
+//! marks never move under the pointer; a long model list scrolls inside it.
 use super::super::elements::effort_label;
 use super::super::theme::AgentTheme;
 use super::reasoning_slider::ReasoningFooter;
@@ -30,9 +33,12 @@ use std::rc::Rc;
 const MODELS_WIDTH: f32 = 308.;
 /// Left agent rail width (`8px` padding + `32px` icon button + `8px` padding).
 const RAIL_WIDTH: f32 = 48.;
-/// Above this many models the list offers a filter.
-pub const SEARCH_THRESHOLD: usize = 6;
-const MENU_MAX_HEIGHT: f32 = 420.;
+/// The card's one height: the rail of seven Agents, or about eight models
+/// above the reasoning bar.
+const MENU_HEIGHT: f32 = 340.;
+/// A rail button and the gap under it.
+const RAIL_BUTTON: f32 = 32.;
+const RAIL_GAP: f32 = 4.;
 /// Every control in a composer's bottom row is this tall.
 pub const COMPOSER_ACTION: f32 = 28.;
 
@@ -97,8 +103,6 @@ pub struct SessionMenu {
     pub controls: Vec<AgentSessionControl>,
     /// The model list is still being read from the Agent.
     pub loading: bool,
-    /// Filters the models when there are more than [`SEARCH_THRESHOLD`].
-    pub query: Option<Entity<TextInput>>,
     pub on_control: ChooseControl,
     pub disabled: bool,
     /// Optional status / OAuth / install notice for Cloud Personal BYO Agents.
@@ -334,10 +338,9 @@ impl SessionMenu {
             .find(|c| c.id == id && !c.options.is_empty())
     }
 
-    /// Fills `menu` (already wired to its popover's dismissal): the Agent rail as its leading column, the Agent's name (and optional search
-    /// filter) as its header, the flat model list as its rows, and the
-    /// reasoning bar of the chosen model as its
-    /// footer.
+    /// Fills `menu` (already wired to its popover's dismissal): the Agent rail
+    /// as its leading column, the flat model list as its rows, and the reasoning
+    /// bar of the chosen model as its footer, in a card of [`menu_height`].
     pub fn build(self, menu: Menu, cx: &mut App) -> Menu {
         let pal = cx.palette();
         let prefix = self.prefix;
@@ -345,51 +348,27 @@ impl SessionMenu {
         let width = MODELS_WIDTH + if rail.is_some() { RAIL_WIDTH } else { 0. };
         let mut menu = menu
             .w(px(width))
-            .max_h(px(MENU_MAX_HEIGHT))
+            .h(px(menu_height(self.agents.len())))
             .keyboard_navigation()
             .absorb_mouse_down();
         if let Some(rail) = rail {
             menu = menu.leading(rail);
         }
 
-        // A filter over the models once there are many.
         let models = self.control(AgentSessionControlId::Model);
-        let searchable = models.is_some_and(|c| c.options.len() > SEARCH_THRESHOLD);
-        let query = self
-            .query
-            .as_ref()
-            .filter(|_| searchable)
-            .map(|q| q.read(cx).text().trim().to_lowercase())
-            .unwrap_or_default();
-        let inset = metric::MENU_ITEM_PADDING_INLINE + metric::MENU_PADDING;
-        let search = self.query.clone().filter(|_| searchable).map(|input| {
-            h_flex()
-                .h(px(theme::control()))
-                .mx(px(metric::MENU_PADDING))
-                .px(px(metric::MENU_ITEM_PADDING_INLINE))
-                .gap(px(8.))
-                .rounded(px(metric::CONTROL_RADIUS))
-                .bg(pal.hover)
-                .text_size(px(theme::ty().ui.control))
-                .child(
-                    Icon::new("search")
-                        .with_size(px(13.))
-                        .stroke(2.)
-                        .color(pal.subtle),
-                )
-                .child(div().flex_1().min_w_0().child(input))
-        });
-        let notice_badge = self.notice.as_ref().and_then(|n| n.badge.clone());
         // No caption naming the Agent over its versions: the rail already shows
-        // which one is chosen. The row stays only to carry a notice badge.
-        if notice_badge.is_some() || search.is_some() {
-            let header_row = notice_badge
-                .map(|badge| caption_with_badge(SharedString::default(), Some(badge), inset, cx));
+        // which one is chosen. A header appears only to carry a notice badge.
+        if let Some(badge) = self.notice.as_ref().and_then(|n| n.badge.clone()) {
+            let inset = metric::MENU_ITEM_PADDING_INLINE + metric::MENU_PADDING;
             menu = menu.header(
                 v_flex()
                     .pt(px(metric::MENU_PADDING))
-                    .children(header_row)
-                    .children(search),
+                    .child(caption_with_badge(
+                        SharedString::default(),
+                        Some(badge),
+                        inset,
+                        cx,
+                    )),
             );
         }
 
@@ -403,31 +382,7 @@ impl SessionMenu {
         // row. Clicking stays open so reasoning can be tuned right below.
         match models {
             Some(control) => {
-                let matched: Vec<_> = control
-                    .options
-                    .iter()
-                    .filter(|option| {
-                        query.is_empty()
-                            || option.label.to_lowercase().contains(&query)
-                            || option.value.to_lowercase().contains(&query)
-                            || option
-                                .provider
-                                .as_deref()
-                                .is_some_and(|p| p.to_lowercase().contains(&query))
-                            || option
-                                .keywords
-                                .as_deref()
-                                .is_some_and(|k| k.to_lowercase().contains(&query))
-                    })
-                    .collect();
-                if matched.is_empty() {
-                    menu = menu.item(
-                        MenuItem::new(t("puppytwo.picker.noMatchingModels"))
-                            .fact(true)
-                            .color(pal.subtle),
-                    );
-                }
-                for (index, option) in matched.into_iter().enumerate() {
+                for (index, option) in control.options.iter().enumerate() {
                     let chosen = control.value.as_deref() == Some(option.value.as_str());
                     menu = menu.item(self.model_row(index, option, chosen, cx));
                 }
@@ -555,7 +510,7 @@ impl SessionMenu {
             .w(px(RAIL_WIDTH))
             .flex_shrink_0()
             .p(px(8.))
-            .gap(px(4.))
+            .gap(px(RAIL_GAP))
             .border_r_1()
             .border_color(pal.divider);
         for agent in &self.agents {
@@ -570,7 +525,7 @@ impl SessionMenu {
                     .accessibility_label(agent.label.clone())
                     .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
                     .selected(chosen)
-                    .size(px(32.))
+                    .size(px(RAIL_BUTTON))
                     .flex_shrink_0()
                     .rounded(px(8.))
                     .when(chosen, |b| b.bg(pal.hover))
@@ -885,6 +840,13 @@ fn render_account_footer(
             },
         )
         .into_any_element()
+}
+
+/// The card's height for a rail of `agents`: [`MENU_HEIGHT`], or taller when
+/// the rail needs it. It depends on nothing the person picks inside the card.
+fn menu_height(agents: usize) -> f32 {
+    let rail = 2. * 8. + agents as f32 * (RAIL_BUTTON + RAIL_GAP) - RAIL_GAP;
+    MENU_HEIGHT.max(rail)
 }
 
 fn check(cx: &App) -> AnyElement {

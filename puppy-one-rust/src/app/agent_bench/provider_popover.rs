@@ -38,11 +38,9 @@ impl AgentBenchLauncher {
         chats: bool,
         terminals: bool,
         cloud_project: Option<&str>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SessionMenu {
         if let Some(project_id) = cloud_project {
-            let query = Some(self.ensure_model_search(slot, window, cx));
             let store = global_personal_agent(cx);
             let focus_handles: std::collections::HashMap<&'static str, FocusHandle> = visible
                 .iter()
@@ -52,7 +50,6 @@ impl AgentBenchLauncher {
                 "launcher",
                 project_id.to_owned(),
                 store,
-                query,
                 !chats,
                 |id, _| focus_handles.get(id).cloned(),
                 cx,
@@ -83,7 +80,6 @@ impl AgentBenchLauncher {
             on_agent: Some(on_agent),
             controls: self.active_controls(cx),
             loading: self.is_inspecting_active() || self.discovery_label().is_some(),
-            query: Some(self.ensure_model_search(slot, window, cx)),
             on_control: Rc::new(move |id, value, _, cx| {
                 let _ = host.update(cx, |s, cx| s.select_control(slot, id, value, cx));
             }),

@@ -2079,6 +2079,25 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert!(cx.debug_bounds("launcher-reasoning-footer").is_some());
     assert!(cx.debug_bounds("launcher-effort-0").is_some());
     assert!(cx.debug_bounds("launcher-mode").is_none());
+    // The card is one height whatever is chosen inside it, so the rail's marks
+    // stay under the pointer: the rail spans the card, and it is checked again
+    // after every choice below.
+    let rail_at_rest = cx.debug_bounds("launcher-agents").expect("the rail");
+    let cursor_mark = cx
+        .debug_bounds("launcher-agent-cursor")
+        .expect("Cursor's mark");
+    let card_holds = |cx: &mut VisualTestContext, when: &str| {
+        assert_eq!(
+            cx.debug_bounds("launcher-agents"),
+            Some(rail_at_rest),
+            "the card keeps its height {when}"
+        );
+        assert_eq!(
+            cx.debug_bounds("launcher-agent-cursor"),
+            Some(cursor_mark),
+            "the marks stay put {when}"
+        );
+    };
 
     // 2. Clicking o3 (index 1) selects o3 while keeping the popover open so
     // its reasoning bar updates in place below the model list. Clicking the
@@ -2098,6 +2117,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     click(cx, "launcher-effort-2");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     assert!(cx.debug_bounds("launcher-reasoning-reset").is_none());
+    card_holds(cx, "after choosing a model and its reasoning");
     let name = cx
         .debug_bounds("launcher-reasoning-value")
         .expect("the chosen stop is named");
@@ -2131,6 +2151,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     assert!(cx.debug_bounds("launcher-reasoning-footer").is_none());
     assert!(cx.debug_bounds("launcher-effort-0").is_none());
+    card_holds(cx, "for a model without a reasoning bar");
     let cursor_route = prefs.read_with(cx, |p, _| {
         p.state
             .agent_routing
@@ -2143,6 +2164,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
 
     // 4. Switching back live to Codex restores Codex's saved o3 / Extra high intact.
     click(cx, "launcher-agent-codex");
+    card_holds(cx, "after switching Agents");
     let controls = launcher.read_with(cx, |l, cx| l.active_controls(cx));
     assert_eq!(
         controls

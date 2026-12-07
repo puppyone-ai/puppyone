@@ -1113,39 +1113,11 @@ impl AgentBenchLauncher {
                 crate::features::cloud::global_personal_agent(cx)
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
             }
-        } else if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            search.update(cx, |s, cx| s.clear(cx));
         }
         self.page_mut(slot, cx).picker_open = open;
         if changed {
             cx.notify();
         }
-    }
-
-    /// Lazily initializes `slot`'s model filter in the session menu.
-    fn ensure_model_search(
-        &mut self,
-        slot: LauncherSlot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextInput> {
-        if let Some(existing) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            return existing;
-        }
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new(
-                crate::localization::t("puppytwo.picker.searchModels"),
-                false,
-                120,
-                window,
-                cx,
-            );
-            input.appearance = false;
-            input
-        });
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        self.page_mut(slot, cx).model_search = Some(search.clone());
-        search
     }
 
     /// Whether a background model/capability inspection for the active local
@@ -1188,9 +1160,6 @@ impl AgentBenchLauncher {
                 self.payments,
                 cx,
             );
-        }
-        if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            search.update(cx, |s, cx| s.clear(cx));
         }
         self.sync_placeholders(cx);
         self.ensure_active_inspection(cx);

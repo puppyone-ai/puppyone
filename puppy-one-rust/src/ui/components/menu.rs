@@ -652,11 +652,14 @@ impl RenderOnce for Menu {
         if self.absorb_mouse_down {
             frame = frame.absorb_mouse_down();
         }
+        // The rows take any height the menu is given beyond its content, so a
+        // fixed-height menu keeps its footer at the bottom.
         let rows = div()
             .relative()
             .flex()
             .flex_col()
             .min_h_0()
+            .flex_grow(1.)
             .flex_shrink(1.)
             .child(surface)
             .child(crate::ui::scrollbar::vertical(
@@ -670,17 +673,23 @@ impl RenderOnce for Menu {
                 .children(self.footer),
             // The leading column beside a column of header, rows and footer.
             Some(leading) => frame.child(
-                div().flex().min_h_0().flex_shrink(1.).child(leading).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .children(self.header)
-                        .child(rows)
-                        .children(self.footer),
-                ),
+                div()
+                    .flex()
+                    .min_h_0()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .child(leading)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .children(self.header)
+                            .child(rows)
+                            .children(self.footer),
+                    ),
             ),
         }
         .refine_style(&self.style)

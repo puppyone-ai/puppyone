@@ -41,7 +41,6 @@ impl SessionPickers {
         let toggle = cx.weak_entity();
         let host = cx.weak_entity();
         let controls = controls.to_vec();
-        let query = self.query.clone();
         // A conversation keeps its Agent to the end: no rail, just its models.
         PopoverMenu::new("agent-unified-popover-menu")
             // The trigger sits beside send at the composer's right edge, so
@@ -71,7 +70,6 @@ impl SessionPickers {
                     on_agent: None,
                     controls,
                     loading: false,
-                    query: Some(query),
                     on_control: Rc::new(move |id, value, _, cx| {
                         let _ = host.update(cx, |_, cx| cx.emit(PickerEvent::Select { id, value }));
                     }),
