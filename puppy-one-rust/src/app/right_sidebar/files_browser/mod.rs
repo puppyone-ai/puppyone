@@ -44,7 +44,7 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// Preference slice rendered by [`FilesBrowser`]: writes to unrelated
@@ -95,7 +95,6 @@ pub(super) struct FilesBrowser {
     _search_sub: Option<Subscription>,
     tile_motions: TileMotionMap,
     hovered_tile: Option<PathBuf>,
-    pending_open: Option<(PathBuf, Task<()>)>,
     #[cfg(test)]
     pub(super) painted_grid_rows: usize,
     #[cfg(test)]
@@ -169,7 +168,6 @@ impl FilesBrowser {
             _search_sub: None,
             tile_motions: TileMotionMap::default(),
             hovered_tile: None,
-            pending_open: None,
             #[cfg(test)]
             painted_grid_rows: 0,
             #[cfg(test)]
@@ -329,7 +327,6 @@ impl FilesBrowser {
     }
 
     fn clear_tile_interactions(&mut self) {
-        self.pending_open = None;
         self.hovered_tile = None;
         self.tile_motions.clear();
         self.grid_reflow.reset();
@@ -373,33 +370,11 @@ impl FilesBrowser {
         &mut self,
         path: PathBuf,
         folder: bool,
-        spin_period: Option<f32>,
         cx: &mut Context<Self>,
     ) {
-        if cx.reduce_motion() || self.pending_open.as_ref().is_some_and(|(p, _)| p == &path) {
-            self.clear_tile_interactions();
-            self.activate_entry(path, folder, cx);
-            return;
-        }
-        self.tile_motions
-            .trigger_open(&path, spin_period, Instant::now());
-        let target_path = path.clone();
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(150))
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.pending_open
-                    .as_ref()
-                    .is_some_and(|(p, _)| p == &target_path)
-                {
-                    s.clear_tile_interactions();
-                    s.activate_entry(target_path, folder, cx);
-                }
-            });
-        });
-        self.pending_open = Some((path, task));
-        cx.notify();
+        // Open immediately on click (0ms delay, no scale-up bounce).
+        self.clear_tile_interactions();
+        self.activate_entry(path, folder, cx);
     }
 
     pub(super) fn activate_entry(&mut self, path: PathBuf, folder: bool, cx: &mut Context<Self>) {

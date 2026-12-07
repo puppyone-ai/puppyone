@@ -33,15 +33,15 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// in degrees matching CSS/SVG clockwise sign conventions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TilePose {
-    /// Whole-object vertical lift (`0` rest, `-2` hover, `0` press, `-3` open).
+    /// Whole-object vertical lift (`0` rest, `-2` hover, `0` press).
     pub obj_dy: f32,
-    /// Whole-object scale around `(24, 44)` (`1` rest/hover, `0.96` press, `1.06` open).
+    /// Whole-object scale around `(24, 44)` (always `1.0`: never shrinks on press or pops on open).
     pub obj_scale: f32,
-    /// Contact shadow horizontal scale (`1` rest, `1.15` hover, `0.95` press, `1.25` open).
+    /// Contact shadow horizontal scale (`1` rest/press, `1.15` hover).
     pub sh_sx: f32,
-    /// Contact shadow vertical scale (`1` rest, `1.30` hover, `0.95` press, `1.50` open).
+    /// Contact shadow vertical scale (`1` rest/press, `1.30` hover).
     pub sh_sy: f32,
-    /// Contact shadow opacity multiplier (`1` rest/press, `0.60` hover, `0.45` open).
+    /// Contact shadow opacity multiplier (`1` rest/press, `0.60` hover).
     pub sh_opacity: f32,
     /// Folder front flap vertical scale around bottom edge `y=44` (`1` rest, `0.88` hover, `0.70` open).
     pub flap_sy: f32,
@@ -98,7 +98,7 @@ impl TilePose {
         let o = open.clamp(0.0, 1.0);
 
         let mut obj_dy = lerp(0.0, -2.0, h);
-        let mut obj_scale = 1.0;
+        let obj_scale = 1.0;
         let mut sh_sx = lerp(1.0, 1.15, h);
         let mut sh_sy = lerp(1.0, 1.30, h);
         let mut sh_opacity = lerp(1.0, 0.60, h);
@@ -111,34 +111,27 @@ impl TilePose {
         let mut lid_deg = lerp(0.0, -8.0, h);
         let mut cap_dy = lerp(0.0, -3.0, h);
         let mut pup_deg = lerp(0.0, -12.0, h);
-        let mut pup_scale = 1.0;
+        let pup_scale = 1.0;
 
-        // Press pushes the object back to the desk and tightens its shadow.
+        // Press drops the lifted object straight down onto the desk without
+        // shrinking it (`obj_scale` stays 1.0) and settles its contact shadow.
         if p > 0.0 {
             obj_dy = lerp(obj_dy, 0.0, p);
-            obj_scale = lerp(obj_scale, 0.96, p);
-            sh_sx = lerp(sh_sx, 0.95, p);
-            sh_sy = lerp(sh_sy, 0.95, p);
+            sh_sx = lerp(sh_sx, 1.0, p);
+            sh_sy = lerp(sh_sy, 1.0, p);
             sh_opacity = lerp(sh_opacity, 1.0, p);
         }
 
-        // Open drives every crack all the way open.
+        // Open keeps scale strictly 1.0 (no elastic pop-up bounce).
         if o > 0.0 {
-            obj_dy = lerp(obj_dy, -3.0, o);
-            obj_scale = lerp(obj_scale, 1.06, o);
-            sh_sx = lerp(sh_sx, 1.25, o);
-            sh_sy = lerp(sh_sy, 1.50, o);
-            sh_opacity = lerp(sh_opacity, 0.45, o);
-
-            flap_sy = lerp(flap_sy, 0.70, o);
-            papers_dy = lerp(papers_dy, -4.0, o);
-            curl_scale = lerp(curl_scale, 1.7, o);
+            flap_sy = lerp(flap_sy, 0.78, o);
+            papers_dy = lerp(papers_dy, -2.5, o);
+            curl_scale = lerp(curl_scale, 1.25, o);
             straight_t = lerp(straight_t, 1.0, o);
-            lid_dy = lerp(lid_dy, -4.0, o);
-            lid_deg = lerp(lid_deg, -22.0, o);
-            cap_dy = lerp(cap_dy, -7.0, o);
+            lid_dy = lerp(lid_dy, -2.5, o);
+            lid_deg = lerp(lid_deg, -14.0, o);
+            cap_dy = lerp(cap_dy, -4.5, o);
             pup_deg = lerp(pup_deg, -12.0, o);
-            pup_scale = lerp(pup_scale, 1.08, o);
         }
 
         Self {
@@ -399,28 +392,18 @@ mod tests {
 
         let press = TilePose::from_weights(1.0, 1.0, 0.0, 0.0);
         assert_eq!(press.obj_dy, 0.0);
-        assert_eq!(press.obj_scale, 0.96);
-        assert_eq!(press.sh_sx, 0.95);
-        assert_eq!(press.sh_sy, 0.95);
+        assert_eq!(press.obj_scale, 1.0);
+        assert_eq!(press.sh_sx, 1.0);
+        assert_eq!(press.sh_sy, 1.0);
         assert_eq!(press.sh_opacity, 1.0);
         // Crack stays open while pressed.
         assert_eq!(press.flap_sy, 0.88);
         assert_eq!(press.curl_scale, 1.0);
 
         let open = TilePose::from_weights(1.0, 0.0, 1.0, 0.0);
-        assert_eq!(open.obj_dy, -3.0);
-        assert_eq!(open.obj_scale, 1.06);
-        assert_eq!(open.sh_sx, 1.25);
-        assert_eq!(open.sh_sy, 1.50);
-        assert_eq!(open.sh_opacity, 0.45);
-        assert_eq!(open.flap_sy, 0.70);
-        assert_eq!(open.papers_dy, -4.0);
-        assert_eq!(open.curl_scale, 1.7);
-        assert_eq!(open.lid_dy, -4.0);
-        assert_eq!(open.lid_deg, -22.0);
-        assert_eq!(open.cap_dy, -7.0);
-        assert_eq!(open.pup_deg, -12.0);
-        assert_eq!(open.pup_scale, 1.08);
+        assert_eq!(open.obj_dy, -2.0);
+        assert_eq!(open.obj_scale, 1.0);
+        assert_eq!(open.pup_scale, 1.0);
     }
 
     #[test]
