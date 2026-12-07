@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 type KeyDownHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type MouseDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// A stable id for a named part of a component.
 pub(crate) fn child_id(parent: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -335,6 +336,7 @@ pub struct SurfaceFrame {
     actions: Vec<ActionListener>,
     key_down: Option<KeyDownHandler>,
     mouse_down_out: Option<MouseDownHandler>,
+    hover: Option<HoverHandler>,
     #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
     debug_selector: Option<String>,
     children: Vec<AnyElement>,
@@ -360,6 +362,7 @@ impl SurfaceFrame {
             actions: Vec::new(),
             key_down: None,
             mouse_down_out: None,
+            hover: None,
             #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
             debug_selector: None,
             children: Vec::new(),
@@ -460,6 +463,10 @@ impl SurfaceFrame {
         self.mouse_down_out = Some(Rc::new(handler));
         self
     }
+    pub fn on_hover(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.hover = Some(Rc::new(handler));
+        self
+    }
     #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
     pub fn debug_selector(mut self, selector: impl FnOnce() -> String) -> Self {
         self.debug_selector = Some(selector());
@@ -517,6 +524,9 @@ impl RenderOnce for SurfaceFrame {
             })
             .when_some(self.mouse_down_out, |d, outside| {
                 d.on_mouse_down_out(move |e, window, cx| outside(e, window, cx))
+            })
+            .when_some(self.hover, |d, on_hover| {
+                d.on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
             })
             .when(self.absorb_mouse_down, |d| {
                 d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
