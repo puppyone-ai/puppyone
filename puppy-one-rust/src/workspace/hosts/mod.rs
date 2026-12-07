@@ -3,10 +3,10 @@
 //! host, the access side that opens those folders here.
 
 /// `HOST_DEVICES_AVAILABLE` (`shared/host-contract/rollout.mjs`, v0.4.4
-/// a0eff5ea4): the release gate the window and PuppyOne Host share. Enable
-/// only in an internal rollout build; a saved experiment choice cannot
-/// bypass it.
-pub const AVAILABLE: bool = false;
+/// a0eff5ea4): the release gate the window and PuppyOne Host share. Off by
+/// default; enable at build time with `PUPPYONE_HOST_DEVICES_ENABLED=1` so a
+/// saved experiment choice cannot bypass it in default builds.
+pub const AVAILABLE: bool = option_env!("PUPPYONE_HOST_DEVICES_ENABLED").is_some();
 
 #[cfg(test)]
 pub(crate) mod acceptance;
