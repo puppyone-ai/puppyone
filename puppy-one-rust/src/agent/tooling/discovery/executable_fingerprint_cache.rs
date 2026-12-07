@@ -91,7 +91,7 @@ fn cache_key(canonical: &Path, args: &[String]) -> String {
 }
 
 fn fingerprint_of(file: &str) -> Option<(PathBuf, Fingerprint)> {
-    let canonical = std::fs::canonicalize(file).ok()?;
+    let canonical = crate::platform::paths::canonical_user_path(Path::new(file)).ok()?;
     let meta = std::fs::metadata(&canonical).ok()?;
     if !meta.is_file() {
         return None;

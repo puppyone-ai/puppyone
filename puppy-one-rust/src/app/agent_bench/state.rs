@@ -207,9 +207,9 @@ impl LauncherSlot {
 /// Whether two workspace root paths denote the same directory.
 pub(super) fn same_root(a: &Path, b: &Path) -> bool {
     a == b
-        || a.canonicalize()
+        || crate::platform::paths::canonical_user_path(a)
             .ok()
-            .zip(b.canonicalize().ok())
+            .zip(crate::platform::paths::canonical_user_path(b).ok())
             .is_some_and(|(a, b)| a == b)
 }
 
@@ -221,8 +221,8 @@ pub(super) fn workspace_relative_path(root: &Path, path: &Path) -> Option<String
         .ok()
         .map(Path::to_path_buf)
         .or_else(|| {
-            let canon_root = root.canonicalize().ok()?;
-            let canon_path = path.canonicalize().ok()?;
+            let canon_root = crate::platform::paths::canonical_user_path(root).ok()?;
+            let canon_path = crate::platform::paths::canonical_user_path(path).ok()?;
             canon_path
                 .strip_prefix(&canon_root)
                 .ok()

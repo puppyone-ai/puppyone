@@ -34,13 +34,7 @@ impl Entry {
 }
 
 fn path() -> PathBuf {
-    std::env::var_os("PUPPYONE_RUST_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join("Library/Application Support/PuppyOne GPUI")
-        })
-        .join("editor/csv-view-preferences.v1.json")
+    crate::platform::data_dir().join("editor/csv-view-preferences.v1.json")
 }
 
 fn delimiter_str(d: Delimiter) -> &'static str {

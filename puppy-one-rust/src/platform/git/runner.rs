@@ -36,6 +36,13 @@ pub fn git_executable() -> &'static Path {
     }
 }
 
+/// Builds a `git` command pre-configured to suppress console window flashes on Windows.
+pub fn command() -> std::process::Command {
+    let mut cmd = std::process::Command::new(git_executable());
+    process::hide_console_std(&mut cmd);
+    cmd
+}
+
 pub(super) fn execute(
     root: &Path,
     args: &[&str],

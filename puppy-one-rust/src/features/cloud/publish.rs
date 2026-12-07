@@ -359,9 +359,9 @@ impl CloudPublish {
     fn read_head(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let epoch = self.epoch;
         let task = cx.background_executor().spawn(async move {
-            std::process::Command::new("git")
+            crate::platform::git::command()
                 .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-                .current_dir(&root)
+                .current_dir(crate::platform::paths::process_cwd(&root))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status()

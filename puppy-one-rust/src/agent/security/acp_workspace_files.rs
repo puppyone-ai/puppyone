@@ -7,8 +7,8 @@
 //! additionally use exact files or directory scopes explicitly referenced in
 //! the current turn; writes may not.
 use super::authorized_project_instructions::open_no_follow;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::platform::paths;
 use crate::text;
 use serde_json::{Value, json};
@@ -45,7 +45,7 @@ impl AcpWorkspaceFileSystem {
         self.canonical_root
             .borrow_mut()
             .get_or_insert_with(|| {
-                std::fs::canonicalize(paths::absolute(&self.workspace_root))
+                crate::platform::paths::canonical_user_path(&paths::absolute(&self.workspace_root))
                     .map_err(AgentError::from)
             })
             .clone()
@@ -133,7 +133,7 @@ impl AcpWorkspaceFileSystem {
         {
             return Err(changed());
         }
-        let canonical_target = std::fs::canonicalize(&target)?;
+        let canonical_target = crate::platform::paths::canonical_user_path(&target)?;
         assert_inside(&root, &canonical_target)?;
         // Do not truncate until the opened descriptor has been verified. This
         // prevents a parent/symlink swap from destroying an external file on
@@ -180,7 +180,7 @@ fn canonical_existing_file(
 ) -> AgentResult<PathBuf> {
     let raw_path = workspace_path(raw_path)?;
     let target = paths::resolve(root, raw_path);
-    let canonical = std::fs::canonicalize(&target)
+    let canonical = crate::platform::paths::canonical_user_path(&target)
         .map_err(|_| AgentError::new("ACP workspace file does not exist."))?;
     if !is_inside(root, &canonical) {
         let granted = references.iter().any(|reference| {
@@ -236,7 +236,7 @@ fn ensure_canonical_parent(root: &Path, parent: &Path) -> AgentResult<()> {
                 "ACP write parent must remain a real workspace directory.",
             ));
         }
-        let canonical = std::fs::canonicalize(&current)?;
+        let canonical = crate::platform::paths::canonical_user_path(&current)?;
         assert_inside(root, &canonical)?;
     }
     Ok(())

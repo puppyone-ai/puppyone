@@ -82,7 +82,7 @@ fn read_bounded(mut input: impl Read, limit: usize) -> Option<Vec<u8>> {
 
 /// `sendFrame`: one connection, 200ms at most.
 #[cfg(unix)]
-fn send(endpoint: &str, frame: &str) -> bool {
+pub(super) fn send(endpoint: &str, frame: &str) -> bool {
     use std::io::Write as _;
     let Ok(mut stream) = std::os::unix::net::UnixStream::connect(endpoint) else {
         return false;
@@ -93,8 +93,29 @@ fn send(endpoint: &str, frame: &str) -> bool {
     sent
 }
 #[cfg(not(unix))]
-fn send(_: &str, _: &str) -> bool {
-    false
+pub(super) fn send(endpoint: &str, frame: &str) -> bool {
+    use std::{
+        io::Write as _,
+        net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+        time::Duration,
+    };
+    let Ok(port_text) = std::fs::read_to_string(endpoint) else {
+        return false;
+    };
+    let Ok(port) = port_text.trim().parse::<u16>() else {
+        return false;
+    };
+    if port == 0 {
+        return false;
+    }
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let sent = stream.write_all(frame.as_bytes()).is_ok();
+    let _ = stream.shutdown(Shutdown::Write);
+    sent
 }
 
 #[cfg(test)]

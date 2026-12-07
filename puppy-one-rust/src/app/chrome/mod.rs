@@ -501,11 +501,10 @@ impl WindowChrome {
             return self.ade().header(cx);
         }
         let cloud = o.cloud.read(cx);
-        let livery = self.titlebar_livery(cx);
         let members = (!session.opening || session.cloud_opening)
             .then(|| cloud.members_control(cx))
             .flatten();
-        let mut bar = header::TitleBar::new().livery(livery).members(members);
+        let mut bar = header::TitleBar::new().members(members);
         if !o.panes.read(cx).explorer().open {
             bar = bar.leading(self.expand_explorer());
         }
@@ -519,18 +518,6 @@ impl WindowChrome {
             bar = bar.action(action);
         }
         bar
-    }
-    /// Space livery for the Header whenever a Cloud Computer project is active
-    /// or opening (both Personal and Team Spaces); plain `None` for local folders.
-    pub(super) fn titlebar_livery(&self, cx: &App) -> Option<header::TitleBarLivery> {
-        let cloud = self.owners.cloud.read(cx);
-        let (spec, _, _) = cloud.active_cloud_livery(cx)?;
-        let presence = cloud.presence.read(cx);
-        Some(header::TitleBarLivery {
-            spec,
-            members: presence.star_members(),
-            activity_buckets: presence.activity_buckets.clone(),
-        })
     }
     /// `windowNavigation.trailing`: Sign in at the Header's end while the
     /// account is available and no one is signed in (`HeaderSignInButton`).

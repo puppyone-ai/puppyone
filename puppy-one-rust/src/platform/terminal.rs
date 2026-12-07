@@ -277,24 +277,21 @@ impl Terminal {
                 }
                 let pair = native_pty_system().openpty(initial_size)?;
                 let shell = launch.is_none();
-                let executable = launch
-                    .as_ref()
-                    .map(|c| c.executable.clone())
-                    .unwrap_or_else(|| {
-                        std::env::var_os("SHELL")
-                            .map(PathBuf::from)
-                            .filter(|p| p.is_absolute())
-                            .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
-                    });
+                let (executable, default_args) = match &launch {
+                    Some(cmd) => (cmd.executable.clone(), Vec::new()),
+                    None => shell::default_interactive_shell(),
+                };
                 let input_shell = executable.to_string_lossy().into_owned();
                 let mut command = CommandBuilder::new(executable);
                 if prepared.replace_environment {
                     command.env_clear();
                 }
                 if shell {
-                    command.arg("-l");
+                    for arg in default_args {
+                        command.arg(arg);
+                    }
                 }
-                command.cwd(root);
+                command.cwd(super::paths::process_cwd(&root));
                 if !prepared.replace_environment {
                     command.env("PATH", super::environment::search_path());
                 }

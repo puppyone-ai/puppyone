@@ -137,29 +137,9 @@ pub struct HostService {
 
 /// The search path a login shell would have, for Agents' launchers.
 fn search_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut dirs: Vec<String> = std::env::var("PATH")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(str::to_owned)
-        .collect();
-    for extra in [
-        "/opt/homebrew/bin".to_owned(),
-        "/usr/local/bin".into(),
-        format!("{home}/.local/bin"),
-        format!("{home}/.cargo/bin"),
-        format!("{home}/.bun/bin"),
-        "/usr/bin".into(),
-        "/bin".into(),
-        "/usr/sbin".into(),
-        "/sbin".into(),
-    ] {
-        if !dirs.contains(&extra) {
-            dirs.push(extra);
-        }
-    }
-    dirs.join(":")
+    crate::platform::environment::search_path()
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl HostService {
@@ -175,7 +155,7 @@ impl HostService {
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox = FolderSandbox::detect(
-                PathBuf::from(std::env::var("HOME").unwrap_or_default()),
+                crate::platform::paths::home_dir(),
                 app_data,
                 search_path(),
             );

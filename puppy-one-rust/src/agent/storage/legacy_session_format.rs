@@ -19,9 +19,7 @@ static RUNTIME_ID_PATTERN: LazyLock<Regex> =
 /// concrete runtime into the application service or domain model.
 pub fn resolve_persisted_runtime_id(record: &Value, requested_runtime_id: Option<&str>) -> String {
     let environment = |key: &str| std::env::var(key).ok();
-    let home = std::env::var("HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
+    let home = crate::platform::paths::home_dir();
     let candidates = [
         record.get("runtimeId").and_then(Value::as_str),
         record.get("provider").and_then(Value::as_str),
@@ -181,7 +179,7 @@ mod tests {
     #[test]
     fn restores_each_legacy_workbuddy_channel_from_its_native_history_scope() {
         use crate::agent::runtimes::workbuddy::workbuddy_history_source::work_buddy_history_source;
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let home = crate::platform::paths::home_dir();
         for channel in [WORKBUDDY_CHINA_CHANNEL, WORKBUDDY_INTERNATIONAL_CHANNEL] {
             let scope = work_buddy_history_source(&channel, &|key| std::env::var(key).ok(), &home);
             let record = json!({"runtimeId": "workbuddy", "sourceScopeId": scope, "runtime": {

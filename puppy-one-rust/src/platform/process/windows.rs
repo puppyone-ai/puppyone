@@ -141,6 +141,10 @@ pub(super) fn hide_console_window(command: &mut tokio::process::Command) {
     command.creation_flags(CREATE_NO_WINDOW.0);
 }
 
+pub(super) fn hide_console_std(command: &mut Command) {
+    command.creation_flags(CREATE_NO_WINDOW.0);
+}
+
 pub(super) fn apply_tokio_args(
     command: &mut tokio::process::Command,
     args: &[String],

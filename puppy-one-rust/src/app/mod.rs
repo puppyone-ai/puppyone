@@ -133,6 +133,7 @@ impl Shell {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        crate::platform::window::apply_window_icon(window);
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |s, cx| s.should_close(window, cx))

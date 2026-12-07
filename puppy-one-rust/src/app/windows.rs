@@ -85,7 +85,7 @@ impl Launch {
             std::env::var_os("PUPPYONE_FILE_MODE")
                 .filter(|_| self.from_args)
                 .map(PathBuf::from)
-                .map(|p| p.canonicalize().unwrap_or(p))
+                .map(|p| crate::platform::paths::canonical_user_path_or_self(&p))
         });
         #[cfg(not(feature = "dev-capture"))]
         let file = self.file.clone();
@@ -359,15 +359,16 @@ pub fn open_from_cli(
 ) -> Result<crate::platform::cli_control::Opened, (&'static str, String)> {
     use crate::platform::cli_control::Opened;
     let path = std::path::Path::new(requested);
-    let real = path.canonicalize().map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-            ("PATH_NOT_FOUND", format!("{requested} does not exist."))
-        }
-        _ => (
-            "OPEN_FAILED",
-            format!("{requested} cannot be read: {error}"),
-        ),
-    })?;
+    let real =
+        crate::platform::paths::canonical_user_path(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                ("PATH_NOT_FOUND", format!("{requested} does not exist."))
+            }
+            _ => (
+                "OPEN_FAILED",
+                format!("{requested} cannot be read: {error}"),
+            ),
+        })?;
     let metadata = std::fs::metadata(&real).map_err(|error| {
         (
             "OPEN_FAILED",
@@ -578,7 +579,7 @@ pub fn open_launch_urls(urls: Vec<String>, cx: &mut App) -> bool {
             .ok()
             .filter(|u| u.scheme() == "file")
             .and_then(|u| u.to_file_path().ok())
-            .and_then(|p| p.canonicalize().ok())
+            .and_then(|p| crate::platform::paths::canonical_user_path(&p).ok())
         else {
             continue;
         };
@@ -604,7 +605,7 @@ fn window_for_folder(folder: &std::path::Path, cx: &App) -> Option<AnyWindowHand
 /// project window already shows, or is still opening, comes forward there.
 pub fn open_path(path: PathBuf, cx: &mut App) -> bool {
     if path.is_dir() {
-        let real = path.canonicalize().unwrap_or(path);
+        let real = crate::platform::paths::canonical_user_path_or_self(&path);
         if let Some(handle) = window_for_folder(&real, cx) {
             let _ = handle.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
@@ -644,7 +645,7 @@ pub fn parse_launch_args(
             Some(url) => url.to_file_path().ok()?,
             None => PathBuf::from(arg),
         };
-        let path = cwd.join(path).canonicalize().ok()?;
+        let path = crate::platform::paths::canonical_user_path(&cwd.join(path)).ok()?;
         (path.is_dir() || path.is_file()).then_some(path)
     };
     let mut parsed = LaunchArgs::default();

@@ -122,7 +122,7 @@ fn sbpl_string(value: &Path) -> Result<String, &'static str> {
     ))
 }
 fn real_or_self(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    crate::platform::paths::canonical_user_path_or_self(path)
 }
 
 /// `seatbeltProfile`: later rules win, so the protected paths come last.

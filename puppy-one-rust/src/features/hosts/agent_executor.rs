@@ -19,11 +19,11 @@ use crate::agent::contract::protocol::{
     InterruptTurn, ResolveApproval, ResumeSession, RuntimeQuery, SessionTarget, StageFile,
     StageReferences, StartTurn,
 };
+#[cfg(test)]
+use crate::agent::contract::session_port::DurableToolCall;
 use crate::agent::contract::session_port::{
     DurableRunState, IncrementalRunProjector, IncrementalStep, ProviderCapability, SessionPortError,
 };
-#[cfg(test)]
-use crate::agent::contract::session_port::DurableToolCall;
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
 use crate::workspace::hosts::agent_session::{
     HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
@@ -114,7 +114,7 @@ impl RuntimeHostAgentExecutor {
                 "Folder is not shared or lacks folder.agent capability.",
             ));
         };
-        let canonical = std::fs::canonicalize(&root).map_err(|_| {
+        let canonical = crate::platform::paths::canonical_user_path(&root).map_err(|_| {
             SessionPortError::permission_denied("Shared folder root is unavailable on this host.")
         })?;
         if !canonical.is_dir() {
@@ -522,7 +522,8 @@ fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
         sink.emit(event);
     }
     if let Some(final_state) = step.terminal {
-        let err_code = (final_state == DurableRunState::Failed).then(|| "host_runtime_failed".into());
+        let err_code =
+            (final_state == DurableRunState::Failed).then(|| "host_runtime_failed".into());
         sink.finish(final_state, err_code);
     }
 }
@@ -805,7 +806,8 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         })) {
             Ok(resp) => resp,
             Err(err) => {
-                self.dispatcher.clear_run(&bound.subscription_id, &ctx.run_id);
+                self.dispatcher
+                    .clear_run(&bound.subscription_id, &ctx.run_id);
                 return Err(err);
             }
         };
@@ -851,12 +853,8 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
             return Ok(HostExecutionMode::Completed);
         };
-        self.dispatcher.resume_after_approval(
-            &bound.subscription_id,
-            run_id,
-            &bound.turn_id,
-            sink,
-        );
+        self.dispatcher
+            .resume_after_approval(&bound.subscription_id, run_id, &bound.turn_id, sink);
         let decision = if allow {
             ApprovalDecision::Accept
         } else {
@@ -1077,7 +1075,10 @@ mod tests {
             root_path: &Path,
             ctx: &HostExecutionContext,
         ) -> Result<HostExecutionOutput, SessionPortError> {
-            self.seen_roots.lock().unwrap().push(root_path.to_path_buf());
+            self.seen_roots
+                .lock()
+                .unwrap()
+                .push(root_path.to_path_buf());
             let imgs = ctx.turn.image_attachments().len();
             self.seen_images.lock().unwrap().push(imgs);
             if self.require_approval.load(Ordering::SeqCst) {
@@ -1450,7 +1451,10 @@ mod tests {
             }]
         }
 
-        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
             unreachable!("uses start_turn")
         }
 
@@ -1488,10 +1492,10 @@ mod tests {
         };
         use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
         use crate::agent::contract::session_port::RunEventKind;
+        use crate::workspace::hosts::agent_session::HostAgentSessionService;
         use crate::workspace::hosts::agent_session::protocol::{
             AgentSessionRequest, AgentSessionResponse,
         };
-        use crate::workspace::hosts::agent_session::HostAgentSessionService;
 
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
         let d0 = create_empty_agent_display();
@@ -1563,7 +1567,9 @@ mod tests {
                 base_revision: 0,
                 revision: 1,
                 control: Box::new(SessionControl::default()),
-                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d0, &d1)),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(
+                    &d0, &d1,
+                )),
                 session: session_meta(),
             },
             &control,
@@ -1606,7 +1612,9 @@ mod tests {
                 base_revision: 1,
                 revision: 2,
                 control: Box::new(SessionControl::default()),
-                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d1, &d2)),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(
+                    &d1, &d2,
+                )),
                 session: session_meta(),
             },
             &control,
@@ -1624,8 +1632,16 @@ mod tests {
         else {
             panic!("expected Events");
         };
-        assert!(mid_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "Checking ")));
-        assert!(mid_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "layout...")));
+        assert!(
+            mid_events.iter().any(
+                |e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "Checking ")
+            )
+        );
+        assert!(
+            mid_events.iter().any(
+                |e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == "layout...")
+            )
+        );
         assert!(mid_events.iter().any(|e| matches!(
             &e.kind,
             RunEventKind::StateChanged {
@@ -1684,7 +1700,9 @@ mod tests {
                 base_revision: 2,
                 revision: 3,
                 control: Box::new(SessionControl::default()),
-                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(&d2, &d3)),
+                display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(
+                    &d2, &d3,
+                )),
                 session: session_meta(),
             },
             &control,
@@ -1708,7 +1726,11 @@ mod tests {
             &e.kind,
             RunEventKind::ToolCompleted { tool } if tool.media.len() == 1 && tool.media[0].mime_type == "image/png"
         )));
-        assert!(tail_events.iter().any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == " Done!")));
+        assert!(
+            tail_events
+                .iter()
+                .any(|e| matches!(&e.kind, RunEventKind::TextDelta { delta } if delta == " Done!"))
+        );
         assert!(matches!(
             tail_events.last().map(|e| &e.kind),
             Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Succeeded && run.assistant_text == "Checking layout... Done!"
@@ -1733,10 +1755,10 @@ mod tests {
         };
         use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
         use crate::agent::contract::session_port::RunEventKind;
+        use crate::workspace::hosts::agent_session::HostAgentSessionService;
         use crate::workspace::hosts::agent_session::protocol::{
             AgentSessionRequest, AgentSessionResponse,
         };
-        use crate::workspace::hosts::agent_session::HostAgentSessionService;
 
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
         let d0 = create_empty_agent_display();
@@ -1849,8 +1871,7 @@ mod tests {
                 revision: 6,
                 control: Box::new(SessionControl::default()),
                 display_patch: DisplayPatch::from_validated_value(create_agent_display_patch(
-                    &d_resync1,
-                    &d_cont,
+                    &d_resync1, &d_cont,
                 )),
                 session: Box::new(SessionMetadata {
                     id: "agent-sess-gap".into(),
@@ -1939,7 +1960,10 @@ mod tests {
                 _ctx: &HostExecutionContext,
                 sink: HostRunSink,
             ) -> Result<HostExecutionMode, SessionPortError> {
-                self.seen_roots.lock().unwrap().push(root_path.to_path_buf());
+                self.seen_roots
+                    .lock()
+                    .unwrap()
+                    .push(root_path.to_path_buf());
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(25));
                     sink.emit(RunEventKind::TextDelta {

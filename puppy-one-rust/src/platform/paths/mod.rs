@@ -63,6 +63,10 @@ pub fn config_dir() -> PathBuf {
 
 /// Per-user cache directory (update downloads, staging, transient caches).
 pub fn cache_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os("PUPPYONE_RUST_DATA_DIR").filter(|v| !v.is_empty())
+    {
+        return PathBuf::from(override_dir).join("cache");
+    }
     imp::cache_dir()
 }
 
@@ -110,6 +114,15 @@ pub fn home_dir() -> PathBuf {
 /// Alias matching the cross-platform capability catalog (`paths::home`).
 pub fn home() -> PathBuf {
     home_dir()
+}
+
+/// The user's Documents directory (`FOLDERID_Documents` on Windows,
+/// `~/Documents` on macOS/Linux, falling back to `<home>/Documents`).
+pub fn documents_dir() -> Option<PathBuf> {
+    dirs::document_dir().or_else(|| {
+        let home = home_dir();
+        (!home.as_os_str().is_empty()).then(|| home.join("Documents"))
+    })
 }
 
 fn is_posix_rooted(path: &Path) -> bool {
@@ -247,6 +260,146 @@ pub fn file_name(value: &str) -> String {
 pub fn is_same_or_inside(root: impl AsRef<Path>, target: impl AsRef<Path>) -> bool {
     let relative = relative(root, target);
     relative.is_empty() || (!relative.starts_with("..") && !is_absolute(&relative))
+}
+
+fn is_windows_reserved_stem(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Strips Windows extended-length verbatim prefixes (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share` -> `\\server\share`) whenever the resulting path is
+/// safe for standard Win32 APIs and external shells (`cmd.exe`, PowerShell).
+/// Preserves verbatim paths exceeding Win32 `MAX_PATH` or containing reserved
+/// names / trailing dots or spaces.
+pub fn strip_verbatim_win32_str(raw: &str) -> String {
+    let Some(rest) = raw.strip_prefix(r"\\?\") else {
+        return raw.to_owned();
+    };
+    let candidate = if let Some(unc) = rest
+        .strip_prefix(r"UNC\")
+        .or_else(|| rest.strip_prefix(r"unc\"))
+    {
+        format!(r"\\{unc}")
+    } else {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            rest.to_owned()
+        } else {
+            return raw.to_owned();
+        }
+    };
+    // Keep verbatim prefix if the simplified path exceeds MAX_PATH margin,
+    // uses forward slashes, or contains path segments Win32 normalizes away.
+    if candidate.encode_utf16().count() >= 248 || candidate.contains('/') {
+        return raw.to_owned();
+    }
+    let after_root = if let Some(unc) = candidate.strip_prefix(r"\\") {
+        unc
+    } else {
+        candidate
+            .get(3..)
+            .unwrap_or(candidate.get(2..).unwrap_or(""))
+    };
+    for segment in after_root.split('\\').filter(|s| !s.is_empty()) {
+        if segment == "."
+            || segment == ".."
+            || segment.ends_with([' ', '.'])
+            || is_windows_reserved_stem(segment)
+        {
+            return raw.to_owned();
+        }
+    }
+    candidate
+}
+
+/// Strips Windows verbatim `\\?\` prefixes on Windows hosts when safe; passes
+/// through unchanged on Unix hosts.
+pub fn strip_verbatim(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            let simplified = strip_verbatim_win32_str(raw);
+            if simplified != raw {
+                return PathBuf::from(simplified);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Canonicalizes `path` against the filesystem and strips safe Windows `\\?\`
+/// verbatim prefixes so user-facing paths, persisted project histories, and
+/// external tool arguments stay clean across macOS, Windows, and Linux.
+pub fn canonical_user_path(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(|canonical| strip_verbatim(&canonical))
+}
+
+/// Best-effort [`canonical_user_path`] falling back to [`strip_verbatim`].
+pub fn canonical_user_path_or_self(path: &Path) -> PathBuf {
+    canonical_user_path(path).unwrap_or_else(|_| strip_verbatim(path))
+}
+
+/// Stable cross-platform deduplication key for comparing workspace paths
+/// (e.g. `recent_projects` and local computer registries). Strips safe Windows
+/// verbatim prefixes and folds ASCII case + separator flavor on Windows.
+pub fn canonical_identity_key(path: &Path) -> String {
+    let cleaned = strip_verbatim(path);
+    let raw = cleaned.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    #[cfg(windows)]
+    {
+        let normalized = trimmed.replace('/', "\\");
+        let without_trailing = if normalized.len() <= 3 && normalized.ends_with(":\\") {
+            normalized
+        } else {
+            normalized.trim_end_matches('\\').to_owned()
+        };
+        without_trailing.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        if trimmed == "/" {
+            "/".to_owned()
+        } else {
+            trimmed.trim_end_matches('/').to_owned()
+        }
+    }
+}
+
+/// Prepares a working directory for external child processes and PTY shells
+/// (`cmd.exe`, PowerShell, Agent CLIs) so `\\?\` verbatim paths never trigger
+/// "UNC paths are not supported" fallbacks to `C:\Windows`.
+pub fn process_cwd(path: &Path) -> PathBuf {
+    strip_verbatim(path)
 }
 
 /// POSIX and Windows path strings, whatever the host (Node `path.posix`

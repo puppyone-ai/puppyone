@@ -300,7 +300,7 @@ impl Homepage {
             let paths: Vec<PathBuf> = paths
                 .into_iter()
                 .filter(|p| offered.iter().any(|f| &f.path == p))
-                .filter_map(|p| p.canonicalize().ok())
+                .filter_map(|p| crate::platform::paths::canonical_user_path(&p).ok())
                 .collect();
             (!paths.is_empty()).then_some(paths)
         });

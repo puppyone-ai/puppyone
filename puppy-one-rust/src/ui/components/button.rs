@@ -527,7 +527,7 @@ impl RenderOnce for Button {
         let hint = self
             .tooltip
             .clone()
-            .filter(|_| !self.disabled && hint::open(&focus, window, cx))
+            .filter(|_| !self.disabled && !self.open && hint::open(&focus, window, cx))
             .map(|text| hint::below(&self.id, text, self.tooltip_shortcut.clone(), window, cx));
         let t = cx.palette();
         let variant = self.variant;
@@ -649,12 +649,16 @@ impl RenderOnce for Button {
                     .font_weight(FontWeight::SEMIBOLD)
             })
             // `.po-button`: meta type at 650; `.onboarding-start-actions`: 500.
+            // Explicit line-height ensures Latin descenders (e.g. `g` in `选择 Agent`)
+            // stay unclipped under Windows DirectWrite CJK font fallback.
             .when(pattern, |b| {
-                b.text_size(px(theme::ty().ui.meta)).font_weight(if deep {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight(650.)
-                })
+                b.text_size(px(theme::ty().ui.meta))
+                    .line_height(px(theme::ty().ui.meta + 4.))
+                    .font_weight(if deep {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight(650.)
+                    })
             })
             // `padding: 4px 6px` around the hint line.
             .when(quiet, |b| {
@@ -697,10 +701,13 @@ impl RenderOnce for Button {
                 b.cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             })
-            .when_some(self.tooltip, |b, text| match self.tooltip_shortcut {
-                Some(shortcut) => b.tooltip(tooltip_with_shortcut(text, shortcut)),
-                None => b.tooltip(tooltip(text)),
-            })
+            .when_some(
+                self.tooltip.filter(|_| !self.open),
+                |b, text| match self.tooltip_shortcut {
+                    Some(shortcut) => b.tooltip(tooltip_with_shortcut(text, shortcut)),
+                    None => b.tooltip(tooltip(text)),
+                },
+            )
             .when_some(self.on_click.filter(|_| !disabled), |b, handler| {
                 b.on_click(move |event, window, cx| handler(event, window, cx))
             })
@@ -855,7 +862,9 @@ impl RenderOnce for IconButton {
             .tooltip
             .clone()
             .or(self.label.clone())
-            .filter(|_| self.show_tooltip && !self.disabled && hint::open(&focus, window, cx))
+            .filter(|_| {
+                self.show_tooltip && !self.disabled && !self.open && hint::open(&focus, window, cx)
+            })
             .map(|text| hint::below(&self.id, text, self.tooltip_shortcut.clone(), window, cx));
         let t = cx.palette();
         let disabled = self.disabled;
@@ -905,7 +914,9 @@ impl RenderOnce for IconButton {
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             })
             .when_some(
-                self.tooltip.or(label).filter(|_| self.show_tooltip),
+                self.tooltip
+                    .or(label)
+                    .filter(|_| self.show_tooltip && !self.open),
                 |b, text| match self.tooltip_shortcut {
                     Some(shortcut) => b.tooltip(tooltip_with_shortcut(text, shortcut)),
                     None => b.tooltip(tooltip(text)),

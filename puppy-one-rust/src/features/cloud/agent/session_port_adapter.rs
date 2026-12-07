@@ -456,9 +456,17 @@ impl AgentSessionPort for CloudAgentSessionPort {
         if let Some(agent_id) = self.agent_id.as_deref() {
             sessions.extend(self.client.sessions(agent_id).map_err(map_cloud_error)?);
         } else {
-            for agent_id in self.client.project_agents().map_err(map_cloud_error)? {
+            let discovered = self.client.project_agents().unwrap_or_default();
+            for agent_id in discovered {
                 if let Ok(rows) = self.client.sessions(&agent_id) {
                     sessions.extend(rows);
+                }
+            }
+            if sessions.is_empty() {
+                match self.client.project_sessions() {
+                    Ok(rows) => sessions.extend(rows),
+                    Err(e) if matches!(e.status, Some(400 | 404 | 405 | 422)) => {}
+                    Err(e) => return Err(map_cloud_error(e)),
                 }
             }
         }

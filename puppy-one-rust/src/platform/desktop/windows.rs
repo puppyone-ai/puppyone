@@ -83,4 +83,44 @@ pub(super) fn open_url(url: &str) -> Result<(), String> {
     shell_execute(OsStr::new(url))
 }
 
-pub(super) fn show_about_panel() {}
+pub(super) fn show_about_panel() {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        return;
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+        let app_name = crate::platform::application_identity::current_application_name();
+        let identity = crate::platform::build_identity::current();
+        let title = format!("About {app_name}");
+        let mut lines = vec![
+            app_name,
+            format!(
+                "Version {} ({})",
+                identity.version,
+                identity.channel.key()
+            ),
+        ];
+        if let Some(commit) = identity.commit.as_deref().filter(|c| !c.is_empty()) {
+            let short = &commit[..commit.len().min(12)];
+            lines.push(format!("Commit {short}"));
+        }
+        let body = lines.join("\r\n");
+        let _ = std::thread::Builder::new()
+            .name("windows-about-panel".into())
+            .spawn(move || {
+                let title_w = wide_nul(OsStr::new(&title));
+                let body_w = wide_nul(OsStr::new(&body));
+                // SAFETY: both slices are NUL-terminated UTF-16 buffers valid for the call.
+                unsafe {
+                    let _ = MessageBoxW(
+                        None,
+                        PCWSTR(body_w.as_ptr()),
+                        PCWSTR(title_w.as_ptr()),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            });
+    }
+}

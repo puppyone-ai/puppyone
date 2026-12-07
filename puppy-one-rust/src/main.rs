@@ -1,3 +1,6 @@
+// Keep Windows GUI launches free of a stray console window while preserving
+// console stdout/stderr when running `cargo test`.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 // Use Kit as the single public UI dependency, including GPUI macros.
 extern crate gpui_kit as gpui;
 mod app;

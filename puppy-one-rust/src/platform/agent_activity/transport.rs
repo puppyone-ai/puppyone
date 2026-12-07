@@ -4,7 +4,6 @@
 //! token issued to one prepared terminal session.
 use super::{SCHEMA_VERSION, identifier, limits, projector::Projected, valid_provider_id};
 use serde_json::Value;
-#[cfg(unix)]
 use std::sync::atomic::AtomicUsize;
 use std::{
     collections::HashMap,
@@ -155,10 +154,10 @@ pub struct Server {
     pub endpoint: PathBuf,
     stop: Arc<std::sync::atomic::AtomicBool>,
 }
-#[cfg_attr(not(unix), allow(dead_code))]
 const MAX_CONNECTIONS: usize = 16;
 impl Server {
-    /// `start`: a private directory (0700), a fresh socket (0600) and an
+    /// `start`: a private directory (0700), a fresh socket (0600) on Unix or a
+    /// loopback TCP listener with a private port file on Windows, and an
     /// accept thread. `verify` checks the envelope's token.
     #[cfg(unix)]
     pub fn start(
@@ -210,6 +209,54 @@ impl Server {
             })?;
         Ok(Self { endpoint, stop })
     }
+
+    #[cfg(not(unix))]
+    pub fn start(
+        endpoint: PathBuf,
+        verify: Arc<dyn Fn(&Envelope) -> bool + Send + Sync>,
+        handle: Handler,
+    ) -> std::io::Result<Self> {
+        let dir = endpoint.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        std::fs::create_dir_all(dir)?;
+        let _ = std::fs::remove_file(&endpoint);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        std::fs::write(&endpoint, port.to_string())?;
+        let _ = crate::platform::fs::set_private_file_permissions(&endpoint);
+        listener.set_nonblocking(true)?;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let active = Arc::new(AtomicUsize::new(0));
+        std::thread::Builder::new()
+            .name("agent-activity-ingest".into())
+            .spawn(move || {
+                while !stopping.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            if active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                                continue;
+                            }
+                            active.fetch_add(1, Ordering::Relaxed);
+                            let (verify, handle, active) =
+                                (verify.clone(), handle.clone(), active.clone());
+                            std::thread::spawn(move || {
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                                if let Some(frame) = read_frame(stream) {
+                                    process_frame(&frame, verify.as_ref(), handle.as_ref());
+                                }
+                                active.fetch_sub(1, Ordering::Relaxed);
+                            });
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(20))
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                    }
+                }
+            })?;
+        Ok(Self { endpoint, stop })
+    }
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -219,7 +266,6 @@ impl Drop for Server {
 }
 
 /// One frame: bytes up to the first newline, at most 64 KiB in total.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn read_frame(mut stream: impl Read) -> Option<String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -329,6 +375,62 @@ mod tests {
                 .unwrap();
         }
         let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream.write_all(b"not json\n").unwrap();
+        drop(stream);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while received.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*received.lock().unwrap(), [envelope("t".repeat(40))]);
+        drop(server);
+        assert!(!socket.exists());
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn loopback_endpoint_accepts_one_verified_frame_per_connection() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("rt/activity.sock");
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = received.clone();
+        let server = Server::start(
+            socket.clone(),
+            Arc::new(|e: &Envelope| e.token == "t".repeat(40)),
+            Arc::new(move |e| {
+                sink.lock().unwrap().push(e);
+                true
+            }),
+        )
+        .unwrap();
+        let port: u16 = std::fs::read_to_string(&socket)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(port > 0);
+        let envelope = |token: String| Envelope {
+            terminal_session_id: "t1".into(),
+            provider_id: "codex".into(),
+            token,
+            payload: Projected {
+                event_name: "PreToolUse".into(),
+                session_id: None,
+                turn_id: None,
+                tool_call_id: "c".into(),
+                tool_name: "Read".into(),
+                cwd: "C:\\repo".into(),
+                input: Default::default(),
+            },
+        };
+        for token in ["t".repeat(40), "u".repeat(40)] {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .write_all(envelope(token).to_frame().as_bytes())
+                .unwrap();
+        }
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(b"not json\n").unwrap();
         drop(stream);
         let deadline = Instant::now() + Duration::from_secs(5);

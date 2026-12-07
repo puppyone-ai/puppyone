@@ -4,27 +4,23 @@
 //! through [`AgentHostHandle`], with typed requests ([`AgentRequest`]) and
 //! typed events ([`AgentEvent`]) — the product's IPC channels and preload
 //! have no counterpart here.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspaceRoot};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
+use crate::agent::contract::dto::{OperationFailure, SessionFrame};
+use crate::agent::contract::protocol::{AgentEvent, AgentRequest, AgentResponse};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::host::create_agent_runtime_host::{
     DefaultRuntimeHostOptions, create_default_agent_runtime_host,
 };
+use crate::agent::runtime::sender::Sender;
+use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
+use crate::agent::storage::agent_conversation_catalog::{AgentConversationCatalog, CatalogOptions};
+use crate::agent::storage::agent_session_repository::AgentSessionRepository;
 use crate::agent::storage::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
 use crate::agent::tooling::connections::local_agent_inventory::{
     LocalAgentInventoryOptions, create_local_agent_inventory,
 };
-use crate::agent::contract::dto::{OperationFailure, SessionFrame};
-use crate::agent::contract::protocol::{AgentEvent, AgentRequest, AgentResponse};
-use crate::agent::storage::agent_attachment_store::{
-    AgentAttachmentStore, AttachmentStoreOptions,
-};
-use crate::agent::storage::agent_conversation_catalog::{
-    AgentConversationCatalog, CatalogOptions,
-};
-use crate::agent::storage::agent_session_repository::AgentSessionRepository;
-use crate::agent::runtime::sender::Sender;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -238,7 +234,7 @@ impl AgentHostHandle {
         let canonical: HashSet<String> = roots
             .into_iter()
             .map(|root| {
-                std::fs::canonicalize(&root)
+                crate::platform::paths::canonical_user_path(std::path::Path::new(&root))
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or(root)
             })
@@ -304,9 +300,10 @@ fn stopped(message: &str) -> OperationFailure {
 /// `authorizeWorkspaceRoot(event, requested)`: a root the window opened.
 pub fn window_root_authorizer(roots: WindowRoots) -> AuthorizeWorkspaceRoot {
     Rc::new(move |sender: &Sender, requested: String| {
-        let canonical = std::fs::canonicalize(&requested)
-            .map(|path| path.to_string_lossy().into_owned())
-            .ok();
+        let canonical =
+            crate::platform::paths::canonical_user_path(std::path::Path::new(&requested))
+                .map(|path| path.to_string_lossy().into_owned())
+                .ok();
         let allowed = canonical.as_ref().is_some_and(|canonical| {
             roots
                 .lock()
@@ -413,8 +410,8 @@ fn production_services(
         tokio::task::spawn_local(async move {
             let env = std::env::vars().collect();
             let home = crate::platform::paths::home_dir();
-            let platform =
-                crate::agent::tooling::discovery::bounded_process_probe::node_platform().to_string();
+            let platform = crate::agent::tooling::discovery::bounded_process_probe::node_platform()
+                .to_string();
             let _ = warm_env.read(env, home, platform, None).await;
             let _ = warm_registry.discover(false, None).await;
         });

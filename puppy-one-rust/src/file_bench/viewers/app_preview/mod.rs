@@ -9,8 +9,8 @@
 //! prompt. The running app's origin is the only one the page's frame may
 //! load. Closing the surface releases its share of the app.
 use super::{
-    web::script_json,
     structured::{theme_css, theme_update_script},
+    web::script_json,
     web::{WebFallbackAction, WebFrame},
     workspace_port,
 };
@@ -279,7 +279,10 @@ impl AppPreviewView {
     }
     /// `subscribeRuntime`: this workspace's app states, as they change.
     fn follow_runtime(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.root().and_then(|r| r.canonicalize().ok()) else {
+        let Some(root) = self
+            .root()
+            .and_then(|r| crate::platform::paths::canonical_user_path(&r).ok())
+        else {
             return;
         };
         let updates = runtime::runtime().subscribe();

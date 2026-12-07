@@ -8,7 +8,14 @@ pub fn is_broken_stdio_write_error(error: &io::Error) -> bool {
         {
             error.raw_os_error() == Some(libc::EIO)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            // Under `#![windows_subsystem = "windows"]`, stdout/stderr may be
+            // detached (`ERROR_INVALID_HANDLE` = 6) or connected to a closed
+            // pipe (`ERROR_BROKEN_PIPE` = 109, `ERROR_NO_DATA` = 232).
+            matches!(error.raw_os_error(), Some(6 | 109 | 232))
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             false
         }
@@ -136,5 +143,39 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn detached_gui_stdio_errors_are_ignored_while_other_errors_propagate() {
+        struct Fails(i32);
+        impl Write for Fails {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from_raw_os_error(self.0))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for code in [6, 109, 232] {
+            assert!(is_broken_stdio_write_error(&io::Error::from_raw_os_error(
+                code
+            )));
+            write_line(&mut Fails(code), format_args!("diagnostic")).unwrap();
+        }
+        assert!(!is_broken_stdio_write_error(&io::Error::from_raw_os_error(
+            5
+        )));
+        assert_eq!(
+            write_line(&mut Fails(5), format_args!("diagnostic"))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(5)
+        );
     }
 }

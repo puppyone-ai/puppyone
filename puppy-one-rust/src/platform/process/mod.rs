@@ -154,6 +154,15 @@ pub fn hide_console_window(command: &mut tokio::process::Command) {
     let _ = command;
 }
 
+/// Suppresses console window flash on a `std::process::Command` on Windows (`CREATE_NO_WINDOW`);
+/// no-op elsewhere.
+pub fn hide_console_std(command: &mut Command) {
+    #[cfg(windows)]
+    windows::hide_console_std(command);
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// Applies resolved process arguments to a `tokio::process::Command`.
 ///
 /// When `verbatim` is true on Windows (for `.cmd`/`.bat` invocations wrapped
@@ -398,6 +407,143 @@ pub fn run_output_with(
 }
 /// A stream's chunks as they arrive, on the thread that reads it.
 pub type OnChunk<'a> = dyn FnMut(&[u8]) + Send + 'a;
+/// Runs a user-approved shell command inside `root` with a sanitized,
+/// credential-stripped environment (`env -i` + `/bin/bash -c` on Unix;
+/// allowlisted environment + PowerShell/cmd on Windows), bounded output,
+/// timeout, cancellation, and OS subtree reaping.
+pub fn run_sanitized_shell_command(
+    command: &str,
+    root: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let limits = OutputLimits {
+        stdout: 8 * 1024 * 1024,
+        stderr: 256 * 1024,
+    };
+    let cwd = super::paths::process_cwd(root);
+    #[cfg(windows)]
+    {
+        const SAFE_WIN_ENV: &[&str] = &[
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+            "PROGRAMDATA",
+            "PROGRAMFILES",
+            "PROGRAMFILES(X86)",
+            "COMMONPROGRAMFILES",
+            "COMMONPROGRAMFILES(X86)",
+            "SYSTEMDRIVE",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "OS",
+        ];
+        let mut owned_env: Vec<(String, String)> = Vec::new();
+        owned_env.push((
+            "PATH".into(),
+            super::environment::search_path()
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        let home = super::paths::home_dir().to_string_lossy().into_owned();
+        if !home.is_empty() {
+            owned_env.push(("USERPROFILE".into(), home.clone()));
+            owned_env.push(("HOME".into(), home));
+        }
+        for (k, v) in std::env::vars() {
+            let upper = k.to_ascii_uppercase();
+            if SAFE_WIN_ENV.contains(&upper.as_str()) {
+                owned_env.push((k, v));
+            }
+        }
+        let env_refs: Vec<(&str, &str)> = owned_env
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let (shell, _default_args) = super::terminal::shell::default_interactive_shell();
+        let shell_name = shell
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let output = if shell_name == "pwsh.exe" || shell_name == "powershell.exe" {
+            let script = format!(
+                "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n{command}"
+            );
+            run_observed_inner(
+                &shell,
+                &[
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &script,
+                ],
+                &cwd,
+                None,
+                timeout,
+                cancel,
+                OutputOptions {
+                    limits,
+                    environment: &env_refs,
+                },
+                true,
+                None,
+            )?
+        } else {
+            run_observed_inner(
+                &shell,
+                &["/D", "/C", command],
+                &cwd,
+                None,
+                timeout,
+                cancel,
+                OutputOptions {
+                    limits,
+                    environment: &env_refs,
+                },
+                true,
+                None,
+            )?
+        };
+        Ok(output.stdout)
+    }
+    #[cfg(not(windows))]
+    {
+        // env -i strips provider credentials from child commands; the API key is never in this process environment.
+        let path = format!(
+            "PATH={}",
+            super::environment::search_path().to_string_lossy()
+        );
+        let home = format!("HOME={}", super::paths::home_dir().to_string_lossy());
+        run_output(
+            Path::new("/usr/bin/env"),
+            &[
+                "-i",
+                &path,
+                &home,
+                "LANG=en_US.UTF-8",
+                "/bin/bash",
+                "-c",
+                command,
+            ],
+            &cwd,
+            None,
+            timeout,
+            cancel,
+            limits,
+        )
+        .map(|output| output.stdout)
+    }
+}
+
 /// [`run_output_with`], handing stderr to `on_stderr` as it arrives (a
 /// command's own progress), from the thread that reads it.
 #[allow(clippy::too_many_arguments)]
@@ -411,16 +557,37 @@ pub fn run_observed(
     options: OutputOptions<'_>,
     on_stderr: Option<&mut OnChunk<'_>>,
 ) -> Result<Output, String> {
+    run_observed_inner(
+        executable, args, root, input, timeout, cancel, options, false, on_stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_observed_inner(
+    executable: &Path,
+    args: &[&str],
+    root: &Path,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    options: OutputOptions<'_>,
+    clear_environment: bool,
+    on_stderr: Option<&mut OnChunk<'_>>,
+) -> Result<Output, String> {
     let limits = options.limits;
     const CANCELLED: &str = "Command cancelled, timed out, or exceeded its output limit";
     if cancel.load(Ordering::Acquire) || timeout.is_zero() {
         return Err(CANCELLED.into());
     }
     let started = Instant::now();
+    let cwd = super::paths::process_cwd(root);
     let mut command = Command::new(executable);
+    if clear_environment {
+        command.env_clear();
+    }
     command
         .args(args)
-        .current_dir(root)
+        .current_dir(&cwd)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(options.environment.iter().copied())

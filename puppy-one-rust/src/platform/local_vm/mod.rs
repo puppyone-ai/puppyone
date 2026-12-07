@@ -1,20 +1,27 @@
-//! Computers on this computer (`electron/main/local-computers`): the
-//! registry of workspaces Computer Mode presents as on-device computers, and
-//! the Lima instance that gives one a desktop and a screen.
-//!
-//! A computer is a workspace folder first: its files open in the editor like
-//! any project's. Its desktop is an isolated Linux instance (`limactl`, VZ on
-//! macOS) that mounts the folder at `/workspace` and serves a display over
-//! VNC on a loopback port; without Lima the computer is a managed workspace
-//! with a screen preview. The registry lives in `<data>/local-computers/`,
-//! never inside the workspace, and a running instance is stopped when
-//! Computer Mode is turned off or the app quits.
+//! Local VM desktop capability (`code-layout.md`): registry of workspaces
+//! Computer Mode presents as on-device computers, plus strict three-OS `imp`
+//! dispatch for local desktop VM engines (Lima/VZ on macOS, Lima/QEMU on Linux,
+//! explicit `Unsupported` on Windows until WSL2/Hyper-V backend lands).
+use crate::platform::{paths, unsupported::Availability};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{Duration, SystemTime},
 };
+
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod imp;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod imp;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[path = "unsupported.rs"]
+mod imp;
 
 /// `LocalComputerStatus`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,16 +68,23 @@ impl Record {
     }
 }
 
+/// Runtime capability availability for local VM desktops on this OS.
+pub fn availability() -> Availability {
+    imp::availability()
+}
+
 /// `LocalComputerRuntimeInfo`: whether this computer can give a computer a
 /// desktop (`limactl` found) or only manages its workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Runtime {
     pub limactl: Option<PathBuf>,
 }
+
 impl Runtime {
     pub fn available(&self) -> bool {
         self.limactl.is_some()
     }
+
     pub fn engine(&self) -> Engine {
         if self.available() {
             Engine::Lima
@@ -78,21 +92,10 @@ impl Runtime {
             Engine::Managed
         }
     }
-    /// `detectLimactlPath`: Homebrew's places, then `PATH`.
+
+    /// Detects a local VM runtime for the current platform via `imp`.
     pub fn detect() -> Self {
-        let candidates = ["/opt/homebrew/bin/limactl", "/usr/local/bin/limactl"]
-            .into_iter()
-            .map(PathBuf::from);
-        let on_path = std::env::var_os("PATH")
-            .map(|paths| {
-                std::env::split_paths(&paths)
-                    .map(|dir| dir.join("limactl"))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        Self {
-            limactl: candidates.chain(on_path).find(|path| path.is_file()),
-        }
+        imp::detect_runtime()
     }
 }
 
@@ -101,13 +104,16 @@ pub fn directory() -> PathBuf {
     super::data_dir().join("local-computers")
 }
 
-/// `normalizeComputerWorkspacePath`: one path, without trailing separators.
+/// `normalizeComputerWorkspacePath`: one path, without verbatim prefix or
+/// trailing separators.
 pub fn normalize_path(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed.len() <= 1 {
         return trimmed.to_owned();
     }
-    trimmed.trim_end_matches(['/', '\\']).to_owned()
+    let cleaned = paths::strip_verbatim(Path::new(trimmed));
+    let raw = cleaned.to_string_lossy();
+    raw.trim_end_matches(['/', '\\']).to_owned()
 }
 
 /// `local-computer-store`: `registry.v1.json`, written whole and atomically.
@@ -149,13 +155,13 @@ impl Registry {
 
     /// `findLocalComputerForPath`.
     pub fn for_path(&self, path: &str) -> Option<&Record> {
-        let target = normalize_path(path);
+        let target = paths::canonical_identity_key(Path::new(path));
         if target.is_empty() {
             return None;
         }
         self.computers
             .iter()
-            .find(|c| normalize_path(&c.workspace_path) == target)
+            .find(|c| paths::canonical_identity_key(Path::new(&c.workspace_path)) == target)
     }
 
     /// `register`: the computer of `workspace` (canonical), created or named
@@ -250,9 +256,6 @@ impl Registry {
     }
 }
 
-/// `normalizeRecord` over a stored list: unreadable entries go, one computer
-/// per workspace, and a desktop that was still starting when the app last
-/// ran is asleep (its start ended with that run).
 fn normalize(entries: Vec<serde_json::Value>) -> Vec<Record> {
     let mut seen = std::collections::HashSet::new();
     entries
@@ -267,7 +270,7 @@ fn normalize(entries: Vec<serde_json::Value>) -> Vec<Record> {
                     .map(str::to_owned)
             };
             let id = field("id")?;
-            let workspace_path = field("workspacePath")?;
+            let workspace_path = normalize_path(&field("workspacePath")?);
             let status = entry
                 .get("status")
                 .and_then(|s| serde_json::from_value::<Status>(s.clone()).ok())
@@ -299,7 +302,11 @@ fn normalize(entries: Vec<serde_json::Value>) -> Vec<Record> {
                 workspace_path,
             })
         })
-        .filter(|record| seen.insert(record.workspace_path.clone()))
+        .filter(|record| {
+            seen.insert(paths::canonical_identity_key(Path::new(
+                &record.workspace_path,
+            )))
+        })
         .collect()
 }
 
@@ -311,7 +318,6 @@ fn base_name(workspace_path: &str, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// `p1-` and the id's first ten hex digits.
 fn instance_name(id: &str) -> String {
     format!(
         "p1-{}",
@@ -330,48 +336,45 @@ fn timestamp(at: SystemTime) -> String {
 /// `/workspace`, and a desktop (Xvfb, fluxbox, x11vnc on `:5900`) forwarded
 /// to `vnc_port` on loopback. VZ and VirtioFS on macOS, QEMU elsewhere.
 pub fn lima_config(workspace: &Path, vnc_port: u16) -> String {
-    let vz = cfg!(target_os = "macos");
+    let vm_type = imp::vm_type();
+    let mount_type = imp::mount_type();
     let location = serde_json::to_string(&workspace.to_string_lossy()).unwrap_or_default();
     [
-        if vz { r#"vmType: "vz""# } else { r#"vmType: "qemu""# },
-        if vz {
-            r#"mountType: "virtiofs""#
-        } else {
-            r#"mountType: "reverse-sshfs""#
-        },
-        "cpus: 2",
-        r#"memory: "2GiB""#,
-        r#"disk: "16GiB""#,
-        "mounts:",
-        &format!("  - location: {location}"),
-        r#"    mountPoint: "/workspace""#,
-        "    writable: true",
-        "portForwards:",
-        "  - guestPort: 5900",
-        &format!("    hostPort: {vnc_port}"),
-        r#"    hostIP: "127.0.0.1""#,
-        "provision:",
-        "  - mode: system",
-        "    script: |",
-        "      #!/bin/bash",
-        "      set -eux -o pipefail",
-        "      export DEBIAN_FRONTEND=noninteractive",
-        "      if ! command -v x11vnc >/dev/null 2>&1; then",
-        "        apt-get update && apt-get install -y xvfb fluxbox x11vnc xterm",
-        "      fi",
-        "      cat >/etc/systemd/system/p1-desktop.service <<'EOF'",
-        "      [Unit]",
-        "      Description=PuppyOne Computer Desktop",
-        "      After=network.target",
-        "      [Service]",
-        "      Type=simple",
-        "      ExecStart=/bin/bash -lc 'Xvfb :99 -screen 0 1280x800x24 & sleep 1; DISPLAY=:99 fluxbox & exec x11vnc -display :99 -forever -shared -nopw -rfbport 5900'",
-        "      Restart=always",
-        "      [Install]",
-        "      WantedBy=multi-user.target",
-        "      EOF",
-        "      systemctl daemon-reload && systemctl enable --now p1-desktop.service",
-        "",
+        format!(r#"vmType: "{vm_type}""#),
+        format!(r#"mountType: "{mount_type}""#),
+        "cpus: 2".into(),
+        r#"memory: "2GiB""#.into(),
+        r#"disk: "16GiB""#.into(),
+        "mounts:".into(),
+        format!("  - location: {location}"),
+        r#"    mountPoint: "/workspace""#.into(),
+        "    writable: true".into(),
+        "portForwards:".into(),
+        "  - guestPort: 5900".into(),
+        format!("    hostPort: {vnc_port}"),
+        r#"    hostIP: "127.0.0.1""#.into(),
+        "provision:".into(),
+        "  - mode: system".into(),
+        "    script: |".into(),
+        "      #!/bin/bash".into(),
+        "      set -eux -o pipefail".into(),
+        "      export DEBIAN_FRONTEND=noninteractive".into(),
+        "      if ! command -v x11vnc >/dev/null 2>&1; then".into(),
+        "        apt-get update && apt-get install -y xvfb fluxbox x11vnc xterm".into(),
+        "      fi".into(),
+        "      cat >/etc/systemd/system/p1-desktop.service <<'EOF'".into(),
+        "      [Unit]".into(),
+        "      Description=PuppyOne Computer Desktop".into(),
+        "      After=network.target".into(),
+        "      [Service]".into(),
+        "      Type=simple".into(),
+        "      ExecStart=/bin/bash -lc 'Xvfb :99 -screen 0 1280x800x24 & sleep 1; DISPLAY=:99 fluxbox & exec x11vnc -display :99 -forever -shared -nopw -rfbport 5900'".into(),
+        "      Restart=always".into(),
+        "      [Install]".into(),
+        "      WantedBy=multi-user.target".into(),
+        "      EOF".into(),
+        "      systemctl daemon-reload && systemctl enable --now p1-desktop.service".into(),
+        String::new(),
     ]
     .join("\n")
 }
@@ -477,7 +480,6 @@ mod tests {
         assert_eq!(first.status, Status::Running);
         assert!(first.instance_name.starts_with("p1-"));
         assert_eq!(first.instance_name.len(), 13);
-        // Again, by a path with a trailing separator, asleep: the same computer.
         let again = registry
             .register(
                 Path::new(&format!("{}/", workspace.display())),
@@ -522,7 +524,6 @@ mod tests {
         assert_eq!(computers.len(), 2);
         let one = &computers[0];
         assert_eq!((one.id.as_str(), one.name.as_str()), ("a", "one"));
-        // A start that outlived its run is over.
         assert_eq!(one.status, Status::Asleep);
         assert!(one.desktop_ready);
         assert_eq!(one.vnc_port, Some(5901));
@@ -547,9 +548,8 @@ mod tests {
         assert!(config.contains("    hostPort: 50123"));
         assert!(config.contains(r#"    hostIP: "127.0.0.1""#));
         assert!(config.contains("x11vnc -display :99"));
-        if cfg!(target_os = "macos") {
-            assert!(config.starts_with("vmType: \"vz\"\nmountType: \"virtiofs\""));
-        }
+        #[cfg(target_os = "macos")]
+        assert!(config.starts_with("vmType: \"vz\"\nmountType: \"virtiofs\""));
     }
 
     #[test]
@@ -560,7 +560,6 @@ mod tests {
         let record = registry
             .register(&dir.path().join("w"), None, Engine::Lima, true)
             .unwrap();
-        // No desktop yet: nothing to stop.
         stop(&limactl, &record);
         assert!(limactl.0.lock().unwrap().is_empty());
         provision(&limactl, &record, 50200, dir.path()).unwrap();
@@ -608,5 +607,14 @@ mod tests {
         assert_eq!(normalize_path("/"), "/");
         assert_eq!(normalize_path(""), "");
         assert_eq!(failure_detail(&"x".repeat(300)).len(), 240);
+    }
+
+    #[test]
+    fn availability_is_explicit_on_every_os() {
+        let avail = availability();
+        #[cfg(target_os = "windows")]
+        assert!(!avail.is_available());
+        #[cfg(not(target_os = "windows"))]
+        let _ = avail;
     }
 }

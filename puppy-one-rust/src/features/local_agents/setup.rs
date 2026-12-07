@@ -139,7 +139,7 @@ pub fn store(cx: &mut App) -> Entity<Activation> {
         crate::platform::data_dir().join("local-agent-activation.json"),
         |changed| {
             Arc::new(ProductPorts {
-                home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
+                home: crate::platform::paths::home_dir(),
                 changed,
             })
         },

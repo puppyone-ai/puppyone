@@ -9,14 +9,14 @@ use crate::workspace::cloud::livery::LiveryFamily;
 use crate::workspace::cloud::machines::{self, CloudMachine};
 use gpui::*;
 
-/// `MachineMark` for `machine`: renders its Cloud Machine livery patch inside
-/// the rounded square.
+/// `MachineMark` for `machine`: a tinted rounded square with the Space's
+/// initial letter (per-computer livery lives strictly on each computer's
+/// composer banner and appearance settings, never on Space/Header marks).
 pub fn mark(machine: &CloudMachine) -> MachineMark {
     MachineMark::new(
         machines::mark_tone(&machine.id) as usize,
         machines::mark_initial(&machine.name),
     )
-    .livery(machine.livery())
 }
 /// Display name: the account's own default Cloud Machine reads "Personal Machine".
 pub fn name(machine: &CloudMachine) -> String {

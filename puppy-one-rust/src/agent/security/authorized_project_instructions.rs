@@ -30,13 +30,14 @@ pub fn load_authorized_project_instructions(
     workspace_root: &str,
     instruction_names: Option<&[&str]>,
 ) -> AgentResult<Option<Value>> {
-    let canonical_root = std::fs::canonicalize(paths::absolute(workspace_root))?;
+    let canonical_root =
+        crate::platform::paths::canonical_user_path(&paths::absolute(workspace_root))?;
     let names = normalize_instruction_names(
         instruction_names.unwrap_or(DEFAULT_PROJECT_INSTRUCTION_NAMES),
     )?;
     for name in names {
         let requested = canonical_root.join(name);
-        let canonical = match std::fs::canonicalize(&requested) {
+        let canonical = match crate::platform::paths::canonical_user_path(&requested) {
             Ok(path) => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),

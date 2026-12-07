@@ -37,13 +37,15 @@ fn wait(label: &str, mut condition: impl FnMut() -> bool) {
 
 /// Evaluates `script` in WebView2 and normalizes the JSON-serialized result to
 /// match the macOS probe (`true` -> `"1"`, `false` -> `"0"`, strings unquoted).
-fn eval(view: &wry::WebView, script: &str) -> String {
+fn eval(host: &crate::web_host::WebHost, script: &str) -> String {
+    wait("WebView2 mounted", || host.native().is_ready());
     let slot: Arc<Mutex<Option<String>>> = Arc::default();
     let capture = slot.clone();
-    view.evaluate_script_with_callback(script, move |raw| {
-        *capture.lock().unwrap() = Some(raw);
-    })
-    .expect("WebView2 evaluate_script_with_callback");
+    host.native()
+        .eval_with_callback(script, move |raw| {
+            *capture.lock().unwrap() = Some(raw);
+        })
+        .expect("WebView2 eval_with_callback");
     wait("WebView2 JavaScript completion", || {
         slot.lock().unwrap().is_some()
     });
@@ -163,24 +165,18 @@ pub(super) fn run_probe() {
     };
     let host = crate::web_host::WebHost::new_child(&window, 0, content, false)
         .expect("WebView2 child host");
-    host.native()
-        .view
-        .set_bounds(wry::Rect {
-            position: wry::dpi::LogicalPosition::new(0., 0.).into(),
-            size: wry::dpi::LogicalSize::new(640., 480.).into(),
-        })
-        .unwrap();
-    host.native().view.set_visible(true).unwrap();
+    host.native().place((0., 0., 640., 480.));
+    host.native().set_visible(true);
 
     wait("WebView2 entry load", || {
         eval(
-            &host.native().view,
+            &host,
             "document.readyState === 'complete' && location.hostname === 'puppyone-preview.local'",
         ) == "1"
     });
 
     eval(
-        &host.native().view,
+        &host,
         r#"window.result = {};
         (async () => { try {
           const range = await fetch('puppyone-local://local/range', {headers: {Range: 'bytes=123-126'}});
@@ -199,12 +195,12 @@ pub(super) fn run_probe() {
     );
 
     wait("WebView2 range, HEAD, 416, and IPC assertions", || {
-        let result = eval(&host.native().view, "JSON.stringify(window.result)");
+        let result = eval(&host, "JSON.stringify(window.result)");
         assert!(!result.contains("\"error\""), "JS error: {result}");
         result.contains("\"done\":true")
     });
     let result: Value =
-        serde_json::from_str(&eval(&host.native().view, "JSON.stringify(window.result)")).unwrap();
+        serde_json::from_str(&eval(&host, "JSON.stringify(window.result)")).unwrap();
     for name in ["range", "head", "unsatisfiable"] {
         assert_eq!(result[name], true, "WebView2 probe failed {name}: {result}");
     }
@@ -325,14 +321,8 @@ impl DocumentFixture {
             Ipc(tx),
         );
         let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
-        host.native()
-            .view
-            .set_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(0., 0.).into(),
-                size: wry::dpi::LogicalSize::new(1100., 800.).into(),
-            })
-            .unwrap();
-        host.native().view.set_visible(true).unwrap();
+        host.native().place((0., 0., 1100., 800.));
+        host.native().set_visible(true);
         let mut fixture = Self {
             kind,
             host,
@@ -351,7 +341,7 @@ impl DocumentFixture {
         fixture
     }
     fn js(&self, source: &str) -> String {
-        eval(&self.host.native().view, source)
+        eval(&self.host, source)
     }
     fn until(&mut self, label: &str, mut predicate: impl FnMut(&mut Self) -> bool) {
         wait(label, || predicate(self));
@@ -470,11 +460,11 @@ fn run_kind(kind: Kind) -> Value {
     page.edit(3);
     page.history("undo", "agent", 3);
     page.history("redo", "human", 3);
-    page.host.native().view.set_visible(false).unwrap();
+    page.host.native().set_visible(false);
     for _ in 0..20 {
         tick();
     }
-    page.host.native().view.set_visible(true).unwrap();
+    page.host.native().set_visible(true);
     page.settle();
     page.history("undo", "agent", 3);
     page.history("redo", "human", 3);
@@ -520,23 +510,14 @@ fn run_html_preview() -> Value {
         let text = format!("<!doctype html><h1>{marker}</h1>");
         let content = crate::file_bench::viewers::html::interact::probe_content(&text, Ipc(tx));
         let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
-        host.native()
-            .view
-            .set_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(0., 0.).into(),
-                size: wry::dpi::LogicalSize::new(1100., 800.).into(),
-            })
-            .unwrap();
-        host.native().view.set_visible(true).unwrap();
+        host.native().place((0., 0., 1100., 800.));
+        host.native().set_visible(true);
         wait("WebView2 HTML preview shows document", || {
-            eval(
-                &host.native().view,
-                "document.querySelector('h1')?.textContent ?? 'none'",
-            ) == marker
+            eval(&host, "document.querySelector('h1')?.textContent ?? 'none'") == marker
         });
         assert_eq!(
             eval(
-                &host.native().view,
+                &host,
                 "!!document.getElementById('puppyone-html-preview-interaction')"
             ),
             "1",
@@ -575,16 +556,11 @@ pub(super) fn run_whiteboard_probe(root: &Path) {
     let pack = viewer_packs::load_excalidraw_from(root).expect("verified installed SDK");
     let blank = "{\n  \"type\": \"excalidraw\", \"version\": 2, \"elements\": [], \"appState\": {}, \"files\": {}\n}\n";
     let (tx, received) = async_channel::unbounded::<String>();
-    let content = crate::file_bench::viewers::whiteboard::probe_content(pack, blank.into(), Ipc(tx));
+    let content =
+        crate::file_bench::viewers::whiteboard::probe_content(pack, blank.into(), Ipc(tx));
     let host = crate::web_host::WebHost::new_child(&window, 0, content, false).unwrap();
-    host.native()
-        .view
-        .set_bounds(wry::Rect {
-            position: wry::dpi::LogicalPosition::new(0., 0.).into(),
-            size: wry::dpi::LogicalSize::new(1100., 800.).into(),
-        })
-        .unwrap();
-    host.native().view.set_visible(true).unwrap();
+    host.native().place((0., 0., 1100., 800.));
+    host.native().set_visible(true);
 
     let mut messages = Vec::<Value>::new();
     wait("WebView2 Excalidraw SDK mounted", || {
@@ -594,36 +570,27 @@ pub(super) fn run_whiteboard_probe(root: &Path) {
         messages
             .iter()
             .any(|m| m["type"] == "ready" && m["generation"] == 1)
-            && eval(
-                &host.native().view,
-                "!!document.querySelector('.excalidraw canvas')",
-            ) == "1"
+            && eval(&host, "!!document.querySelector('.excalidraw canvas')") == "1"
     });
     for (dark, expected) in [(true, "1"), (false, "0")] {
         let cmd = json!({"type":"theme", "dark":dark, "css":format!("html {{color-scheme:{}}}", if dark {"dark"} else {"light"})});
         eval(
-            &host.native().view,
+            &host,
             &format!("window.__puppyoneWhiteboard({cmd}); 'sent'"),
         );
         wait("WebView2 whiteboard theme toggle", || {
             eval(
-                &host.native().view,
+                &host,
                 "document.querySelector('.excalidraw').classList.contains('theme--dark')",
             ) == expected
         });
     }
     for (width, mobile) in [(440., true), (1100., false)] {
         window.resize(width as i32, 800);
-        host.native()
-            .view
-            .set_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(0., 0.).into(),
-                size: wry::dpi::LogicalSize::new(width, 800.).into(),
-            })
-            .unwrap();
+        host.native().place((0., 0., width, 800.));
         wait("WebView2 whiteboard resize", || {
             eval(
-                &host.native().view,
+                &host,
                 &format!(
                     "document.querySelector('.excalidraw').classList.contains('excalidraw--mobile') === {mobile}"
                 ),
@@ -632,12 +599,12 @@ pub(super) fn run_whiteboard_probe(root: &Path) {
     }
     let invalid_cmd = json!({"type":"reset", "text":"{broken", "generation":2});
     eval(
-        &host.native().view,
+        &host,
         &format!("window.__puppyoneWhiteboard({invalid_cmd}); 'sent'"),
     );
     wait("WebView2 invalid whiteboard alert", || {
         eval(
-            &host.native().view,
+            &host,
             "!!document.querySelector('.whiteboard-editor [role=alert]')",
         ) == "1"
     });

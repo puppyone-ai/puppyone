@@ -1,5 +1,7 @@
 //! Bounded, timeout-protected Quick Look and system file icon previews (`VW-30`).
-use super::{FilePreviewInfo, FileThumbnail, ThumbnailKind};
+use super::FilePreviewInfo;
+#[cfg(target_os = "macos")]
+use super::{FileThumbnail, ThumbnailKind};
 use std::{path::Path, time::Duration};
 
 const HARD_MAX_THUMB_TIMEOUT: Duration = Duration::from_millis(400);

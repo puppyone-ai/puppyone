@@ -912,6 +912,39 @@ fn history_discovers_project_agents_when_cache_is_empty() {
 }
 
 #[test]
+fn history_falls_back_to_project_sessions_when_project_agents_returns_empty() {
+    let fake = Fake::new(|r| {
+        if r.path == "/projects/project-a/access/surfaces" || r.path == "/access/surfaces" {
+            return Ok(json!([]));
+        }
+        if r.path == "/agents/sessions" {
+            let has_agent_filter = r.query.iter().any(|(k, _)| k == "agent_id");
+            assert!(!has_agent_filter);
+            return Ok(json!([{
+                "id": "session-from-mac",
+                "agent_id": "agent-hosted-default",
+                "mode": "cloud_pi",
+                "title": "Existing Cloud Thread",
+                "visibility": "private",
+                "updated_at": "2026-12-06T12:00:00Z"
+            }]));
+        }
+        Ok(json!([]))
+    });
+    let s = setup(fake);
+    s.hub.refresh_history();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !s.hub.history().loaded {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sessions = s.hub.history().sessions;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, "session-from-mac");
+    assert_eq!(sessions[0].agent_id, "agent-hosted-default");
+}
+
+#[test]
 fn reopen_by_session_id_bypasses_empty_history_and_hydrates_from_swr_cache() {
     let hold_runs = Arc::new(AtomicBool::new(false));
     let serve_seq = Arc::new(AtomicUsize::new(1));

@@ -33,3 +33,6 @@ pub(super) fn match_product_font_smoothing() {}
 pub(super) fn toggle_maximize(_window: &impl HasWindowHandle) -> bool {
     false
 }
+
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn apply_window_icon(_window: &impl HasWindowHandle) {}

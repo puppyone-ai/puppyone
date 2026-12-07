@@ -34,25 +34,9 @@ pub fn execute(
         if command.len() > 64000 {
             return Err("Command is too long".into());
         }
-        // env -i strips provider credentials from child commands; the API key is never in this process environment.
-        let path = format!(
-            "PATH={}",
-            crate::platform::environment::search_path().to_string_lossy()
-        );
-        let home = format!("HOME={}", std::env::var("HOME").unwrap_or_default());
-        return crate::platform::process::run(
-            Path::new("/usr/bin/env"),
-            &[
-                "-i",
-                &path,
-                &home,
-                "LANG=en_US.UTF-8",
-                "/bin/bash",
-                "-c",
-                command,
-            ],
+        return crate::platform::process::run_sanitized_shell_command(
+            command,
             root,
-            None,
             std::time::Duration::from_secs(120),
             cancel,
         )
@@ -258,6 +242,18 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(d.path().join("a")).unwrap(),
             "same same"
+        );
+    }
+
+    #[test]
+    fn bash_tool_runs_in_workspace_across_platforms() {
+        let d = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let output = execute(d.path(), "bash", &json!({"command": "echo puppyone-ok"}), &cancel)
+            .expect("cross-platform shell command succeeds");
+        assert!(
+            output.contains("puppyone-ok"),
+            "unexpected shell output: {output:?}"
         );
     }
 }

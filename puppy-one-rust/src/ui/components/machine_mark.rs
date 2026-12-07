@@ -5,8 +5,6 @@
 //! which kind of thing is named.
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance as _;
-use crate::ui::livery::LiverySurface;
-use crate::workspace::cloud::livery::LiverySpec;
 use gpui::{prelude::*, *};
 
 /// `data-size`.
@@ -25,7 +23,6 @@ pub struct MachineMark {
     tone: usize,
     initial: SharedString,
     size: MachineMarkSize,
-    livery: Option<LiverySpec>,
 }
 impl MachineMark {
     /// `tone` is the Machine's (`mark_tone`), `initial` its letter.
@@ -34,16 +31,10 @@ impl MachineMark {
             tone,
             initial: initial.into(),
             size: MachineMarkSize::Medium,
-            livery: None,
         }
     }
     pub fn size(mut self, size: MachineMarkSize) -> Self {
         self.size = size;
-        self
-    }
-    /// Render the Cloud Machine's procedural livery patch instead of a flat tone + letter.
-    pub fn livery(mut self, spec: LiverySpec) -> Self {
-        self.livery = Some(spec);
         self
     }
 }
@@ -57,23 +48,6 @@ impl RenderOnce for MachineMark {
             MachineMarkSize::Medium => (16., 4., ui.micro),
             MachineMarkSize::Large => (22., 6., ui.meta),
         };
-        if let Some(spec) = self.livery {
-            return div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(side))
-                .rounded(px(radius))
-                .overflow_hidden()
-                .child(
-                    LiverySurface::new(spec)
-                        .size(side, side)
-                        .rounded(radius)
-                        .preview_mode(true)
-                        .inner_border(true),
-                );
-        }
         div()
             .flex()
             .flex_none()

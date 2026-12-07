@@ -578,7 +578,7 @@ impl GitOps for Cli {
         };
         Ok(Identity {
             git_dir: PathBuf::from(git_dir),
-            common_dir: common.canonicalize().unwrap_or(common),
+            common_dir: crate::platform::paths::canonical_user_path_or_self(&common),
             top_level: PathBuf::from(top),
         })
     }
@@ -1027,7 +1027,8 @@ pub(super) fn repository_ownership(
 ) -> Result<crate::platform::git::coordinator::Lease<'static>, PublishError> {
     use crate::platform::git::coordinator::{GLOBAL, Key};
     let failure = |error: String| PublishError::new(Code::RepositoryRequired, error, true);
-    let common = common.canonicalize().map_err(|e| failure(e.to_string()))?;
+    let common =
+        crate::platform::paths::canonical_user_path(common).map_err(|e| failure(e.to_string()))?;
     GLOBAL
         .acquire(&[Key::Repository(common)], &AtomicBool::new(false))
         .map_err(failure)

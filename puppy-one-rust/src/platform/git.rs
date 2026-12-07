@@ -17,7 +17,7 @@ use sync_config::binding;
 pub mod coordinator;
 pub mod runner;
 pub mod sync_state;
-pub use runner::git_executable;
+pub use runner::{command, git_executable};
 use std::{
     path::{Component, Path},
     sync::atomic::AtomicBool,
