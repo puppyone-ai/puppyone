@@ -293,7 +293,7 @@ impl From<crate::agent::domain::agent_reference_error::AgentReferenceError> for 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -328,7 +328,10 @@ mod tests {
 
         let unknown = AgentError::with_typed_code(AgentErrorCode::JsonlRpcTimeout, "timed out")
             .with_delivery_outcome(DeliveryOutcome::Unknown);
-        assert_eq!(unknown.delivery_outcome_kind(), Some(DeliveryOutcome::Unknown));
+        assert_eq!(
+            unknown.delivery_outcome_kind(),
+            Some(DeliveryOutcome::Unknown)
+        );
         assert!(unknown.has_unknown_delivery_outcome());
         assert!(unknown.is_delivery_unknown());
 

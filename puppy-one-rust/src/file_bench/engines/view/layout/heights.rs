@@ -750,7 +750,7 @@ impl HeightMap {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::view::{
         decoration::{BlockSplice, RevealLayer, RevealPatch},

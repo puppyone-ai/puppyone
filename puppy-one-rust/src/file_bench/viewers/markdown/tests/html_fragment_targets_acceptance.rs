@@ -5,6 +5,13 @@
 //! #0, #1, #3–#5; gap `markdown-html-id-fragment-targets`).
 use super::{MarkdownExtension, setup, setup_with_focus};
 use crate::file_bench::{
+    engines::text::{
+        buffer::Buffer,
+        change::ChangeSet,
+        selection::Selection,
+        state::{EditorState, Transaction, UserEvent},
+    },
+    engines::view::{EditorView, extension::LinkAction},
     viewers::markdown::{
         composition::FEATURES,
         core::{
@@ -17,13 +24,6 @@ use crate::file_bench::{
             structure::{self, Parsed},
         },
     },
-    engines::text::{
-        buffer::Buffer,
-        change::ChangeSet,
-        selection::Selection,
-        state::{EditorState, Transaction, UserEvent},
-    },
-    engines::view::{EditorView, extension::LinkAction},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 

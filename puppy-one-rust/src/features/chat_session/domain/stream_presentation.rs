@@ -1162,7 +1162,7 @@ pub fn advance_open_markdown_fence(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

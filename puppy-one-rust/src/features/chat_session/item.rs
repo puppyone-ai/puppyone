@@ -269,7 +269,7 @@ impl AgentBenchItem for UnifiedChatItem {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::present_agent_chat_workbench_item;
     use crate::features::agent_bench::ItemStatus;
     use crate::features::chat_session::AgentChatTabPresentation;

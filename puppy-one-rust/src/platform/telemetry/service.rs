@@ -624,4 +624,4 @@ pub fn import_electron_preference(electron_root: &Path, root: &Path) -> io::Resu
 
 #[cfg(test)]
 #[path = "service_tests.rs"]
-mod tests;
+mod integration_tests;

@@ -354,7 +354,7 @@ pub fn presentation_attribute(tag: &str, name: &str, value: &str) -> Option<Stri
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

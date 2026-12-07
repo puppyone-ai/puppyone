@@ -679,7 +679,7 @@ pub(super) unsafe fn nsimage_to_png(image: *mut AnyObject) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

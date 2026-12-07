@@ -130,7 +130,7 @@ pub fn verify_with_service(
 }
 
 #[cfg(test)]
-mod catalog_tests {
+mod integration_tests {
     use super::*;
     use crate::agent::model_connections::drivers::{metadata_client, ollama_detail};
     use serde_json::json;

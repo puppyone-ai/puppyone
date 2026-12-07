@@ -225,7 +225,7 @@ pub fn group_at_in(doc: &Buffer, offset: usize) -> Range<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn groups_follow_codemirror_classes() {

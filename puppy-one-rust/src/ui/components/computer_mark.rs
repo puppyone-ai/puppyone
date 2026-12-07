@@ -1016,7 +1016,7 @@ impl RenderOnce for ComputerMark {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         BANNER_COLOR_NONE, COMPUTER_COLORS, ComputerBanner, ComputerIdentity, ComputerShape,
         ShapeLayer, build_shape_layers,

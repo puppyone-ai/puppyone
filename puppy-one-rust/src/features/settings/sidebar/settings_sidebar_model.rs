@@ -245,7 +245,7 @@ pub fn first_page(visibility: Visibility) -> Page {
         .map_or(Page::General, |i| i.page)
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     fn pages(groups: &[Group], index: usize) -> Vec<Page> {
         groups[index].items.iter().map(|i| i.page).collect()

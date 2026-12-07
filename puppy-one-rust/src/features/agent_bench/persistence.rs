@@ -69,7 +69,7 @@ impl StoredProject {
     }
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn stored_layout_rejects_orphan_tabs() {

@@ -127,7 +127,7 @@ impl MarkdownFeature for HtmlFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         block::{admission_failure, collect_blocks},
         sanitize::Node,

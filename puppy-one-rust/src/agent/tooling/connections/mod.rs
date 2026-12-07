@@ -5,5 +5,6 @@ pub mod local_agent_inventory;
 pub mod probes;
 pub mod runtime_discovery_cache;
 #[cfg(all(test, unix))]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod tools;

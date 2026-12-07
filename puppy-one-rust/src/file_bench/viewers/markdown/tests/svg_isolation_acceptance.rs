@@ -10,6 +10,9 @@
 use super::setup_with_focus;
 use crate::{
     file_bench::{
+        engines::view::extension::config_transaction,
+        registry::DocumentAssets,
+        viewers::image::decode_resource_for_tests,
         viewers::markdown::{
             SetAssets,
             features::mermaid,
@@ -19,9 +22,6 @@ use crate::{
             },
             shared::media::MediaSource,
         },
-        registry::DocumentAssets,
-        engines::view::extension::config_transaction,
-        viewers::image::decode_resource_for_tests,
     },
     render_service::{self, Rendered},
     typography::Scale,

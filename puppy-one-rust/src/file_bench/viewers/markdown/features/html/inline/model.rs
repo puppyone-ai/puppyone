@@ -453,7 +453,7 @@ fn pair_container(doc: &Buffer, tags: &[Span], end: usize) -> Vec<Element> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::markdown::{core::features::MarkdownFeature, features::html::FEATURE};
     use core::prelude::v1::test;

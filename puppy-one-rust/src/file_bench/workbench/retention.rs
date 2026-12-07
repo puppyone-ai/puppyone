@@ -161,7 +161,7 @@ pub fn select_background_hosts_to_unload(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn clean_slot(id: u64, key: &str, visible: bool) -> SlotCandidate {

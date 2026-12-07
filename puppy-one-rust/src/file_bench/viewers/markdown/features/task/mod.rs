@@ -117,7 +117,7 @@ impl MarkdownFeature for TaskFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::{
         file_bench::{

@@ -61,7 +61,6 @@ impl Render for CsvBenchHost {
 }
 
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn csv_table_cost() {
     let sections = bench::sections();
     let (data_rows, cols) = shape_from_sections(sections);

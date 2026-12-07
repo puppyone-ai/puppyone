@@ -179,7 +179,7 @@ fn retry_fraction(value: &str) -> Option<(i64, i64)> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

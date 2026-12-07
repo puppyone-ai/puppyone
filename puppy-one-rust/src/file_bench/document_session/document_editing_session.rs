@@ -637,7 +637,7 @@ impl DocumentEditingSession {
 }
 
 #[cfg(test)]
-mod retry_tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::ErrorKind;
 

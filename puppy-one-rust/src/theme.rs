@@ -1640,7 +1640,7 @@ pub mod pane {
     pub const WINDOW_MIN_HEIGHT: f32 = 520.;
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     /// OKLCH lands where CSS puts it, and each Space's tint keeps one hue:

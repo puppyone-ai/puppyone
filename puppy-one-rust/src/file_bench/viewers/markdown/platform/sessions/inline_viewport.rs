@@ -272,7 +272,7 @@ pub fn map_position(position: Position, change: SequenceChange) -> Position {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::text::change::Assoc;
     use core::prelude::v1::test;

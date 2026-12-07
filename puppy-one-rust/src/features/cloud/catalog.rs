@@ -477,7 +477,7 @@ impl CloudCatalog {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::cloud::auth::Status;
     use core::prelude::v1::test;

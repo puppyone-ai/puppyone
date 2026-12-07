@@ -185,7 +185,7 @@ pub fn verify_workspace_file(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

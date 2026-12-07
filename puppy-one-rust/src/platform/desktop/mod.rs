@@ -154,7 +154,7 @@ pub fn show_about_panel() {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

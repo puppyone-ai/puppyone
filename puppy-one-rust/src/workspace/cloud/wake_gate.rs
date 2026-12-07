@@ -195,7 +195,7 @@ pub(super) fn acquire(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::cloud::auth;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -294,6 +294,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         // Leader drops without calling finish_ready (simulates cancel/failure).
         drop(guard);
-        assert!(follower.join().unwrap(), "follower must be elected as new leader");
+        assert!(
+            follower.join().unwrap(),
+            "follower must be elected as new leader"
+        );
     }
 }

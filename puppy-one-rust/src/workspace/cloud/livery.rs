@@ -110,13 +110,33 @@ pub struct LiveryRaster {
 
 const CAMO_PALETTES: [[[u8; 3]; 4]; 4] = [
     // woodland
-    [[0xA9, 0x9D, 0x72], [0x5D, 0x6A, 0x3A], [0x6A, 0x4E, 0x31], [0x27, 0x27, 0x20]],
+    [
+        [0xA9, 0x9D, 0x72],
+        [0x5D, 0x6A, 0x3A],
+        [0x6A, 0x4E, 0x31],
+        [0x27, 0x27, 0x20],
+    ],
     // desert
-    [[0xDC, 0xCD, 0xA6], [0xC0, 0xA5, 0x7A], [0x8E, 0x74, 0x54], [0x5B, 0x4C, 0x3A]],
+    [
+        [0xDC, 0xCD, 0xA6],
+        [0xC0, 0xA5, 0x7A],
+        [0x8E, 0x74, 0x54],
+        [0x5B, 0x4C, 0x3A],
+    ],
     // urban
-    [[0xCD, 0xD0, 0xD3], [0x91, 0x97, 0x9D], [0x5C, 0x61, 0x67], [0x2C, 0x2F, 0x33]],
+    [
+        [0xCD, 0xD0, 0xD3],
+        [0x91, 0x97, 0x9D],
+        [0x5C, 0x61, 0x67],
+        [0x2C, 0x2F, 0x33],
+    ],
     // arctic
-    [[0xF2, 0xF4, 0xF5], [0xD2, 0xD9, 0xDE], [0xA4, 0xAF, 0xB8], [0x6B, 0x77, 0x83]],
+    [
+        [0xF2, 0xF4, 0xF5],
+        [0xD2, 0xD9, 0xDE],
+        [0xA4, 0xAF, 0xB8],
+        [0x6B, 0x77, 0x83],
+    ],
 ];
 
 const TARTAN_THREADS: [[u8; 3]; 9] = [
@@ -144,11 +164,7 @@ const CRACKLE_GLAZES: [([u8; 3], [u8; 3]); 3] = [
     ([0xC9, 0xD2, 0xD8], [0xB3, 0xC0, 0xC9]),
 ];
 
-const SIGNAL_HUES: [[u8; 3]; 3] = [
-    [0xF2, 0xB8, 0x4B],
-    [0x7F, 0xE0, 0xB0],
-    [0x8F, 0xC3, 0xFF],
-];
+const SIGNAL_HUES: [[u8; 3]; 3] = [[0xF2, 0xB8, 0x4B], [0x7F, 0xE0, 0xB0], [0x8F, 0xC3, 0xFF]];
 
 const MEMBER_AVATAR_COLORS: [[u8; 3]; 12] = [
     [0xC9, 0x76, 0x5C],
@@ -269,7 +285,11 @@ pub fn resolve_livery_accent(family: LiveryFamily, seed: u32) -> [u8; 3] {
 
 /// Deterministic collaborator avatar background color.
 pub fn member_avatar_color(identity: &str) -> [u8; 3] {
-    let key = if identity.is_empty() { "member" } else { identity };
+    let key = if identity.is_empty() {
+        "member"
+    } else {
+        identity
+    };
     MEMBER_AVATAR_COLORS[(hash_livery_str(key) as usize) % MEMBER_AVATAR_COLORS.len()]
 }
 
@@ -525,13 +545,7 @@ impl BgraCanvas {
         }
     }
 
-    fn draw_polyline_aa(
-        &mut self,
-        pts: &[(f32, f32)],
-        width: f32,
-        rgb: [u8; 3],
-        alpha: f32,
-    ) {
+    fn draw_polyline_aa(&mut self, pts: &[(f32, f32)], width: f32, rgb: [u8; 3], alpha: f32) {
         for seg in pts.windows(2) {
             self.draw_line_aa(seg[0].0, seg[0].1, seg[1].0, seg[1].1, width, rgb, alpha);
         }
@@ -558,8 +572,14 @@ pub fn rasterize_livery(
         LiveryFamily::Stars => paint_stars(&mut canvas, lw as f32, lh as f32, seed, opt),
         LiveryFamily::Tartan => (paint_tartan(&mut canvas, seed), Vec::new()),
         LiveryFamily::Topo => (paint_topo(&mut canvas, seed), Vec::new()),
-        LiveryFamily::Crackle => (paint_crackle(&mut canvas, lw as f32, lh as f32, seed), Vec::new()),
-        LiveryFamily::Signal => (paint_signal(&mut canvas, lw as f32, lh as f32, seed, opt), Vec::new()),
+        LiveryFamily::Crackle => (
+            paint_crackle(&mut canvas, lw as f32, lh as f32, seed),
+            Vec::new(),
+        ),
+        LiveryFamily::Signal => (
+            paint_signal(&mut canvas, lw as f32, lh as f32, seed, opt),
+            Vec::new(),
+        ),
     };
     if opt.edge_scrim && w > 8 {
         apply_banner_edge_scrim(&mut canvas, spec.family, seed);
@@ -797,9 +817,21 @@ fn paint_stars(
     }
 
     let fallback = [
-        LiveryStarMember { id: "s0".into(), here: true, working: false },
-        LiveryStarMember { id: "s1".into(), here: false, working: false },
-        LiveryStarMember { id: "s2".into(), here: false, working: false },
+        LiveryStarMember {
+            id: "s0".into(),
+            here: true,
+            working: false,
+        },
+        LiveryStarMember {
+            id: "s1".into(),
+            here: false,
+            working: false,
+        },
+        LiveryStarMember {
+            id: "s2".into(),
+            here: false,
+            working: false,
+        },
     ];
     let members: &[LiveryStarMember] = if opt.members.is_empty() {
         &fallback
@@ -895,7 +927,11 @@ fn paint_topo(canvas: &mut BgraCanvas, seed: u32) -> [u8; 3] {
             let i = y * canvas.w + x;
             let b = band[i];
             let right_b = if x + 1 < canvas.w { band[i + 1] } else { b };
-            let down_b = if y + 1 < canvas.h { band[i + canvas.w] } else { b };
+            let down_b = if y + 1 < canvas.h {
+                band[i + canvas.w]
+            } else {
+                b
+            };
             let edge = right_b != b || down_b != b;
             let is_index = edge && b.max(right_b).max(down_b).rem_euclid(5) == 0;
             let near = !edge
@@ -996,12 +1032,28 @@ fn paint_signal(
     // Oscilloscope grid
     let mut gx = 6.0;
     while gx < lw {
-        canvas.draw_line_aa(gx * dpr, 0.0, gx * dpr, lh * dpr, 0.6 * dpr, [255, 255, 255], 0.05);
+        canvas.draw_line_aa(
+            gx * dpr,
+            0.0,
+            gx * dpr,
+            lh * dpr,
+            0.6 * dpr,
+            [255, 255, 255],
+            0.05,
+        );
         gx += 12.0;
     }
     let mut gy = 6.0;
     while gy < lh {
-        canvas.draw_line_aa(0.0, gy * dpr, lw * dpr, gy * dpr, 0.6 * dpr, [255, 255, 255], 0.05);
+        canvas.draw_line_aa(
+            0.0,
+            gy * dpr,
+            lw * dpr,
+            gy * dpr,
+            0.6 * dpr,
+            [255, 255, 255],
+            0.05,
+        );
         gy += 12.0;
     }
 
@@ -1020,7 +1072,11 @@ fn paint_signal(
             data.push(sample.clamp(baseline, 1.0));
         }
     } else {
-        let busy = if opt.preview_mode { 2 } else { working_count.max(1) };
+        let busy = if opt.preview_mode {
+            2
+        } else {
+            working_count.max(1)
+        };
         let mut rr = Mulberry32::new(seed);
         let mut level = 0.1f32;
         for _ in 0..SAMPLES {
@@ -1050,7 +1106,7 @@ fn paint_signal(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]
@@ -1081,9 +1137,21 @@ mod tests {
     #[test]
     fn rasterizes_all_six_families_at_2x_dpi() {
         let members = vec![
-            LiveryStarMember { id: "u-1".into(), here: true, working: true },
-            LiveryStarMember { id: "u-2".into(), here: true, working: false },
-            LiveryStarMember { id: "u-3".into(), here: false, working: false },
+            LiveryStarMember {
+                id: "u-1".into(),
+                here: true,
+                working: true,
+            },
+            LiveryStarMember {
+                id: "u-2".into(),
+                here: true,
+                working: false,
+            },
+            LiveryStarMember {
+                id: "u-3".into(),
+                here: false,
+                working: false,
+            },
         ];
         let buckets = vec![0.1, 0.4, 0.8, 0.5, 0.2];
         let opt = LiveryPaintOptions {

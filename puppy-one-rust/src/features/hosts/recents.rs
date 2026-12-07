@@ -116,7 +116,7 @@ pub fn clear_last_active(dir: &Path, deployment: &str, account: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     #[test]

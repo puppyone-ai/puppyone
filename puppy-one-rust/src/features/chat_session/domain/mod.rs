@@ -23,4 +23,5 @@ pub mod ui_state;
 pub mod view_model;
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

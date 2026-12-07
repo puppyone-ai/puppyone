@@ -9,11 +9,15 @@ pub mod remote_process;
 pub mod rpc_connection;
 #[cfg(test)]
 pub mod test_support;
-#[cfg(test)]
-mod tests;
-
-#[cfg(all(test, unix))]
-mod lifecycle_tests;
 
 #[cfg(test)]
-mod managed_process_tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    #[cfg(unix)]
+    mod lifecycle_tests;
+    mod managed_process_tests;
+    mod tests;
+}

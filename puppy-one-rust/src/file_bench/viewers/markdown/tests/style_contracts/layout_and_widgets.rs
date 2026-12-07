@@ -7,14 +7,14 @@
 use super::{ALL_SCALES, ALL_THEMES, all_variants, decorate_markdown, settle};
 use crate::{
     file_bench::{
+        engines::view::{decoration::Block, extension::config_transaction, style::Paint},
+        registry::DocumentAssets,
         viewers::markdown::{
             SetAssets,
             features::html::render::html_image_dimensions,
             features::{image as md_image, mermaid},
             tests::{setup, setup_with_focus},
         },
-        registry::DocumentAssets,
-        engines::view::{decoration::Block, extension::config_transaction, style::Paint},
     },
     render_service::{self, Rendered},
     theme::metric::READING_CONTENT_WIDTH,

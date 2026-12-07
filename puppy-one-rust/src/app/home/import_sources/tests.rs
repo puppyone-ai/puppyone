@@ -50,7 +50,7 @@ fn the_experiment_opens_the_other_apps_and_coming_soon_stays_last() {
     assert!(!disabled(source("obsidian"), &folders));
 }
 
-use crate::app::tests::{settle_cloud, setup};
+use crate::app::integration_tests::{settle_cloud, setup};
 use tokio::sync::oneshot;
 
 fn draw(cx: &mut VisualTestContext) {

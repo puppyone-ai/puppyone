@@ -34,12 +34,12 @@ def verify(args, env):
         # before compiling one measured snapshot; keep dependency caches.
         ('clean-workspace', [CARGO, 'llvm-cov', 'clean', '--workspace']),
         ('source-index-tests', [CARGO, 'test', '--locked', '--offline', '--manifest-path', 'tools/source-index/Cargo.toml']),
-        ('workspace', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'dev-capture', '--no-fail-fast', '--no-report', '--', '--test-threads=4']),
+        ('workspace', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', '--skip', 'e2e_native_tests', '--test-threads=4']),
     ]
     native = importlib.util.spec_from_file_location('native', ROOT / 'tools/verify-native-dependencies.py')
     module = importlib.util.module_from_spec(native)
     native.loader.exec_module(module)
-    required = [*module.CHECKS, ('po-agent', 'agent::runtimes::puppyone_agent::native_kernel::tests::native_puppyone_http_approval_resume_stop_and_binding')]
+    required = [*module.CHECKS, ('po-agent', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
     checks = []
     for name, command in commands:
         print(f'Coverage: {name}', flush=True)
@@ -51,7 +51,7 @@ def verify(args, env):
         # Selecting one package recompiles different dependency variants and can
         # exhaust disk while linking a second instrumented editor. The exact
         # libtest validator still requires only the requested test to execute.
-        code, output = execute([CARGO, 'llvm-cov', 'test', '--branch', '--no-report', '--locked', '--offline', '--workspace', '--features', 'dev-capture', test, '--', '--exact', '--include-ignored', '--test-threads=1'], env=env, timeout=300)
+        code, output = execute([CARGO, 'llvm-cov', 'test', '--branch', '--no-report', '--locked', '--offline', '--workspace', '--features', 'native-probes', test, '--', '--exact', '--test-threads=1'], env=env, timeout=300)
         (out / f'native-{index}.log').write_text(output)
         error = validate_result(test, code, output)
         checks.append({'package': package, 'name': test, 'exit': code, 'passed': error is None, 'error': error})

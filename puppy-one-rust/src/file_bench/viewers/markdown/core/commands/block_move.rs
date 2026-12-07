@@ -415,7 +415,7 @@ pub fn move_by_keyboard(state: &EditorState, syntax: &Syntax, up: bool) -> Optio
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

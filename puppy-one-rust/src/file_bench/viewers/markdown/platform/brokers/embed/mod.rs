@@ -80,7 +80,7 @@ impl<K: Eq + std::hash::Hash + Clone> WindowHostPool<K> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

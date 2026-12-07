@@ -25,7 +25,8 @@ use std::{
 mod keyboard;
 pub use keyboard::bind_keys;
 #[cfg(test)]
-mod tests;
+#[path = "menu/tests.rs"]
+mod component_tests;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type KeyDownHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;

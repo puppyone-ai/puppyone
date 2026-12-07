@@ -3,7 +3,8 @@ pub mod agent_host;
 pub mod create_agent_runtime_host;
 pub mod remote_byo;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 mod installation_host;
 pub use crate::agent::tooling::installation::executable_resolver::{

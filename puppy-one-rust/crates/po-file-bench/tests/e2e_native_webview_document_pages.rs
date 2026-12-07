@@ -4,7 +4,6 @@
 ))]
 
 #[test]
-#[ignore = "requires macOS WebKit or Windows WebView2 runtime; run the document pages acceptance gate"]
 fn real_webkit_document_pages_follow_resets_edits_and_history() {
     let profile = tempfile::tempdir().unwrap();
     let output = po_platform::platform::process::run_output(

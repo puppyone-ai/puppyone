@@ -163,7 +163,7 @@ async fn summarize_with_connection(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::agent::model_connections::{NoComputeAccount, configuration::Auth};
     use std::io::{Read, Write};

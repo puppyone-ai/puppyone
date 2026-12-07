@@ -6,6 +6,8 @@
 //! fences vs between blocks/loose list items, and YAML frontmatter exclusion.
 use super::setup;
 use crate::file_bench::{
+    engines::text::{selection::Selection, state::EditorState},
+    engines::view::plugins::ViewPlugin,
     viewers::markdown::{
         addons::block_drag::BlockDragAddon,
         core::{
@@ -13,8 +15,6 @@ use crate::file_bench::{
             syntax::{Syntax, block_boundaries::BlockBoundaries},
         },
     },
-    engines::text::{selection::Selection, state::EditorState},
-    engines::view::plugins::ViewPlugin,
 };
 use gpui::TestAppContext;
 
@@ -327,9 +327,7 @@ fn blocks_move_by_keyboard_and_by_handle_with_the_experiment(cx: &mut TestAppCon
     view.update(cx, |v, _| assert_eq!(v.text(), "para\n\n# A\n\nlast"));
     // The handle's drop moves the block it dragged via `addons::block_drag`.
     view.update_in(cx, |v, _, cx| {
-        assert!(crate::file_bench::viewers::markdown::begin_block_drag_for_tests(
-            v, 13, 0
-        ));
+        assert!(crate::file_bench::viewers::markdown::begin_block_drag_for_tests(v, 13, 0));
         crate::file_bench::viewers::markdown::finish_block_drag_for_tests(v, cx);
     });
     view.update(cx, |v, _| assert_eq!(v.text(), "last\n\npara\n\n# A"));

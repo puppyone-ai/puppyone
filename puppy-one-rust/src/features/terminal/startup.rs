@@ -86,7 +86,7 @@ impl Startup {
     }
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn prompts_stay_covered_until_split_tui_sequences_or_384_utf16_units() {

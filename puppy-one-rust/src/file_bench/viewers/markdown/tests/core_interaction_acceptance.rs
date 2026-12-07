@@ -5,6 +5,20 @@
 use super::{MarkdownExtension, blocks, hidden, setup, setup_with_focus};
 use crate::{
     file_bench::{
+        engines::text::{
+            buffer::Buffer,
+            change::ChangeSet,
+            selection::Selection,
+            state::{EditorState, Transaction, UserEvent},
+        },
+        engines::view::{
+            EditorView, bind_keys,
+            decoration::Block,
+            extension::{
+                DecorateInput, EditIntent, EditorExtension, LinkAction, config_transaction,
+            },
+        },
+        navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
         viewers::markdown::{
             FormatCommand,
             core::{
@@ -19,20 +33,6 @@ use crate::{
                 rule::Rule,
                 table::model::{COLUMN_LIMIT, ROW_BYTE_LIMIT, ROW_LIMIT, table_block},
                 task,
-            },
-        },
-        navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
-        engines::text::{
-            buffer::Buffer,
-            change::ChangeSet,
-            selection::Selection,
-            state::{EditorState, Transaction, UserEvent},
-        },
-        engines::view::{
-            EditorView, bind_keys,
-            decoration::Block,
-            extension::{
-                DecorateInput, EditIntent, EditorExtension, LinkAction, config_transaction,
             },
         },
     },
@@ -555,7 +555,9 @@ fn markdown_convergence_plans_html_and_oversized_limits(cx: &mut TestAppContext)
     else {
         panic!("expected complete parsed HTML");
     };
-    let crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(root) = &nodes[0] else {
+    let crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(root) =
+        &nodes[0]
+    else {
         panic!("expected div");
     };
     assert_eq!(root.attribute("onclick"), None);
@@ -1202,10 +1204,9 @@ fn read_only_filter_strips_edits_while_preserving_selection_and_effects(cx: &mut
             Some(Selection::cursor(11)),
             UserEvent::Input,
         );
-        tr.effects
-            .push(StateEffect::new(crate::file_bench::viewers::markdown::SetLivePreview(
-                false,
-            )));
+        tr.effects.push(StateEffect::new(
+            crate::file_bench::viewers::markdown::SetLivePreview(false),
+        ));
         v.dispatch(tr, cx);
     });
 
@@ -1236,7 +1237,9 @@ fn run_command_commits_active_ime_composition_before_executing_command(cx: &mut 
         v.replace_and_mark_text_in_range(None, "汉字", None, w, cx);
         assert!(v.composing());
         v.run_command(
-            &crate::file_bench::viewers::markdown::format_command(crate::file_bench::viewers::markdown::FormatCommand::Bold),
+            &crate::file_bench::viewers::markdown::format_command(
+                crate::file_bench::viewers::markdown::FormatCommand::Bold,
+            ),
             w,
             cx,
         );
@@ -1254,8 +1257,8 @@ fn run_command_commits_active_ime_composition_before_executing_command(cx: &mut 
 fn revealed_code_and_table_lines_carry_source_classes_and_setext_gets_heading_style(
     cx: &mut TestAppContext,
 ) {
-    use crate::file_bench::viewers::markdown::features::html;
     use crate::file_bench::engines::view::{command::Command, decoration::Block};
+    use crate::file_bench::viewers::markdown::features::html;
 
     let text = concat!(
         "Setext Title\n============\n\n",
@@ -1353,7 +1356,9 @@ fn revealed_code_and_table_lines_carry_source_classes_and_setext_gets_heading_st
 #[gpui::test]
 fn read_only_allows_view_commands_and_blocks_document_edits(cx: &mut TestAppContext) {
     use crate::file_bench::viewers::markdown::features::{callout, front_matter, mermaid, table};
-    use crate::file_bench::{engines::table::operation::Operation, engines::view::command::Command};
+    use crate::file_bench::{
+        engines::table::operation::Operation, engines::view::command::Command,
+    };
 
     cx.update(|cx| {
         if cx.try_global::<gpui_kit::component::Theme>().is_none() {
@@ -1616,9 +1621,10 @@ fn the_documents_script_names_the_surface_language(cx: &mut TestAppContext) {
     }
     assert_eq!(take_asked(), [Some("zh-Hans".into())]);
     let (view, cx) = setup(cx, "# Release notes");
-    let interface = crate::file_bench::viewers::markdown::core::presentation::content_language::normalize(
-        &crate::localization::current().code,
-    );
+    let interface =
+        crate::file_bench::viewers::markdown::core::presentation::content_language::normalize(
+            &crate::localization::current().code,
+        );
     assert_eq!(language(&view, cx), Some(interface));
 }
 

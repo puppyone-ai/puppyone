@@ -7,10 +7,11 @@
 //! zero duplicated DTOs.
 pub mod artifact_discovery;
 pub mod client;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod protocol;
 pub mod server;
-#[cfg(test)]
-mod tests;
 
 pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
 pub use client::{RemoteAgentSessionClient, RemoteAgentSessionPort};

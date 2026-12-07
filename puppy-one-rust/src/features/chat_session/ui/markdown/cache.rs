@@ -474,7 +474,7 @@ pub(super) fn cached_prepared_code(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         BoundedLru, Inline, PARSED_CACHE, PREPARED_CODE_CACHE, cached_parse_split,
         cached_prepared_code, cached_table_maxima, parsed_cache_key,

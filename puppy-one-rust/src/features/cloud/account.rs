@@ -391,7 +391,7 @@ pub fn install(enabled: bool, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     #[gpui::test]

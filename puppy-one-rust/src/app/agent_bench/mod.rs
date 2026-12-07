@@ -24,7 +24,8 @@ mod place;
 mod provider_popover;
 mod state;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
 pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;

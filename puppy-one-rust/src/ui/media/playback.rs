@@ -299,7 +299,7 @@ impl MediaPlayback {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::ui::media::render_image_from_bgra;
     use gpui::{Context, IntoElement, Render, TestAppContext, Window, div};

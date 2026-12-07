@@ -56,7 +56,7 @@ pub fn toggle(store: &mut WidgetStateStore, block_id: BlockId, index: usize) -> 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::text::anchor::Anchor;
     use core::prelude::v1::test;

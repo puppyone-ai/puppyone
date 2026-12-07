@@ -105,7 +105,7 @@ fn listen(listener: UnixListener) -> async_channel::Receiver<(Vec<OsString>, Pat
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -2129,6 +2129,12 @@ mod unit_tests {
             ]
         );
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use core::prelude::v1::test;
 
     #[test]
     fn list_immediate_subdirs_sorts_skips_hidden_and_detects_nested_children() {

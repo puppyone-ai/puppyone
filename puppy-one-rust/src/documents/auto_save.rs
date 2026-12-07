@@ -53,7 +53,7 @@ impl Scheduler {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn custom_delays_bound_continuous_edits_and_restart_after_cancel_or_flush() {

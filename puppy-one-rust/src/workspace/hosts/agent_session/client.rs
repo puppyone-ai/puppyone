@@ -65,7 +65,8 @@ fn spawn_writer<W: AsyncWrite + Unpin + Send + 'static>(
 #[derive(Clone)]
 pub struct RemoteAgentSessionClient {
     send: mpsc::UnboundedSender<String>,
-    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<AgentSessionResponse, SessionPortError>>>>>,
+    pending:
+        Arc<Mutex<HashMap<u64, oneshot::Sender<Result<AgentSessionResponse, SessionPortError>>>>>,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }
@@ -162,19 +163,30 @@ impl RemoteAgentSessionClient {
     pub async fn capabilities(&self) -> Result<MachineCapabilities, SessionPortError> {
         match self.request(AgentSessionRequest::Capabilities).await? {
             AgentSessionResponse::Capabilities { capabilities } => Ok(capabilities),
-            _ => Err(SessionPortError::unavailable("Unexpected capabilities reply.")),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected capabilities reply.",
+            )),
         }
     }
 
-    pub async fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
-        match self.request(AgentSessionRequest::ListSessions { limit }).await? {
+    pub async fn list_sessions(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<SessionSummary>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::ListSessions { limit })
+            .await?
+        {
             AgentSessionResponse::Sessions { sessions } => Ok(sessions),
             _ => Err(SessionPortError::unavailable("Unexpected sessions reply.")),
         }
     }
 
     pub async fn get_runs(&self, session_id: String) -> Result<Vec<DurableRun>, SessionPortError> {
-        match self.request(AgentSessionRequest::GetRuns { session_id }).await? {
+        match self
+            .request(AgentSessionRequest::GetRuns { session_id })
+            .await?
+        {
             AgentSessionResponse::Runs { runs } => Ok(runs),
             _ => Err(SessionPortError::unavailable("Unexpected runs reply.")),
         }
@@ -187,8 +199,14 @@ impl RemoteAgentSessionClient {
         }
     }
 
-    pub async fn receipt(&self, request_id: String) -> Result<Option<DurableRun>, SessionPortError> {
-        match self.request(AgentSessionRequest::Receipt { request_id }).await? {
+    pub async fn receipt(
+        &self,
+        request_id: String,
+    ) -> Result<Option<DurableRun>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::Receipt { request_id })
+            .await?
+        {
             AgentSessionResponse::Receipt { run } => Ok(run),
             _ => Err(SessionPortError::unavailable("Unexpected receipt reply.")),
         }

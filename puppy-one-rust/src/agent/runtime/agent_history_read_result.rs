@@ -82,10 +82,14 @@ impl TypedHistoryReadResult {
         let Some(provider_session_id) =
             native_session_id(provider_session_id.map(Value::from).as_ref())
         else {
-            return Err(type_error("Native history returned an invalid read result."));
+            return Err(type_error(
+                "Native history returned an invalid read result.",
+            ));
         };
         if events.len() > 10_000 {
-            return Err(type_error("Native history returned an invalid read result."));
+            return Err(type_error(
+                "Native history returned an invalid read result.",
+            ));
         }
         if coverage == HistoryCoverageKind::Complete && reason.is_some() {
             return Err(type_error(
@@ -262,7 +266,7 @@ pub fn assert_agent_history_read_result(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

@@ -13,4 +13,5 @@ pub mod acp_session_config;
 pub mod acp_standby;
 pub mod wire;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

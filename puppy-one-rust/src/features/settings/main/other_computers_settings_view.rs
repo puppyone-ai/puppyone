@@ -392,7 +392,7 @@ fn computer_row(t: Theme, id: &str, name: String, presence: String) -> Stateful<
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::features::{
         hosts::{HostStatus, SharedFolder},

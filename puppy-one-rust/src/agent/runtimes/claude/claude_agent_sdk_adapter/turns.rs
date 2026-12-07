@@ -98,7 +98,11 @@ impl ClaudeAgentSdkAdapter {
     }
 
     /// `#consumePersistent(query, channel)`.
-    pub(super) async fn consume_persistent(self, query: Rc<dyn ClaudeQuery>, channel: ClaudeMessageChannel) {
+    pub(super) async fn consume_persistent(
+        self,
+        query: Rc<dyn ClaudeQuery>,
+        channel: ClaudeMessageChannel,
+    ) {
         let inner = &self.0;
         let mut exit_reported = false;
         loop {
@@ -201,7 +205,11 @@ impl ClaudeAgentSdkAdapter {
 
     /// The consumer's `catch`: a stream failure is a lost observation, not a
     /// native terminal result.
-    pub(super) fn report_stream_failure(&self, query: &Rc<dyn ClaudeQuery>, error: &AgentError) -> bool {
+    pub(super) fn report_stream_failure(
+        &self,
+        query: &Rc<dyn ClaudeQuery>,
+        error: &AgentError,
+    ) -> bool {
         let inner = &self.0;
         let state = inner.active_state.borrow().clone();
         let Some(state) = state else {

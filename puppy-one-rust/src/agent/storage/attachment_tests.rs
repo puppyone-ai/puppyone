@@ -3,12 +3,12 @@
 use super::agent_attachment_store::{
     AgentAttachmentStore, AttachmentStoreOptions, FileSnapshot, limits,
 };
+use crate::agent::application::tests_support::run_local;
+use crate::agent::contract::js;
 use crate::agent::security::agent_reference_authorization::{
     ReferenceBudget, authorize_agent_references, limits as reference_limits,
     workspace_draft_references,
 };
-use crate::agent::application::tests_support::run_local;
-use crate::agent::contract::js;
 use base64::Engine as _;
 use core::prelude::v1::test;
 use serde_json::{Value, json};

@@ -1216,10 +1216,9 @@ impl Render for DatabaseView {
 }
 
 #[cfg(test)]
-mod admission_tests;
-
-#[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
+    mod admission_tests;
     use super::*;
     use core::prelude::v1::test;
 

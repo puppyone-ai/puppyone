@@ -268,7 +268,7 @@ pub fn last_good(entity: EntityId, offset: usize) -> Option<Rendered> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

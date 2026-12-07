@@ -12,7 +12,8 @@ mod scroll_state;
 mod stream;
 mod sync;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 pub mod transcript_layout;
 pub mod transcript_rows;
 /// The ported viewport anchors; product views keep their own scroll

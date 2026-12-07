@@ -5,7 +5,6 @@ use super::{
 };
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
-
 /// Contiguous source-line override produced by the Reveal Layer (`TA-11`).
 #[derive(Clone, Default)]
 pub struct RevealPatch {

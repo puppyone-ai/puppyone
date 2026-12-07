@@ -243,8 +243,8 @@ impl HostRunSink {
             &outcome,
             Ok(out) if out.state == DurableRunState::Succeeded
         );
-        let is_terminal = matches!(&outcome, Err(_))
-            || matches!(&outcome, Ok(out) if out.state.is_terminal());
+        let is_terminal =
+            matches!(&outcome, Err(_)) || matches!(&outcome, Ok(out) if out.state.is_terminal());
         let pending_scan = if is_terminal {
             let mut folders = self.folders.lock().unwrap();
             let before = folders
@@ -934,9 +934,7 @@ impl HostAgentSessionService {
                 notify_signal(&self.signal);
                 Ok(run)
             }
-            SessionControlAction::ResolveApproval {
-                call_id, allow, ..
-            } => {
+            SessionControlAction::ResolveApproval { call_id, allow, .. } => {
                 {
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders
@@ -951,9 +949,9 @@ impl HostAgentSessionService {
                     }
                 }
                 let sink = self.sink_for(folder_id, run_id);
-                let mode =
-                    self.executor
-                        .start_resolve_approval(folder_id, run_id, &call_id, allow, sink)?;
+                let mode = self
+                    .executor
+                    .start_resolve_approval(folder_id, run_id, &call_id, allow, sink)?;
                 let run = {
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders
@@ -1128,7 +1126,11 @@ pub async fn serve<S>(
                 }
             })
             .await
-            .unwrap_or_else(|_| Err(SessionPortError::unavailable("Host session worker panicked.")));
+            .unwrap_or_else(|_| {
+                Err(SessionPortError::unavailable(
+                    "Host session worker panicked.",
+                ))
+            });
 
             let reply = match outcome {
                 Ok(result) => WireResponse {

@@ -8,10 +8,10 @@
 //! `PageDown` caret reveals.
 use super::{blocks, setup, setup_with_focus};
 use crate::file_bench::{
-    viewers::markdown::SetAssets,
-    registry::DocumentAssets,
     engines::text::selection::Selection,
     engines::view::{EditorView, extension::config_transaction},
+    registry::DocumentAssets,
+    viewers::markdown::SetAssets,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 use image::RgbaImage;

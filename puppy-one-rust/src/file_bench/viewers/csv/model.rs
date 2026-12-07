@@ -919,7 +919,7 @@ impl CsvModel {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     /// `csvDocumentModel.test.ts` with the product's inputs: an edit replaces

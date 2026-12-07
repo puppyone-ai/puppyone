@@ -3,6 +3,8 @@
 //! gap `markdown-inline-html-breaks-and-styles`).
 use super::{setup, setup_with_focus};
 use crate::file_bench::{
+    engines::text::{buffer::Buffer, selection::Selection},
+    engines::view::{EditorView, decoration::MarkStyle},
     viewers::markdown::{
         composition::FEATURES,
         core::{
@@ -10,8 +12,6 @@ use crate::file_bench::{
             syntax::{Kind, Syntax},
         },
     },
-    engines::text::{buffer::Buffer, selection::Selection},
-    engines::view::{EditorView, decoration::MarkStyle},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 

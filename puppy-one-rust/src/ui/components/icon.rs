@@ -243,7 +243,7 @@ impl RenderOnce for FileIcon {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::theme::Theme;
     use core::prelude::v1::test;

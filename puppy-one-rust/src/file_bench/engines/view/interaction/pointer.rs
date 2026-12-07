@@ -298,7 +298,9 @@ impl EditorView {
         transaction.scroll_into_view = matches!(action, LinkAction::Position(_));
         self.dispatch(transaction, cx);
         match action {
-            LinkAction::Workspace(paths) => cx.emit(super::super::editor::EditorEvent::OpenPaths(paths)),
+            LinkAction::Workspace(paths) => {
+                cx.emit(super::super::editor::EditorEvent::OpenPaths(paths))
+            }
             LinkAction::External(href) => cx.open_url(&href),
             LinkAction::Position(_) => {}
         }

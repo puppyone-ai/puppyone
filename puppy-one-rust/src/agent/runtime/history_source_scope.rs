@@ -60,7 +60,7 @@ pub fn assert_history_source_scope(actual: &str, expected: &str) -> Result<(), A
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     #[test]

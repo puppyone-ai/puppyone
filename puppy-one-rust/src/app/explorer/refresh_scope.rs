@@ -27,7 +27,7 @@ pub(super) fn folders(loaded: &[PathBuf], changed: Option<&[RelativePath]>) -> V
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::path::Path;
 

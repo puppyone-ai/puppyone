@@ -1807,7 +1807,8 @@ mod references;
 mod resize;
 mod settings;
 #[cfg(test)]
-mod tests;
+#[path = "view/tests.rs"]
+mod component_tests;
 
 use crate::file_bench::engines::table::interaction::Gestures;
 use {

@@ -9,6 +9,12 @@ use super::{
 };
 use crate::{
     file_bench::{
+        engines::view::{
+            decoration::{Block, packed},
+            extension::config_transaction,
+            style::LineHeight,
+        },
+        tokens::Tokens,
         viewers::markdown::{
             SetLivePreview,
             core::{decorations, presentation::classes::Class},
@@ -19,12 +25,6 @@ use crate::{
                 marks,
             },
             tests::{blocks, setup, setup_with_focus},
-        },
-        tokens::Tokens,
-        engines::view::{
-            decoration::{Block, packed},
-            extension::config_transaction,
-            style::LineHeight,
         },
     },
     render_service::{self, Kind, Request},

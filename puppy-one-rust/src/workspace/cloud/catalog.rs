@@ -221,7 +221,7 @@ fn label_order(a: &str, b: &str) -> std::cmp::Ordering {
 pub const ACTIVITY_CONCURRENCY: usize = 4;
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::cloud::locator::Locator;
 

@@ -133,7 +133,7 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

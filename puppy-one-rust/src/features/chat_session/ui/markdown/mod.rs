@@ -17,7 +17,8 @@ mod parse;
 pub(crate) mod reference;
 mod table;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 pub use media::WorkspaceMediaSource;
 

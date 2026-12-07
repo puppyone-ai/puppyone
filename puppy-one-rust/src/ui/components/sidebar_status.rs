@@ -191,7 +191,7 @@ impl RenderOnce for SidebarStatusMark {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{SidebarStatusKind, dot_path, dots};
     use crate::theme;
     use gpui::{Point, point, px};

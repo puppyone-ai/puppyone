@@ -224,7 +224,7 @@ pub(super) fn matches_bypass_list(host: &str, bypass: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

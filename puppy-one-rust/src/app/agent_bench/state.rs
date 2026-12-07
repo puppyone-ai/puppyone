@@ -470,7 +470,7 @@ impl LauncherPageState {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::connections::legacy_runtime_registry::Runtime;
 

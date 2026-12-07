@@ -180,7 +180,7 @@ pub fn find_images(source: &str) -> Vec<ImageToken> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::markdown::core::links::find_wiki_links;
 

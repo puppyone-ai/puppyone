@@ -28,7 +28,8 @@ use std::{
 mod notices;
 mod sync;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 /// Where each pane (or split) was painted, by its id.
 pub(super) type Painted = Rc<RefCell<HashMap<String, Bounds<Pixels>>>>;

@@ -1127,7 +1127,7 @@ fn fail_mounting(host_rc: &Rc<RefCell<HostInner>>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

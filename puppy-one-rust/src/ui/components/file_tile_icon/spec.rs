@@ -290,7 +290,7 @@ pub fn file_tile_svg(path: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -23,20 +23,20 @@ cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
 # Require named behavior as well as a nonempty suite. A renamed/removed test
 # must be reviewed here; a typo in a filter must never produce a green receipt.
 suites = {
-    'editor::view::ime_tests::': [
+    'file_bench::engines::view::component_tests::ime_tests::': [
         'pinyin_commits_once_and_undoes_in_one_step',
         'a_cancelled_composition_changes_nothing_but_reports_its_end',
         'utf16_ranges_around_emoji_and_cjk',
         'the_candidate_window_anchors_on_the_marked_text',
         'read_only_commits_and_turns_text_input_off',
     ],
-    'editor::csv::view::tests::': [
+    'file_bench::viewers::csv::view::component_tests::': [
         'typing_replaces_the_selected_value_and_history_belongs_to_the_table',
         'an_ime_composition_in_a_cell_reaches_the_model_once',
         'source_mode_edits_the_raw_text_and_returns_it_to_the_table',
         'column_resize_clamps_cancels_and_auto_fits',
     ],
-    'editor::host::tests::': [
+    'file_bench::host::integration_tests::': [
         'a_pane_announces_loading_and_shows_a_read_failure',
         'a_snapshot_waits_for_the_composition_and_resumes_when_it_ends',
         'csv_contributes_view_items_and_find',
@@ -44,13 +44,13 @@ suites = {
         'code_snapshot_defers_during_ime_and_freezes_until_thawed',
         'code_search_shortcut_opens_the_product_find_bar',
     ],
-    'editor::workbench::tests::': [
+    'file_bench::workbench::integration_tests::': [
         'a_failed_read_stays_in_its_pane_and_reads_again_there',
     ],
-    'editor::workbench::pane_preview::tests::': [
+    'file_bench::workbench::pane_preview::unit_tests::': [
         'previews_keep_the_panes_shape_and_captures_stay_in_the_window',
     ],
-    'editor::viewers::html_interact::link_tests::': [
+    'file_bench::viewers::html::interact::integration_tests::': [
         'links_resolve_against_the_pages_own_base',
         'malformed_or_frame_local_links_are_refused',
         'fixed_ui_scripts_lead_the_authors_policy_without_enabling_its_scripts',
@@ -63,7 +63,7 @@ suites = {
         'a_workspace_that_cannot_answer_reports_a_failure',
         'a_late_failure_does_not_reach_a_replacement_page',
     ],
-    'editor::viewers::code::tests::': [
+    'file_bench::viewers::code::viewer::component_tests::': [
         'code_ime_is_provisional_until_commit_or_cancel',
         'code_unmark_preserves_single_undo_transaction',
         'code_external_reload_abandons_preedit_and_readonly_blocks_input',
@@ -73,7 +73,7 @@ suites = {
         'code_find_wraps_without_changing_the_document',
         'code_find_starts_at_selection_and_updates_after_edits',
     ],
-    'editor::markdown::tests::svg_isolation_acceptance::': [
+    'file_bench::viewers::markdown::tests::integration_tests::svg_isolation_acceptance::': [
         'svg_blocks_absolute_local_image_href_while_allowing_embedded_data_png',
         'svg_blocks_relative_image_href_against_cwd_and_parent_traversal',
         'svg_blocks_xlink_href_local_image_while_allowing_xlink_data_png',
@@ -84,7 +84,7 @@ suites = {
         'image_viewer_svg_decode_blocks_local_file_reads_while_rendering_safe_svg',
         'markdown_document_svg_only_reads_policy_approved_workspace_assets_via_document_assets',
     ],
-    'editor::markdown::tests::viewport_stability::': [
+    'file_bench::viewers::markdown::tests::component_tests::viewport_stability::': [
         'layout_and_modes::t2_01_width_resize_cycles_hold_across_all_top_kinds',
         'layout_and_modes::t2_02_height_resize_holds_across_all_top_kinds',
         'layout_and_modes::t2_03_bottom_height_growth_clamps_last_line_flush',
@@ -103,24 +103,24 @@ suites = {
         'edits_and_async::t2_13_async_image_decode_above_viewport_holds_top_text',
         'edits_and_async::t2_14_html_block_measured_height_above_viewport_holds_top_text',
     ],
-    'editor::markdown::tests::style_contracts::': [
+    'file_bench::viewers::markdown::tests::component_tests::style_contracts::': [
         'typography_and_theme::t3_math_01_native_frontend_never_injects_font_into_math_render_requests',
     ],
-    'editor::view::heights::tests::': [
+    'file_bench::engines::view::layout::heights::unit_tests::': [
         'incremental_splice_and_reveal_overlay_avoid_full_plan_rebuilds',
         'width_resize_is_o1_with_zero_rehashes_and_width_keyed_known_cache',
     ],
-    'editor::markdown::tests::scale_and_resize_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::scale_and_resize_acceptance::': [
         't4_width_resize_on_1600_sections_does_zero_block_rehashes',
         't4_single_list_10k_task_toggle_and_typing_patch_incrementally',
         't4_extreme_documents_edit_and_navigate_cleanly',
         'a_one_item_edit_in_a_long_list_compiles_only_its_lines',
     ],
-    'editor::markdown::tests::concurrent_edit_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::concurrent_edit_acceptance::': [
         't5_b7_code_block_escape_and_blur_keep_typed_text_and_leave_editing_state',
         't5_b8_ime_composition_inside_code_block_abandoned_cleanly_on_external_edit',
     ],
-    'editor::markdown::tests::clipboard_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::clipboard_acceptance::': [
         't6_01_live_preview_copy_writes_exact_raw_markdown_including_hidden_markers',
         't6_02_cross_block_selection_copy_across_paragraph_table_and_next_paragraph',
         't6_03_cut_removes_exact_slice_and_single_undo_restores_text_and_selection',
@@ -129,35 +129,35 @@ suites = {
         't6_06_read_only_allows_copy_and_blocks_cut_and_paste',
         't6_07_selecting_entire_table_block_copies_exact_table_source',
     ],
-    'editor::markdown::tests::pipeline_acceptance::': [
+    'file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::': [
         'random_operations_keep_the_layout_consistent',
     ],
-    'editor::markdown::tests::remote_image_proxy_acceptance::': [
+    'file_bench::viewers::markdown::tests::integration_tests::remote_image_proxy_acceptance::': [
         'remote_markdown_image_loads_through_a_proxy_with_fake_ip_dns',
     ],
-    'editor::markdown::platform::policy::network::tests::': [
+    'file_bench::viewers::markdown::platform::policy::network::unit_tests::': [
         'a_system_proxy_carries_remote_images_past_fake_ip_dns',
         'a_system_proxy_never_opens_local_or_plain_http_urls',
         'remote_redirects_follow_the_same_routing_rule',
     ],
-    'editor::markdown::platform::sessions::inline_viewport::tests::': [
+    'file_bench::viewers::markdown::platform::sessions::inline_viewport::unit_tests::': [
         'keeps_one_semantic_anchor_across_an_explicitly_continuous_replacement',
         'maps_unrelated_edits_but_ends_on_a_touching_replacement_without_continuity',
         'detached_sessions_expire_and_keep_a_bounded_least_recently_used_set',
         'anchors_follow_inserted_deleted_and_moved_items_not_pixels',
     ],
-    'editor::markdown::platform::sessions::continuity::tests::': [
+    'file_bench::viewers::markdown::platform::sessions::continuity::unit_tests::': [
         'a_cell_edit_is_inside_and_a_replacement_from_the_start_is_not',
     ],
-    'editor::markdown::features::table::viewport::tests::': [
+    'file_bench::viewers::markdown::features::table::viewport::unit_tests::': [
         'every_rtl_scroll_model_normalizes_to_zero_at_the_inline_start',
         'the_table_offset_maps_proportionally_onto_a_differently_sized_scrollbar',
         'anchors_restore_the_offset_and_reveal_scrolls_as_little_as_possible',
     ],
-    'editor::text::history::tests::': [
+    'file_bench::engines::text::history::unit_tests::': [
         'invertible_effects_travel_with_undo_and_redo',
     ],
-    'editor::markdown::tests::table_viewport_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::table_viewport_acceptance::': [
         'a_wide_table_scrolls_in_an_editor_edge_scrollport_with_a_reading_rail_scrollbar',
         'the_reading_rail_scrollbar_and_the_table_follow_each_other',
         'sessions_survive_a_structural_replacement_its_undo_and_redo',
@@ -166,25 +166,25 @@ suites = {
         'the_caret_column_comes_into_view',
         'a_resized_track_stays_through_cell_commits_and_reopening',
     ],
-    'editor::markdown::platform::sessions::column_layout::tests::': [
+    'file_bench::viewers::markdown::platform::sessions::column_layout::unit_tests::': [
         'widths_stay_through_content_edits_source_movement_and_reopening',
         'widths_move_with_their_columns_and_only_inserted_tracks_start_fresh',
         'automatic_tracks_reflow_and_explicit_tracks_stay_fixed',
         'automatic_tracks_relay_out_when_a_column_is_added_or_removed_not_moved',
         'persisted_widths_restore_only_for_the_same_content_and_column_count',
     ],
-    'editor::markdown::tests::hosted_asset_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::hosted_asset_acceptance::': [
         'a_hosted_document_loads_absolute_assets_only_inside_its_own_root',
         'a_local_document_never_loads_an_absolute_hosted_url',
     ],
-    'editor::markdown::shared::media::tests::': [
+    'file_bench::viewers::markdown::shared::media::unit_tests::': [
         'hosted_absolute_references_resolve_only_inside_the_documents_root',
     ],
-    'editor::markdown::tests::render_budget_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::render_budget_acceptance::': [
         'a_soft_over_budget_html_block_waits_for_activation',
         'a_large_diagram_waits_and_a_long_fence_stays_source',
     ],
-    'editor::markdown::tests::html_fragment_targets_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::html_fragment_targets_acceptance::': [
         'controlled_inline_html_ids_resolve',
         'literal_incomplete_or_unsupported_html_registers_nothing',
         'fragments_decode_once_and_ids_keep_their_case',
@@ -200,12 +200,12 @@ suites = {
         'a_renamed_target_is_unavailable_until_restored',
         'a_legacy_anchor_name_is_its_id_unless_an_id_is_given',
     ],
-    'editor::markdown::tests::inline_html_break_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::inline_html_break_acceptance::': [
         'a_bare_br_compiles_into_a_line_break_atom',
         'a_bare_br_draws_a_line_break_and_reveals_its_source',
         'inline_style_font_weight_applies',
     ],
-    'editor::markdown::tests::html_presentation_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::html_presentation_acceptance::': [
         'a_picture_loads_its_matching_candidate_without_the_fallback_first',
         'a_refused_candidate_gives_way_to_the_fallback_image',
         'a_picture_with_no_allowed_candidate_shows_its_alt_text',
@@ -214,7 +214,7 @@ suites = {
         'kept_presentation_values_draw',
         'cell_vertical_alignment_places_the_content',
     ],
-    'editor::markdown::tests::html_run_acceptance::': [
+    'file_bench::viewers::markdown::tests::component_tests::html_run_acceptance::': [
         'readme_download_cards_draw_as_linked_theme_pictures',
         'a_picture_follows_the_colour_mode',
         'the_list_continuation_indent_stays_outside_the_run',
@@ -254,7 +254,7 @@ before = hashes()
 # An old passing receipt must not survive a failed current run.
 receipt_path = out / 'result.json'
 receipt_path.unlink(missing_ok=True)
-build = subprocess.run([cargo, 'test', '--locked', '--features', 'dev-capture',
+build = subprocess.run([cargo, 'test', '--locked', '-p', 'po-file-bench', '--lib',
                         '--no-run', '--message-format=json'], cwd=root, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 (out / 'build.log').write_text(build.stderr)
@@ -263,10 +263,10 @@ if build.returncode:
 artifacts = [json.loads(line) for line in build.stdout.splitlines() if line.startswith('{')]
 binary = next(a['executable'] for a in artifacts if a.get('reason') == 'compiler-artifact'
               and a.get('profile', {}).get('test') and a.get('executable')
-              and a.get('target', {}).get('name') == 'po_editor')
+              and a.get('target', {}).get('name') == 'po_file_bench')
 checks = []
 for prefix, required in suites.items():
-    name = prefix.removeprefix('editor::').replace('::', '-').rstrip('-')
+    name = prefix.removeprefix('file_bench::').replace('::', '-').rstrip('-')
     run = subprocess.run([binary, prefix, '--test-threads=1', '--color=never'], cwd=root,
                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (out / f'{name}.log').write_text(run.stdout)

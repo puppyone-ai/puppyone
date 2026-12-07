@@ -1396,7 +1396,7 @@ fn gains(plan: &PlanOffer) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -1435,4 +1435,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "tests/acceptance.rs"]
-mod acceptance_tests;
+mod component_tests;

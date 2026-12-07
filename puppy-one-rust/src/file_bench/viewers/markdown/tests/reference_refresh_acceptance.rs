@@ -8,14 +8,14 @@
 //! `BlockId`s untouched.
 use super::{blocks, setup_with_focus};
 use crate::file_bench::{
-    viewers::markdown::{MarkdownExtension, SetAssets, SetReferences},
-    navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
-    registry::DocumentAssets,
     engines::view::{
         EditorView,
         decoration::Block,
         extension::{LinkAction, config_transaction},
     },
+    navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
+    registry::DocumentAssets,
+    viewers::markdown::{MarkdownExtension, SetAssets, SetReferences},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use image::RgbaImage;

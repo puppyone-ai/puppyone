@@ -1,11 +1,13 @@
 //! `runtimes/pi/pi-discovery.mjs`.
+use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::domain::agent_events::redact_secret_text;
-use crate::agent::tooling::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
-use crate::agent::contract::js::{self, Obj};
+use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::connections::runtime_discovery_cache::{
+    CacheOptions, CachedRuntimeDiscovery,
+};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
     BoundedRun, DiscoverExecutableOptions, DiscoverFn, RunBounded, build_agent_environment,

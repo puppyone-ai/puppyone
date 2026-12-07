@@ -530,7 +530,7 @@ impl SettingsWorkspaceSurface {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::groups;
     use core::prelude::v1::test;
 

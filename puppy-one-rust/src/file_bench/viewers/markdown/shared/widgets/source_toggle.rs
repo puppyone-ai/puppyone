@@ -113,7 +113,7 @@ pub fn source_toggle(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::toggle_left;
     use core::prelude::v1::test;
 

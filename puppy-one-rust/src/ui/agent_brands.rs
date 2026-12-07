@@ -222,7 +222,7 @@ pub fn monochrome(brand: &Brand) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -788,4 +788,5 @@ impl Render for Shell {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests/mod.rs"]
+mod integration_tests;

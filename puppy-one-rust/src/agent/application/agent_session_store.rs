@@ -356,7 +356,7 @@ impl Default for AgentSessionStore {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::application::tests::harness::{create_sender, run};
     use crate::agent::domain::agent_session_model::{

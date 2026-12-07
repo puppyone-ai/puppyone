@@ -159,7 +159,7 @@ pub fn sniff_format_with_hint(hint: &str, bytes: &[u8]) -> Option<SniffedMediaFo
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

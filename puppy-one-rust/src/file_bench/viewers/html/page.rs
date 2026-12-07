@@ -418,7 +418,7 @@ fn content_stamp(content: &str) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use serde_json::json;
 

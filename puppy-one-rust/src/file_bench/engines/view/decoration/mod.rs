@@ -12,10 +12,7 @@
 mod inline_widgets;
 mod layered;
 
-pub use self::{
-    inline_widgets::*,
-    layered::*,
-};
+pub use self::{inline_widgets::*, layered::*};
 use super::{
     style::LineStyle,
     widget::{BlockId, BlockWidget},

@@ -858,7 +858,7 @@ fn check(cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::features::chat_session::domain::session_controls::AgentSessionControlOption;
     use core::prelude::v1::test;

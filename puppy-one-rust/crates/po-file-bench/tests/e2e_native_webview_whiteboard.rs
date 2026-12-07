@@ -4,7 +4,6 @@
 ))]
 
 #[test]
-#[ignore = "requires macOS WebKit or Windows WebView2 and the pinned pack; run verify-viewer-pack.py"]
 fn real_webkit_whiteboard_draws_and_preserves_document_boundaries() {
     use po_platform::platform::{process, viewer_packs};
     let profile = tempfile::tempdir().unwrap();

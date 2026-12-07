@@ -48,7 +48,7 @@ macro_rules! outputln {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -126,9 +126,13 @@ mod tests {
 
     #[test]
     fn closed_real_stdout_and_stderr_do_not_crash_the_desktop() {
+        let child_test = format!(
+            "{}::closed_stdio_child_entrypoint",
+            module_path!().split_once("::").unwrap().1
+        );
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
-                "platform::stdio_guard::tests::closed_stdio_child_entrypoint",
+                child_test.as_str(),
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -147,7 +151,7 @@ mod tests {
 }
 
 #[cfg(all(test, windows))]
-mod windows_tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

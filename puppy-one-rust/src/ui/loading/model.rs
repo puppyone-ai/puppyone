@@ -185,7 +185,7 @@ pub fn mark_shapes(size: LoaderSize, layout: Layout, time: f64, still: bool) -> 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn rounded_keyframes_and_reduced_motion_keep_the_product_figures() {

@@ -43,7 +43,12 @@ impl WorkbenchMemberPresence {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| self.email.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .or_else(|| {
+                self.email
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or(&self.user_id)
     }
 
@@ -90,7 +95,10 @@ impl Client {
     }
 
     pub fn get(&self, project_id: &str) -> Result<WorkbenchPresenceSnapshot> {
-        let path = format!("/projects/{}/workbench/presence", services::segment(project_id)?);
+        let path = format!(
+            "/projects/{}/workbench/presence",
+            services::segment(project_id)?
+        );
         let value = self.transport.request(ApiRequest {
             method: Method::GET,
             path,
@@ -107,7 +115,10 @@ impl Client {
         active_path: Option<&str>,
         leaving: bool,
     ) -> Result<WorkbenchPresenceSnapshot> {
-        let path = format!("/projects/{}/workbench/presence", services::segment(project_id)?);
+        let path = format!(
+            "/projects/{}/workbench/presence",
+            services::segment(project_id)?
+        );
         let mut body = serde_json::Map::new();
         if let Some(active) = active_path {
             body.insert("active_path".into(), Value::String(active.to_owned()));
@@ -235,7 +246,7 @@ pub fn fallback_snapshot_with_name(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::sync::Mutex;
 
@@ -270,7 +281,9 @@ mod tests {
             }),
         ));
         let client = Client::new(transport.clone());
-        let snap = client.heartbeat("proj-1", Some("docs/spec.md"), false).unwrap();
+        let snap = client
+            .heartbeat("proj-1", Some("docs/spec.md"), false)
+            .unwrap();
         assert_eq!(snap.project_id, "proj-1");
         assert_eq!(snap.members.len(), 1);
         assert!(snap.members[0].working);

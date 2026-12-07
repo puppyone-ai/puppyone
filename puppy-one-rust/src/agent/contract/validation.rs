@@ -234,7 +234,7 @@ pub fn enum_value<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

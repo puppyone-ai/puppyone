@@ -1,7 +1,8 @@
 //! What only development builds compile: the offscreen capture scenarios
 //! (`dev-capture`) and the frame-cost benchmarks (tests on macOS).
-#[cfg(all(test, target_os = "macos"))]
-mod bench;
+#[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
+#[path = "bench.rs"]
+mod perf_bench_tests;
 #[cfg(feature = "dev-capture")]
 pub(super) mod capture_scenario;
 #[cfg(feature = "dev-capture")]

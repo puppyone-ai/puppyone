@@ -9,7 +9,7 @@
 //!   decorations are cached by document revision (`CE-03`).
 #[cfg(test)]
 #[path = "viewer_tests.rs"]
-mod tests;
+mod component_tests;
 
 pub use crate::file_bench::{viewers::code::decorate, engines::view::plugins::conflicts};
 

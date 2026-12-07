@@ -122,4 +122,5 @@ impl AgentBench {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "admission/tests.rs"]
+mod integration_tests;

@@ -1,7 +1,8 @@
 //! `transports/executable-discovery.mjs`: installation selection belongs to
 //! the platform; the runtime owns readiness probes.
-use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::tooling::discovery::bounded_process_probe::{
     ProbeOptions, ProbeResult, ProbeRunner, default_probe_runner, node_platform,
 };
@@ -14,7 +15,6 @@ use crate::agent::tooling::installation::executable_resolver::{
     ResolutionContext, assert_executable_identity, resolve_executable_observation,
 };
 use crate::agent::tooling::installation::installation_definition::{CandidateSpec, NameSpec};
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths;
 use futures_util::future::LocalBoxFuture;
 use regex::Regex;

@@ -911,7 +911,7 @@ pub fn lab_client() -> Client {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::cloud::auth::model::ApiRequest;
     use crate::workspace::cloud::services::Transport;

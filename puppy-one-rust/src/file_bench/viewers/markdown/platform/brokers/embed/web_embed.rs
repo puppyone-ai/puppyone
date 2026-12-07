@@ -394,7 +394,7 @@ pub fn render_web_embed(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

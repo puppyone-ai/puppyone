@@ -97,7 +97,7 @@ impl Headings {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::markdown::platform::brokers::link::safe_href;
 

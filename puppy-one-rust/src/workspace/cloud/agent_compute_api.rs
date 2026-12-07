@@ -687,7 +687,7 @@ impl Client {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::{collections::VecDeque, sync::Mutex};
     struct MockTransport {

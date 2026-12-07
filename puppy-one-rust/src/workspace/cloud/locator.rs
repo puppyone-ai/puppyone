@@ -255,7 +255,7 @@ fn encode_component(segment: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     const ID: &str = "0D3B7A4E-1F2A-4B5C-8D9E-0123456789AB";
 

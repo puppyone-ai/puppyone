@@ -295,7 +295,7 @@ pub fn rows(history: &History) -> Vec<Row> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::cloud::history::Ref;
     use core::prelude::v1::test;

@@ -412,7 +412,7 @@ impl Drop for WatchGuard {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::files::{Folders, Grant};
     use super::*;
 

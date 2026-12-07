@@ -1017,7 +1017,7 @@ pub fn build_runtime_host_agent_executor(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::agent::contract::display_types::AgentDisplay;
     use crate::agent::contract::dto::ActivityMedia;

@@ -172,7 +172,7 @@ impl RuntimeDiscovery for CachedRuntimeDiscovery {
 
 /// `tests/unit/agent/runtimes/discovery/electron.runtime-discovery-cache.test.mjs`.
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::application::tests_support::run_local;
     use core::prelude::v1::test;

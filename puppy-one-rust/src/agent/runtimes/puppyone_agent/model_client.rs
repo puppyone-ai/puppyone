@@ -442,10 +442,7 @@ impl Parser {
                 }
                 if let Some(function) = call.function.as_ref() {
                     if let Some(t) = function.name.as_deref() {
-                        let mut value = entry["function"]["name"]
-                            .as_str()
-                            .unwrap_or("")
-                            .to_owned();
+                        let mut value = entry["function"]["name"].as_str().unwrap_or("").to_owned();
                         value.push_str(t);
                         entry["function"]["name"] = json!(value);
                     }
@@ -549,7 +546,7 @@ fn merge_reasoning_detail(target: &mut Vec<Value>, item: &Value) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

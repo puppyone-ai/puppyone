@@ -243,7 +243,7 @@ pub fn derive(record: &Record, facts: &Facts) -> State {
 pub const PUSH_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn record() -> Record {

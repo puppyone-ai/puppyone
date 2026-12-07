@@ -118,7 +118,7 @@ fn style_for(flags: Hl, in_html: bool, colors: &SyntaxColors) -> MarkStyle {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::typography::Scale;
 

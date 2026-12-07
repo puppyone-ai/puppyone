@@ -13,7 +13,8 @@ use std::{
 };
 
 #[cfg(test)]
-mod tests;
+#[path = "worker/tests.rs"]
+mod integration_tests;
 
 const RECONCILE: Duration = Duration::from_secs(2);
 const DEBOUNCE: Duration = Duration::from_millis(120);

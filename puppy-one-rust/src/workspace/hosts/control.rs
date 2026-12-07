@@ -324,7 +324,7 @@ pub async fn connect(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::identity::{KeyStore, MemoryKeys};
     use super::*;
 

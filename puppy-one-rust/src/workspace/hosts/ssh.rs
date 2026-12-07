@@ -781,7 +781,7 @@ async fn confirmed(channel: &mut Channel<russh::client::Msg>) -> Result<(), Host
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::files::Grant;
     use super::super::protocol::Request;
     use super::*;

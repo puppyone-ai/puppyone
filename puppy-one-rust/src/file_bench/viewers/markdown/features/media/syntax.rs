@@ -67,7 +67,7 @@ pub fn recognize_media_embeds(line_start: usize, line_text: &str, out: &mut Vec<
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -553,7 +553,7 @@ impl Render for OfficeView {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -575,7 +575,9 @@ mod tests {
 }
 
 #[cfg(test)]
-mod lifetime_tests {
+#[path = "."]
+mod integration_tests {
+    mod admission_tests;
     use super::*;
     use core::prelude::v1::test;
 
@@ -730,6 +732,3 @@ mod lifetime_tests {
         assert!(!private.exists());
     }
 }
-
-#[cfg(test)]
-mod admission_tests;

@@ -228,4 +228,5 @@ pub fn create_default_agent_runtime_host(
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "create_agent_runtime_host/tests.rs"]
+mod unit_tests;

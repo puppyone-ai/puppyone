@@ -437,7 +437,7 @@ pub(super) fn format_modified_date(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::model::Node;
     use core::prelude::v1::test;

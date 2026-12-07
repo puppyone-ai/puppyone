@@ -175,7 +175,7 @@ impl MarkdownFeature for ImageFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use crate::file_bench::viewers::markdown::shared::media::split_image_alt;
     use core::prelude::v1::test;
 

@@ -139,7 +139,7 @@ pub(super) fn line(line: &DiffLine, p: &DiffPalette, density: super::Density) ->
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

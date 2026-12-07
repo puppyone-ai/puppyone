@@ -507,7 +507,7 @@ fn convert_slice(chars: &[char], depth: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::convert;
     use core::prelude::v1::test;
 

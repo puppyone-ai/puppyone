@@ -162,7 +162,7 @@ fn initial(name: &str, path: &std::path::Path) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     /// `derives a stable Unicode grapheme from the Project identity`, and

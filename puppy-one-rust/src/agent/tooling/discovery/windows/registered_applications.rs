@@ -211,7 +211,7 @@ fn decode_windows_command_output(output: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

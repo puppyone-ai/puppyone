@@ -10,7 +10,8 @@ use std::{
 };
 
 #[cfg(test)]
-mod tests;
+#[path = "subscriptions/tests.rs"]
+mod integration_tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {

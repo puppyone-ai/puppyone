@@ -117,7 +117,7 @@ impl Default for AgentProcessSupervisor {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::application::tests_support::run_local;
     use crate::agent::runtime::tasks::Canceller;

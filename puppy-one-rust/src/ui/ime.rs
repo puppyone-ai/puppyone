@@ -103,7 +103,7 @@ pub fn intercept_function_key<T: 'static>(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

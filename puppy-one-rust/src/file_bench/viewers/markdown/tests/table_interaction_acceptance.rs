@@ -4,14 +4,6 @@
 //! explicit TS case numbers in doc comments and assertion messages.
 use super::{MarkdownExtension, setup};
 use crate::file_bench::{
-    viewers::markdown::features::table::{
-        controls::grip_bounds,
-        interaction::TableUi,
-        layout as table_layout,
-        model::table_block,
-        structure_command,
-        widget::{clear_last_table_ui_for_tests, last_table_ui_for_tests},
-    },
     engines::table::{
         menu::Scope,
         operation::{Axis, Operation},
@@ -22,6 +14,14 @@ use crate::file_bench::{
         state::{Transaction, UserEvent},
     },
     engines::view::{EditorView, decoration::Block},
+    viewers::markdown::features::table::{
+        controls::grip_bounds,
+        interaction::TableUi,
+        layout as table_layout,
+        model::table_block,
+        structure_command,
+        widget::{clear_last_table_ui_for_tests, last_table_ui_for_tests},
+    },
 };
 use gpui::{
     Bounds, Entity, FocusHandle, Focusable, Modifiers, TestAppContext, VisualTestContext, point, px,

@@ -132,7 +132,7 @@ pub struct ChatFunctionDelta {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::puppyone_agent_adapter::without_unverified_cost_typed;
     use super::*;
     use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};

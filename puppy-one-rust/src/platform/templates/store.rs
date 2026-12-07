@@ -339,7 +339,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::templates::package::fixtures::{ID, RELEASE, package};
     use core::prelude::v1::test;

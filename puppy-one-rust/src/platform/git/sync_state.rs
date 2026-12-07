@@ -750,4 +750,5 @@ fn tracked(
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "sync_state/tests.rs"]
+mod integration_tests;

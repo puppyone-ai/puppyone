@@ -2,13 +2,11 @@
 //! metadata-only index of native conversations. Native harnesses alone own
 //! the transcript; a read/modify/persist operation is serialized and memory
 //! is published only after a successful atomic replacement.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use super::legacy_session_format::{migrated_runtime_descriptor, resolve_persisted_runtime_id};
 use crate::agent::application::ports::{Guard, HistoryCatalog, Pending};
 use crate::agent::contract::history_schema::{history_date, history_native_id};
 use crate::agent::contract::js::{self, Obj};
-use super::legacy_session_format::{
-    migrated_runtime_descriptor, resolve_persisted_runtime_id,
-};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::tasks::{SharedTask, shared};
 use crate::clock;
 use crate::platform::paths;

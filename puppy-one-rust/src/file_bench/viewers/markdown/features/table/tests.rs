@@ -10,6 +10,7 @@ use crate::file_bench::{
 use crate::typography::Scale;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
+#[path = "tests/model_acceptance.rs"]
 mod model_acceptance;
 
 const TABLE: &str = "| Name | Qty |\n| --- | --: |\n| apple | 3 |\n| pear | 5 |\n";

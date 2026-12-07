@@ -7,7 +7,8 @@ pub mod plan;
 pub mod state;
 pub mod syntax;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;
 mod widget;
 
 pub use model::{Tab, TabsBlock};

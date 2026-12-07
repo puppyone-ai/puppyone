@@ -2612,7 +2612,7 @@ fn resolve_local_agent_file_relative(root: &std::path::Path, candidate: &str) ->
 }
 
 #[cfg(test)]
-mod agent_file_resolution_tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

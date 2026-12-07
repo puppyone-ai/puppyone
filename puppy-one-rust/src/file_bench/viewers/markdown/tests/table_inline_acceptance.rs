@@ -94,11 +94,11 @@ fn table_inline_delimiters_cannot_cross_cells_and_code_stays_literal(cx: &mut Te
 #[test]
 fn table_inline_ranges_match_full_parse_after_prefix_and_cell_edits() {
     use crate::file_bench::{
-        viewers::markdown::{composition::FEATURES, core::syntax::Syntax},
         engines::text::{
             change::ChangeSet,
             state::{EditorState, Transaction, UserEvent},
         },
+        viewers::markdown::{composition::FEATURES, core::syntax::Syntax},
     };
     // The incremental parser intentionally uses a full parse below six
     // top-level blocks. Keep enough trailing blocks to exercise a splice.

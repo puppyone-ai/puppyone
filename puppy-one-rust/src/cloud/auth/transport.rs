@@ -394,7 +394,7 @@ fn billing_disabled(value: &serde_json::Value) -> bool {
 }
 
 #[cfg(test)]
-mod refusal_tests {
+mod unit_tests {
     use super::*;
 
     /// N-17: a rejected grant ends a sign-in, but a refresh's credential is

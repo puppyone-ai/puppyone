@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use super::super::docx_redline;
+use super::super::super::docx_redline;
 #[cfg(unix)]
 use super::*;
 #[cfg(unix)]

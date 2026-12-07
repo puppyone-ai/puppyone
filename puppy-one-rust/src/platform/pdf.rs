@@ -8,8 +8,6 @@
 //! renders go through the editor task scheduler, so a heavy document is
 //! bounded per window like every other editor task.
 mod resource;
-#[cfg(test)]
-mod resource_tests;
 use pdfium_render::prelude::*;
 pub use resource::{Reader, Source};
 use std::{
@@ -794,10 +792,13 @@ pub fn test_pdf() -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "pdf"]
+mod integration_tests {
+    mod resource_tests;
     use super::*;
 
-    fn owner() -> super::super::tasks::Owner {
+    #[cfg(feature = "native-probes")]
+    pub(super) fn owner() -> super::super::tasks::Owner {
         super::super::tasks::Owner::new("test", "pdf", 1)
     }
     pub(crate) fn sample_pdf() -> Vec<u8> {
@@ -951,8 +952,14 @@ mod tests {
         assert_eq!(resolved.as_deref(), Some(override_lib.as_path()));
     }
 
+}
+
+#[cfg(all(test, feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
+    use super::integration_tests::{owner, sample_pdf};
+
     #[test]
-    #[ignore = "requires PDFium; tools/verify-native-dependencies.py runs this explicitly"]
     fn a_document_opens_and_renders_pages_when_the_engine_is_installed() {
         assert!(
             library_path().is_some(),

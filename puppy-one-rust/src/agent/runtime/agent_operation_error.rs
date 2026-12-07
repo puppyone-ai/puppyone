@@ -1,7 +1,7 @@
 //! `runtime/agent-operation-error.mjs`.
+use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_error::AgentError;
 use crate::agent::domain::agent_events::redact_secret_text;
-use crate::agent::contract::js::Obj;
 use crate::text;
 use serde_json::Value;
 

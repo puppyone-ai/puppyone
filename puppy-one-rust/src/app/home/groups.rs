@@ -280,7 +280,7 @@ pub(in crate::app) fn groups(inputs: Inputs) -> Vec<Group> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

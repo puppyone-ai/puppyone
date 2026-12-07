@@ -149,7 +149,7 @@ pub fn with_mapping<R>(applied: &Applied, f: impl FnOnce(&Mapping) -> R) -> R {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

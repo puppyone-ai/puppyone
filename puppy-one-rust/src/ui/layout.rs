@@ -136,7 +136,7 @@ pub fn notify_after_draw(entity: EntityId, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::{notify_after_draw, with_bounds};
     use core::prelude::v1::test;
     use gpui::{prelude::*, *};

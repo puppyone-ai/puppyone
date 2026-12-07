@@ -384,8 +384,8 @@ fn corrected_estimates_above_the_viewport_do_not_move_what_is_shown(cx: &mut Tes
 #[gpui::test]
 fn markdown_link_pointer_gesture_preserves_selection_and_cancels_drag(cx: &mut TestAppContext) {
     use crate::file_bench::{
-        viewers::markdown::MarkdownExtension,
         navigation::{Document, ReferenceContext, ReferenceIndex},
+        viewers::markdown::MarkdownExtension,
     };
     use std::{cell::RefCell, rc::Rc, sync::Arc};
     let source = "# Title\n\n[[Target|label]]\n\n[jump](#title)\n";

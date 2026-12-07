@@ -1261,7 +1261,7 @@ fn create_error(error: &ServiceError) -> String {
 
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{BootDetail, BootStep, pick_random_appearance, step_for_boot_stage};
     use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
     use crate::workspace::cloud::opening::BootStage;

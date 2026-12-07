@@ -41,7 +41,7 @@ pub fn watch(listener: impl Fn(Event) + Send + Sync + 'static) -> bool {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests {
+mod unit_tests {
     use core::prelude::v1::test;
 
     /// This Mac answers the registration (IOKit's root power domain).

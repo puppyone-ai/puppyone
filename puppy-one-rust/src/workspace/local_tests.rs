@@ -1363,7 +1363,6 @@ fn gb18030_round_trip_fidelity_guard_and_local_version_helpers() {
     }
 }
 
-
 #[test]
 fn list_reports_empty_and_populated_folder_occupancy_ignoring_os_junk() {
     let temp = tempdir().unwrap();

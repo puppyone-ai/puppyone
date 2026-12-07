@@ -680,7 +680,7 @@ pub fn seed_ready_for_tests(request: &HtmlSnapshotRequest, rendered: RenderedHtm
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

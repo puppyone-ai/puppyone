@@ -549,7 +549,7 @@ pub(super) const ALL_PART_SVGS: &[(&str, &[u8])] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

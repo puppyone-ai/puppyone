@@ -3412,7 +3412,7 @@ fn month_day_in(code: &str, year: Option<i32>, month: u32, day: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     /// `fixtures/ui/number-format-oracle.json`: Intl itself, in every
     /// product language.
     #[test]

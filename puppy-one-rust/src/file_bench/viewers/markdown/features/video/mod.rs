@@ -75,7 +75,7 @@ impl MarkdownFeature for VideoFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::markdown::shared::media::parse_video_size;
     use core::prelude::v1::test;

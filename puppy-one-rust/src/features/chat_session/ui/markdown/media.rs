@@ -613,7 +613,7 @@ fn inline_media_cache() -> &'static Mutex<ByteBudgetLru<String, Option<CachedIma
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use std::path::PathBuf;
 

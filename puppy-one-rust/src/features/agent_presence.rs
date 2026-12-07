@@ -166,7 +166,7 @@ impl AgentPresence {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::platform::agent_activity::{Access, Operation, PublicTarget};
     use core::prelude::v1::test;

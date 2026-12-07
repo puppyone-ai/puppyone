@@ -240,7 +240,7 @@ pub fn block_rhythm(doc: &Buffer, syntax: &Syntax, source_line: Option<usize>) -
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

@@ -756,7 +756,7 @@ fn map_cloud_error(err: CloudError) -> SessionPortError {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::session_port::{
         AttachmentKind, InlineAttachment, InputPart, MachineKind,

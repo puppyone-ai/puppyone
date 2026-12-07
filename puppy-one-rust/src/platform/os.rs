@@ -126,7 +126,7 @@ pub fn hardware_model() -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

@@ -502,7 +502,7 @@ pub fn quote_paths(paths: &[std::path::PathBuf], shell: &str) -> Result<String, 
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     #[test]
     fn terminal_keys_preserve_navigation_modifiers_and_control_bytes() {

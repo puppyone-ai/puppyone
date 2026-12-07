@@ -157,4 +157,5 @@ impl Seek for PreviewReader {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "preview/tests.rs"]
+mod integration_tests;

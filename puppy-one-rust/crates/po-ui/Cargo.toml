@@ -29,3 +29,4 @@ tempfile = "3"
 [features]
 dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture"]
 test-support = ["po-platform/test-support", "po-workspace/test-support"]
+native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes"]

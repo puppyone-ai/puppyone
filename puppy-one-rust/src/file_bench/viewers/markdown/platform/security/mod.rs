@@ -26,7 +26,7 @@ pub fn local_root(assets: Option<&DocumentCapability>) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::sync::Arc;

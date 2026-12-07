@@ -115,7 +115,7 @@ impl Mark {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::path::PathBuf;
 

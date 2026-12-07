@@ -83,6 +83,23 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture", "po-ui/dev-capture"]
 # The window's tests reach into the editors.
 test-support = ["po-ui/test-support", "po-workspace/test-support"]
+native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes", "po-ui/native-probes"]
+perf-bench = ["po-contracts/perf-bench"]
+
+[[test]]
+name = "e2e_native_webview_stream"
+path = "tests/e2e_native_webview_stream.rs"
+required-features = ["native-probes"]
+
+[[test]]
+name = "e2e_native_webview_whiteboard"
+path = "tests/e2e_native_webview_whiteboard.rs"
+required-features = ["native-probes"]
+
+[[test]]
+name = "e2e_native_webview_document_pages"
+path = "tests/e2e_native_webview_document_pages.rs"
+required-features = ["native-probes"]
 
 [[bin]]
 name = "webview-stream-probe"

@@ -100,10 +100,10 @@ impl CloudSandbox {
 
     fn plan_gated(&self) -> bool {
         self.desktop_entitled == Some(false)
-            || self
-                .features
-                .iter()
-                .any(|f| (f.id == "desktop" || f.id == SCREEN_STREAM_FEATURE) && f.reason.as_deref() == Some("not_entitled"))
+            || self.features.iter().any(|f| {
+                (f.id == "desktop" || f.id == SCREEN_STREAM_FEATURE)
+                    && f.reason.as_deref() == Some("not_entitled")
+            })
     }
 
     /// The bound computer has an entitled screen ready to show/stream: its
@@ -574,7 +574,7 @@ fn parse_ice_servers(value: &Value) -> Vec<IceServerSpec> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::cloud::auth::{
         ServiceCode, responding_account_fixture, responding_screen_account_fixture,

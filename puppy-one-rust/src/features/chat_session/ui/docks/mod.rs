@@ -121,4 +121,5 @@ impl Render for DocksView {
     }
 }
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;

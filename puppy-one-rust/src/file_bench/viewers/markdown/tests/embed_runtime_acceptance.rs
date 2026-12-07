@@ -5,6 +5,12 @@
 use super::{setup, setup_with_focus};
 use crate::{
     file_bench::{
+        engines::text::{
+            change::ChangeSet,
+            selection::Selection,
+            state::{EditorState, Transaction, UserEvent},
+        },
+        engines::view::{EditorView, decoration::Block},
         viewers::markdown::{
             features::{
                 code_block::{CodeBlock, highlight},
@@ -14,12 +20,6 @@ use crate::{
             platform::brokers::render as render_broker,
             style::MarkdownTheme,
         },
-        engines::text::{
-            change::ChangeSet,
-            selection::Selection,
-            state::{EditorState, Transaction, UserEvent},
-        },
-        engines::view::{EditorView, decoration::Block},
     },
     render_service::{self, Rendered},
     typography::Scale,

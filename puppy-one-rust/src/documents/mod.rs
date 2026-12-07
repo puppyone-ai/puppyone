@@ -688,6 +688,8 @@ pub(crate) fn read_budget(path: &str, workspace: &Workspace) -> u64 {
 }
 
 #[cfg(test)]
-mod resource_tests;
+#[path = "resource_tests.rs"]
+mod unit_tests;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

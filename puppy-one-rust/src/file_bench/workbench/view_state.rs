@@ -266,7 +266,7 @@ fn entry_byte_cost(key: &str, state: &SurfaceViewState) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

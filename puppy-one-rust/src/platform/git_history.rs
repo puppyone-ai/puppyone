@@ -1,8 +1,6 @@
 //! Commit history for the History timeline: the product's `readGitHistory`
 //! (`--name-status` and `--numstat` passes merged per commit). Dates are the
 //! author dates in the local zone, so the timeline groups by local day.
-#[cfg(test)]
-mod integrity_tests;
 use super::{git::git_read as git, git_diff::Status};
 use std::{path::Path, sync::atomic::AtomicBool};
 mod records;
@@ -131,7 +129,9 @@ fn read_at(root: &Path, head: &str, cancel: &AtomicBool) -> Result<History, Stri
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "git_history"]
+mod integration_tests {
+    mod integrity_tests;
     use super::*;
     use core::prelude::v1::test;
 

@@ -4,7 +4,6 @@
 ))]
 
 #[test]
-#[ignore = "requires macOS WebKit or Windows WebView2 runtime; run the native-stream acceptance gate"]
 fn real_webkit_streams_ranges_and_retires_cancelled_or_closed_tasks() {
     let profile = tempfile::tempdir().unwrap();
     let output = po_platform::platform::process::run_output(

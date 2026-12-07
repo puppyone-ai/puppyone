@@ -50,4 +50,5 @@ impl PlatformTextSystem for RecordingText {
 }
 
 #[cfg(test)]
-mod scheduler_tests;
+#[path = "test_support/scheduler_tests.rs"]
+mod component_tests;

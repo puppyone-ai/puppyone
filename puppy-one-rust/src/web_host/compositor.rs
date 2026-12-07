@@ -119,7 +119,7 @@ pub(crate) fn resolve_local(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui::{Bounds, point, px, size};

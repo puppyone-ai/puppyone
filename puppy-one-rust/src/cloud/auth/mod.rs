@@ -7,9 +7,9 @@ mod result_page;
 mod service;
 mod store;
 mod transport;
-pub use http::get_json;
 #[cfg(any(test, feature = "test-support"))]
 pub use http::connect_test_exec_websocket;
+pub use http::get_json;
 pub use model::{Environment, Error, Snapshot, Status};
 pub use service::{Broker, BrowserEvent};
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
@@ -22,13 +22,17 @@ pub use fixtures::{
 };
 pub use transport::{
     BILLING_DISABLED, Cancellation, HostTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
-    ScreenSender, ScreenSocket,
-    ServiceCode, StreamEvent,
+    ScreenSender, ScreenSocket, ServiceCode, StreamEvent,
 };
 #[cfg(test)]
-mod http_tests;
-#[cfg(test)]
-mod tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    mod http_tests;
+    mod tests;
+}
 
 /// "Return to PuppyOne Desktop" on the sign-in result page: the app comes
 /// forward (`onReturnToApp`). The UI listens once, for the whole process.

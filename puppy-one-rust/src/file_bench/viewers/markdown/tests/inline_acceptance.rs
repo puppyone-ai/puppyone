@@ -3,17 +3,17 @@
 use super::{hidden, setup, setup_with_focus};
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            MarkdownExtension,
-            core::syntax::Kind,
-            features::{code_block::CodeBlock, math::MathBlock},
-            style::MarkdownTheme,
-        },
         engines::text::{selection::Selection, state::EditorState},
         engines::view::{
             EditorView,
             decoration::{Block, MarkStyle, packed},
             extension::{DecorateInput, EditorExtension},
+        },
+        viewers::markdown::{
+            MarkdownExtension,
+            core::syntax::Kind,
+            features::{code_block::CodeBlock, math::MathBlock},
+            style::MarkdownTheme,
         },
     },
     typography::Scale,
@@ -175,7 +175,8 @@ fn reference_images_generate_one_native_embed_for_full_collapsed_and_shortcut_fo
 #[gpui::test]
 fn reference_image_forms_render_through_the_document_resource_reader(cx: &mut TestAppContext) {
     use crate::file_bench::{
-        viewers::markdown::SetAssets, registry::DocumentAssets, engines::view::extension::config_transaction,
+        engines::view::extension::config_transaction, registry::DocumentAssets,
+        viewers::markdown::SetAssets,
     };
     use std::{
         io::Cursor,
@@ -362,14 +363,14 @@ fn backtick_math_and_math_fences_have_math_plans_while_other_fences_remain_code(
 #[test]
 fn math_code_ownership_is_exact_and_incremental_fence_plans_keep_one_owner() {
     use crate::file_bench::{
-        viewers::markdown::{
-            composition::FEATURES,
-            core::{plans, state::FeatureStateStore, syntax::Syntax},
-        },
         engines::text::{
             buffer::Buffer,
             change::ChangeSet,
             state::{Transaction, UserEvent},
+        },
+        viewers::markdown::{
+            composition::FEATURES,
+            core::{plans, state::FeatureStateStore, syntax::Syntax},
         },
     };
     for source in ["`$x$`", "`` $`x^2`$ ``", "$x `y`$", "$``x``$", r"\$`x`$"] {
@@ -438,8 +439,8 @@ fn math_code_ownership_is_exact_and_incremental_fence_plans_keep_one_owner() {
 
 #[gpui::test]
 fn an_image_line_shows_its_images_and_reveals_on_request(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::features::image::{ID, ShowSource};
     use crate::file_bench::engines::view::{command::Command, decoration::Block};
+    use crate::file_bench::viewers::markdown::features::image::{ID, ShowSource};
     let text = "![a](x.png) [![b](y.png)](https://x.test)\n\nbeside ![c](z.png) text";
     let (view, cx) = setup(cx, text);
     view.update_in(cx, |v, _, cx| {

@@ -471,7 +471,7 @@ pub fn clear_memory() {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::workspace::cloud::agent::{RunSnapshot, Tool, ToolResult};
     use core::prelude::v1::test;

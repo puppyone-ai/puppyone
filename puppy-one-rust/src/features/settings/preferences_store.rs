@@ -259,7 +259,7 @@ impl PreferencesStore {
     }
 }
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     fn flush(

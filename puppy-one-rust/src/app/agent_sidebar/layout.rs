@@ -417,7 +417,7 @@ fn cap_for(idx: usize, start: usize, end: usize) -> GuideCap {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

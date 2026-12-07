@@ -14,9 +14,9 @@
 //! - Selecting an entire table block copies its exact raw Markdown source.
 use super::{blocks, hidden, setup};
 use crate::file_bench::{
-    viewers::markdown::{SetLivePreview, features::table::model::table_block},
     engines::text::selection::Selection,
     engines::view::{EditorView, decoration::Block, extension::config_transaction},
+    viewers::markdown::{SetLivePreview, features::table::model::table_block},
 };
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 

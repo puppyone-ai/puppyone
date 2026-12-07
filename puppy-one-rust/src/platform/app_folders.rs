@@ -279,4 +279,5 @@ fn typora_with(places: &Places, macos: bool, executable: &Path, timeout: Duratio
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "app_folders/tests.rs"]
+mod integration_tests;

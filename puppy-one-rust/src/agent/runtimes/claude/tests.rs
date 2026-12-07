@@ -16,13 +16,13 @@ use super::claude_prompt_input::{
     CLAUDE_NATIVE_IMAGE_MAX_BYTES, build_claude_user_message_content,
 };
 use super::claude_spawn::{ClaudeSpawn, ClaudeSpawnOptions};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
-use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::agent_runtime_port::{
     AgentRuntimeAdapter, is_agent_provider_session_unavailable_error,
 };
 use crate::agent::runtime::tasks::{CancelSignal, Canceller};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::transports::jsonl_rpc_connection::{ConnectionOptions, ProcessIo, Spawner};
 use base64::Engine;
 use core::prelude::v1::test;
@@ -1044,7 +1044,11 @@ fn read_claude_history_keeps_newest_tail_when_session_exceeds_read_limit() {
         messages: Vec<Value>,
     }
     impl ClaudeSdk for LongHistorySdk {
-        fn query(&self, _: Rc<dyn PromptSource>, _: QueryOptions) -> AgentResult<Rc<dyn ClaudeQuery>> {
+        fn query(
+            &self,
+            _: Rc<dyn PromptSource>,
+            _: QueryOptions,
+        ) -> AgentResult<Rc<dyn ClaudeQuery>> {
             panic!("history read must not spawn query")
         }
         fn list_sessions(
@@ -1188,7 +1192,10 @@ fn normalizes_claude_summary_and_custom_title_events_into_session_updated() {
     assert_eq!(post_turn.len(), 1);
     assert_eq!(post_turn[0]["type"], "session.updated");
     assert_eq!(post_turn[0]["providerSessionId"], "session-1");
-    assert_eq!(post_turn[0]["payload"]["title"], "Fix OAuth refresh deadlock");
+    assert_eq!(
+        post_turn[0]["payload"]["title"],
+        "Fix OAuth refresh deadlock"
+    );
 
     let task_summary = normalize_claude_message(
         &json!({
@@ -1697,7 +1704,11 @@ fn bootstrap_create_restart_before_first_turn_uses_session_id_not_resume() {
             .await
             .unwrap();
         assert_eq!(sdk.calls.borrow().len(), 2);
-        assert_eq!(sdk.options(1).resume, None, "must not pass --resume before turn 1");
+        assert_eq!(
+            sdk.options(1).resume,
+            None,
+            "must not pass --resume before turn 1"
+        );
         assert_eq!(sdk.options(1).session_id.as_deref(), Some(id.as_str()));
         wait_for(|| controllers[1].messages().len() == 1).await;
         controllers[1].finish("Answer");

@@ -131,7 +131,7 @@ impl ColumnLayout {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::{viewers::csv::document::Delimiter, engines::table::operation::Operation};
 

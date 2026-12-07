@@ -144,7 +144,7 @@ impl MarkdownFeature for MermaidFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{model::execution, *};
     use crate::file_bench::viewers::markdown::core::plans::DocumentProfile;
     use core::prelude::v1::test;

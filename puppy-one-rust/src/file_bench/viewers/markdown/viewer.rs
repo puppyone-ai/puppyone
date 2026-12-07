@@ -1,7 +1,7 @@
 //! Text surfaces on the editor view: Markdown live preview (`markdown`).
 #[cfg(test)]
 #[path = "viewer_tests.rs"]
-mod tests;
+mod integration_tests;
 use super::super::source_split::SourceSplit;
 pub use super::super::source_split::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID};
 #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]

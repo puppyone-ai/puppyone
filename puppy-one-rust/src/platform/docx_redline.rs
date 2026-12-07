@@ -4,8 +4,6 @@
 //! unique anchors and a weighted edit distance, and changed blocks diffed
 //! word by word — all within the product's budgets (`budget.ts`). Body text
 //! only (`fidelity: "body-text-v1"`); no presentation.
-#[cfg(test)]
-mod acceptance_tests;
 pub(crate) mod cache;
 mod control;
 use control::Budget;
@@ -1005,7 +1003,9 @@ pub fn test_docx(body: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "docx_redline"]
+mod unit_tests {
+    mod acceptance_tests;
     use super::*;
     use core::prelude::v1::test;
 

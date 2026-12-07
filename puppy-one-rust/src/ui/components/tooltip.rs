@@ -190,7 +190,7 @@ impl Render for ProductTooltip {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui_kit::test::TestQueryExt as _;

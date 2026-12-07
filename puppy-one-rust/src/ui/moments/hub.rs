@@ -405,7 +405,7 @@ fn card(t: &Theme, zoom: f32, kind: Kind) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

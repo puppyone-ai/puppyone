@@ -360,7 +360,7 @@ pub(super) fn register_scheme(scheme: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::cli_control::{self, AppInfo, Incoming, Request};
 

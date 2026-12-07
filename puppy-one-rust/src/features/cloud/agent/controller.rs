@@ -1913,4 +1913,5 @@ impl Drop for CloudAgentController {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "controller/tests.rs"]
+mod integration_tests;

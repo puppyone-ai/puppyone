@@ -3,7 +3,7 @@
 //! shared text/view/table engines, document sessions, and web content host.
 // Kit is the single public UI dependency, GPUI macros included.
 extern crate gpui_kit as gpui;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
 #[path = "../../src/bench.rs"]
 mod bench;
 #[path = "../../src/documents/mod.rs"]

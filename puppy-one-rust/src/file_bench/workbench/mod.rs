@@ -11,5 +11,6 @@ pub mod resource_operations;
 pub mod retention;
 pub mod runtime;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod view_state;

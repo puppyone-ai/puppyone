@@ -148,7 +148,7 @@ fn read_bytes(reader: &mut impl Read, max: u64, cancel: &AtomicBool) -> Result<V
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use std::io::{self, Cursor};
 

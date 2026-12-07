@@ -1146,7 +1146,7 @@ impl Render for EmptyPage {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::file_bench::registry::{EditorDocument, SourceKind, SurfaceInput, resolve};
     use core::prelude::v1::test;

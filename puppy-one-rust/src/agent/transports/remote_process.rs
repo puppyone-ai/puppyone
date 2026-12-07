@@ -166,10 +166,7 @@ pub fn normalize_remote_binary(executable_path: &Path) -> AgentResult<String> {
 
 /// Normalizes a requested working directory to a safe relative path under
 /// `/workspace/repo`, returning `None` when the default workspace root applies.
-pub fn normalize_remote_cwd(
-    explicit_cwd: Option<&str>,
-    options_cwd: &Path,
-) -> Option<String> {
+pub fn normalize_remote_cwd(explicit_cwd: Option<&str>, options_cwd: &Path) -> Option<String> {
     if let Some(cwd) = explicit_cwd.map(str::trim).filter(|c| !c.is_empty()) {
         return Some(cwd.to_owned());
     }
@@ -185,9 +182,7 @@ pub fn normalize_remote_cwd(
 
 /// Filters `ConnectionOptions.env` down to the safe allowlisted override keys
 /// accepted by `execd`, preventing host `HOME`/`PATH`/secret leakage.
-pub fn filter_safe_remote_env(
-    env: Option<&[(String, String)]>,
-) -> Option<Map<String, Value>> {
+pub fn filter_safe_remote_env(env: Option<&[(String, String)]>) -> Option<Map<String, Value>> {
     let entries = env?;
     let mut out = Map::new();
     for (key, value) in entries {
@@ -207,55 +202,57 @@ pub fn remote_process_spawner(
     connector: RemoteExecConnector,
     config: RemoteProcessConfig,
 ) -> Spawner {
-    Rc::new(move |options: &ConnectionOptions| -> AgentResult<ProcessIo> {
-        let binary = normalize_remote_binary(&options.executable_path)?;
-        let args = options.args.clone();
-        let cwd = normalize_remote_cwd(config.cwd.as_deref(), &options.cwd);
-        let env_overrides = filter_safe_remote_env(options.env.as_deref());
-        let proc_id = format!("p-{}", uuid::Uuid::new_v4().simple());
+    Rc::new(
+        move |options: &ConnectionOptions| -> AgentResult<ProcessIo> {
+            let binary = normalize_remote_binary(&options.executable_path)?;
+            let args = options.args.clone();
+            let cwd = normalize_remote_cwd(config.cwd.as_deref(), &options.cwd);
+            let env_overrides = filter_safe_remote_env(options.env.as_deref());
+            let proc_id = format!("p-{}", uuid::Uuid::new_v4().simple());
 
-        let (client_stdin, worker_stdin) = tokio::io::duplex(256 << 10);
-        let (worker_stdout, client_stdout) = tokio::io::duplex(1 << 20);
-        let (worker_stderr, client_stderr) = tokio::io::duplex(256 << 10);
-        let (exit_tx, exit_rx) =
-            oneshot::channel::<(Option<i32>, Option<String>, Option<AgentError>)>();
-        let (kill_tx, kill_rx) = mpsc::unbounded_channel::<bool>();
+            let (client_stdin, worker_stdin) = tokio::io::duplex(256 << 10);
+            let (worker_stdout, client_stdout) = tokio::io::duplex(1 << 20);
+            let (worker_stderr, client_stderr) = tokio::io::duplex(256 << 10);
+            let (exit_tx, exit_rx) =
+                oneshot::channel::<(Option<i32>, Option<String>, Option<AgentError>)>();
+            let (kill_tx, kill_rx) = mpsc::unbounded_channel::<bool>();
 
-        let connector = connector.clone();
-        let config = config.clone();
-        spawn_local(async move {
-            let outcome = run_remote_process_loop(
-                connector,
-                config,
-                RemoteSpawnSpec {
-                    proc_id,
-                    binary,
-                    args,
-                    cwd,
-                    env_overrides,
-                },
-                worker_stdin,
-                worker_stdout,
-                worker_stderr,
-                kill_rx,
-            )
-            .await;
-            let _ = exit_tx.send(outcome);
-        });
+            let connector = connector.clone();
+            let config = config.clone();
+            spawn_local(async move {
+                let outcome = run_remote_process_loop(
+                    connector,
+                    config,
+                    RemoteSpawnSpec {
+                        proc_id,
+                        binary,
+                        args,
+                        cwd,
+                        env_overrides,
+                    },
+                    worker_stdin,
+                    worker_stdout,
+                    worker_stderr,
+                    kill_rx,
+                )
+                .await;
+                let _ = exit_tx.send(outcome);
+            });
 
-        Ok(ProcessIo {
-            stdin: Box::new(client_stdin),
-            stdout: Box::new(client_stdout),
-            stderr: Box::new(client_stderr),
-            exit: Box::pin(async move {
-                match exit_rx.await {
-                    Ok(outcome) => outcome,
-                    Err(_) => (None, Some("SIGKILL".into()), None),
-                }
-            }),
-            kill: Rc::new(move |force| kill_tx.send(force).is_ok()),
-        })
-    })
+            Ok(ProcessIo {
+                stdin: Box::new(client_stdin),
+                stdout: Box::new(client_stdout),
+                stderr: Box::new(client_stderr),
+                exit: Box::pin(async move {
+                    match exit_rx.await {
+                        Ok(outcome) => outcome,
+                        Err(_) => (None, Some("SIGKILL".into()), None),
+                    }
+                }),
+                kill: Rc::new(move |force| kill_tx.send(force).is_ok()),
+            })
+        },
+    )
 }
 
 struct RemoteSpawnSpec {
@@ -723,8 +720,9 @@ async fn run_remote_process_loop(
                             }
                         }
                         Ok(None) => {
-                            last_err =
-                                AgentError::new("Remote execd closed during proc.attach handshake.");
+                            last_err = AgentError::new(
+                                "Remote execd closed during proc.attach handshake.",
+                            );
                             break;
                         }
                         Err(err) => {
@@ -776,7 +774,7 @@ async fn run_remote_process_loop(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::transports::jsonl_rpc_connection::{
         ConnectionEvent, JsonlRpcConnection, RequestOptions,

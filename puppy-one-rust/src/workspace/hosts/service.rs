@@ -154,11 +154,8 @@ impl HostService {
         sandbox: Option<Mechanism>,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
-            let mut sandbox = FolderSandbox::detect(
-                crate::platform::paths::home_dir(),
-                app_data,
-                search_path(),
-            );
+            let mut sandbox =
+                FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
             sandbox.mechanism = Some(mechanism);
             Arc::new(sandbox)
         });
@@ -679,7 +676,7 @@ impl HostService {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::identity::MemoryKeys;
     use super::*;
 

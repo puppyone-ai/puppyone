@@ -80,8 +80,12 @@ fn attach_and_ack(service: &AgentService, sender: &Sender, session_id: &str) -> 
         .attach_session(sender, &json!({ "sessionId": session_id }), "/workspace")
         .unwrap();
     let sub_id = attached["subscriptionId"].as_str().unwrap();
-    let stream_id = attached["snapshot"]["control"]["streamId"].as_str().unwrap();
-    let rev = attached["snapshot"]["control"]["revision"].as_i64().unwrap();
+    let stream_id = attached["snapshot"]["control"]["streamId"]
+        .as_str()
+        .unwrap();
+    let rev = attached["snapshot"]["control"]["revision"]
+        .as_i64()
+        .unwrap();
     service
         .acknowledge_session(
             sender,
@@ -150,9 +154,8 @@ fn complete_turn(adapter: &FakeAdapter, turn_id: &str, assistant_text: &str) {
 #[test]
 fn substantive_first_turn_shows_clean_provisional_title_then_promotes_to_async_ai_summary() {
     run(async {
-        let (summarizer, calls) = ScriptedSummarizer::new(vec![Some(
-            "标题：「修复深色输入框背景对比度」".into(),
-        )]);
+        let (summarizer, calls) =
+            ScriptedSummarizer::new(vec![Some("标题：「修复深色输入框背景对比度」".into())]);
         let harness = create_service_harness(HarnessOptions {
             title_summarizer: Some(summarizer),
             title_grace_override: Some(Duration::ZERO),
@@ -219,8 +222,7 @@ fn substantive_first_turn_shows_clean_provisional_title_then_promotes_to_async_a
 #[test]
 fn low_signal_first_turn_defers_summary_until_substantive_second_turn() {
     run(async {
-        let (summarizer, calls) =
-            ScriptedSummarizer::new(vec![Some("排查 OAuth 刷新死锁".into())]);
+        let (summarizer, calls) = ScriptedSummarizer::new(vec![Some("排查 OAuth 刷新死锁".into())]);
         let harness = create_service_harness(HarnessOptions {
             title_summarizer: Some(summarizer),
             title_grace_override: Some(Duration::ZERO),

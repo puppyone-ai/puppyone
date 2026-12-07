@@ -4,5 +4,6 @@ pub mod agent_host_client;
 pub mod agent_host_global;
 pub mod project_agent_client;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod window_runtime;

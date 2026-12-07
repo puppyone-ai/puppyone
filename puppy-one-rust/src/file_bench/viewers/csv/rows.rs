@@ -636,7 +636,7 @@ impl<'a> Iterator for RowIter<'a> {
 impl ExactSizeIterator for RowIter<'_> {}
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn make_row(id: u64, val: &str) -> Arc<Row> {

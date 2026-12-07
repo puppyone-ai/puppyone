@@ -8,12 +8,13 @@
 /// bypass it.
 pub const AVAILABLE: bool = false;
 
-#[cfg(test)]
-pub(crate) mod acceptance;
 pub mod agent_session;
 pub mod connector;
 pub mod control;
 pub mod device;
+#[cfg(all(test, feature = "live-tests"))]
+#[path = "acceptance.rs"]
+pub(crate) mod e2e_live_tests;
 pub mod exec;
 pub mod files;
 pub mod git;

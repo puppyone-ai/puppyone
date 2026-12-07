@@ -1,18 +1,19 @@
 //! Code ownership comes from the Markdown parser, including indented code.
 use super::setup_with_focus;
 use crate::file_bench::{
+    engines::text::buffer::Buffer,
     viewers::markdown::{
         composition::FEATURES,
         core::syntax::{Kind, Syntax},
     },
-    engines::text::buffer::Buffer,
 };
 use gpui::TestAppContext;
 
 #[gpui::test]
 fn indented_code_keeps_custom_syntax_media_and_footnotes_literal(cx: &mut TestAppContext) {
     use crate::file_bench::{
-        viewers::markdown::SetAssets, registry::DocumentAssets, engines::view::extension::config_transaction,
+        engines::view::extension::config_transaction, registry::DocumentAssets,
+        viewers::markdown::SetAssets,
     };
     use std::sync::{
         Arc,

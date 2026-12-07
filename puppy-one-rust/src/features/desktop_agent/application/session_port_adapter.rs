@@ -520,7 +520,7 @@ impl AgentSessionPort for LocalAgentSessionPort {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::dto::{
         Capabilities, Mode, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,

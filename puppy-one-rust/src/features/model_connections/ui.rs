@@ -1279,7 +1279,7 @@ impl Render for ModelConnections {
     }
 }
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui::{TestAppContext, VisualTestContext};

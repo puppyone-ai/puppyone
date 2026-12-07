@@ -159,7 +159,7 @@ impl ViewPlugin for BlockDragAddon {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         geometry::{
             EDGE_SCROLL_MAX_STEP, EDGE_SCROLL_ZONE, compute_edge_scroll_delta, pick_drop_boundary,

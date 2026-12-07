@@ -21,11 +21,10 @@ use crate::cloud::auth::{Broker, Cancellation, model::ApiRequest, model::Binding
 use std::{path::Path, sync::Arc, time::Instant};
 
 #[test]
-#[ignore = "real Cloud acceptance; run explicitly"]
 fn the_cloud_flows_work_against_the_real_deployment() {
     let started = Instant::now();
     let step = |what: &str| eprintln!("[cloud] {what} ({} ms)", started.elapsed().as_millis());
-    let account = crate::workspace::hosts::acceptance::Account::sign_in();
+    let account = crate::workspace::hosts::e2e_live_tests::Account::sign_in();
     let web =
         std::env::var("ACCEPT_WEB").unwrap_or_else(|_| "https://qubits-try.puppyone.ai".into());
     let broker = crate::cloud::auth::refresh_token_broker(
@@ -146,7 +145,7 @@ fn the_cloud_flows_work_against_the_real_deployment() {
 
 /// The account's broker through its refresh token, as the App signs in.
 fn signed_in() -> (Arc<Broker>, Binding, String) {
-    let account = crate::workspace::hosts::acceptance::Account::sign_in();
+    let account = crate::workspace::hosts::e2e_live_tests::Account::sign_in();
     let web =
         std::env::var("ACCEPT_WEB").unwrap_or_else(|_| "https://qubits-try.puppyone.ai".into());
     let email = account.grant["user"]["email"].as_str().unwrap().to_owned();
@@ -204,7 +203,6 @@ fn remove_space(broker: &Broker, binding: &Binding, id: &str) {
 }
 
 #[test]
-#[ignore = "real Cloud acceptance; run explicitly"]
 fn the_v044_space_flows_work_against_the_real_deployment() {
     let started = Instant::now();
     let step = |what: &str| eprintln!("[spaces] {what} ({} ms)", started.elapsed().as_millis());
@@ -358,7 +356,6 @@ fn the_v044_space_flows_work_against_the_real_deployment() {
 
 /// This case sends an actual invitation email. Run only with explicit approval.
 #[test]
-#[ignore = "sends invitation email; requires explicit PUPPYONE_LIVE_EMAIL=1"]
 fn the_space_invitation_flow_sends_and_revokes_a_test_invitation() {
     assert_eq!(
         std::env::var("PUPPYONE_LIVE_EMAIL").as_deref(),
@@ -416,7 +413,6 @@ fn the_space_invitation_flow_sends_and_revokes_a_test_invitation() {
 /// Spaces an interrupted run left behind (`ACCEPT_SPACE`, comma
 /// separated), removed.
 #[test]
-#[ignore = "real Cloud cleanup; run explicitly"]
 fn a_space_a_run_left_behind_is_removed() {
     let (broker, binding, _) = signed_in();
     for id in std::env::var("ACCEPT_SPACE").unwrap().split(',') {
