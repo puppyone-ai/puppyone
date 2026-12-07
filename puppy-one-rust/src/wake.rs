@@ -68,7 +68,7 @@ impl Wake {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn an_earlier_document_deadline_preempts_a_later_window_timer() {

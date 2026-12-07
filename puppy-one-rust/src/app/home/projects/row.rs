@@ -186,7 +186,7 @@ impl Homepage {
             0.
         };
         let row = self
-            .open_control(("home-project", index), item, focus, blocked, keys, cx)
+            .open_control(("home-project", index), item, focus, busy, keys, cx)
             .w_full()
             .min_w_0()
             .h(px(44.))
@@ -199,8 +199,8 @@ impl Homepage {
             .text_size(px(ty.body))
             .line_height(px(18.))
             .text_color(t.text)
-            .when(lit && !blocked, |d| d.bg(t.hover))
-            .when(blocked, |d| d.opacity(0.58))
+            .when(lit && !busy, |d| d.bg(t.hover))
+            .when(blocked, |d| d.opacity(0.65))
             .when(dragging, |d| d.bg(t.hover).opacity(0.62))
             .child(
                 div()

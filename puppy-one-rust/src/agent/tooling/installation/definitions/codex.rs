@@ -1,6 +1,8 @@
 //! `local-agent-installation/definitions/codex.mjs`.
 use super::{executable_name, join};
-use crate::agent::tooling::installation::installation_definition::{CandidateSpec, InstallationDefinition};
+use crate::agent::tooling::installation::installation_definition::{
+    CandidateSpec, InstallationDefinition,
+};
 use crate::agent::tooling::installation::managed_installation_layout::managed_installation_candidate;
 
 /// `codexInstallationDefinition`.

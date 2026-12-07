@@ -1275,6 +1275,7 @@ impl AgentSidebar {
         } else {
             theme::control()
         };
+        let row_hover = t.hover;
         h_flex()
             .id(id)
             .when(!pinned, |d| d.debug_selector(move || selector.clone()))
@@ -1297,7 +1298,13 @@ impl AgentSidebar {
                 FontWeight::SEMIBOLD
             })
             .text_color(t.muted)
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(row_hover))
             .tooltip(tooltip(tip))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+            }))
             .children(mark_slot)
             .child(
                 div()
@@ -1871,6 +1878,7 @@ impl AgentSidebar {
                     updated: None,
                     can_rename: false,
                     can_delete: false,
+                    appearance: None,
                 },
             );
         }
@@ -2634,6 +2642,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            appearance: None,
         };
         let entries = vec![
             entry("lab-puppy-issues", "puppy-issues"),

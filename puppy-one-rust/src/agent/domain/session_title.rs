@@ -14,8 +14,8 @@
 //!   the title to [`TitleSource::AutoSummary`] and never clobber an explicit
 //!   [`TitleSource::UserCustom`] rename.
 pub use crate::agent::contract::display_state::{
-    PROVISIONAL_TITLE_MAX_COLS, clean_provisional_title, is_low_signal_prompt,
-    title_display_width, truncate_display_width,
+    PROVISIONAL_TITLE_MAX_COLS, clean_provisional_title, is_low_signal_prompt, title_display_width,
+    truncate_display_width,
 };
 use crate::agent::contract::display_state::{
     collapse_title_ws, is_placeholder_session_title, strip_title_markdown_and_noise,
@@ -336,7 +336,7 @@ fn looks_like_refusal(title: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

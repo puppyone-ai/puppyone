@@ -5,9 +5,9 @@ use super::codex_native_values::{
     codex_question_answers, is_approval_decision, normalize_codex_questions,
     normalize_network_approval_context,
 };
+use crate::agent::contract::js;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::{bound_renderer_value, redact_secrets};
-use crate::agent::contract::js;
 use crate::clock;
 use serde_json::{Value, json};
 

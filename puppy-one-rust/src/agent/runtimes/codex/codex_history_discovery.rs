@@ -2,10 +2,10 @@
 //! list; never scans rollout files or mutates a live thread.
 use super::codex_history_reader::CodexRequest;
 use super::codex_native_values::{string_or_null, to_iso_from_seconds};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::history_schema::{
     history_cursor, history_locators, history_native_id, history_page_size,
 };
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::tasks::CancelSignal;
 use serde_json::{Value, json};
 

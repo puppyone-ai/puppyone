@@ -172,7 +172,7 @@ pub fn render(window: &Window, cx: &App) -> Option<AnyElement> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::platform::os::Os;
     use core::prelude::v1::test;

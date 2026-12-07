@@ -185,7 +185,7 @@ pub(super) fn parse(names: &str, numstat: &str) -> Result<Vec<CommitSummary>, St
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn malformed_frames_counts_and_snapshot_mismatches_are_rejected() {

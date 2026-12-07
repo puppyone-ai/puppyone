@@ -6,8 +6,6 @@ use super::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use super::agent_session_actor::{ActorOptions, SessionActor};
 use super::agent_session_control::is_agent_idle_disconnect;
 use super::session_title::{TitleSource, is_low_signal_prompt};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::contract::dto::{
     AgentEvent, AgentProjection, Capabilities, Mode, Model, RuntimeDescriptor, SessionControl,
     SessionCursor,
@@ -18,6 +16,8 @@ use crate::agent::contract::runtime_schema::{
     normalize_capability_snapshot, sanitize_agent_runtime_descriptor,
 };
 use crate::agent::contract::types::AgentEventView;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::runtime::agent_runtime_port::{AdapterEventMessage, AgentRuntimeAdapter};
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::SharedTask;

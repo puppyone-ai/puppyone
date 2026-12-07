@@ -281,7 +281,7 @@ pub fn color(css: &str, dark: bool) -> Option<[f64; 4]> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

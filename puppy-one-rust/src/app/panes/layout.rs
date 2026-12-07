@@ -143,7 +143,7 @@ impl Layout {
     }
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::{platform::conventions::Conventions, theme::set_scale, typography::Scale};
     use core::prelude::v1::test;

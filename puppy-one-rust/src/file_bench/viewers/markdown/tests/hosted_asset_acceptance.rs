@@ -6,9 +6,9 @@
 //! that leaves the root and a token query never reach the asset broker.
 use super::setup_with_focus;
 use crate::file_bench::{
-    viewers::markdown::SetAssets,
-    registry::DocumentAssets,
     engines::view::extension::{SetReadOnly, config_transaction},
+    registry::DocumentAssets,
+    viewers::markdown::SetAssets,
 };
 use gpui::TestAppContext;
 use std::{

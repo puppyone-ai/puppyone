@@ -236,7 +236,7 @@ pub fn history(days: Option<u64>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::cloud::pricing::Scheduled;
     use core::prelude::v1::test;

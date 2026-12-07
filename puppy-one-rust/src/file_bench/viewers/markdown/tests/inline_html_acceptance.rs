@@ -2,13 +2,13 @@
 use super::{hidden, setup, setup_with_focus};
 use crate::{
     file_bench::{
+        engines::text::{buffer::Buffer, selection::Selection},
+        engines::view::{EditorView, decoration::MarkStyle},
         viewers::markdown::{
             MarkdownExtension,
             composition::FEATURES,
             core::syntax::{Kind, Syntax},
         },
-        engines::text::{buffer::Buffer, selection::Selection},
-        engines::view::{EditorView, decoration::MarkStyle},
     },
     typography::Scale,
 };
@@ -317,7 +317,9 @@ fn unsupported_inline_html_is_visible_and_block_ownership_comes_from_the_parser(
         ("<script>\nif (a < b) run()\n</script>", true),
     ] {
         let mut md = MarkdownExtension::new(true, Scale::Medium);
-        let (s, _) = md.parse(&crate::file_bench::engines::text::state::EditorState::new(source));
+        let (s, _) = md.parse(&crate::file_bench::engines::text::state::EditorState::new(
+            source,
+        ));
         assert_eq!(!s.html_blocks.is_empty(), block, "{source}");
     }
 }

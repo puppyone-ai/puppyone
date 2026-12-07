@@ -387,7 +387,7 @@ fn invalid_journal() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::templates::builtin;
 

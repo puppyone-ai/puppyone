@@ -721,4 +721,4 @@ pub mod words {
 
 #[cfg(test)]
 #[path = "updates_tests.rs"]
-mod tests;
+mod integration_tests;

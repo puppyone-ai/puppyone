@@ -12,6 +12,6 @@ pub mod codex_native_values;
 pub mod codex_reference_input;
 pub mod codex_runtime_definition;
 pub mod codex_standby;
-pub mod wire;
 #[cfg(test)]
 mod tests;
+pub mod wire;

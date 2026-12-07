@@ -72,7 +72,7 @@ pub fn highlight(code: &str, language: &str, colors: &SyntaxColors) -> Highlight
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::{file_bench::viewers::markdown::style::MarkdownTheme, typography::Scale};
 

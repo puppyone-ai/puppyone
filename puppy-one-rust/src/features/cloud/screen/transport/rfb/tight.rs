@@ -197,7 +197,7 @@ async fn read_compact_len(reader: &mut ByteReader) -> Result<usize, TransportErr
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::cloud::auth::ScreenSocket;
     use core::prelude::v1::test;

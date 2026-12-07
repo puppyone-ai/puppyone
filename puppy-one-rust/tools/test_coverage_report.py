@@ -6,8 +6,8 @@ from coverage_report import measure, failures
 class ProductionCoverage(unittest.TestCase):
     def fixture(self, body):
         root = Path('/tmp/coverage-fixture')
-        index = {'files': [{'path': 'src/editor/a.rs', 'excluded': [{'start': 10, 'end': 20}]}]}
-        return measure(f'SF:{root}/src/editor/a.rs\n{body}\nend_of_record', index, root)
+        index = {'files': [{'path': 'src/file_bench/a.rs', 'excluded': [{'start': 10, 'end': 20}]}]}
+        return measure(f'SF:{root}/src/file_bench/a.rs\n{body}\nend_of_record', index, root)
 
     def test_excludes_inline_tests_without_losing_zero_hit_production(self):
         report = self.fixture('DA:2,1\nDA:3,0\nDA:11,100\nBRDA:3,0,0,-\nBRDA:3,0,1,1\nBRDA:11,0,0,99')

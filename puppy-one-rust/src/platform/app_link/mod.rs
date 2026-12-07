@@ -97,7 +97,7 @@ pub(crate) fn data_dir_token(data_dir: &Path) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -239,7 +239,7 @@ pub fn display_name(name: &str, folder: bool) -> (String, Option<String>) {
     }
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

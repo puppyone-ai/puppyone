@@ -327,7 +327,7 @@ fn accept(mut stream: UnixStream, tx: &async_channel::Sender<Incoming>, app: &Ap
 const CONTRACT_DIGEST: &str = "5e6f53c3b594f56aa2b0ee7232f5fc93a76e6e3085dd49024753de5ec1133d2a";
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

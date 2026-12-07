@@ -533,7 +533,7 @@ impl Layout {
 /// `WORKBENCH_SPLIT_DIVIDER_SIZE`.
 pub const DIVIDER: f32 = 1.;
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn a_pane_tree_lays_out_and_reads_back() {

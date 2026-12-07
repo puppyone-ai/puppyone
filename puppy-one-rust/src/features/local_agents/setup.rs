@@ -1417,4 +1417,5 @@ impl Render for ActivationDialog {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "setup/tests.rs"]
+mod integration_tests;

@@ -4,7 +4,7 @@
 // Use Kit as the single public UI dependency, including GPUI macros.
 extern crate gpui_kit as gpui;
 mod app;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
 mod bench;
 mod capture;
 mod features;
@@ -405,7 +405,7 @@ fn open_shell_window<V: Render>(
 /// provider named outside its runtime fails `cargo test`
 /// (`tools/check-ui-boundaries.py`).
 #[cfg(test)]
-mod boundaries {
+mod integration_tests {
     use core::prelude::v1::test;
 
     #[test]

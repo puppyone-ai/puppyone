@@ -1922,7 +1922,12 @@ fn bound_new_tab_retry_never_resumes_unrelated_session_and_bound_saved_reopens_e
         );
         let controller = f.controller();
         assert!(!controller.binding_locked());
-        assert!(controller.initialize_for_runtime("codex").await.expect("init"));
+        assert!(
+            controller
+                .initialize_for_runtime("codex")
+                .await
+                .expect("init")
+        );
         assert!(controller.binding_locked());
         assert_eq!(f.bridge.count("resumeAgentSession"), 0);
 
@@ -1999,7 +2004,10 @@ fn bound_new_tab_retry_never_resumes_unrelated_session_and_bound_saved_reopens_e
             Some("claude")
         );
         let opens_before = f.bridge.count("openAgentSession");
-        controller.retry_or_refresh(true).await.expect("retry saved");
+        controller
+            .retry_or_refresh(true)
+            .await
+            .expect("retry saved");
         assert_eq!(f.bridge.count("openAgentSession"), opens_before + 1);
         assert_eq!(
             f.bridge.last_call("openAgentSession"),

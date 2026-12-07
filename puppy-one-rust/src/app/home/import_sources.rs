@@ -752,4 +752,5 @@ fn finish_add_app_folders(
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "import_sources/tests.rs"]
+mod integration_tests;

@@ -8,9 +8,10 @@ pub mod file_change;
 pub mod message_identity;
 pub mod provider_activity_policy;
 pub mod provider_notice_policy;
-#[cfg(test)]
-mod tests;
 pub mod transcript_indexes;
 pub mod transcript_reducer;
 pub mod turn_lifecycle;
 pub mod turn_timing;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod unit_tests;

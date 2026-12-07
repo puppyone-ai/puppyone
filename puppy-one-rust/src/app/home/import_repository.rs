@@ -15,7 +15,8 @@ use crate::{
 use std::sync::{Arc, atomic::AtomicBool};
 
 #[cfg(test)]
-mod tests;
+#[path = "import_repository/tests.rs"]
+mod integration_tests;
 
 pub(in crate::app) struct ImportRepository {
     /// The source chosen in the list; the URL must be its.

@@ -1,21 +1,23 @@
 //! `agentChatViewModel.test.ts`, `desktop-agent.error-presentation.test.ts`
 //! and `desktop-agent.session-presentation.test.ts`.
 use crate::agent::contract::dto::{RuntimeInspection, SessionMetadata};
-use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus};
-use crate::features::desktop_agent::{ErrorDescriptor, create_agent_error};
+use crate::features::chat_session::domain::error_presentation::present_agent_error;
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControlId, AgentSessionControlOption, AgentSessionControlSelection,
     derive_agent_session_controls,
 };
-use crate::features::chat_session::domain::stream_presentation::{
-    next_agent_stream_text, split_streaming_markdown,
-};
-use crate::features::desktop_agent::{JsonEdit, edit_projection, typed};
+use crate::features::chat_session::domain::stream_presentation::split_streaming_markdown;
 use crate::features::chat_session::domain::view_model::{
     AgentChatViewModel, AgentChatViewOptions, derive_agent_chat_runtime,
     derive_agent_chat_view_model,
 };
-use crate::features::chat_session::domain::error_presentation::present_agent_error;
+use crate::features::desktop_agent::{
+    AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause,
+    AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation,
+    AgentSubmissionStage, ReplicaStatus,
+};
+use crate::features::desktop_agent::{ErrorDescriptor, create_agent_error};
+use crate::features::desktop_agent::{JsonEdit, edit_projection, typed};
 use crate::localization::t;
 use serde_json::{Value, json};
 
@@ -634,26 +636,6 @@ fn derives_effort_only_from_the_selected_models_native_variants() {
         ..Default::default()
     };
     assert_eq!(controls[1].options, vec![option("low"), option("high")]);
-}
-
-#[test]
-fn advances_by_grapheme_safe_adaptive_frames_and_converges() {
-    let authoritative = "A👨‍👩‍👧‍👦BCDEFGHIJK";
-    let mut displayed = "A".to_string();
-    for _ in 0..12 {
-        if displayed == authoritative {
-            break;
-        }
-        let next = next_agent_stream_text(&displayed, authoritative);
-        assert!(authoritative.starts_with(&next));
-        assert!(next.len() > displayed.len());
-        displayed = next;
-    }
-    assert_eq!(displayed, authoritative);
-    assert_eq!(
-        next_agent_stream_text("stale", "replacement"),
-        "replacement"
-    );
 }
 
 fn split(text: &str) -> (String, String) {

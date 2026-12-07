@@ -15,7 +15,8 @@ mod stream;
 mod types;
 mod wake;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;
 
 pub use artifact_policy::{
     ArtifactCategory, ArtifactPolicy, ChatBlockPresentation, ChatInlinePresentation,

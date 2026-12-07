@@ -184,7 +184,7 @@ fn sysctl_string(name: &std::ffi::CStr) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::path::Path;

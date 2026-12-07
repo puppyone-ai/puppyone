@@ -889,10 +889,7 @@ impl Client {
         if total > 0 && filtered.is_empty() {
             crate::platform::diagnostics::note(
                 "[cloud-agent] project_sessions filtered all rows",
-                &[
-                    ("project", &self.project),
-                    ("total", &total.to_string()),
-                ],
+                &[("project", &self.project), ("total", &total.to_string())],
             );
         }
         Ok(filtered)
@@ -955,7 +952,7 @@ impl Client {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

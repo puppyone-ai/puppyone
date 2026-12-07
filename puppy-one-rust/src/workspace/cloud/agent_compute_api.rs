@@ -32,6 +32,16 @@ impl CliAgentId {
             Self::Pi => "pi",
         }
     }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::Opencode),
+            "pi" => Some(Self::Pi),
+            _ => None,
+        }
+    }
 }
 
 /// Reasoning effort hint forwarded to BYO CLI invocations.
@@ -45,6 +55,33 @@ pub enum ReasoningEffort {
     High,
     Xhigh,
     Max,
+}
+
+impl ReasoningEffort {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "minimal" => Some(Self::Minimal),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
+            _ => None,
+        }
+    }
 }
 
 /// In-flight lifecycle operation metadata returned by `public_workbench`.
@@ -411,7 +448,105 @@ pub struct PersonalAgentStopResult {
     pub stopped: bool,
 }
 
-/// Typed client for `/projects/{project_id}/workbench/personal-agent/*`.
+fn default_session_version() -> u32 {
+    1
+}
+
+fn default_session_next_seq() -> u64 {
+    1
+}
+
+/// Lightweight metadata summary for one cloud-synced Personal BYO Agent session
+/// (`GET /projects/{project_id}/agent-compute/sessions`). Uses string `cli` so
+/// older clients gracefully ignore unknown future provider slugs without
+/// failing deserialization of the whole list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalAgentSessionSummaryWire {
+    pub session_id: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub cli: String,
+    #[serde(default)]
+    pub runtime_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub provider_session_id: Option<String>,
+    #[serde(default)]
+    pub terminal_state: Option<String>,
+}
+
+/// Response body for `GET /projects/{project_id}/agent-compute/sessions`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PersonalAgentSessionList {
+    #[serde(default)]
+    pub sessions: Vec<PersonalAgentSessionSummaryWire>,
+    #[serde(default)]
+    pub deleted_session_ids: Vec<String>,
+}
+
+/// Full cloud-synced Personal BYO Agent session record
+/// (`GET`/`PUT /projects/{project_id}/agent-compute/sessions/{session_id}`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PersonalAgentSessionRecordWire {
+    #[serde(default = "default_session_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub cli: String,
+    #[serde(default)]
+    pub runtime_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default = "default_session_next_seq")]
+    pub next_seq: u64,
+    #[serde(default)]
+    pub provider_sessions: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub runs: Vec<super::agent::Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_state: Option<String>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub metadata: serde_json::Map<String, Value>,
+}
+
+fn session_segment(id: &str) -> Result<&str> {
+    let trimmed = id.trim();
+    if !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && trimmed.as_bytes()[0].is_ascii_alphanumeric()
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        Ok(trimmed)
+    } else {
+        Err(Error::Invalid("session_id"))
+    }
+}
+
+/// Typed client for `/projects/{project_id}/workbench/personal-agent/*` and
+/// `/projects/{project_id}/agent-compute/sessions*`.
 #[derive(Clone)]
 pub struct Client {
     transport: Arc<dyn Transport>,
@@ -425,6 +560,11 @@ impl Client {
     /// Graceful fallback when the server predates Personal BYO Agent routes.
     pub fn is_route_missing(error: &Error) -> bool {
         matches!(error.status_code(), Some(404 | 405))
+    }
+
+    /// Graceful fallback when the server predates cloud-synced BYO session routes.
+    pub fn is_route_unsupported(error: &Error) -> bool {
+        matches!(error.status_code(), Some(404 | 405 | 501))
     }
 
     /// Zero-allocation status of the caller's Personal Agent VM in `project_id`.
@@ -684,10 +824,105 @@ impl Client {
         })?;
         services::decode(value, "personal agent stop")
     }
+
+    /// Lists lightweight summaries and soft-delete tombstones for the caller's
+    /// Personal BYO Agent sessions on `project_id` (zero VM wake).
+    pub fn list_sessions(
+        &self,
+        project_id: &str,
+        limit: usize,
+    ) -> Result<PersonalAgentSessionList> {
+        let path = format!(
+            "/projects/{}/agent-compute/sessions",
+            services::segment(project_id)?
+        );
+        let query = if limit > 0 {
+            vec![("limit".to_owned(), limit.min(200).to_string())]
+        } else {
+            Vec::new()
+        };
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path,
+            query,
+            body: None,
+            idempotency_key: None,
+        })?;
+        services::decode(value, "personal agent sessions list")
+    }
+
+    /// Fetches one full Personal BYO Agent session record (runs + native CLI
+    /// `provider_sessions`) for cross-device hydration. Returns `Ok(None)` on 404.
+    pub fn get_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> Result<Option<PersonalAgentSessionRecordWire>> {
+        let path = format!(
+            "/projects/{}/agent-compute/sessions/{}",
+            services::segment(project_id)?,
+            session_segment(session_id)?
+        );
+        match self.transport.request(ApiRequest {
+            method: Method::GET,
+            path,
+            query: Vec::new(),
+            body: None,
+            idempotency_key: None,
+        }) {
+            Ok(value) => services::decode(value, "personal agent session").map(Some),
+            Err(err) if err.status_code() == Some(404) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Idempotently upserts one Personal BYO Agent session snapshot to the cloud
+    /// control plane so the user's other devices stay in sync.
+    pub fn upsert_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        record: &PersonalAgentSessionRecordWire,
+    ) -> Result<PersonalAgentSessionRecordWire> {
+        let path = format!(
+            "/projects/{}/agent-compute/sessions/{}",
+            services::segment(project_id)?,
+            session_segment(session_id)?
+        );
+        let body = serde_json::to_value(record)
+            .map_err(|_| Error::Invalid("personal agent session upsert"))?;
+        let value = self.transport.request(ApiRequest {
+            method: Method::PUT,
+            path,
+            query: Vec::new(),
+            body: Some(body),
+            idempotency_key: None,
+        })?;
+        services::decode(value, "personal agent session upsert")
+    }
+
+    /// Soft-deletes one Personal BYO Agent session on the cloud control plane
+    /// (writing a tombstone so other devices remove it and never resurrect it).
+    pub fn delete_session(&self, project_id: &str, session_id: &str) -> Result<()> {
+        let path = format!(
+            "/projects/{}/agent-compute/sessions/{}",
+            services::segment(project_id)?,
+            session_segment(session_id)?
+        );
+        self.transport
+            .request(ApiRequest {
+                method: Method::DELETE,
+                path,
+                query: Vec::new(),
+                body: None,
+                idempotency_key: None,
+            })
+            .map(|_| ())
+    }
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::{collections::VecDeque, sync::Mutex};
     struct MockTransport {
@@ -889,5 +1124,75 @@ mod tests {
             ),
             Err(Error::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn personal_agent_session_sync_routes_round_trip() {
+        let transport = MockTransport::new(vec![
+            Ok(json!({
+                "code": 0,
+                "data": {
+                    "sessions": [{
+                        "session_id": "byo-session-1",
+                        "project_id": "proj-1",
+                        "cli": "codex",
+                        "runtime_id": "cloud-byo-codex",
+                        "title": "Check news",
+                        "updated_at_ms": 2000,
+                        "provider_session_id": "thread-1",
+                        "terminal_state": "completed"
+                    }],
+                    "deleted_session_ids": ["byo-session-old"]
+                }
+            })),
+            Err(Error::Status(404)),
+            Ok(json!({
+                "code": 0,
+                "data": {
+                    "version": 1,
+                    "session_id": "byo-session-1",
+                    "project_id": "proj-1",
+                    "cli": "codex",
+                    "runtime_id": "cloud-byo-codex",
+                    "title": "Check news",
+                    "updated_at_ms": 2000,
+                    "next_seq": 2,
+                    "provider_sessions": {"codex": "thread-1"},
+                    "runs": []
+                }
+            })),
+            Ok(json!({"code": 0, "data": {"deleted": true, "session_id": "byo-session-1"}})),
+        ]);
+        let client = Client::new(transport.clone());
+
+        let listed = client.list_sessions("proj-1", 50).unwrap();
+        assert_eq!(listed.sessions.len(), 1);
+        assert_eq!(listed.sessions[0].session_id, "byo-session-1");
+        assert_eq!(listed.deleted_session_ids, vec!["byo-session-old"]);
+
+        assert!(client.get_session("proj-1", "byo-session-missing").unwrap().is_none());
+
+        let wire = PersonalAgentSessionRecordWire {
+            session_id: "byo-session-1".into(),
+            project_id: "proj-1".into(),
+            cli: "codex".into(),
+            runtime_id: "cloud-byo-codex".into(),
+            title: "Check news".into(),
+            updated_at_ms: 2000,
+            next_seq: 2,
+            ..Default::default()
+        };
+        let saved = client.upsert_session("proj-1", "byo-session-1", &wire).unwrap();
+        assert_eq!(saved.session_id, "byo-session-1");
+
+        client.delete_session("proj-1", "byo-session-1").unwrap();
+
+        let reqs = transport.recorded.lock().unwrap();
+        assert_eq!(reqs[0].path, "/projects/proj-1/agent-compute/sessions");
+        assert_eq!(reqs[1].path, "/projects/proj-1/agent-compute/sessions/byo-session-missing");
+        assert_eq!(reqs[2].method, Method::PUT);
+        assert_eq!(reqs[2].path, "/projects/proj-1/agent-compute/sessions/byo-session-1");
+        assert_eq!(reqs[3].method, Method::DELETE);
+        assert_eq!(reqs[3].path, "/projects/proj-1/agent-compute/sessions/byo-session-1");
     }
 }

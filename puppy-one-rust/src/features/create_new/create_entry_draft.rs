@@ -29,7 +29,7 @@ pub fn normalize_name(kind: Entry, input: &str) -> Result<String, &'static str> 
     })
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn names_match_product_extensions_and_reject_path_escape() {

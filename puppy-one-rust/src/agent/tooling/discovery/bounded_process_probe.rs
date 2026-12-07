@@ -3,8 +3,8 @@
 //! platform environment acquisition share these budgets.
 use super::command_environment::EnvMap;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::tooling::discovery::windows::process_invocation::resolve_process_invocation;
 use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::discovery::windows::process_invocation::resolve_process_invocation;
 use crate::platform::paths::flavor::{posix_is_absolute, win32_is_absolute};
 use crate::text;
 use futures_util::future::LocalBoxFuture;
@@ -260,131 +260,138 @@ pub async fn run_bounded_process_probe(
     Ok(result)
 }
 
-#[cfg(all(test, unix))]
-#[path = "probe_lifecycle_tests.rs"]
-mod lifecycle_tests;
-
-#[cfg(all(test, unix))]
-mod tests {
+#[cfg(test)]
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
     use super::*;
-    use crate::agent::application::tests_support::run_local;
-    use std::pin::Pin;
-    use std::task::{Context, Poll};
-    use tokio::io::ReadBuf;
 
-    struct ByteChunks<'a>(&'a [u8]);
-    impl AsyncRead for ByteChunks<'_> {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            buf: &mut ReadBuf<'_>,
-        ) -> Poll<std::io::Result<()>> {
-            if !self.0.is_empty() && buf.remaining() > 0 {
-                buf.put_slice(&self.0[..1]);
-                self.0 = &self.0[1..];
+    #[cfg(unix)]
+    #[path = "probe_lifecycle_tests.rs"]
+    mod lifecycle_tests;
+
+    #[cfg(unix)]
+    mod unix_tests {
+        use super::*;
+        use crate::agent::application::tests_support::run_local;
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+        use tokio::io::ReadBuf;
+
+        struct ByteChunks<'a>(&'a [u8]);
+        impl AsyncRead for ByteChunks<'_> {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                if !self.0.is_empty() && buf.remaining() > 0 {
+                    buf.put_slice(&self.0[..1]);
+                    self.0 = &self.0[1..];
+                }
+                Poll::Ready(Ok(()))
             }
-            Poll::Ready(Ok(()))
+        }
+        #[test]
+        fn unicode_probe_output_survives_byte_chunks_and_real_pipe_boundaries() {
+            run_local(async {
+                let text = "PATH=/工具/命令/bin\0";
+                let bytes = read_bounded(
+                    ByteChunks(text.as_bytes()),
+                    Arc::new(AtomicUsize::new(0)),
+                    100,
+                )
+                .await
+                .unwrap();
+                assert_eq!(bytes, text.as_bytes());
+                // Also exercise the public child-process path with more than one
+                // read buffer, including multi-byte scalars spanning its boundary.
+                let directory = tempfile::tempdir().unwrap();
+                let file = directory.path().join("unicode.txt");
+                let expected = text.repeat(1_024);
+                std::fs::write(&file, &expected).unwrap();
+                let result = run_bounded_process_probe(
+                    "/bin/cat",
+                    &[file.to_string_lossy().into_owned()],
+                    ProbeOptions {
+                        max_output_bytes: expected.len(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(result.stdout, expected);
+                assert_eq!(result.code, Some(0));
+                assert!(result.stderr.is_empty());
+            });
         }
     }
-    #[test]
-    fn unicode_probe_output_survives_byte_chunks_and_real_pipe_boundaries() {
-        run_local(async {
-            let text = "PATH=/工具/命令/bin\0";
-            let bytes = read_bounded(
-                ByteChunks(text.as_bytes()),
-                Arc::new(AtomicUsize::new(0)),
-                100,
-            )
-            .await
-            .unwrap();
-            assert_eq!(bytes, text.as_bytes());
-            // Also exercise the public child-process path with more than one
-            // read buffer, including multi-byte scalars spanning its boundary.
-            let directory = tempfile::tempdir().unwrap();
-            let file = directory.path().join("unicode.txt");
-            let expected = text.repeat(1_024);
-            std::fs::write(&file, &expected).unwrap();
-            let result = run_bounded_process_probe(
-                "/bin/cat",
-                &[file.to_string_lossy().into_owned()],
-                ProbeOptions {
-                    max_output_bytes: expected.len(),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            assert_eq!(result.stdout, expected);
-            assert_eq!(result.code, Some(0));
-            assert!(result.stderr.is_empty());
-        });
-    }
-}
 
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-    use crate::agent::application::tests_support::run_local;
-    use std::path::Path;
-    use std::time::Instant;
+    #[cfg(windows)]
+    mod windows_tests {
+        use super::*;
+        use crate::agent::application::tests_support::run_local;
+        use std::path::Path;
+        use std::time::Instant;
 
-    fn cmd_exe() -> String {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        Path::new(&root)
-            .join("System32")
-            .join("cmd.exe")
-            .to_string_lossy()
-            .into_owned()
-    }
+        fn cmd_exe() -> String {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            Path::new(&root)
+                .join("System32")
+                .join("cmd.exe")
+                .to_string_lossy()
+                .into_owned()
+        }
 
-    #[test]
-    fn windows_batch_probe_preserves_spaces_in_path_and_arguments() {
-        run_local(async {
-            let directory = tempfile::tempdir().unwrap();
-            let nested = directory.path().join("space dir");
-            std::fs::create_dir_all(&nested).unwrap();
-            let script = nested.join("echo probe.cmd");
-            std::fs::write(&script, "@echo off\r\necho [%~1][%~2]\r\n").unwrap();
-            let result = run_bounded_process_probe(
-                script.to_str().unwrap(),
-                &["hello world".into(), "second arg".into()],
-                ProbeOptions {
-                    timeout_ms: 5_000,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            assert_eq!(result.code, Some(0));
-            assert_eq!(result.stdout.trim(), "[hello world][second arg]");
-            assert!(result.stderr.is_empty());
-        });
-    }
+        #[test]
+        fn windows_batch_probe_preserves_spaces_in_path_and_arguments() {
+            run_local(async {
+                let directory = tempfile::tempdir().unwrap();
+                let nested = directory.path().join("space dir");
+                std::fs::create_dir_all(&nested).unwrap();
+                let script = nested.join("echo probe.cmd");
+                std::fs::write(&script, "@echo off\r\necho [%~1][%~2]\r\n").unwrap();
+                let result = run_bounded_process_probe(
+                    script.to_str().unwrap(),
+                    &["hello world".into(), "second arg".into()],
+                    ProbeOptions {
+                        timeout_ms: 5_000,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(result.code, Some(0));
+                assert_eq!(result.stdout.trim(), "[hello world][second arg]");
+                assert!(result.stderr.is_empty());
+            });
+        }
 
-    #[test]
-    fn windows_isolated_probe_timeout_reaps_descendants_via_subtree_guard() {
-        run_local(async {
-            let started = Instant::now();
-            let error = run_bounded_process_probe(
-                &cmd_exe(),
-                &["/d".into(), "/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
-                ProbeOptions {
-                    timeout_ms: 250,
-                    isolated_process_group: true,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap_err();
-            assert!(
-                error.message.contains("timed out"),
-                "unexpected probe error: {}",
-                error.message
-            );
-            assert!(
-                started.elapsed() < Duration::from_secs(3),
-                "isolated Windows probe timeout took too long"
-            );
-        });
+        #[test]
+        fn windows_isolated_probe_timeout_reaps_descendants_via_subtree_guard() {
+            run_local(async {
+                let started = Instant::now();
+                let error = run_bounded_process_probe(
+                    &cmd_exe(),
+                    &["/d".into(), "/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
+                    ProbeOptions {
+                        timeout_ms: 250,
+                        isolated_process_group: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    error.message.contains("timed out"),
+                    "unexpected probe error: {}",
+                    error.message
+                );
+                assert!(
+                    started.elapsed() < Duration::from_secs(3),
+                    "isolated Windows probe timeout took too long"
+                );
+            });
+        }
     }
 }

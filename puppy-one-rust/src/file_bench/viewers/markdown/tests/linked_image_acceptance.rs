@@ -1,13 +1,13 @@
 //! Nested labels, real image projection and native link activation.
 use crate::file_bench::{
-    viewers::markdown::{MarkdownExtension, SetAssets, core::links::find_links},
-    registry::DocumentAssets,
     engines::text::state::EditorState,
     engines::view::{
         EditorView,
         decoration::Block,
         extension::{EditorExtension, LinkAction, config_transaction},
     },
+    registry::DocumentAssets,
+    viewers::markdown::{MarkdownExtension, SetAssets, core::links::find_links},
 };
 use crate::typography::Scale;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};

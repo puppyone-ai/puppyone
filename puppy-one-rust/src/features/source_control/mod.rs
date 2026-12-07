@@ -9,16 +9,13 @@ mod backup_card;
 mod cloud_history;
 pub(crate) use cloud_history::{relative_time, short_date};
 mod diff;
-#[cfg(test)]
-mod diff_tests;
 mod failure;
 mod history;
 mod panel_layout;
 mod refresh;
 #[cfg(test)]
-mod refresh_tests;
-#[cfg(test)]
-mod sidebar_tests;
+#[path = "sidebar_tests.rs"]
+mod component_tests;
 
 pub use cloud_history::{CloudHistory, CloudHistoryEvent};
 
@@ -1948,7 +1945,10 @@ impl Render for SourceControl {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
+    mod diff_tests;
+    mod refresh_tests;
     use super::*;
     use core::prelude::v1::test;
     /// `sourceControlWorkflow.test.ts`: the single-branch collaboration policy.

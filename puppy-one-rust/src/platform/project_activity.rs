@@ -145,7 +145,7 @@ fn changed_at(metadata: &fs::Metadata) -> Option<SystemTime> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

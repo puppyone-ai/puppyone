@@ -2,15 +2,15 @@
 //! the pinned TS markdownMath suite. TeX raster pixels belong to renderer gates.
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            MarkdownExtension,
-            core::{plans::Presentation, syntax::Kind},
-            features::math::MathBlock,
-        },
         engines::text::state::EditorState,
         engines::view::{
             decoration::Block,
             extension::{DecorateInput, EditorExtension},
+        },
+        viewers::markdown::{
+            MarkdownExtension,
+            core::{plans::Presentation, syntax::Kind},
+            features::math::MathBlock,
         },
     },
     typography::Scale,

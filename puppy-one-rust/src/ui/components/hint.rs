@@ -86,7 +86,7 @@ pub(super) fn below(
         .into_any_element()
 }
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::ui::components::{Button, IconButton};
     use core::prelude::v1::test;

@@ -20,17 +20,6 @@
 use super::{MarkdownExtension, setup, setup_with_focus};
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            SetAssets, SetDialect, SetReferences,
-            features::video::VideoBlock,
-            platform::brokers::{
-                assets as md_assets,
-                render::{LastGoodCache, RenderQueueCore},
-            },
-            shared::media::{self, MediaSource},
-        },
-        navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
-        registry::DocumentAssets,
         engines::text::{
             change::ChangeSet,
             selection::Selection,
@@ -41,6 +30,17 @@ use crate::{
             decoration::Block,
             extension::{SetReadOnly, config_transaction},
             widget::WidgetState,
+        },
+        navigation::{Document as NavDocument, ReferenceContext, ReferenceIndex},
+        registry::DocumentAssets,
+        viewers::markdown::{
+            SetAssets, SetDialect, SetReferences,
+            features::video::VideoBlock,
+            platform::brokers::{
+                assets as md_assets,
+                render::{LastGoodCache, RenderQueueCore},
+            },
+            shared::media::{self, MediaSource},
         },
     },
     formats::markdown::MarkdownDialect,
@@ -401,7 +401,8 @@ fn markdown_video_embed_keeps_session_across_edits_and_resolves_html_video(
             !syntax
                 .elements
                 .iter()
-                .any(|e| e.kind == crate::file_bench::viewers::markdown::core::syntax::Kind::WikiLink)
+                .any(|e| e.kind
+                    == crate::file_bench::viewers::markdown::core::syntax::Kind::WikiLink)
         );
     });
 }

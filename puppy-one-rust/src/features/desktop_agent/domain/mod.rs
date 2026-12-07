@@ -7,4 +7,5 @@ pub mod agent_provider_routing;
 pub mod agent_session_open_error;
 pub mod agent_workspace_path;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

@@ -163,7 +163,7 @@ pub fn relative_path(value: &str, root: bool) -> Result<String, &'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

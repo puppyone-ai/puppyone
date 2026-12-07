@@ -919,4 +919,5 @@ impl Render for WhiteboardView {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

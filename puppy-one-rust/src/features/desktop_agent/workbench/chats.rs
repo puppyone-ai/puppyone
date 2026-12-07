@@ -697,7 +697,7 @@ impl AgentChats {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::{AgentChats, OpenFailure};
     use crate::agent::application::agent_requests::AgentRequests;
     use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};

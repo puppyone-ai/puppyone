@@ -1,7 +1,7 @@
 //! MDX Tabs in a live `.mdx` pane (`markdownMdxComponent.test.ts`): the
 //! tabs switch by pointer without touching the source, labels are text,
 //! and the source toggle reveals the component where it is now.
-use super::super::{MarkdownExtension, features::mdx};
+use crate::file_bench::viewers::markdown::{MarkdownExtension, features::mdx};
 use crate::{
     file_bench::{
         engines::text::selection::Selection,

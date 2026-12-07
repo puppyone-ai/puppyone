@@ -255,7 +255,7 @@ pub fn table_block(doc: &Buffer, syntax: &Range<usize>) -> Option<Table> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

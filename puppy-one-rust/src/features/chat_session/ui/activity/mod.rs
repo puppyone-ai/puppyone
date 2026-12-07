@@ -4,5 +4,6 @@ pub mod agent_tool_steps;
 pub mod folding_policy;
 mod html_artifacts;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 pub mod viewed_images;

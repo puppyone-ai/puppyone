@@ -699,7 +699,7 @@ fn reveal_or_create(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::ffi::OsString;

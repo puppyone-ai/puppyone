@@ -15,13 +15,13 @@ use super::puppyone_agent_environment::{
 };
 use super::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_DESCRIPTOR;
 use super::puppyone_agent_kernel::PUPPYONE_AGENT_APPROVAL_PROTOCOL;
-use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::application::tests_support::run_local;
-use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::pi_rpc::pi_rpc_client::PiClient;
 use crate::agent::protocols::pi_rpc::pi_rpc_client::fake::FakePiClient;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::PiAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::transports::bounded_process_probe::ProbeResult;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;

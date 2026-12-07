@@ -72,7 +72,7 @@ impl Drop for Lease<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::contracts::{Error, ErrorKind};
     use std::{

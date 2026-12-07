@@ -283,7 +283,7 @@ fn window_title(file: Option<String>, project: Option<&str>, fullscreen: bool) -
 }
 
 #[cfg(test)]
-mod title_tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

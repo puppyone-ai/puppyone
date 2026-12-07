@@ -123,7 +123,7 @@ pub fn project_local_resource_path(root_path: &str, relative_path: &str) -> Cont
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

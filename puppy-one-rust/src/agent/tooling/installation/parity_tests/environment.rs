@@ -104,13 +104,15 @@ fn a_real_blocking_shell_profile_is_bounded_and_a_fixed_profile_is_read_again() 
 #[test]
 fn refreshed_shell_discovery_terminal_launch_and_runtime_readiness_use_the_same_fresh_environment()
 {
-    use crate::agent::tooling::discovery::bounded_process_probe::{ProbeOptions, run_bounded_process_probe};
-    use crate::agent::tooling::discovery::executable_discovery_port::default_read_environment;
     use crate::agent::host::TerminalLaunchResolver;
+    use crate::agent::runtime::tasks::CancelSignal;
     use crate::agent::runtimes::codex::codex_discovery::{
         CodexDiscoveryOptions, discover_codex_executable,
     };
-    use crate::agent::runtime::tasks::CancelSignal;
+    use crate::agent::tooling::discovery::bounded_process_probe::{
+        ProbeOptions, run_bounded_process_probe,
+    };
+    use crate::agent::tooling::discovery::executable_discovery_port::default_read_environment;
     use crate::platform::terminal::shell::ShellHost;
     use std::cell::Cell;
     run_local(async {

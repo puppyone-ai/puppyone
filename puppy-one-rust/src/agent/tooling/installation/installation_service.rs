@@ -8,10 +8,10 @@ use super::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, InstallationRegistry,
 };
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort,
 };
-use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use futures_util::{FutureExt, StreamExt, future::LocalBoxFuture, stream::FuturesUnordered};
 use std::{
     cell::RefCell,
@@ -37,7 +37,8 @@ pub type Discovery = SharedTask<AgentResult<Arc<Snapshot>>>;
 mod types;
 pub use types::{Diagnostics, ProductResult, Progress, Snapshot, Source, Status};
 #[cfg(test)]
-mod tests;
+#[path = "installation_service/tests.rs"]
+mod unit_tests;
 
 struct Flight {
     generation: u64,

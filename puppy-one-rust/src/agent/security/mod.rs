@@ -5,4 +5,5 @@ pub mod agent_reference_authorization;
 pub mod authorized_project_instructions;
 pub mod authorized_workspace_reference_prompt;
 #[cfg(all(test, unix))]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

@@ -234,13 +234,21 @@ pub fn serialize(agent: &AgentCommand, platform: &str, shell: &str) -> Result<St
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "shell/tests.rs"]
+mod unit_tests;
 
-#[cfg(all(test, target_os = "macos"))]
-mod pty_tests;
+#[cfg(test)]
+#[path = "shell"]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(all(test, unix))]
-mod bootstrap_tests;
+    #[cfg(target_os = "macos")]
+    mod pty_tests;
+
+    #[cfg(unix)]
+    mod bootstrap_tests;
+}
 
 pub(super) fn current_platform() -> &'static str {
     if cfg!(windows) {

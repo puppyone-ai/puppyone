@@ -114,7 +114,7 @@ pub fn classify_session_open_failure(error: &AgentError) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

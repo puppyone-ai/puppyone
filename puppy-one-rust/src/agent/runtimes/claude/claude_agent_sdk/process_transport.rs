@@ -3,8 +3,8 @@
 //! exit observation.
 use super::{CLAUDE_AGENT_SDK_VERSION, QueryOptions, SpawnOptions};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtime::tasks::{CancelSignal, Canceller, spawn_after};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionOptions, ProcessIo, spawn_managed_process,
 };

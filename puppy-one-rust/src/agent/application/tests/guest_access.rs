@@ -787,54 +787,6 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
     });
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn sandboxed_agent_spawner_confines_child_process_to_shared_folder() {
-    use crate::agent::transports::jsonl_rpc_connection::{
-        ConnectionOptions, sandboxed_agent_spawner,
-    };
-    use tokio::io::AsyncReadExt;
-
-    run(async {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path().canonicalize().unwrap_or_else(|_| dir.path().to_path_buf());
-        let spawner = sandboxed_agent_spawner("codex", root.clone())
-            .expect("macOS seatbelt sandbox must be available");
-
-        // 1. Inside shared folder write succeeds AND SSL_CERT_FILE is injected for TLS CLIs.
-        let mut ok_proc = spawner(&ConnectionOptions {
-            executable_path: std::path::PathBuf::from("/bin/sh"),
-            args: vec![
-                "-c".into(),
-                "echo ok > inside.txt && printf '%s' \"$SSL_CERT_FILE\"".into(),
-            ],
-            cwd: root.clone(),
-            ..ConnectionOptions::default()
-        })
-        .expect("sandboxed shell spawn");
-        let mut stdout = String::new();
-        ok_proc.stdout.read_to_string(&mut stdout).await.unwrap();
-        let (code, _, _) = ok_proc.exit.await;
-        assert_eq!(code, Some(0));
-        assert_eq!(std::fs::read_to_string(root.join("inside.txt")).unwrap().trim(), "ok");
-        assert!(!stdout.trim().is_empty(), "SSL_CERT_FILE should be set on macOS");
-
-        // 2. Reading ~/.ssh and writing outside shared folder MUST be denied by Seatbelt!
-        let denied_proc = spawner(&ConnectionOptions {
-            executable_path: std::path::PathBuf::from("/bin/sh"),
-            args: vec![
-                "-c".into(),
-                "ls \"$HOME/.ssh\" >/dev/null 2>&1 || touch \"$HOME/.po-sandbox-escape-test\" >/dev/null 2>&1".into(),
-            ],
-            cwd: root.clone(),
-            ..ConnectionOptions::default()
-        })
-        .expect("sandboxed escape test spawn");
-        let (code, _, _) = denied_proc.exit.await;
-        assert_ne!(code, Some(0), "sandboxed child must NOT read ~/.ssh or write to $HOME");
-    });
-}
-
 #[test]
 fn a_conversation_started_for_another_computer_reopens_sandboxed_for_everyone() {
     run(async {

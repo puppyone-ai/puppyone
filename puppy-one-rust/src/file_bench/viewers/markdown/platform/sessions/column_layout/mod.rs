@@ -403,4 +403,5 @@ mod preferences;
 pub use preferences::{MemoryStorage, Preferences, Storage};
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

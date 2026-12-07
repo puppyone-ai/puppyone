@@ -14,7 +14,8 @@ mod unix;
 mod windows;
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 /// Flushes directory metadata to durable storage.
 pub fn sync_dir(dir: &Dir) -> io::Result<()> {

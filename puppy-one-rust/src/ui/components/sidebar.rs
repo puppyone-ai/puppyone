@@ -61,6 +61,9 @@ pub struct SidebarRow {
     dimmed: bool,
     indent: f32,
     on_click: Option<ClickHandler>,
+    /// Draw with this palette instead of the window's (Settings keeps the
+    /// ADE View's rows in either view).
+    palette: Option<Theme>,
 }
 impl SidebarRow {
     pub fn new(id: impl Into<ElementId>) -> Self {
@@ -81,7 +84,13 @@ impl SidebarRow {
             dimmed: false,
             indent: 0.,
             on_click: None,
+            palette: None,
         }
+    }
+    /// Draw with `palette` instead of the window's.
+    pub fn palette(mut self, palette: Theme) -> Self {
+        self.palette = Some(palette);
+        self
     }
     pub fn variant(mut self, variant: RowVariant) -> Self {
         self.variant = variant;
@@ -172,7 +181,7 @@ impl InteractiveElement for SidebarRow {
 impl StatefulInteractiveElement for SidebarRow {}
 impl RenderOnce for SidebarRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = cx.palette();
+        let t = self.palette.unwrap_or_else(|| cx.palette());
         let group = SharedString::from(format!("sidebar-row-{}", self.id));
         let (selected, open, disabled) = (self.selected, self.open, self.disabled);
         let lit = selected || open;

@@ -248,7 +248,7 @@ pub fn placeholder(
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
 

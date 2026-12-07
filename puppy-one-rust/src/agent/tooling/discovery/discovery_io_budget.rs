@@ -17,7 +17,7 @@ static PENDING_TASKS: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 #[path = "discovery_io_budget_tests.rs"]
-mod tests;
+mod integration_tests;
 
 // A timed-out/cancelled caller does not own the slot. The blocking task keeps
 // it until it exits, including unwinding or being dropped before dispatch.

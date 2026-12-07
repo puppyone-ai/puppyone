@@ -1,7 +1,9 @@
-//! Settings' pages by scope, as Vercel scopes a dashboard: the first group
-//! belongs to the space Settings manages (its switcher heads it), and the
-//! groups under it belong to this computer and the open project, whichever
-//! space is chosen. Personal is the person: their account and plan. A team
+//! Settings' directory, Agents first (`settings-ade-first/v1.2.html`), the
+//! same in the IDE and ADE views: the Agents and their models untitled at
+//! the top, then Computers, App, and Files & Git (with the open project's
+//! pages). The space Settings manages sits at the foot, as the account row
+//! sits at the foot of the ADE sidebar: its switcher, and in its menu the
+//! space's own pages. Personal is the person: their account and plan. A team
 //! space has its members, its plan and, for its owner, its settings. Page
 //! order and visibility only, independent from the GPUI sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,8 +39,14 @@ pub struct Item {
     pub icon: &'static str,
 }
 pub struct Group {
-    pub key: &'static str,
-    /// Headed by the scope switcher instead of a title.
+    /// The heading; the first group has none.
+    pub key: Option<&'static str>,
+    pub items: Vec<Item>,
+}
+/// The directory's foot: the space Settings manages, as a switcher whose
+/// menu holds the space's pages, or the account's pages as plain rows
+/// while no space is known.
+pub struct Foot {
     pub switcher: bool,
     pub items: Vec<Item>,
 }
@@ -90,140 +98,138 @@ impl Page {
             Self::Project => "settings.localProject.title",
             Self::Host => "settings.cloud.title",
             Self::Git => "settings.git.title",
-            Self::Files => "settings.files.title",
+            Self::Files => "settings.nav.files",
         }
     }
 }
 const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
     Item { page, key, icon }
 }
-/// "This Mac" (or "This computer"): what applies to this computer in every
-/// space.
-pub const THIS_COMPUTER: &str =
-    crate::platform::conventions::Conventions::current().this_computer_label_key;
+/// The directory, top to bottom. Every group holds the same pages in the
+/// IDE and ADE views; a group with nothing to show is left out.
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
-    let mut groups = vec![];
-    match visibility.scope.filter(|_| visibility.cloud_enabled) {
-        Some(scope) => {
-            let mut items = vec![];
-            match scope {
-                Scope::Personal { members } => {
-                    if visibility.account_available {
-                        items.push(item(Account, "settings.sidebar.account", "user-round"));
-                    }
-                    if members {
-                        items.push(item(Space, "settings.space.membersAndSettings", "users"));
-                    }
-                    if visibility.payments_enabled {
-                        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
-                    }
-                }
-                Scope::Team { owner } => {
-                    items.push(item(Space, "settings.space.membersAndSettings", "users"));
-                    if visibility.payments_enabled {
-                        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
-                    }
-                    if owner {
-                        items.push(item(
-                            SpaceSettings,
-                            "settings.space.settings",
-                            "sliders-horizontal",
-                        ));
-                    }
-                }
+    let mut computers = vec![];
+    if visibility.host_devices {
+        computers.push(item(
+            OtherComputers,
+            "settings.sidebar.otherComputers",
+            "product-local",
+        ));
+    }
+    if visibility.cloud_computer_available {
+        computers.push(item(
+            CloudComputer,
+            "cloud.settings.tab.computer",
+            "monitor",
+        ));
+    }
+    let app = vec![
+        item(General, "settings.sidebar.general", "settings"),
+        item(Appearance, "settings.sidebar.appearance", "monitor"),
+        item(Typography, "settings.sidebar.typography", "type"),
+        item(Privacy, "settings.sidebar.privacy", "shield-check"),
+        item(
+            Experimental,
+            "settings.sidebar.experimental",
+            "flask-conical",
+        ),
+    ];
+    let mut files = vec![
+        item(CreateNew, "settings.sidebar.createNew", "list-plus"),
+        item(Files, "settings.nav.files", "file-text"),
+    ];
+    if visibility.other_app_imports {
+        files.push(item(
+            OtherAppImports,
+            "settings.sidebar.otherAppImports",
+            "folder-input",
+        ));
+    }
+    if visibility.local_workspace {
+        files.extend([
+            item(Project, "settings.sidebar.projectInfo", "folder-cog"),
+            item(Host, "settings.sidebar.hostServer", "server"),
+            item(Git, "settings.sidebar.git", "git-branch"),
+        ]);
+    }
+    let mut groups = vec![
+        Group {
+            key: None,
+            items: vec![
+                item(LocalAgents, "settings.nav.agents", "bot"),
+                item(ModelConnections, "settings.nav.models", "plug"),
+            ],
+        },
+        Group {
+            key: Some("settings.nav.computers"),
+            items: computers,
+        },
+        Group {
+            key: Some("settings.nav.app"),
+            items: app,
+        },
+        Group {
+            key: Some("settings.nav.filesGit"),
+            items: files,
+        },
+    ];
+    groups.retain(|g| !g.items.is_empty());
+    groups
+}
+/// The foot: the space's pages behind its switcher. Personal is the person:
+/// their account and plan; a team space its members, its plan and, for its
+/// owner, its settings. Without a space, the account (and with Cloud +
+/// Payments the plans, which read as prices with a way to sign in).
+pub fn foot(visibility: Visibility) -> Foot {
+    use Page::*;
+    let mut items = vec![];
+    let switcher = match visibility.scope.filter(|_| visibility.cloud_enabled) {
+        Some(Scope::Personal { members }) => {
+            if visibility.account_available {
+                items.push(item(Account, "settings.sidebar.account", "user-round"));
             }
-            groups.push(Group {
-                key: "settings.space.group",
-                switcher: true,
-                items,
-            });
+            if members {
+                items.push(item(Space, "settings.space.membersAndSettings", "users"));
+            }
+            if visibility.payments_enabled {
+                items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+            }
+            true
         }
-        // No space to scope by yet: the account, and with Cloud + Payments the plans
-        // (signed out, they read as prices with a way to sign in).
+        Some(Scope::Team { owner }) => {
+            items.push(item(Space, "settings.space.membersAndSettings", "users"));
+            if visibility.payments_enabled {
+                items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+            }
+            if owner {
+                items.push(item(
+                    SpaceSettings,
+                    "settings.space.settings",
+                    "sliders-horizontal",
+                ));
+            }
+            true
+        }
         None => {
-            let mut items = vec![];
             if visibility.account_available {
                 items.push(item(Account, "settings.sidebar.account", "user-round"));
             }
             if visibility.cloud_enabled && visibility.payments_enabled {
                 items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
             }
-            groups.push(Group {
-                key: "settings.sidebar.accountGroup",
-                switcher: false,
-                items,
-            });
+            false
         }
-    }
-    let mut computer = vec![
-        item(General, "settings.sidebar.general", "settings"),
-        item(Appearance, "settings.sidebar.appearance", "monitor"),
-        item(Typography, "settings.sidebar.typography", "type"),
-        item(CreateNew, "settings.sidebar.createNew", "list-plus"),
-    ];
-    if visibility.other_app_imports {
-        computer.push(item(
-            OtherAppImports,
-            "settings.sidebar.otherAppImports",
-            "folder-input",
-        ));
-    }
-    computer.push(item(LocalAgents, "settings.sidebar.localAgents", "bot"));
-    computer.push(item(
-        ModelConnections,
-        "settings.modelConnections.title",
-        "plug",
-    ));
-    computer.push(item(Privacy, "settings.sidebar.privacy", "shield-check"));
-    if visibility.host_devices {
-        computer.push(item(
-            OtherComputers,
-            "settings.sidebar.otherComputers",
-            "product-local",
-        ));
-    }
-    computer.push(item(
-        Experimental,
-        "settings.sidebar.experimental",
-        "flask-conical",
-    ));
-    groups.push(Group {
-        key: THIS_COMPUTER,
-        switcher: false,
-        items: computer,
-    });
-    if visibility.cloud_computer_available {
-        groups.push(Group {
-            key: "settings.sidebar.cloud",
-            switcher: false,
-            items: vec![item(
-                CloudComputer,
-                "cloud.settings.tab.computer",
-                "monitor",
-            )],
-        });
-    }
-    if visibility.local_workspace {
-        groups.push(Group {
-            key: "settings.sidebar.localProject",
-            switcher: false,
-            items: vec![
-                item(Project, "settings.sidebar.projectInfo", "folder-cog"),
-                item(Host, "settings.sidebar.hostServer", "server"),
-                item(Git, "settings.sidebar.git", "git-branch"),
-                item(Files, "settings.sidebar.gitIgnore", "file-text"),
-            ],
-        });
-    }
-    groups.retain(|g| g.switcher || !g.items.is_empty());
-    groups
+    };
+    Foot { switcher, items }
 }
 /// `isSettingsSectionAvailable`.
 pub fn available(page: Page, visibility: Visibility) -> bool {
     groups(visibility)
         .iter()
-        .any(|g| g.items.iter().any(|i| i.page == page))
+        .flat_map(|g| &g.items)
+        .chain(&foot(visibility).items)
+        .any(|i| i.page == page)
 }
 /// Where an unavailable page lands: a space's pages fall to its Plan (the
 /// one every scope has), the rest to Account where the build has accounts,
@@ -239,16 +245,19 @@ pub fn fallback(page: Page, visibility: Visibility) -> Page {
 }
 /// The page a scope opens on when it is chosen: its first.
 pub fn first_page(visibility: Visibility) -> Page {
-    groups(visibility)
+    foot(visibility)
+        .items
         .first()
-        .and_then(|g| g.items.first())
         .map_or(Page::General, |i| i.page)
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
-    fn pages(groups: &[Group], index: usize) -> Vec<Page> {
-        groups[index].items.iter().map(|i| i.page).collect()
+    fn pages(items: &[Item]) -> Vec<Page> {
+        items.iter().map(|i| i.page).collect()
+    }
+    fn headings(visibility: Visibility) -> Vec<Option<&'static str>> {
+        groups(visibility).iter().map(|g| g.key).collect()
     }
     #[test]
     fn plan_navigation_keeps_price_reachable_without_a_project_and_follows_cloud() {
@@ -258,13 +267,8 @@ mod tests {
             account_available: true,
             ..Default::default()
         };
-        let all: Vec<_> = groups(on)
-            .into_iter()
-            .flat_map(|g| g.items.into_iter().map(|i| i.page))
-            .collect();
-        assert!(all.contains(&Page::Account));
-        assert!(all.contains(&Page::Plan));
-        assert!(!all.contains(&Page::Host));
+        assert_eq!(pages(&foot(on).items), [Page::Account, Page::Plan]);
+        assert!(!available(Page::Host, on));
         let payments_off = Visibility {
             payments_enabled: false,
             ..on
@@ -286,7 +290,7 @@ mod tests {
         ));
     }
     /// Personal is the person: their account and plan, no members, no
-    /// space settings; the switcher heads the group.
+    /// space settings, behind the switcher at the foot.
     #[test]
     fn personal_scope_is_the_account_and_its_plan() {
         let personal = Visibility {
@@ -296,9 +300,9 @@ mod tests {
             scope: Some(Scope::Personal { members: false }),
             ..Default::default()
         };
-        let groups = groups(personal);
-        assert!(groups[0].switcher);
-        assert_eq!(pages(&groups, 0), [Page::Account, Page::Plan]);
+        let foot = foot(personal);
+        assert!(foot.switcher);
+        assert_eq!(pages(&foot.items), [Page::Account, Page::Plan]);
         assert!(!available(Page::Space, personal));
         assert_eq!(fallback(Page::Space, personal), Page::Plan);
         assert_eq!(first_page(personal), Page::Account);
@@ -308,7 +312,7 @@ mod tests {
             ..personal
         };
         assert_eq!(
-            pages(&super::groups(shared), 0),
+            pages(&super::foot(shared).items),
             [Page::Account, Page::Space, Page::Plan]
         );
     }
@@ -323,7 +327,7 @@ mod tests {
             scope: Some(Scope::Team { owner: false }),
             ..Default::default()
         };
-        assert_eq!(pages(&groups(member), 0), [Page::Space, Page::Plan]);
+        assert_eq!(pages(&foot(member).items), [Page::Space, Page::Plan]);
         assert!(!available(Page::Account, member));
         assert_eq!(fallback(Page::SpaceSettings, member), Page::Plan);
         assert_eq!(first_page(member), Page::Space);
@@ -332,12 +336,12 @@ mod tests {
             ..member
         };
         assert_eq!(
-            pages(&groups(owner), 0),
+            pages(&foot(owner).items),
             [Page::Space, Page::Plan, Page::SpaceSettings]
         );
     }
     /// Without a space (no Cloud, signed out, or spaces still unknown) the
-    /// first group is the account's, as before.
+    /// foot holds the account's own rows, with no switcher.
     #[test]
     fn account_follows_the_build_without_a_scope() {
         let off = Visibility {
@@ -345,27 +349,37 @@ mod tests {
             payments_enabled: true,
             ..Default::default()
         };
-        let first = &groups(off)[0];
-        assert_eq!(first.key, "settings.sidebar.accountGroup");
-        assert!(!first.switcher);
+        assert!(!foot(off).switcher);
         assert!(available(Page::Account, off) && !available(Page::Plan, off));
-        assert_eq!(groups(off)[1].key, THIS_COMPUTER);
         let on = Visibility {
             cloud_enabled: true,
             ..off
         };
-        assert_eq!(pages(&groups(on), 0), [Page::Account, Page::Plan]);
+        assert_eq!(pages(&foot(on).items), [Page::Account, Page::Plan]);
         assert!(!available(Page::Space, on));
-        // No account in this build: the group disappears.
-        assert_eq!(groups(Visibility::default())[0].key, THIS_COMPUTER);
+        // No account in this build: the foot is empty.
+        assert!(foot(Visibility::default()).items.is_empty());
     }
-    /// This computer's group holds its agents too, whichever space is chosen.
+    /// Agents first and untitled, then Computers, App, and Files & Git with
+    /// the open project's pages; an empty group is left out.
     #[test]
-    fn project_and_import_pages_follow_visibility() {
+    fn the_directory_puts_agents_first_and_files_and_git_last() {
         let none = Visibility::default();
         assert!(!available(Page::Git, none));
         assert!(!available(Page::OtherAppImports, none));
         assert!(!available(Page::OtherComputers, none));
+        assert!(
+            available(Page::Files, none),
+            "Files is the app's, not the project's"
+        );
+        assert_eq!(
+            headings(none),
+            [
+                None,
+                Some("settings.nav.app"),
+                Some("settings.nav.filesGit")
+            ]
+        );
         let all = Visibility {
             local_workspace: true,
             other_app_imports: true,
@@ -376,34 +390,44 @@ mod tests {
             scope: Some(Scope::Team { owner: true }),
             cloud_computer_available: true,
         };
-        assert!(
-            available(Page::Git, all)
-                && available(Page::OtherAppImports, all)
-                && available(Page::CloudComputer, all)
-        );
-        let computer: Vec<_> = groups(all)
-            .into_iter()
-            .find(|g| g.key == THIS_COMPUTER)
-            .unwrap()
-            .items
-            .iter()
-            .map(|i| i.page)
-            .collect();
+        let groups = groups(all);
         assert_eq!(
-            computer,
+            groups.iter().map(|g| g.key).collect::<Vec<_>>(),
+            [
+                None,
+                Some("settings.nav.computers"),
+                Some("settings.nav.app"),
+                Some("settings.nav.filesGit")
+            ]
+        );
+        assert_eq!(
+            pages(&groups[0].items),
+            [Page::LocalAgents, Page::ModelConnections]
+        );
+        assert_eq!(
+            pages(&groups[1].items),
+            [Page::OtherComputers, Page::CloudComputer]
+        );
+        assert_eq!(
+            pages(&groups[2].items),
             [
                 Page::General,
                 Page::Appearance,
                 Page::Typography,
-                Page::CreateNew,
-                Page::OtherAppImports,
-                Page::LocalAgents,
-                Page::ModelConnections,
                 Page::Privacy,
-                Page::OtherComputers,
                 Page::Experimental
             ]
         );
-        assert!(groups(all)[0].switcher);
+        assert_eq!(
+            pages(&groups[3].items),
+            [
+                Page::CreateNew,
+                Page::Files,
+                Page::OtherAppImports,
+                Page::Project,
+                Page::Host,
+                Page::Git
+            ]
+        );
     }
 }

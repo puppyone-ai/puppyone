@@ -107,7 +107,7 @@ pub fn collect_footnotes_in_range(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::FEATURE;
     use crate::file_bench::{
         viewers::markdown::core::{

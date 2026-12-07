@@ -2,11 +2,7 @@
 //! `getWorkspaceGitFileDiff` / `getWorkspaceGitCommitDetail` (`parseGitPatch`,
 //! `buildUntrackedFileDiff`, `deriveGitRevisionSpecs`). Git CLI only, paths as
 //! literal pathspecs; no presentation.
-#[cfg(test)]
-mod cache_tests;
 mod patch_paths;
-#[cfg(test)]
-mod patch_tests;
 mod revisions;
 mod working;
 use super::docx_redline::cache::{Cache, Key};
@@ -589,7 +585,10 @@ fn binary_sides(
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "git_diff"]
+mod integration_tests {
+    mod cache_tests;
+    mod patch_tests;
     use super::*;
     use core::prelude::v1::test;
 

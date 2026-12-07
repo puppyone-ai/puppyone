@@ -1,25 +1,32 @@
 //! Admitted workspace handle: stable resource identity, revocable provider lease
 //! and capability enforcement. Only `local` knows the capability filesystem.
-#[cfg(test)]
-mod acceptance;
 pub mod cloud;
+#[cfg(all(test, feature = "live-tests"))]
+#[path = "acceptance.rs"]
+mod e2e_live_tests;
 pub mod hosts;
 pub mod machine;
 pub use po_contracts::workspace::contracts;
 mod file_window;
 mod local;
-#[cfg(test)]
-#[path = "local_tests.rs"]
-mod local_compatibility_tests;
-#[cfg(all(test, unix))]
-mod local_watch_parity_tests;
 pub mod ports;
 mod preview;
 pub use preview::PreviewReader;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+
 #[cfg(test)]
-mod tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    #[path = "local_tests.rs"]
+    mod local_compatibility_tests;
+    #[cfg(unix)]
+    mod local_watch_parity_tests;
+    mod tests;
+}
 
 use crate::model::Node;
 use contracts::{Descriptor, RelativePath, Revision, TextSnapshot, WriteResult};

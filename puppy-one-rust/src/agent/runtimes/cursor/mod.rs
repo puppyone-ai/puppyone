@@ -6,4 +6,5 @@ pub mod cursor_history_source;
 pub mod cursor_identity;
 pub mod cursor_runtime_definition;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

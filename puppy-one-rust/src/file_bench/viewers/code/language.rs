@@ -91,7 +91,7 @@ impl Language {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::Language;
     #[test]
     fn languages_and_indent_match_current_ts() {

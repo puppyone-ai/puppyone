@@ -7,9 +7,9 @@ use super::{
 };
 use crate::{
     file_bench::{
-        viewers::markdown::SetLivePreview,
         engines::text::selection::Selection,
         engines::view::extension::{SetAppearance, config_transaction},
+        viewers::markdown::SetLivePreview,
     },
     typography::Scale,
 };

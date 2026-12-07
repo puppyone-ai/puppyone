@@ -1,6 +1,8 @@
 //! `local-agent-installation/definitions/claude.mjs`.
 use super::{executable_name, join};
-use crate::agent::tooling::installation::installation_definition::{CandidateSpec, InstallationDefinition};
+use crate::agent::tooling::installation::installation_definition::{
+    CandidateSpec, InstallationDefinition,
+};
 
 /// `claudeInstallationDefinition`.
 pub fn claude_installation_definition() -> InstallationDefinition {
@@ -32,7 +34,7 @@ pub fn claude_installation_definition() -> InstallationDefinition {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::tooling::installation::installation_definition::CandidateContext;
 

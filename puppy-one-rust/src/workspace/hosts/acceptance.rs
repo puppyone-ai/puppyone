@@ -201,7 +201,6 @@ fn wait(what: &str, limit: Duration, mut ready: impl FnMut() -> bool) {
 }
 
 #[test]
-#[ignore = "real Cloud acceptance; run explicitly"]
 fn two_computers_share_a_folder_through_the_real_cloud() {
     assert!(
         Mechanism::detect().is_some(),
@@ -443,7 +442,6 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
 /// Interop, one way: a folder a TypeScript host shares
 /// (`ACCEPT_INTEROP_FOLDER`), read and edited from this access side.
 #[test]
-#[ignore = "real Cloud interop; run explicitly with a TypeScript host sharing"]
 fn a_folder_a_typescript_host_shares_opens_here() {
     let folder = std::env::var("ACCEPT_INTEROP_FOLDER").expect("the TypeScript host's folder id");
     let account = Arc::new(Account::sign_in());
@@ -521,7 +519,6 @@ fn a_folder_a_typescript_host_shares_opens_here() {
 /// Interop, the other way: a folder this host shares, read and edited by
 /// the TypeScript access side (`ACCEPT_TS_ACCESS`, a Node script).
 #[test]
-#[ignore = "real Cloud interop; run explicitly with the TypeScript access script"]
 fn a_folder_this_host_shares_opens_from_typescript() {
     let script = std::env::var("ACCEPT_TS_ACCESS").expect("the TypeScript access script");
     let account = Arc::new(Account::sign_in());

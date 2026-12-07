@@ -173,7 +173,7 @@ pub fn frozen_time() -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

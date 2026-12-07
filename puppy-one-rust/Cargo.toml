@@ -137,6 +137,22 @@ dev-capture = [
     "po-ui/dev-capture",
     "po-file-bench/dev-capture",
 ]
+native-probes = [
+    "dev-capture",
+    "po-platform/native-probes",
+    "po-workspace/native-probes",
+    "po-agent/native-probes",
+    "po-ui/native-probes",
+    "po-file-bench/native-probes",
+]
+live-tests = [
+    "po-workspace/live-tests",
+    "po-agent/live-tests",
+]
+perf-bench = [
+    "po-contracts/perf-bench",
+    "po-file-bench/perf-bench",
+]
 
 [profile.dev]
 debug = 0

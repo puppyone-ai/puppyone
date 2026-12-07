@@ -730,11 +730,10 @@ fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 #[cfg(test)]
-#[path = "service_parity_tests.rs"]
-mod parity_tests;
-
-#[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
+    #[path = "service_parity_tests.rs"]
+    mod parity_tests;
     use super::*;
     use core::prelude::v1::test;
 

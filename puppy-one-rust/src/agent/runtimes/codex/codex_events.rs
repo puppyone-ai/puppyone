@@ -6,7 +6,9 @@ use super::wire::{
 };
 use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
-use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
+use crate::agent::domain::agent_events::{
+    bound_renderer_value, redact_secret_text, redact_secrets,
+};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;
 use serde_json::{Value, json};

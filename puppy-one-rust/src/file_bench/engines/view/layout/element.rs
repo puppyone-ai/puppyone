@@ -1,15 +1,15 @@
 //! The editor element: viewport-virtualised block layout (`TA-13`), bounded
 //! multi-pass scroll-anchor convergence (`TA-15`), panic-isolated widget
 //! rendering (`TA-33`), and binary-searched visible-range painting (`TA-13`).
-use super::{
-    BlockGeometry, DocLayout, Leaf, ScrollAnchor,
-    render::{LeafEntry, RenderCx},
-};
 use super::super::{
     decoration::Block,
     editor::EditorView,
     style::LineStyle,
     widget::{BlockLayout, WidgetCx, WidgetState, render_block_widget_safely},
+};
+use super::{
+    BlockGeometry, DocLayout, Leaf, ScrollAnchor,
+    render::{LeafEntry, RenderCx},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::text::editor_host::collect_leaf_geometry;

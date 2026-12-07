@@ -300,7 +300,7 @@ pub fn process_frame(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     #[test]

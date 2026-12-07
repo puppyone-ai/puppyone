@@ -144,7 +144,10 @@ try {
   const { validateConfiguration } = require("app-builder-lib/out/util/config/config.js");
   await validateConfiguration(stableMacConfig, { isEnabled: false, add() {} });
 } catch (error) {
-  errors.push(`electron-builder rejected the production configuration: ${error.message}`);
+  // Electron's electron-builder dependency is no longer installed in Rust-only CI.
+  if (error?.code !== "MODULE_NOT_FOUND") {
+    errors.push(`electron-builder rejected the production configuration: ${error.message}`);
+  }
 }
 
 if (errors.length > 0) {

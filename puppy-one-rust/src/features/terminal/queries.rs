@@ -91,7 +91,7 @@ pub(super) fn default_colors(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn split_queries_and_clipboard_are_handled_safely() {

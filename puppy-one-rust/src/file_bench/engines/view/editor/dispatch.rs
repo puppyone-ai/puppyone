@@ -247,12 +247,7 @@ impl EditorView {
     /// A widget control, format action, or hotspot ran a command. Commits any
     /// open IME composition BEFORE invoking the extension command (`TA-16`,
     /// `TODO-92`).
-    pub fn run_command(
-        &mut self,
-        command: &Command,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn run_command(&mut self, command: &Command, window: &mut Window, cx: &mut Context<Self>) {
         if command.focuses_editor() {
             self.focus.focus(window, cx);
         }
@@ -353,5 +348,4 @@ impl EditorView {
         }
         self.dispatch(tr, cx);
     }
-
 }

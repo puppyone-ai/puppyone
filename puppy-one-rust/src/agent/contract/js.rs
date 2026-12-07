@@ -285,7 +285,7 @@ pub fn as_uint8array(value: &Value) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

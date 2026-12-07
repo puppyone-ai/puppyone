@@ -44,7 +44,8 @@ use std::{
 mod chrome;
 mod read_failure;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 actions!(document_editor, [OpenFind]);
 

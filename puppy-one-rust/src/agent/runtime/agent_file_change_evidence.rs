@@ -2,8 +2,8 @@
 //! utility. Inputs are semantic file/diff values, never provider JSON. It
 //! only prepares display evidence; it does not read files or apply edits.
 use super::agent_file_change_blocks::{bound_file_change_blocks, file_change_blocks};
-use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::text;
 use regex::Regex;
 use serde_json::Value;
@@ -276,7 +276,7 @@ fn count_diff_lines(source: &str) -> Option<(usize, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

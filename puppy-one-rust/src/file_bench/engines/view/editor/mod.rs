@@ -5,11 +5,11 @@
 use super::{
     decoration::{Decorations, LayeredDecorations, Surface},
     extension::{
-        EditorExtension, ExtensionSet, SetAppearance, SetChromeInset, SetReadOnly,
-        StateFieldFacet, TransactionFilter, config_transaction,
+        EditorExtension, ExtensionSet, SetAppearance, SetChromeInset, SetReadOnly, StateFieldFacet,
+        TransactionFilter, config_transaction,
     },
-    layout::heights::HeightMap,
     layout::DocLayout,
+    layout::heights::HeightMap,
     plugins::ViewPlugin,
     render::{MeasureCache, ParagraphCache},
     widget::WidgetStateStore,
@@ -177,7 +177,8 @@ pub struct EditorView {
     /// revision it held it at: kept while neither changes, so a run of
     /// relayouts (a window resize) holds one text still instead of
     /// choosing again from each new row structure.
-    pub(in crate::file_bench::engines::view) held_anchor: Option<(super::layout::ScrollAnchor, f32, u64)>,
+    pub(in crate::file_bench::engines::view) held_anchor:
+        Option<(super::layout::ScrollAnchor, f32, u64)>,
     pub(in crate::file_bench::engines::view) bounds: Option<Bounds<Pixels>>,
     blur: Option<Subscription>,
     pub(in crate::file_bench::engines::view) focused_before: bool,
@@ -351,7 +352,9 @@ impl EditorView {
     /// frame's height plan has them (laid out or estimated).
     /// The text at the viewport top, from the last frame's layout, while
     /// that layout is of the current document.
-    pub(in crate::file_bench::engines::view) fn scroll_anchor(&self) -> Option<super::layout::ScrollAnchor> {
+    pub(in crate::file_bench::engines::view) fn scroll_anchor(
+        &self,
+    ) -> Option<super::layout::ScrollAnchor> {
         if let Some((anchor, scroll, revision)) = self.held_anchor
             && scroll == self.scroll_y
             && revision == self.state.revision
@@ -371,7 +374,10 @@ impl EditorView {
         })
     }
 
-    pub(in crate::file_bench::engines::view) fn estimated_block_of(&self, offset: usize) -> Option<(f32, f32)> {
+    pub(in crate::file_bench::engines::view) fn estimated_block_of(
+        &self,
+        offset: usize,
+    ) -> Option<(f32, f32)> {
         let layered = &self.caches.decorations;
         let line = self.state.doc.line_index(offset);
         let i = layered.block_index_for_line(line);
@@ -466,7 +472,11 @@ impl EditorView {
 
     /// Commit an open composition and notify plugins when keyboard focus leaves
     /// the editor.
-    pub(in crate::file_bench::engines::view) fn watch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::file_bench::engines::view) fn watch_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.blur.is_none() {
             self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
                 this.pointer.link_press = None;

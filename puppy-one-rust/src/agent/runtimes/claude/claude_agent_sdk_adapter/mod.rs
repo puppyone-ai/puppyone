@@ -29,21 +29,21 @@ use super::claude_prompt_input::{
     build_claude_user_message_content,
 };
 use super::claude_spawn::{ClaudeSpawnOptions, create_claude_spawn};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::application::agent_input_policy::requires_runtime_setup;
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AgentRuntimeAdapter, agent_provider_session_unavailable_error,
 };
 use crate::agent::runtime::agent_session_history_port::SessionHistoryPort;
 use crate::agent::runtime::native_persistence_reporter::NativePersistenceReporter;
+use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use crate::agent::security::authorized_project_instructions::{
     format_authorized_project_instructions, load_authorized_project_instructions,
 };
 #[cfg(test)]
 use crate::agent::security::authorized_workspace_reference_prompt::format_authorized_workspace_reference_prompt;
-use crate::agent::runtime::tasks::{CancelSignal, Canceller, SharedTask, shared};
 use crate::clock;
 use crate::platform::paths;
 use crate::text;

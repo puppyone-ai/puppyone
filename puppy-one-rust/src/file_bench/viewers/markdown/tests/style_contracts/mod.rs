@@ -10,14 +10,14 @@
 use super::blocks;
 use crate::{
     file_bench::{
-        viewers::markdown::{MarkdownExtension, SetLivePreview, style::MarkdownTheme},
         engines::text::state::{EditorState, StateEffect},
-        tokens::over,
         engines::view::{
             EditorView,
             decoration::Decorations,
             extension::{DecorateInput, EditorExtension},
         },
+        tokens::over,
+        viewers::markdown::{MarkdownExtension, SetLivePreview, style::MarkdownTheme},
     },
     typography::Scale,
 };

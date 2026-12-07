@@ -703,7 +703,8 @@ mod platform_input;
 use platform_input::PlatformInput;
 
 #[cfg(test)]
-mod tests;
+#[path = "form_input/tests.rs"]
+mod component_tests;
 
 // Kit owns the modal scope. Our form actions keep Tab navigation inside it,
 // including when Kit's text-area indentation action wins key dispatch.

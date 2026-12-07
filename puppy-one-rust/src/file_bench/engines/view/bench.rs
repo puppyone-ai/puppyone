@@ -2,15 +2,14 @@
 //! long document (`tools/bench-editor.py`).
 use super::{EditorView, bind_keys};
 use crate::bench::{self, Samples};
-use crate::file_bench::viewers::markdown::MarkdownExtension;
 use crate::file_bench::engines::text::selection::Selection;
+use crate::file_bench::viewers::markdown::MarkdownExtension;
 use crate::typography::Scale;
 use core::prelude::v1::test;
 use gpui::*;
 use std::time::Instant;
 
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn editor_frame_cost() {
     let text = bench::markdown(bench::sections());
     let mut app = bench::app();
@@ -99,7 +98,6 @@ fn run_ime_step(view: &Entity<EditorView>, cx: &mut VisualTestContext, step_in_c
 /// CPU cost of a single edit or caret frame (input dispatch through `Window::draw`)
 /// in the middle of a multi-section Markdown document (`TA-81`).
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn editor_edit_cost() {
     let sections = bench::sections();
     let steps = bench::edit_steps();
@@ -208,7 +206,6 @@ impl Render for CodeBenchHost {
 /// CE-30: single-keystroke adapter & frame cost on `160 KiB` (`sections = 1`) vs
 /// `16 MiB` (`sections = 100`) text/code files (`tools/bench-editor.py` `code_edit`).
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn code_edit_cost() {
     use crate::file_bench::{
         registry::{self, EditorDocument, SourceKind, SurfaceEvent, SurfaceInput, SurfaceRequest},
@@ -335,7 +332,6 @@ fn code_edit_cost() {
 /// T4 extreme-shape typing and arrow-key frame cost (`list_10k`,
 /// `single_line_100k`, `wide_table_200x2000`, `images_500`).
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn editor_stress_edit_cost() {
     let shape = bench::stress_shape();
     let steps = bench::edit_steps();

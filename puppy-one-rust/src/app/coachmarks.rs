@@ -414,7 +414,7 @@ pub(crate) fn overlay(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     fn inputs<'a>(local: Option<usize>, progress: Progress) -> Inputs<'a> {

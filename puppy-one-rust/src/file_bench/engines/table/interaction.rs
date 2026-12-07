@@ -435,7 +435,7 @@ impl Resizing {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use gpui::{point, px, size};
 

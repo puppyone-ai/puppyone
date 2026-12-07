@@ -1,7 +1,7 @@
 //! `runtimes/codex/codex-reference-input.mjs`: a turn's prompt and
 //! references as Codex `UserInput` items.
-use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js;
+use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::domain::agent_reference_error::{agent_reference_error, codes};
 use crate::agent::security::authorized_workspace_reference_prompt::{
     authorized_workspace_reference_path, format_authorized_workspace_reference_prompt,

@@ -535,7 +535,7 @@ impl CsvEditor {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{edge_velocity, snap, viewport_rows};
 
     /// `csvTableResizeControl.test.ts` with the product's geometry: outward

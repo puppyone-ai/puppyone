@@ -139,4 +139,5 @@ pub fn resolve_installation_now(
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "installation_host/tests.rs"]
+mod unit_tests;

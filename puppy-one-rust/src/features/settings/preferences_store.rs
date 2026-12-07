@@ -259,7 +259,7 @@ impl PreferencesStore {
     }
 }
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     fn flush(
@@ -453,6 +453,13 @@ mod tests {
         change(|p| p.sidebar_collapsed = false, cx);
         owner.read_with(cx, |o, _| assert_eq!(o.heard, vec![true, false]));
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
     /// `interfaceStyleFirstPaint`: `paints the persisted editor palette
     /// before React instead of flashing the warm fallback` — saved
     /// preferences are read before the store is made, so the launch window
@@ -536,6 +543,13 @@ mod tests {
                 .unwrap();
         assert_eq!(written["locale"], "ja");
     }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
     #[test]
     fn preferences_roundtrip_preserves_menu_placement_and_defaults_new_fields() {
         let mut p: Preferences =

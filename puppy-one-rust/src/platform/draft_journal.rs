@@ -504,7 +504,7 @@ fn sync_dir_best_effort(dir: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     fn sample_entry(

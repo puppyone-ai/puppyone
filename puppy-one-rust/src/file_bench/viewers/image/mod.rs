@@ -1130,7 +1130,9 @@ impl Render for ImagePreview {
 }
 
 #[cfg(test)]
-mod interaction_tests {
+#[path = "."]
+mod integration_tests {
+    mod tests;
     use super::*;
     use core::prelude::v1::test;
 
@@ -1282,6 +1284,3 @@ mod interaction_tests {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

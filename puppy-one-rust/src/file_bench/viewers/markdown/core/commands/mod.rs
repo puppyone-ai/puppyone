@@ -6,7 +6,8 @@ pub mod block_move;
 mod inline;
 mod keymap;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;
 
 pub use keymap::{Cx, FormatCommand, intercept, run_format};
 

@@ -13,7 +13,8 @@ mod chats;
 mod controller;
 mod history;
 #[cfg(test)]
-mod parity_tests;
+#[path = "parity_tests.rs"]
+mod integration_tests;
 mod picker;
 mod projection;
 mod session_port_adapter;

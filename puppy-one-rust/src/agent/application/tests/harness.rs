@@ -1,12 +1,12 @@
 //! `tests/support/agent/agentServiceHarness.mjs`: an AgentService over the
 //! Codex manifest with a scripted adapter and in-memory persistence.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::{
     AttachmentStore, Guard, HistoryCatalog, Logger, Pending, SessionCache,
 };
 use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
 use crate::agent::contract::js::Obj;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
 };

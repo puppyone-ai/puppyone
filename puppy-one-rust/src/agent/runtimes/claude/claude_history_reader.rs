@@ -52,7 +52,9 @@ pub async fn read_claude_history(
     workspace_root: &str,
     provider_session_id: Option<&str>,
 ) -> AgentResult<serde_json::Value> {
-    Ok(read_claude_history_typed(sdk, workspace_root, provider_session_id)
-        .await?
-        .to_value())
+    Ok(
+        read_claude_history_typed(sdk, workspace_root, provider_session_id)
+            .await?
+            .to_value(),
+    )
 }

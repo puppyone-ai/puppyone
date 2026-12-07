@@ -746,7 +746,7 @@ fn classify_fs_event(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use notify::{
         Event, EventKind,

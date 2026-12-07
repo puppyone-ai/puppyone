@@ -144,7 +144,7 @@ fn folder_label(path: Option<&Path>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

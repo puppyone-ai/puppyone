@@ -35,12 +35,12 @@ root = Path(__file__).resolve().parents[1]
 if platform.system() != 'Darwin':
     sys.exit('The frame benchmarks shape text with Core Text: macOS only.')
 all_surfaces = {
-    'editor': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_frame_cost', [int(s) for s in args.editor_sections.split(',') if s]),
-    'window': ('po-app', 'puppy-one-rust', 'app::dev::bench::window_frame_cost', [int(s) for s in args.sections.split(',') if s]),
-    'edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_edit_cost', [int(s) for s in args.edit_sections.split(',') if s]),
-    'stress': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::editor_stress_edit_cost', [s.strip() for s in args.stress_shapes.split(',') if s.strip()]),
-    'csv': ('po-file-bench', 'po_file_bench', 'file_bench::viewers::csv::bench::csv_table_cost', [int(s) for s in args.csv_shapes.split(',') if s]),
-    'code_edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::bench::code_edit_cost', [int(s) for s in args.code_sizes.split(',') if s]),
+    'editor': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::perf_bench_tests::editor_frame_cost', [int(s) for s in args.editor_sections.split(',') if s]),
+    'window': ('po-app', 'puppy-one-rust', 'app::dev::perf_bench_tests::window_frame_cost', [int(s) for s in args.sections.split(',') if s]),
+    'edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::perf_bench_tests::editor_edit_cost', [int(s) for s in args.edit_sections.split(',') if s]),
+    'stress': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::perf_bench_tests::editor_stress_edit_cost', [s.strip() for s in args.stress_shapes.split(',') if s.strip()]),
+    'csv': ('po-file-bench', 'po_file_bench', 'file_bench::viewers::csv::perf_bench_tests::csv_table_cost', [int(s) for s in args.csv_shapes.split(',') if s]),
+    'code_edit': ('po-file-bench', 'po_file_bench', 'file_bench::engines::view::perf_bench_tests::code_edit_cost', [int(s) for s in args.code_sizes.split(',') if s]),
 }
 selected = [s.strip() for s in args.surfaces.split(',') if s.strip()]
 for s in selected:
@@ -55,7 +55,7 @@ for s in selected:
 pkg_args = [arg for pkg in packages for arg in ('-p', pkg)]
 
 cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
-build = subprocess.run([cargo, 'test', '--release', '--locked', *pkg_args, '--no-run', '--message-format=json'],
+build = subprocess.run([cargo, 'test', '--release', '--locked', '--features', 'perf-bench', *pkg_args, '--no-run', '--message-format=json'],
                        cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 if build.returncode:
     sys.stderr.write(build.stderr)
@@ -145,7 +145,7 @@ while passes < max(args.repeat, 1):
         _, target, test, _ = all_surfaces[surface]
         env_key = 'PUPPYONE_BENCH_STRESS' if surface == 'stress' else 'PUPPYONE_BENCH_SECTIONS'
         run = subprocess.run(
-            [binaries[target], test, '--exact', '--ignored', '--nocapture', '--test-threads=1'],
+            [binaries[target], test, '--exact', '--nocapture', '--test-threads=1'],
             cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             env={**os.environ, env_key: str(sections)},
         )

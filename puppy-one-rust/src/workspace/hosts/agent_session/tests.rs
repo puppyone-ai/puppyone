@@ -10,7 +10,7 @@ use crate::agent::contract::session_port::{
 use crate::workspace::hosts::{
     files::{Folders, Grant},
     protocol::{Capability, Request},
-    ssh::{Authorities, Access, HostIdentity, HostSsh, new_key, public_line},
+    ssh::{Access, Authorities, HostIdentity, HostSsh, new_key, public_line},
 };
 use russh::keys::{
     PrivateKey, PublicKey,
@@ -230,7 +230,11 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("assets")).unwrap();
-    std::fs::write(root.join("assets/remote-preview.png"), b"\x89PNG\r\n\x1a\nDEMO").unwrap();
+    std::fs::write(
+        root.join("assets/remote-preview.png"),
+        b"\x89PNG\r\n\x1a\nDEMO",
+    )
+    .unwrap();
 
     let folders = Arc::new(TestFolders {
         root,
@@ -252,7 +256,12 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
         })
         .await
         .expect("read png over Channel 2");
-    assert!(!read["content_base64"].as_str().unwrap_or_default().is_empty());
+    assert!(
+        !read["content_base64"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
 
     // Channel 1: open `puppyone-agent-session` on the EXACT SAME SSH connection
     // and drive it through the unified `AgentSessionPort` trait!
@@ -424,7 +433,11 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     assert_eq!(caps.machine_kind, MachineKind::RemoteHost);
     assert!(caps.attachments.images);
     assert!(caps.supports_durable_cursor);
-    assert!(port.list_sessions(10).expect("empty session list").is_empty());
+    assert!(
+        port.list_sessions(10)
+            .expect("empty session list")
+            .is_empty()
+    );
 }
 
 struct StreamingHostExecutor {
@@ -564,7 +577,7 @@ impl HostAgentExecutor for StreamingHostExecutor {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_supports_mid_stream_stop()
-{
+ {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
         root: temp.path().canonicalize().unwrap(),
@@ -700,11 +713,12 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
 
     let port_ctrl = port.clone();
     let r2_id_ctrl = run2.id.clone();
-    let stopped_run =
-        tokio::task::spawn_blocking(move || port_ctrl.control(&r2_id_ctrl, SessionControlAction::Stop))
-            .await
-            .unwrap()
-            .expect("stop run");
+    let stopped_run = tokio::task::spawn_blocking(move || {
+        port_ctrl.control(&r2_id_ctrl, SessionControlAction::Stop)
+    })
+    .await
+    .unwrap()
+    .expect("stop run");
     assert_eq!(stopped_run.state, DurableRunState::Stopped);
 
     let stop_events = wait_stop.await.unwrap().expect("stop wakes long-poll");
@@ -791,8 +805,13 @@ fn workspace_fs_diff_discovers_shell_written_html_and_images_filters_code_and_de
     .unwrap();
 
     let after = WorkspaceArtifactSnapshot::capture(root);
-    let discovered = diff_turn_artifacts(&before, &after, "run-1", &std::collections::HashSet::new());
-    assert_eq!(discovered.len(), 2, "only HTML + PNG should surface, got {discovered:?}");
+    let discovered =
+        diff_turn_artifacts(&before, &after, "run-1", &std::collections::HashSet::new());
+    assert_eq!(
+        discovered.len(),
+        2,
+        "only HTML + PNG should surface, got {discovered:?}"
+    );
 
     let html = discovered
         .iter()
@@ -836,7 +855,12 @@ fn workspace_fs_diff_discovers_shell_written_html_and_images_filters_code_and_de
     )
     .unwrap();
     let after_turn2 = WorkspaceArtifactSnapshot::capture(root);
-    let turn2 = diff_turn_artifacts(&after, &after_turn2, "run-2", &std::collections::HashSet::new());
+    let turn2 = diff_turn_artifacts(
+        &after,
+        &after_turn2,
+        "run-2",
+        &std::collections::HashSet::new(),
+    );
     assert_eq!(turn2.len(), 1);
     assert_eq!(turn2[0].title.as_deref(), Some("二次加密 v2"));
     assert_ne!(turn2[0].content_revision, html.content_revision);

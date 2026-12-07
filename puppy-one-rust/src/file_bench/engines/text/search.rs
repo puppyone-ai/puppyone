@@ -50,7 +50,7 @@ pub fn find_all(text: &str, query: &str) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     #[test]
     fn literal_unicode_search_matches_current_ts() {
         let fixture: serde_json::Value =

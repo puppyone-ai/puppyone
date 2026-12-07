@@ -8,12 +8,12 @@
 //!   cleanly on `apply_external` without duplicating or dropping text.
 use super::{blocks, setup};
 use crate::file_bench::{
+    engines::text::{selection::Selection, state::EditorState},
+    engines::view::{EditorView, decoration::Block},
     viewers::markdown::core::{
         commands::block_move,
         syntax::{Syntax, block_boundaries::BlockBoundaries},
     },
-    engines::text::{selection::Selection, state::EditorState},
-    engines::view::{EditorView, decoration::Block},
 };
 use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext, px, size};
 

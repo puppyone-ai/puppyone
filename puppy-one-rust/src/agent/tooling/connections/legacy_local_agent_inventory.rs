@@ -260,7 +260,7 @@ fn executable(path: &Path) -> std::io::Result<bool> {
     crate::platform::fs::is_executable_file(path)
 }
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     #[test]
     fn catalog_is_alphabetical_and_built_in_comes_last() {

@@ -632,7 +632,7 @@ fn spawn_plain(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -724,12 +724,15 @@ mod tests {
         );
         assert!(agent_state_paths("shell").is_empty());
     }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
 
     /// On this computer's own sandbox: a command runs in the folder, and
     /// writing outside it or reading a credential is refused.
-    #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "requires macOS seatbelt; tools/verify-native-dependencies.py runs this explicitly"]
     fn a_command_in_the_seatbelt_stays_in_its_folder() {
         let mechanism = Mechanism::detect().expect("macOS seatbelt unavailable");
         let temp = tempfile::tempdir().unwrap();

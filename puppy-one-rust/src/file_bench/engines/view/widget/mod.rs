@@ -132,7 +132,10 @@ pub enum BlockLayout {
     Fixed { element: AnyElement, height: f32 },
     /// Local `(0, 0)` content subtree measured synchronously by the layout host
     /// at `(AvailableSpace::Definite(width), AvailableSpace::MinContent)`.
-    Auto { element: AnyElement, min_height: f32 },
+    Auto {
+        element: AnyElement,
+        min_height: f32,
+    },
 }
 
 impl BlockLayout {
@@ -256,7 +259,7 @@ pub fn render_line_embed_safely(embed: &dyn LineEmbed, cx: &mut WidgetCx) -> Opt
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{BlockId, BlockIdRegistry, WidgetState, WidgetStateStore};
     use crate::file_bench::engines::text::{buffer::Buffer, change::ChangeSet};
     use std::collections::HashSet;

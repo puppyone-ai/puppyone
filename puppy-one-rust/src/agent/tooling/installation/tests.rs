@@ -8,6 +8,7 @@ use super::executable_resolver::{
 };
 use super::installation_definition::NameSpec;
 use crate::agent::application::tests_support::run_local;
+use crate::agent::runtime::tasks::Canceller;
 use crate::agent::tooling::discovery::bounded_process_probe::{
     ProbeOptions, ProbeResult, run_bounded_process_probe,
 };
@@ -17,7 +18,6 @@ use crate::agent::tooling::discovery::command_environment::{
 use crate::agent::tooling::discovery::executable_discovery_port::{
     DiscoveryPortOptions, ExecutableDiscoveryPort, ReadEnvironment,
 };
-use crate::agent::runtime::tasks::Canceller;
 use core::prelude::v1::test;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

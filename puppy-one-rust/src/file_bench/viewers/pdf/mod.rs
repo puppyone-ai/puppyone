@@ -1680,7 +1680,7 @@ impl Render for PdfView {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::platform::pdf::{Bitmap, TextRun as PdfTextRun, TileBitmap};
     use core::prelude::v1::test;
@@ -1884,220 +1884,6 @@ mod tests {
             );
             assert_eq!(view.phase, Phase::Failed(Failure::Timeout));
             assert!(view.pages.is_empty() && view.sizes.is_empty());
-        });
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn pdf_workspace_source_uses_retained_authority_and_rechecks_revocation_before_opening() {
-        use std::io::Read;
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("workspace");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("a.pdf"), b"%PDF-1.7 admitted").unwrap();
-        let ws = crate::workspace::Workspace::open(&root).unwrap();
-        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
-        let pdf::Source::Reader(open) = pdf_source(resource.clone()) else {
-            panic!("Workspace PDF must use provider authority")
-        };
-        std::fs::rename(&root, temp.path().join("moved")).unwrap();
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("a.pdf"), b"%PDF-1.7 substituted").unwrap();
-        let mut reader = open().unwrap();
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes, b"%PDF-1.7 admitted");
-        let pdf::Source::Reader(open) = pdf_source(resource) else {
-            unreachable!()
-        };
-        ws.revoke();
-        assert!(matches!(open(), Err(Failure::Resource)));
-        assert!(reader.read(&mut [0; 1]).is_err());
-    }
-
-    #[gpui::test]
-    fn pdf_input_failures_never_reach_ready_and_keep_the_retry_control(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let (view, cx) = cx.add_window_view(|_, cx| PdfView::new("a.pdf".into(), cx));
-        for case in ["missing", "revoked", "oversized", "empty", "html", "mime"] {
-            let temp = tempfile::tempdir().unwrap();
-            let path = temp.path().join("a.pdf");
-            std::fs::write(&path, pdf::test_pdf()).unwrap();
-            let ws = crate::workspace::Workspace::open(temp.path()).unwrap();
-            let mut resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
-            match case {
-                "missing" => std::fs::remove_file(&path).unwrap(),
-                "revoked" => ws.revoke(),
-                "oversized" => std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&path)
-                    .unwrap()
-                    .set_len(crate::file_bench::registry::source_budget("a.pdf") + 1)
-                    .unwrap(),
-                "empty" => std::fs::write(&path, b"").unwrap(),
-                "html" => std::fs::write(&path, b"<html>error page</html>").unwrap(),
-                "mime" => {
-                    // This provider deliberately reports application/octet-stream,
-                    // even though its bytes contain a valid PDF.
-                    let provider = Arc::new(crate::workspace::testing::Resources::default());
-                    provider
-                        .bytes
-                        .lock()
-                        .unwrap()
-                        .insert("a.pdf".into(), pdf::test_pdf());
-                    resource = crate::workspace::Workspace::from_provider(provider)
-                        .unwrap()
-                        .resource(std::path::Path::new("a.pdf"))
-                        .unwrap();
-                }
-                _ => unreachable!(),
-            }
-            view.update(cx, |view, cx| view.load(Some(resource), cx));
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-            loop {
-                cx.run_until_parked();
-                if view.read_with(cx, |view, _| view.phase != Phase::Checking) {
-                    break;
-                }
-                assert!(std::time::Instant::now() < deadline, "{case}");
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            let expected = if case == "oversized" {
-                Failure::Limit
-            } else {
-                Failure::Resource
-            };
-            view.read_with(cx, |view, _| {
-                assert_eq!(view.phase, Phase::Failed(expected), "{case}");
-                assert!(view.pages.is_empty() && view.sizes.is_empty());
-            });
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-            });
-            assert!(cx.debug_bounds("pdf-retry").is_some(), "{case}");
-        }
-    }
-
-    #[gpui::test]
-    #[ignore = "requires PDFium; the PDF parity gate executes this explicitly"]
-    fn native_pdf_retry_click_requests_fresh_input_and_a_new_reader_can_render(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        assert!(pdf::library_path().is_some());
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("a.pdf"), pdf::test_pdf()).unwrap();
-        let ws = crate::workspace::Workspace::open(temp.path()).unwrap();
-        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PdfView::new("a.pdf".into(), cx);
-            view.resource = Some(resource.clone());
-            view.phase = Phase::Failed(Failure::Timeout);
-            view
-        });
-        let retries = Rc::new(Cell::new(0));
-        let count = retries.clone();
-        let subscription = cx.update(|_, cx| {
-            PdfSurface { view: view.clone() }.subscribe(
-                Rc::new(move |event, _| {
-                    if matches!(event, SurfaceEvent::RetryInput) {
-                        count.set(count.get() + 1);
-                    }
-                }),
-                cx,
-            )
-        });
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-        });
-        let retry = cx.debug_bounds("pdf-retry").unwrap();
-        cx.simulate_click(retry.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(retries.get(), 1);
-        cx.update(|_, cx| PdfSurface { view: view.clone() }.rebind_resource(&resource, cx));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-            });
-            if view.read_with(cx, |v, _| {
-                v.phase == Phase::Ready && v.pages.contains_key(&0)
-            }) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "fresh input did not render after Retry"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        drop(subscription);
-    }
-
-    #[gpui::test]
-    #[ignore = "requires PDFium; tools/verify-native-dependencies.py runs this explicitly"]
-    fn a_pdf_opens_fits_the_pane_and_renders_its_page(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        assert!(
-            pdf::library_path().is_some(),
-            "PDFium missing: run tools/fetch-pdfium.py"
-        );
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.pdf"), crate::platform::pdf::test_pdf()).unwrap();
-        let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
-        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PdfView::new("a.pdf".into(), cx);
-            view.load(Some(resource), cx);
-            view
-        });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            cx.run_until_parked();
-            cx.update(|w, cx| {
-                w.draw(cx).clear(cx);
-            });
-            if view.read_with(cx, |v, _| {
-                v.phase == Phase::Ready && v.pages.contains_key(&0)
-            }) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the page never rendered"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        view.read_with(cx, |v, _| {
-            assert_eq!(v.sizes.len(), 1);
-            assert!((v.effective_zoom() - 1.).abs() < 0.01 || v.effective_zoom() < 1.);
-        });
-        let before = view.read_with(cx, |v, _| v.generation);
-        view.update(cx, |v, cx| v.step_zoom(1, cx));
-        view.read_with(cx, |v, _| assert_eq!(v.generation, before + 1));
-    }
-
-    #[gpui::test]
-    fn a_non_pdf_reports_the_resource_failure_with_retry(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.pdf"), b"not a pdf").unwrap();
-        let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
-        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PdfView::new("a.pdf".into(), cx);
-            view.load(Some(resource), cx);
-            view
-        });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while view.read_with(cx, |v, _| v.phase == Phase::Checking) {
-            cx.run_until_parked();
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        view.read_with(cx, |v, _| {
-            assert_eq!(v.phase, Phase::Failed(Failure::Resource))
         });
     }
 
@@ -2379,5 +2165,229 @@ mod tests {
             v.activate_link(&links[1].target, cx);
         });
         assert_eq!(cx.opened_url().as_deref(), Some("https://puppyone.ai/docs"));
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[cfg(unix)]
+    #[test]
+    fn pdf_workspace_source_uses_retained_authority_and_rechecks_revocation_before_opening() {
+        use std::io::Read;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("workspace");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a.pdf"), b"%PDF-1.7 admitted").unwrap();
+        let ws = crate::workspace::Workspace::open(&root).unwrap();
+        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
+        let pdf::Source::Reader(open) = pdf_source(resource.clone()) else {
+            panic!("Workspace PDF must use provider authority")
+        };
+        std::fs::rename(&root, temp.path().join("moved")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a.pdf"), b"%PDF-1.7 substituted").unwrap();
+        let mut reader = open().unwrap();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"%PDF-1.7 admitted");
+        let pdf::Source::Reader(open) = pdf_source(resource) else {
+            unreachable!()
+        };
+        ws.revoke();
+        assert!(matches!(open(), Err(Failure::Resource)));
+        assert!(reader.read(&mut [0; 1]).is_err());
+    }
+
+    #[gpui::test]
+    fn pdf_input_failures_never_reach_ready_and_keep_the_retry_control(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|_, cx| PdfView::new("a.pdf".into(), cx));
+        for case in ["missing", "revoked", "oversized", "empty", "html", "mime"] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("a.pdf");
+            std::fs::write(&path, pdf::test_pdf()).unwrap();
+            let ws = crate::workspace::Workspace::open(temp.path()).unwrap();
+            let mut resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
+            match case {
+                "missing" => std::fs::remove_file(&path).unwrap(),
+                "revoked" => ws.revoke(),
+                "oversized" => std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_len(crate::file_bench::registry::source_budget("a.pdf") + 1)
+                    .unwrap(),
+                "empty" => std::fs::write(&path, b"").unwrap(),
+                "html" => std::fs::write(&path, b"<html>error page</html>").unwrap(),
+                "mime" => {
+                    // This provider deliberately reports application/octet-stream,
+                    // even though its bytes contain a valid PDF.
+                    let provider = Arc::new(crate::workspace::testing::Resources::default());
+                    provider
+                        .bytes
+                        .lock()
+                        .unwrap()
+                        .insert("a.pdf".into(), pdf::test_pdf());
+                    resource = crate::workspace::Workspace::from_provider(provider)
+                        .unwrap()
+                        .resource(std::path::Path::new("a.pdf"))
+                        .unwrap();
+                }
+                _ => unreachable!(),
+            }
+            view.update(cx, |view, cx| view.load(Some(resource), cx));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| view.phase != Phase::Checking) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "{case}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let expected = if case == "oversized" {
+                Failure::Limit
+            } else {
+                Failure::Resource
+            };
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.phase, Phase::Failed(expected), "{case}");
+                assert!(view.pages.is_empty() && view.sizes.is_empty());
+            });
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            assert!(cx.debug_bounds("pdf-retry").is_some(), "{case}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_non_pdf_reports_the_resource_failure_with_retry(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.pdf"), b"not a pdf").unwrap();
+        let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = PdfView::new("a.pdf".into(), cx);
+            view.load(Some(resource), cx);
+            view
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while view.read_with(cx, |v, _| v.phase == Phase::Checking) {
+            cx.run_until_parked();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.phase, Phase::Failed(Failure::Resource))
+        });
+    }
+}
+
+#[cfg(all(test, feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn native_pdf_retry_click_requests_fresh_input_and_a_new_reader_can_render(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        assert!(pdf::library_path().is_some());
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("a.pdf"), pdf::test_pdf()).unwrap();
+        let ws = crate::workspace::Workspace::open(temp.path()).unwrap();
+        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = PdfView::new("a.pdf".into(), cx);
+            view.resource = Some(resource.clone());
+            view.phase = Phase::Failed(Failure::Timeout);
+            view
+        });
+        let retries = Rc::new(Cell::new(0));
+        let count = retries.clone();
+        let subscription = cx.update(|_, cx| {
+            PdfSurface { view: view.clone() }.subscribe(
+                Rc::new(move |event, _| {
+                    if matches!(event, SurfaceEvent::RetryInput) {
+                        count.set(count.get() + 1);
+                    }
+                }),
+                cx,
+            )
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let retry = cx.debug_bounds("pdf-retry").unwrap();
+        cx.simulate_click(retry.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(retries.get(), 1);
+        cx.update(|_, cx| PdfSurface { view: view.clone() }.rebind_resource(&resource, cx));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            if view.read_with(cx, |v, _| {
+                v.phase == Phase::Ready && v.pages.contains_key(&0)
+            }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "fresh input did not render after Retry"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        drop(subscription);
+    }
+
+    #[gpui::test]
+    fn a_pdf_opens_fits_the_pane_and_renders_its_page(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        assert!(
+            pdf::library_path().is_some(),
+            "PDFium missing: run tools/fetch-pdfium.py"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.pdf"), crate::platform::pdf::test_pdf()).unwrap();
+        let ws = crate::workspace::Workspace::open(dir.path()).unwrap();
+        let resource = ws.resource(std::path::Path::new("a.pdf")).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = PdfView::new("a.pdf".into(), cx);
+            view.load(Some(resource), cx);
+            view
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+            });
+            if view.read_with(cx, |v, _| {
+                v.phase == Phase::Ready && v.pages.contains_key(&0)
+            }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the page never rendered"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.sizes.len(), 1);
+            assert!((v.effective_zoom() - 1.).abs() < 0.01 || v.effective_zoom() < 1.);
+        });
+        let before = view.read_with(cx, |v, _| v.generation);
+        view.update(cx, |v, cx| v.step_zoom(1, cx));
+        view.read_with(cx, |v, _| assert_eq!(v.generation, before + 1));
     }
 }

@@ -313,7 +313,7 @@ pub(super) fn save_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use russh::keys::signature::Verifier as _;
 

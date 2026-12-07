@@ -14,13 +14,9 @@ pub mod installer;
 pub mod policy;
 mod preferences;
 pub use preferences::{read_automatic_download, write_automatic_download};
-#[cfg(test)]
-mod configuration_tests;
 #[cfg(target_os = "macos")]
 pub mod prepared;
 pub mod state;
-#[cfg(test)]
-mod transport_tests;
 
 use super::build_identity::{Channel, Identity};
 use state::Progress;
@@ -425,7 +421,10 @@ pub fn cache_path(name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
+    mod configuration_tests;
+    mod transport_tests;
     use super::*;
     use core::prelude::v1::test;
 

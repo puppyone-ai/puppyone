@@ -81,7 +81,7 @@ pub(super) fn header(value: &str) -> (String, String) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn git_c_quoted_paths_decode_utf8_octal_and_control_characters_without_loss() {

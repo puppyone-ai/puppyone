@@ -221,7 +221,7 @@ fn search(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use serde_json::json;
     #[test]
@@ -249,8 +249,13 @@ mod tests {
     fn bash_tool_runs_in_workspace_across_platforms() {
         let d = tempfile::tempdir().unwrap();
         let cancel = AtomicBool::new(false);
-        let output = execute(d.path(), "bash", &json!({"command": "echo puppyone-ok"}), &cancel)
-            .expect("cross-platform shell command succeeds");
+        let output = execute(
+            d.path(),
+            "bash",
+            &json!({"command": "echo puppyone-ok"}),
+            &cancel,
+        )
+        .expect("cross-platform shell command succeeds");
         assert!(
             output.contains("puppyone-ok"),
             "unexpected shell output: {output:?}"

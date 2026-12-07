@@ -330,7 +330,7 @@ fn ease(t: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn layout_changes_animate_from_where_elements_are_drawn() {

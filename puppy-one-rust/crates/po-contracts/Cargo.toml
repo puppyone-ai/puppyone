@@ -25,3 +25,4 @@ tempfile = "3"
 [features]
 # Test doubles and snapshots for the dependent crates' tests.
 test-support = []
+perf-bench = []

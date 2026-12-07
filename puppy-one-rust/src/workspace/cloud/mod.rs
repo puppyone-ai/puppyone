@@ -21,6 +21,9 @@ mod mutations;
 pub mod open_link;
 pub mod opening;
 pub use agent_compute_api as personal_agent;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod presence;
 pub mod pricing;
 pub mod publish;
@@ -28,8 +31,6 @@ pub mod recovery;
 pub mod repository;
 pub mod sandbox;
 pub mod services;
-#[cfg(test)]
-mod tests;
 mod wake_gate;
 use super::{Workspace, contracts::*, ports::*};
 use crate::{

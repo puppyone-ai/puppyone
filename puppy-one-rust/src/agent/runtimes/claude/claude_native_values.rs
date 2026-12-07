@@ -1,7 +1,7 @@
 //! `runtimes/claude/claude-native-values.mjs`: bounded projections of the
 //! Agent SDK's native catalog values.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::clock;
 use crate::text;

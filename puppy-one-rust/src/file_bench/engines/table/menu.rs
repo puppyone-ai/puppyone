@@ -477,7 +477,7 @@ pub fn sections(target: Target, extras: Extras) -> Vec<Vec<Item>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui::TestAppContext;

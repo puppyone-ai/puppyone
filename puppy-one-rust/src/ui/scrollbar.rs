@@ -43,7 +43,7 @@ pub fn handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Sc
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use gpui::{
         Context, InteractiveElement as _, IntoElement, Render, StatefulInteractiveElement as _,

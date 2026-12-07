@@ -613,11 +613,11 @@ fn inline_media_cache() -> &'static Mutex<ByteBudgetLru<String, Option<CachedIma
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn sample_png_bytes() -> Vec<u8> {
+    pub(super) fn sample_png_bytes() -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([0x24, 0x88, 0xEE, 0xFF]));
         let mut out = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
@@ -766,6 +766,12 @@ mod tests {
         assert_eq!(decoded.image.frame_count(), 2);
         assert_eq!(decoded.bytes, 2 * 4 * 4 * 4);
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use super::unit_tests::sample_png_bytes;
 
     #[test]
     fn workspace_media_source_reads_via_abstract_workspace_provider() {

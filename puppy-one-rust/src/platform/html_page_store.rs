@@ -90,7 +90,7 @@ pub fn set_page_storage(base: &Path, page: &Path, entries: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     #[test]

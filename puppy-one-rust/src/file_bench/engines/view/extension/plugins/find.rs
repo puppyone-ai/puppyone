@@ -280,7 +280,7 @@ impl ViewPlugin for FindPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::text::{
         change::ChangeSet,

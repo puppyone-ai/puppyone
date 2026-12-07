@@ -166,22 +166,18 @@ fn handshake(id: &str) {
 // Separate libtest cases ensure an unavailable runtime cannot prevent the
 // other installed runtimes from producing their own acceptance evidence.
 #[test]
-#[ignore = "requires an installed and authenticated Codex CLI; no inference"]
 fn live_codex_handshake() {
     handshake("codex");
 }
 #[test]
-#[ignore = "requires an installed and authenticated Claude CLI; no inference"]
 fn live_claude_handshake() {
     handshake("claude");
 }
 #[test]
-#[ignore = "requires an installed and authenticated Cursor CLI; no inference"]
 fn live_cursor_handshake() {
     handshake("cursor");
 }
 #[test]
-#[ignore = "requires an installed and authenticated Pi CLI; no inference"]
 fn live_pi_handshake() {
     handshake("pi");
 }
@@ -247,22 +243,18 @@ fn roundtrip(id: &str) {
     });
 }
 #[test]
-#[ignore = "real authenticated Codex inference, resume and interruption"]
 fn live_codex_roundtrip_resume_and_stop() {
     roundtrip("codex");
 }
 #[test]
-#[ignore = "real authenticated Claude inference, resume and interruption"]
 fn live_claude_stream_and_resume() {
     roundtrip("claude");
 }
 #[test]
-#[ignore = "real authenticated Cursor inference, resume and interruption"]
 fn live_cursor_stream_and_resume() {
     roundtrip("cursor");
 }
 #[test]
-#[ignore = "real authenticated Pi inference, resume and interruption"]
 fn live_pi_stream_and_resume() {
     roundtrip("pi");
 }

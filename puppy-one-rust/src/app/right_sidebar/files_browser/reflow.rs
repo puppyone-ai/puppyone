@@ -357,7 +357,7 @@ fn push_merged_term(terms: &mut Vec<BlendTerm>, next: BlendTerm) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn approx(a: f32, b: f32) {

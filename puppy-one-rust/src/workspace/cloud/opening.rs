@@ -342,9 +342,8 @@ pub(super) fn wake(
 ) -> Woken {
     let project = runtime.project_id.as_str();
     let same = |row: &model::Runtime| row.id == runtime.id && row.generation == runtime.generation;
-    let read = |method: Method, wait: bool| {
-        request(broker, binding, cancel, project, method, wait, None)
-    };
+    let read =
+        |method: Method, wait: bool| request(broker, binding, cancel, project, method, wait, None);
     let workspace = |mut value: serde_json::Value| {
         if value["workspace"].is_null() {
             Err(Woken::Replaced)
@@ -518,7 +517,10 @@ fn attempt(
             } else {
                 Some(super::wake_gate::acquire(&binding, project, &scope).map_err(Failure::auth)?)
             };
-            if matches!(wake_slot, Some(super::wake_gate::WakeSlot::JoinedReady { .. })) {
+            if matches!(
+                wake_slot,
+                Some(super::wake_gate::WakeSlot::JoinedReady { .. })
+            ) {
                 let mut ready =
                     request(&broker, &binding, &scope, project, Method::GET, false, None)?;
                 let ready_entries = take_entries(&mut ready);
@@ -559,7 +561,15 @@ fn attempt(
             // Exactly one POST. Retries begin with GET so a running server is
             // not woken a second time.
             let mut row = decode(
-                request(&broker, &binding, &scope, project, Method::POST, false, None)?,
+                request(
+                    &broker,
+                    &binding,
+                    &scope,
+                    project,
+                    Method::POST,
+                    false,
+                    None,
+                )?,
                 project,
             )?;
             stage_progress(boot_stage(&row));
@@ -611,7 +621,8 @@ fn attempt(
                     if !phase_changed {
                         // Older servers may ignore wait_seconds. Poll at most once
                         // per second and remain responsive to cancellation.
-                        while started.elapsed() < Duration::from_secs(1) && Instant::now() < deadline
+                        while started.elapsed() < Duration::from_secs(1)
+                            && Instant::now() < deadline
                         {
                             scope.check().map_err(Failure::auth)?;
                             std::thread::sleep(Duration::from_millis(20));
@@ -641,7 +652,7 @@ fn attempt(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{Failure, Recovery};
     use crate::cloud::auth::Error;
 

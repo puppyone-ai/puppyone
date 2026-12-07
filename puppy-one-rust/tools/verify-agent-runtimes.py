@@ -5,19 +5,19 @@ import os
 import tempfile
 from test_runner import run_gate
 
-NATIVE = 'agent::runtimes::puppyone_agent::native_kernel::tests::'
-LIVE = 'agent::runtimes::live_tests::'
+NATIVE = 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::'
+LIVE = 'agent::runtimes::e2e_live_tests::'
 CHECKS = {
-    'puppyone-native': ('po-agent', NATIVE + 'native_puppyone_http_approval_resume_stop_and_binding'),
-    'handshake-codex': ('po-agent', LIVE + 'live_codex_handshake'),
-    'handshake-claude': ('po-agent', LIVE + 'live_claude_handshake'),
-    'handshake-cursor': ('po-agent', LIVE + 'live_cursor_handshake'),
-    'handshake-pi': ('po-agent', LIVE + 'live_pi_handshake'),
-    'pty': ('po-platform', 'platform::terminal::tests::real_pty_input_resize_and_cleanup'),
-    'codex': ('po-agent', LIVE + 'live_codex_roundtrip_resume_and_stop'),
-    'claude': ('po-agent', LIVE + 'live_claude_stream_and_resume'),
-    'cursor': ('po-agent', LIVE + 'live_cursor_stream_and_resume'),
-    'pi': ('po-agent', LIVE + 'live_pi_stream_and_resume'),
+    'puppyone-native': ('po-agent', NATIVE + 'native_puppyone_http_approval_resume_stop_and_binding', ['native-probes']),
+    'handshake-codex': ('po-agent', LIVE + 'live_codex_handshake', ['live-tests']),
+    'handshake-claude': ('po-agent', LIVE + 'live_claude_handshake', ['live-tests']),
+    'handshake-cursor': ('po-agent', LIVE + 'live_cursor_handshake', ['live-tests']),
+    'handshake-pi': ('po-agent', LIVE + 'live_pi_handshake', ['live-tests']),
+    'pty': ('po-platform', 'platform::terminal::e2e_native_tests::real_pty_input_resize_and_cleanup', ['native-probes']),
+    'codex': ('po-agent', LIVE + 'live_codex_roundtrip_resume_and_stop', ['live-tests']),
+    'claude': ('po-agent', LIVE + 'live_claude_stream_and_resume', ['live-tests']),
+    'cursor': ('po-agent', LIVE + 'live_cursor_stream_and_resume', ['live-tests']),
+    'pi': ('po-agent', LIVE + 'live_pi_stream_and_resume', ['live-tests']),
 }
 INFERENCE = ('codex', 'claude', 'cursor', 'pi')
 HANDSHAKES = [f'handshake-{runtime}' for runtime in INFERENCE]
@@ -46,7 +46,7 @@ if __name__ == '__main__':
         env = dict(os.environ, PUPPYONE_RUST_DATA_DIR=data,
                    PUPPYONE_LIVE_INFERENCE='1' if args.live else '0')
         report = run_gate('agent-runtime-verification', [
-            {'name': name, 'package': CHECKS[name][0], 'test': CHECKS[name][1]} for name in scope
+            {'name': name, 'package': CHECKS[name][0], 'test': CHECKS[name][1], 'features': CHECKS[name][2]} for name in scope
         ], env=env, metadata={
             'liveInference': args.live, 'scope': scope,
             'sessionModels': {runtime: os.environ.get(f'PUPPYONE_LIVE_{runtime.upper()}_MODEL', 'runtime default') for runtime in INFERENCE if runtime in scope},

@@ -1,9 +1,9 @@
 //! Table media must use the same document capabilities and native inline renderer.
 use super::setup_with_focus;
 use crate::file_bench::{
-    viewers::markdown::SetAssets,
-    registry::DocumentAssets,
     engines::view::{decoration::Block, extension::config_transaction},
+    registry::DocumentAssets,
+    viewers::markdown::SetAssets,
 };
 use gpui::{Modifiers, TestAppContext};
 use std::{
@@ -291,6 +291,11 @@ fn native_link_clicks_honor_policy_and_drag_cancellation_in_tables_and_prose(
 fn panicking_inline_content_hooks_discard_partial_output_and_preserve_healthy_media() {
     use crate::{
         file_bench::{
+            engines::text::state::EditorState,
+            engines::view::{
+                decoration::InlineImage,
+                extension::{DecorateInput, EditorExtension},
+            },
             viewers::markdown::{
                 MarkdownExtension,
                 core::{
@@ -298,11 +303,6 @@ fn panicking_inline_content_hooks_discard_partial_output_and_preserve_healthy_me
                     features::{Features, MarkdownFeature},
                 },
                 features::{image, table},
-            },
-            engines::text::state::EditorState,
-            engines::view::{
-                decoration::InlineImage,
-                extension::{DecorateInput, EditorExtension},
             },
         },
         typography::Scale,

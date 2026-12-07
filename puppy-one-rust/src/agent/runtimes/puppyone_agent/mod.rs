@@ -1,3 +1,6 @@
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod model_connection_binding;
 pub mod model_connection_verifier;
 pub mod native_kernel;
@@ -12,8 +15,6 @@ pub mod puppyone_agent_kernel;
 pub mod puppyone_agent_public_identity;
 pub mod puppyone_agent_runtime_definition;
 pub mod wire;
-#[cfg(test)]
-mod tests;
 pub use crate::agent::model_connections::configuration;
 pub(crate) mod model_client;
 mod tools;
@@ -63,7 +64,7 @@ pub async fn verify(
 }
 
 #[cfg(test)]
-mod verify_tests {
+mod unit_tests {
     use super::*;
     use std::io::{Read, Write};
 

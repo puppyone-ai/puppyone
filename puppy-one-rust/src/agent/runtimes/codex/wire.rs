@@ -170,7 +170,7 @@ impl CodexThreadWire {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::codex_events::{
         normalize_codex_notification_typed, read_codex_user_message_text, summarize_file_changes,
     };

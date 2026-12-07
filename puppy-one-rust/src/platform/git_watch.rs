@@ -78,7 +78,7 @@ pub fn watch(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::git::git;
     use core::prelude::v1::test;

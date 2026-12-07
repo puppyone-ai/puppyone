@@ -516,7 +516,7 @@ impl ResourceWatchPort for DeviceFolder {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::testing::{ACCOUNT, DEVICE, FOLDER, fake};
     use super::*;
     use std::time::Duration;

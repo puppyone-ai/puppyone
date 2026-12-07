@@ -18,7 +18,8 @@ mod item;
 mod local_bridge;
 mod presentation;
 #[cfg(test)]
-mod tests;
+#[path = "tests/mod.rs"]
+mod integration_tests;
 mod ui;
 
 use gpui::{App, KeyBinding, actions};

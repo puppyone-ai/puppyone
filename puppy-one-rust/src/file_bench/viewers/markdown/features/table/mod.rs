@@ -23,7 +23,8 @@ pub mod plan;
 pub mod scroll;
 pub mod style;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 pub mod viewport;
 #[cfg(test)]
 pub(crate) mod widget;

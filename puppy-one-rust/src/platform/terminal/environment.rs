@@ -197,7 +197,9 @@ pub(super) fn prepend_paths(environment: &mut Environment, entries: &[String], p
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "environment/tests.rs"]
+mod unit_tests;
 
 #[cfg(all(test, target_os = "macos"))]
-mod pty_tests;
+#[path = "environment/pty_tests.rs"]
+mod integration_tests;

@@ -450,7 +450,7 @@ pub fn labels(history: &History) -> HashMap<String, Vec<Label>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

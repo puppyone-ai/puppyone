@@ -391,7 +391,7 @@ pub fn parse_video_size(value: &str) -> Option<(u32, Option<u32>)> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

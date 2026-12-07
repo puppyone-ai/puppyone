@@ -58,4 +58,3 @@ impl WidgetStateStore {
         self.states.is_empty()
     }
 }
-

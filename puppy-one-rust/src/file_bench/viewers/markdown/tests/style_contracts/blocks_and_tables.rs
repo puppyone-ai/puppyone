@@ -8,14 +8,6 @@
 use super::{ALL_SCALES, ALL_THEMES, all_variants, displayed, settle};
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            MarkdownExtension, SetAssets, SetDialect,
-            features::{code_block::highlight, mermaid},
-            shared::widgets::source_toggle::toggle_left,
-            style::MarkdownTheme,
-            tests::{setup, setup_with_focus},
-        },
-        registry::DocumentAssets,
         engines::table::{
             controls::{
                 PLUS_HORIZONTAL_STROKE, PLUS_VERTICAL_STROKE, RAIL, grip_size, grip_visual_size,
@@ -24,8 +16,16 @@ use crate::{
             style::EditableTableStyle,
         },
         engines::text::selection::Selection,
-        tokens::Tokens,
         engines::view::extension::config_transaction,
+        registry::DocumentAssets,
+        tokens::Tokens,
+        viewers::markdown::{
+            MarkdownExtension, SetAssets, SetDialect,
+            features::{code_block::highlight, mermaid},
+            shared::widgets::source_toggle::toggle_left,
+            style::MarkdownTheme,
+            tests::{setup, setup_with_focus},
+        },
     },
     formats::markdown::MarkdownDialect,
     render_service::{self, Rendered},
@@ -840,7 +840,14 @@ fn t3_26_markdown_and_csv_share_pixel_centered_structure_rail_controls(cx: &mut 
     };
     let csv = {
         let (_view, visual) = cx.add_window_view(|_, cx| {
-            crate::file_bench::viewers::csv::CsvEditor::new("", "t.csv", "a,b\n1,2\n", true, Scale::Medium, cx)
+            crate::file_bench::viewers::csv::CsvEditor::new(
+                "",
+                "t.csv",
+                "a,b\n1,2\n",
+                true,
+                Scale::Medium,
+                cx,
+            )
         });
         visual.simulate_resize(size(px(1000.), px(700.)));
         for _ in 0..3 {

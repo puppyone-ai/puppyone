@@ -2008,7 +2008,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     });
 
     // 2. Open Settings → Experimental Features and choose the ADE View.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_on = cx
@@ -2050,7 +2050,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     );
 
     // 3. Re-open Settings → Experimental Features and choose the IDE View -> back to Files shell.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_off = cx
@@ -3502,13 +3502,13 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
         "Vertical split renders two stacked minimap cells: {top_pane:?} vs {bottom_pane:?}"
     );
 
-    // 3. Switch via Settings → Experimental Features → Left Sidebar Features to Scheme A (Badge).
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    // 3. Switch via Settings → Appearance → ADE sidebar to Scheme A (Badge).
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let badge_seg = cx
         .debug_bounds("experimental-left-sidebar-card-mark-badge")
-        .expect("Badge option painted under Left Sidebar Features");
+        .expect("Badge option painted under Appearance › ADE sidebar");
     cx.simulate_click(badge_seg.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
@@ -3557,7 +3557,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     );
 
     // 4. Switch back to Scheme D (Minimap) via Settings → Experimental Features.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let minimap_seg = cx
@@ -4616,7 +4616,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let switch_layout =
         |view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str| {
-            view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+            view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
             cx.run_until_parked();
             draw(cx);
             let seg = cx.debug_bounds(selector).expect("layout button");
@@ -4707,12 +4707,12 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
 
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let switch_layout = |view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str| {
-        view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
         cx.run_until_parked();
         draw(cx);
         let seg = cx
             .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("expected experimental layout button `{selector}`"));
+            .unwrap_or_else(|| panic!("expected the ADE sidebar layout button `{selector}` on Appearance"));
         cx.simulate_click(seg.center(), Modifiers::none());
         cx.run_until_parked();
         command(view, cx, Command::Escape);
@@ -5334,7 +5334,9 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     draw(cx);
 
     // 1. Before `create_project` returns a project id, a creating placeholder
-    //    appears in ComputerGrid with loading badge and clicking it does not switch machines.
+    //    appears in ComputerGrid as a 32×32 square (never a stretched rectangle)
+    //    with a corner spinner badge; clicking it immediately opens the live
+    //    boot status dialog without entering the machine.
     view.update(cx, |s, cx| {
         let catalog = s.cloud.read(cx).catalog.clone();
         catalog.update(cx, |c, cx| {
@@ -5354,11 +5356,16 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     assert!(
         cx.debug_bounds("agent-sidebar-grid-creating-__creating__")
             .is_some(),
-        "placeholder creating badge renders in ComputerGrid before project_id arrives"
+        "placeholder creating spinner disc renders on the square in ComputerGrid"
     );
     let placeholder_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-__creating__")
-        .expect("placeholder creating pill renders in ComputerGrid");
+        .expect("placeholder creating square renders in ComputerGrid");
+    assert!(
+        (placeholder_tile.size.width - px(32.)).abs() < px(0.5)
+            && (placeholder_tile.size.height - px(32.)).abs() < px(0.5),
+        "ComputerGrid creating tile MUST stay a 32×32 square (never a rectangle): {placeholder_tile:?}"
+    );
     cx.simulate_click(placeholder_tile.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
@@ -5366,13 +5373,32 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         assert_eq!(
             s.agent.sessions.read(cx).active_machine(),
             Machine::Local,
-            "clicking placeholder creating pill must not enter the creating machine"
+            "clicking creating square must not enter the creating machine"
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+        assert_eq!(
+            s.top_dialog(cx).as_deref(),
+            Some("NewCloudMachine"),
+            "clicking creating square immediately pops open its live status dialog"
+        );
+    });
+    assert!(
+        cx.debug_bounds("ade-new-machine-boot-steps").is_some(),
+        "status popup shows the live boot progress steps"
+    );
+    let keep_working = cx
+        .debug_bounds("ade-new-machine-keep-working")
+        .expect("Keep working button in creating status popup");
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx), None, "Keep working dismisses status popup");
     });
 
-    // 2. Once `create_project` binds to `project-a`, it stays locked across
-    //    Grid View, Default Tree, MachineSections, Rail View, and Place Menu.
+    // 2. Once `create_project` binds to `project-a`, it stays a 32×32 square in
+    //    Grid View and opens the live status dialog (without entering the machine)
+    //    across Grid View, Default Tree, MachineSections, Rail View, and Place Menu.
     view.update(cx, |s, cx| {
         let catalog = s.cloud.read(cx).catalog.clone();
         catalog.update(cx, |c, cx| {
@@ -5383,11 +5409,24 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     assert!(
         cx.debug_bounds("agent-sidebar-grid-creating-project-a")
             .is_some(),
-        "creating badge renders on bound Cloud Machine in ComputerGrid"
+        "creating LED renders on bound Cloud Machine in ComputerGrid"
+    );
+    let led_bounds = cx
+        .debug_bounds("agent-sidebar-tile-led-creating-grid-project-a")
+        .expect("creating machine uses compact colored LED dot (not a corner spinner)");
+    assert!(
+        (led_bounds.size.width - px(10.)).abs() < px(0.5)
+            && (led_bounds.size.height - px(10.)).abs() < px(0.5),
+        "tile corner status LED must be a crisp 10×10 indicator dot: {led_bounds:?}"
     );
     let grid_creating_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-project-a")
-        .expect("bound creating pill in ComputerGrid");
+        .expect("bound creating square in ComputerGrid");
+    assert!(
+        (grid_creating_tile.size.width - px(32.)).abs() < px(0.5)
+            && (grid_creating_tile.size.height - px(32.)).abs() < px(0.5),
+        "bound ComputerGrid creating tile MUST stay a 32×32 square: {grid_creating_tile:?}"
+    );
     cx.simulate_click(grid_creating_tile.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
@@ -5398,9 +5437,18 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             "clicking creating machine in ComputerGrid must not enter it"
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+        assert_eq!(
+            s.top_dialog(cx).as_deref(),
+            Some("NewCloudMachine"),
+            "clicking bound creating square pops open its live status dialog"
+        );
     });
+    let keep_working = cx.debug_bounds("ade-new-machine-keep-working").unwrap();
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
 
-    // Default Tree sidebar view: shows creating heading + badge, blocks clicks.
+    // Default Tree sidebar view: shows creating heading + badge, clicking pops status dialog.
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -5428,9 +5476,18 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             "clicking creating machine in Default sidebar must not enter it"
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+        assert_eq!(
+            s.top_dialog(cx).as_deref(),
+            Some("NewCloudMachine"),
+            "clicking creating machine in Default sidebar pops open status dialog"
+        );
     });
+    let keep_working = cx.debug_bounds("ade-new-machine-keep-working").unwrap();
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
 
-    // MachineSections sidebar view: shows creating heading + badge, blocks clicks.
+    // MachineSections sidebar view: shows creating heading + badge, clicking pops status dialog.
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -5457,9 +5514,14 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             Machine::Local,
             "clicking creating machine in MachineSections sidebar must not enter it"
         );
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
     });
+    let keep_working = cx.debug_bounds("ade-new-machine-keep-working").unwrap();
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
 
-    // ComputerRail view: shows creating corner spinner disc, blocks clicks.
+    // ComputerRail view: shows creating corner spinner disc, clicking pops status dialog.
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -5486,9 +5548,14 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             Machine::Local,
             "clicking creating machine in ComputerRail must not enter it"
         );
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
     });
+    let keep_working = cx.debug_bounds("ade-new-machine-keep-working").unwrap();
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
 
-    // Place menu: clicking creating cloud machine row does not switch target.
+    // Place menu: clicking creating cloud machine row closes menu and pops status dialog.
     let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
     cx.simulate_click(trigger.center(), Modifiers::none());
     draw(cx);
@@ -5505,9 +5572,11 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             "clicking creating machine in Place Menu must not enter it"
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
     });
-    // Close the place menu before returning to ComputerGrid.
-    cx.simulate_keystrokes("escape");
+    let keep_working = cx.debug_bounds("ade-new-machine-keep-working").unwrap();
+    cx.simulate_click(keep_working.center(), Modifiers::none());
+    cx.run_until_parked();
     draw(cx);
 
     // 3. Once provisioning finishes (`clear_creating`), the creating state

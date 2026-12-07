@@ -71,7 +71,7 @@ pub fn quote_windows_batch_argument(value: &str) -> AgentResult<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

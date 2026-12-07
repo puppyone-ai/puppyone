@@ -465,11 +465,15 @@ impl RenderOnce for UpdateButton {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "."]
+mod component_tests {
     use super::*;
     use crate::platform::git::{Change, Snapshot};
     use core::prelude::v1::test;
     use gpui::TestAppContext;
+
+    #[path = "header_update_tests.rs"]
+    mod update_tests;
 
     #[gpui::test]
     fn titlebar_counts_logical_files_once_and_keeps_remote_directions_separate(
@@ -519,7 +523,3 @@ mod tests {
         });
     }
 }
-
-#[cfg(test)]
-#[path = "header_update_tests.rs"]
-mod update_tests;

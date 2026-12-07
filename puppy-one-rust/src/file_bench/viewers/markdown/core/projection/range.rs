@@ -218,7 +218,7 @@ pub fn reveal_required_byte(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

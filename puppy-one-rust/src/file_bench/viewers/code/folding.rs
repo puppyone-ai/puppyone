@@ -213,7 +213,7 @@ fn indent_fold_ranges(doc: &Buffer, tab_size: usize) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

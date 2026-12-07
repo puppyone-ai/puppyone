@@ -418,7 +418,7 @@ fn content_stamp(content: &str) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use serde_json::json;
 
@@ -486,6 +486,24 @@ mod tests {
         );
         assert_eq!(navigation_href("a%2Fb.md", None), None);
     }
+
+    #[test]
+    fn the_scripts_keep_the_page_text_out_of_their_own() {
+        let mut storage = serde_json::Map::new();
+        storage.insert("k".into(), json!("</script><script>alert(1)"));
+        let script = folder_script("Notes</script>", &storage);
+        assert_eq!(script.matches("</script>").count(), 1);
+        assert!(script.contains("showDirectoryPicker"));
+        assert!(link_script(Some("puppyone-preview://local/a.html")).contains("'link'"));
+        assert!(OFFLINE_HEADER.contains("connect-src 'none'"));
+        assert!(OFFLINE_HEADER.ends_with("sandbox allow-scripts allow-forms allow-modals"));
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_folder_answers_inside_itself_and_refuses_a_stale_write() {
@@ -558,17 +576,5 @@ mod tests {
             folder.handle(&json!({ "op": "delete" })).unwrap_err().name,
             "NotSupportedError"
         );
-    }
-
-    #[test]
-    fn the_scripts_keep_the_page_text_out_of_their_own() {
-        let mut storage = serde_json::Map::new();
-        storage.insert("k".into(), json!("</script><script>alert(1)"));
-        let script = folder_script("Notes</script>", &storage);
-        assert_eq!(script.matches("</script>").count(), 1);
-        assert!(script.contains("showDirectoryPicker"));
-        assert!(link_script(Some("puppyone-preview://local/a.html")).contains("'link'"));
-        assert!(OFFLINE_HEADER.contains("connect-src 'none'"));
-        assert!(OFFLINE_HEADER.ends_with("sandbox allow-scripts allow-forms allow-modals"));
     }
 }

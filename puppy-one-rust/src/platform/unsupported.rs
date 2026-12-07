@@ -87,7 +87,7 @@ impl fmt::Display for Unsupported {
 impl std::error::Error for Unsupported {}
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

@@ -315,10 +315,7 @@ pub trait AgentRuntimeAdapter {
             let raw = self.bootstrap_session(request.to_value()).await?;
             Ok(SessionBootstrapResult {
                 inspection: raw.get("inspection").cloned().unwrap_or(Value::Null),
-                provider_session: raw
-                    .get("providerSession")
-                    .filter(|p| !p.is_null())
-                    .cloned(),
+                provider_session: raw.get("providerSession").filter(|p| !p.is_null()).cloned(),
             })
         })
     }
@@ -397,7 +394,7 @@ pub fn assert_agent_runtime_inspection(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::dto::EventPayload;
     use core::prelude::v1::test;

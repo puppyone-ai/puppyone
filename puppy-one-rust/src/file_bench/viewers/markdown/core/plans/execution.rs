@@ -132,7 +132,7 @@ pub const CODE_HIGHLIGHT_SEGMENT_LIMIT: usize = 2048 / 2;
 pub const HTML_FLOW_MAX_SIBLINGS: usize = 512;
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

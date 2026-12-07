@@ -510,7 +510,7 @@ pub fn validate(raw: &Value) -> Result<PackManifest, Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

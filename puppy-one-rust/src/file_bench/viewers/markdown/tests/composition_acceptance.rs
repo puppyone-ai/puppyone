@@ -4,6 +4,8 @@
 use super::setup;
 use crate::{
     file_bench::{
+        engines::text::buffer::Buffer,
+        engines::view::decoration::Block,
         viewers::markdown::{
             MarkdownExtension,
             composition::{FEATURES, MDX_FEATURES},
@@ -15,8 +17,6 @@ use crate::{
             },
             style::MarkdownTheme,
         },
-        engines::text::buffer::Buffer,
-        engines::view::decoration::Block,
     },
     typography::Scale,
 };
@@ -85,7 +85,9 @@ fn block_constructs_compile_to_their_features_widget() {
                     assets: None,
                     references: None,
                     state: &state,
-                    inline_preview: Some(&crate::file_bench::viewers::markdown::composition::preview::PREVIEW),
+                    inline_preview: Some(
+                        &crate::file_bench::viewers::markdown::composition::preview::PREVIEW,
+                    ),
                 };
                 features::find(FEATURES, embed.feature)
                     .and_then(|f| f.block_widget(embed, &factory))
@@ -145,7 +147,10 @@ fn an_image_owning_its_line_is_block_media(cx: &mut TestAppContext) {
     let text = "  ![wide](assets/wide.png)  \n\nBefore ![icon](assets/icon.png) after\n\n![authored alt](assets/from-plan.png \"Plan title\")";
     let (view, cx) = setup(cx, text);
     view.update_in(cx, |v, _, cx| {
-        v.set_selection(crate::file_bench::engines::text::selection::Selection::cursor(30), cx)
+        v.set_selection(
+            crate::file_bench::engines::text::selection::Selection::cursor(30),
+            cx,
+        )
     });
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
@@ -278,7 +283,12 @@ fn dialect_reconfiguration_uses_one_composition_and_invalidates_derived_plans() 
         })
         .blocks
         .iter()
-        .any(|b| matches!(b, crate::file_bench::engines::view::decoration::Block::Widget { .. }))
+        .any(|b| {
+            matches!(
+                b,
+                crate::file_bench::engines::view::decoration::Block::Widget { .. }
+            )
+        })
     };
     assert!(decorate(&mut markdown));
     assert!(!markdown.set_dialect(MarkdownDialect::OpenKnowledgeMdx));

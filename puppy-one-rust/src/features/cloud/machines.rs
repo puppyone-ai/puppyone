@@ -114,7 +114,7 @@ mod cache {
     }
 
     #[cfg(test)]
-    mod tests {
+    mod integration_tests {
         use super::*;
         use core::prelude::v1::test;
 
@@ -347,7 +347,7 @@ impl CloudMachines {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::{CloudMachine, CloudMachines, cache};
     use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
     use gpui::{AppContext as _, TestAppContext};

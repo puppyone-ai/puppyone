@@ -494,7 +494,7 @@ impl<T: Clone> Flights<T> {
 const READ_ATTEMPTS: usize = 8;
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::{path::Path, sync::mpsc, thread};
 

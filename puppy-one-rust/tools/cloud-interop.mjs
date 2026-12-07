@@ -75,8 +75,8 @@ if (process.argv[2] !== '--host') {
   await desktop.call('connect',{accountId:owner.accountId,deviceId});
   const deadline=Date.now()+30000;
   while ((await desktop.call('status')).state!=='online') {assert(Date.now()<deadline,'TS Host did not go online');await delay(200);}
-  const name='workspace::hosts::acceptance::a_folder_a_typescript_host_shares_opens_here';
-  const {stdout,stderr}=await promisify(execFile)(binary,[name,'--exact','--ignored','--nocapture','--test-threads=1'],{env:{...process.env,ACCEPT_INTEROP_FOLDER:shared.folderId},timeout:300000,maxBuffer:2*1024*1024});
+  const name='workspace::hosts::e2e_live_tests::a_folder_a_typescript_host_shares_opens_here';
+  const {stdout,stderr}=await promisify(execFile)(binary,[name,'--exact','--nocapture','--test-threads=1'],{env:{...process.env,ACCEPT_INTEROP_FOLDER:shared.folderId},timeout:300000,maxBuffer:2*1024*1024});
   assert(stdout.includes(`test ${name} ... ok`),stdout+stderr);assert(stdout.includes('1 passed; 0 failed; 0 ignored;'),stdout);
   assert.equal(await fs.readFile(path.join(folderRoot,'note.md'),'utf8'),'written by the Rust access side\n');
   console.log(JSON.stringify({ok:true,direction:'TS Host to Rust access',checks:['real-production-host','cloud-tunnel','ssh','list','read','write','readback','conflict','traversal','unconsented-git']}));

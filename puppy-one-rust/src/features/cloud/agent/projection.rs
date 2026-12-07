@@ -291,7 +291,7 @@ pub fn project_cloud_agent_runs_with_context(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -1,6 +1,9 @@
 //! TS history-status acceptance through the real virtualized transcript.
+#[path = "tests/scroll_compositing.rs"]
 mod scroll_compositing;
+#[path = "tests/selection.rs"]
 mod selection;
+#[path = "tests/streaming.rs"]
 mod streaming;
 
 use super::*;

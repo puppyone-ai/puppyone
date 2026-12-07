@@ -381,7 +381,7 @@ pub(crate) fn run_document_pages_probe() {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     /// The render service's hosts are dropped with its thread-local storage

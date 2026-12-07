@@ -170,7 +170,7 @@ impl MarkdownFeature for CalloutFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::model::collect_callouts;
     use crate::file_bench::{viewers::markdown::core::syntax::Syntax, engines::text::buffer::Buffer};
     use core::prelude::v1::test;

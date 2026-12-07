@@ -361,7 +361,7 @@ pub fn apply(table: &Table, operation: Operation, row: usize, column: usize) -> 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::{
         viewers::markdown::features::table::model::{Cell, Row, table_block},

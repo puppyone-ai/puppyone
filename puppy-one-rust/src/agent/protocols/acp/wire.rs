@@ -217,7 +217,7 @@ impl AcpPromptUsage {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::acp_event_normalizer::{AcpEventNormalizer, normalize_acp_prompt_usage};
     use super::super::acp_history_replay::AcpHistoryReplay;
     use super::*;

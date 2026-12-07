@@ -1,8 +1,8 @@
 //! `tests/unit/agent/sessions/desktop-agent.session-ui-state.test.ts`.
+use crate::features::chat_session::{AgentTimelineScrollAnchor, AgentViewportGeometry};
 use crate::features::desktop_agent::application::session_ui_state_store::{
     SessionUiPatch, SessionUiStateStore,
 };
-use crate::features::chat_session::{AgentTimelineScrollAnchor, AgentViewportGeometry};
 
 fn draft(text: &str) -> SessionUiPatch {
     SessionUiPatch {

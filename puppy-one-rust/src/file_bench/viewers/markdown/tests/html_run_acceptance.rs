@@ -5,16 +5,6 @@
 //! table cells, and as its exact source once the caret touches it.
 use super::{setup, setup_with_focus};
 use crate::file_bench::{
-    viewers::markdown::{
-        SetAssets,
-        composition::FEATURES,
-        core::{
-            plans::{self, Presentation},
-            syntax::{Kind, Syntax},
-        },
-        features::html::run,
-    },
-    registry::DocumentAssets,
     engines::text::{
         buffer::Buffer,
         change::ChangeSet,
@@ -25,6 +15,16 @@ use crate::file_bench::{
         EditorView,
         decoration::MarkStyle,
         extension::{SetAppearance, SetReadOnly, config_transaction},
+    },
+    registry::DocumentAssets,
+    viewers::markdown::{
+        SetAssets,
+        composition::FEATURES,
+        core::{
+            plans::{self, Presentation},
+            syntax::{Kind, Syntax},
+        },
+        features::html::run,
     },
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -220,7 +220,9 @@ fn readme_download_cards_draw_as_linked_theme_pictures(cx: &mut TestAppContext) 
         .find(|e| e.kind == Kind::HtmlRun)
         .unwrap();
     let nodes = run::admit(run_el.text.as_deref().unwrap()).unwrap();
-    let crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(a) = &nodes[0] else {
+    let crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(a) =
+        &nodes[0]
+    else {
         panic!("{nodes:?}")
     };
     assert_eq!((a.tag.as_str(), a.attribute("href")), ("a", Some(LINK)));
@@ -379,8 +381,12 @@ fn html_blocks_on_marker_lines_draw_as_block_runs(cx: &mut TestAppContext) {
         let shown_text: String = nodes
             .iter()
             .map(|n| match n {
-                crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(e) => e.text(),
-                crate::file_bench::viewers::markdown::features::html::sanitize::Node::Text(t) => t.clone(),
+                crate::file_bench::viewers::markdown::features::html::sanitize::Node::Element(
+                    e,
+                ) => e.text(),
+                crate::file_bench::viewers::markdown::features::html::sanitize::Node::Text(t) => {
+                    t.clone()
+                }
             })
             .collect();
         assert_eq!(shown_text, text, "{source}");
@@ -884,7 +890,9 @@ fn a_raw_html_image_edits_through_its_revealed_source(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_single_line_html_video_draws_through_the_media_path(cx: &mut TestAppContext) {
     let source = "<video autoplay src=\"assets/demo.mp4\" poster=\"assets/poster.png\"><source src=\"assets/fallback.webm\" type=\"video/webm\"></video>";
-    use crate::file_bench::viewers::markdown::{platform::brokers::embed, shared::media::MediaKind};
+    use crate::file_bench::viewers::markdown::{
+        platform::brokers::embed, shared::media::MediaKind,
+    };
     assert_eq!(run_ranges(source), vec![0..source.len()]);
     let _ = embed::take_requested();
     let (view, visual, _) = mount(cx, source, true);
@@ -906,7 +914,9 @@ fn a_single_line_html_video_draws_through_the_media_path(cx: &mut TestAppContext
 /// audio and draws as a player in the text.
 #[gpui::test]
 fn audio_in_a_sentence_resolves_through_the_media_path_as_audio(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::{platform::brokers::embed, shared::media::MediaKind};
+    use crate::file_bench::viewers::markdown::{
+        platform::brokers::embed, shared::media::MediaKind,
+    };
     let _ = embed::take_requested();
     let (view, visual, _) = mount(cx, "tail <audio src=\"a.mp3\" controls></audio>", true);
     assert_eq!(runs(&view, visual), 1);
@@ -1023,17 +1033,14 @@ fn line_embed_preserves_anchor_block_id_across_prefix_edits(cx: &mut TestAppCont
     let (view, visual, _) = mount(cx, &source, true);
     let find_embed_id = |visual: &mut VisualTestContext| {
         view.read_with(visual, |v, _| {
-            v.decorations()
-                .blocks
-                .iter()
-                .find_map(|b| match b {
-                    crate::file_bench::engines::view::decoration::Block::Line { style, .. }
-                        if style.embed.is_some() =>
-                    {
-                        b.block_id()
-                    }
-                    _ => None,
-                })
+            v.decorations().blocks.iter().find_map(|b| match b {
+                crate::file_bench::engines::view::decoration::Block::Line { style, .. }
+                    if style.embed.is_some() =>
+                {
+                    b.block_id()
+                }
+                _ => None,
+            })
         })
     };
     let id_before = find_embed_id(visual).expect("RunEmbed must carry a registry BlockId");

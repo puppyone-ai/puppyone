@@ -7,17 +7,17 @@
 //! document's media policy allows.
 use super::setup_with_focus;
 use crate::file_bench::{
+    engines::view::{
+        EditorView,
+        extension::{SetReadOnly, config_transaction},
+    },
+    registry::DocumentAssets,
     viewers::markdown::{
         SetAssets,
         features::html::{
             sanitize::{Element, Node},
             structure::{self, Parsed},
         },
-    },
-    registry::DocumentAssets,
-    engines::view::{
-        EditorView,
-        extension::{SetReadOnly, config_transaction},
     },
 };
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext};

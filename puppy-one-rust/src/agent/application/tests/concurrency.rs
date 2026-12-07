@@ -2,8 +2,8 @@
 use super::harness::{
     Harness, HarnessOptions, create_sender, create_service_harness, run, run_paused, settle,
 };
-use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::ports::{AttachmentStore, Pending};
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::runtime::sender::Sender;
 use core::prelude::v1::test;
 use serde_json::{Value, json};

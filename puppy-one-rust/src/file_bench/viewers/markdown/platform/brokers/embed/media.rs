@@ -391,7 +391,7 @@ fn sweep_media(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

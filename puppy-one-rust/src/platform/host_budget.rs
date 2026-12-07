@@ -443,7 +443,7 @@ fn spawn_monitor(budget: Weak<Budget>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

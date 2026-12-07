@@ -1378,7 +1378,7 @@ fn static_mime(path: &Path) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

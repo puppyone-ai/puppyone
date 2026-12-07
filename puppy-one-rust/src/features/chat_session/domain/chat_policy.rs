@@ -251,7 +251,7 @@ pub fn default_chat_view_model(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::dto::{RuntimeInspection, SessionMetadata};
     use core::prelude::v1::test;

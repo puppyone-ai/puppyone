@@ -319,7 +319,7 @@ pub fn can_open(reference: &Reference) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn kind(raw: &str) -> String {

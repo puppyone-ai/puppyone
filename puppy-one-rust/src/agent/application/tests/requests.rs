@@ -1,20 +1,18 @@
 //! `tests/integration/agent/security/electron.agent-ipc-authorization.test.mjs`
 //! and `tests/integration/agent/references/electron.agent-reference-ipc.test.mjs`:
 //! the request entry authorizes roots and references before the service.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_requests::{AgentRequestService, AgentRequests};
 use crate::agent::application::ports::Pending;
 use crate::agent::application::tests_support::run_local;
+use crate::agent::contract::operation_error::read_agent_operation_failure;
+use crate::agent::contract::protocol::{AgentOperation, AgentRequest, CreateSession};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::sender::Sender;
+use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
 use crate::agent::tooling::connections::local_agent_inventory::{
     LocalAgentInventoryOptions, create_local_agent_inventory,
 };
 use crate::agent::tooling::connections::tools::local_agent_tool_registry::LocalAgentToolDescriptor;
-use crate::agent::contract::operation_error::read_agent_operation_failure;
-use crate::agent::contract::protocol::{AgentOperation, AgentRequest, CreateSession};
-use crate::agent::storage::agent_attachment_store::{
-    AgentAttachmentStore, AttachmentStoreOptions,
-};
-use crate::agent::runtime::sender::Sender;
 use crate::clock;
 use base64::Engine;
 use core::prelude::v1::test;

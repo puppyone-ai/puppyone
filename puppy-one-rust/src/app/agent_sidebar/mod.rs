@@ -73,6 +73,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     NewThread,
     /// Opens ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
     NewCloudMachine,
+    /// Brings the live provisioning status sheet for the currently creating
+    /// Cloud Machine to the foreground without entering the machine.
+    ShowCreatingMachineStatus,
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
     DeleteCloudMachine { project_id: String, name: String },

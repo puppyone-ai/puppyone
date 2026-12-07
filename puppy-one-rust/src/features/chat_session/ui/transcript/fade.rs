@@ -61,7 +61,7 @@ pub(super) fn top_fade(offset_y: f32, max_y: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::top_fade;
     use core::prelude::v1::test;
 

@@ -1155,4 +1155,5 @@ impl ExplorerSession {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "session/tests.rs"]
+mod integration_tests;

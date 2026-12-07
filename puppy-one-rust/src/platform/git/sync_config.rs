@@ -128,4 +128,4 @@ pub(super) fn pull_args(root: &Path, cancel: &AtomicBool) -> Result<Vec<String>,
 
 #[cfg(test)]
 #[path = "sync_config_tests.rs"]
-mod tests;
+mod integration_tests;

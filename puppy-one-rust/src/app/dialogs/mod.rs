@@ -20,7 +20,8 @@ mod create_entry;
 pub(super) mod question;
 mod rename;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 
 use super::Command;
 use crate::features::create_new::CreateEntryDialog;

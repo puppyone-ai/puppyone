@@ -772,7 +772,7 @@ pub(crate) fn has_in_flight_for_tests(request: &Request) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

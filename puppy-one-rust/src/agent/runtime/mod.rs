@@ -14,8 +14,13 @@ pub mod sender;
 pub mod tasks;
 
 #[cfg(test)]
-mod tests;
+#[path = "."]
+mod unit_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-#[path = "tests/history_discovery.rs"]
-mod history_discovery_tests;
+    mod tests;
+
+    #[path = "tests/history_discovery.rs"]
+    mod history_discovery_tests;
+}

@@ -139,7 +139,7 @@ pub(crate) fn notify_native_mouse_down(window: u64, pos: (f32, f32)) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::web_host::{HostEngine, HostState};
     use core::prelude::v1::test;

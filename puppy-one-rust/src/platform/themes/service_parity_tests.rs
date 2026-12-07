@@ -266,11 +266,11 @@ fn a_coordinated_single_css_theme_loads_across_its_surfaces() {
     // `firstPaint`: each mode's canvas.
     let [light, dark] = theme.application.clone().unwrap();
     assert_eq!(
-        super::super::palette::project(&light, false)["canvas"],
+        super::super::super::palette::project(&light, false)["canvas"],
         "#f4f8f5"
     );
     assert_eq!(
-        super::super::palette::project(&dark, true)["canvas"],
+        super::super::super::palette::project(&dark, true)["canvas"],
         "#102019"
     );
     assert!(declared(&theme.markdown, "--po-md-content-color").contains(&"#d4e2dc".to_owned()));

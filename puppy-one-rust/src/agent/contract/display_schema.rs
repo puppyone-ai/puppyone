@@ -516,7 +516,7 @@ fn assert_safe_json(value: &Value) -> Contract<()> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::display_state::create_empty_agent_display;
     use core::prelude::v1::test;

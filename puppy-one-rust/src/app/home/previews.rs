@@ -163,7 +163,7 @@ pub fn from_cached(items: &[CachedFilePreview]) -> Vec<ProjectAssetPreview> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

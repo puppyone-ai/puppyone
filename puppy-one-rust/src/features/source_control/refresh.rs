@@ -271,7 +271,7 @@ pub(super) fn repository_absent(error: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

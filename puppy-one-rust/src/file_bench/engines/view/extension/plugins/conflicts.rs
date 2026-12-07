@@ -242,7 +242,8 @@ impl ViewPlugin for ConflictBannerPlugin {
     }
 
     fn on_applied(&mut self, applied: &Applied, state: &EditorState) {
-        if applied.is_annotation(crate::file_bench::engines::text::state::Annotation::INPUT_COMPOSE) {
+        if applied.is_annotation(crate::file_bench::engines::text::state::Annotation::INPUT_COMPOSE)
+        {
             return;
         }
         let prev_key = (state.revision.wrapping_sub(1), applied.before_doc.len());
@@ -478,7 +479,7 @@ impl ViewPlugin for ConflictBannerPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     const DOC: &str = "a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\nb\n<<<<<<<\nx\n=======\ny\n>>>>>>>\nc";

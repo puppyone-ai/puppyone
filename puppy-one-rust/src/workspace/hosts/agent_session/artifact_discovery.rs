@@ -163,11 +163,8 @@ pub fn diff_turn_artifacts(
         .collect();
 
     // Newest modified first, then deterministic path ordering.
-    changed.sort_by(|(pa, sa), (pb, sb)| {
-        sb.modified_ns
-            .cmp(&sa.modified_ns)
-            .then_with(|| pa.cmp(pb))
-    });
+    changed
+        .sort_by(|(pa, sa), (pb, sb)| sb.modified_ns.cmp(&sa.modified_ns).then_with(|| pa.cmp(pb)));
     changed.truncate(MAX_DISCOVERED_ARTIFACTS);
 
     let mut artifacts = Vec::with_capacity(changed.len());

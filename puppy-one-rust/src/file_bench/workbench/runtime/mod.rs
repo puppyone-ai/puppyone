@@ -24,7 +24,8 @@ mod poll;
 mod retention;
 pub use drops::StateMut;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 pub type SlotId = u64;
 /// A workbench pane whose file could not be read ([`Runtime::read_failure`]).
 #[derive(Clone, Debug, PartialEq, Eq)]

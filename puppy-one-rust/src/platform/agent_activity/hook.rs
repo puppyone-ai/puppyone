@@ -119,7 +119,7 @@ pub(super) fn send(endpoint: &str, frame: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::collections::HashMap;

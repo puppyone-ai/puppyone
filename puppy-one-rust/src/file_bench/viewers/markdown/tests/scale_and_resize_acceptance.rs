@@ -10,12 +10,6 @@
 //!   without panics or stuck selection.
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            MarkdownExtension,
-            composition::FEATURES,
-            core::syntax::Syntax,
-            tests::{blocks, setup},
-        },
         engines::text::{
             buffer::Buffer,
             change::ChangeSet,
@@ -23,6 +17,12 @@ use crate::{
             state::{Transaction, UserEvent},
         },
         engines::view::{EditorView, bind_keys},
+        viewers::markdown::{
+            MarkdownExtension,
+            composition::FEATURES,
+            core::syntax::Syntax,
+            tests::{blocks, setup},
+        },
     },
     typography::Scale,
 };

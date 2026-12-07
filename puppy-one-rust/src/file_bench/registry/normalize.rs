@@ -72,7 +72,7 @@ pub fn format_json(text: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

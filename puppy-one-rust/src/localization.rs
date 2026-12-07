@@ -61,6 +61,7 @@ fn native() -> &'static Value {
             PUPPY_TWO_AGENT_VIEW_MESSAGES,
             SPACE_LIVERY_MESSAGES,
             ADE_FILES_BROWSER_MESSAGES,
+            SETTINGS_LAYOUT_MESSAGES,
         ] {
             let extra: Value = serde_json::from_str(raw).expect("native extension catalogs");
             let extra_obj = extra.as_object().unwrap();
@@ -81,6 +82,32 @@ fn native() -> &'static Value {
         data
     })
 }
+
+/// Settings' directory, Agents first (`settings-ade-first/v1.2.html`): its
+/// group headings, the short names of its first rows, and Appearance's two
+/// view groups.
+const SETTINGS_LAYOUT_MESSAGES: &str = r#"{
+  "en": {
+    "settings.nav.agents": "Agents",
+    "settings.nav.models": "Models",
+    "settings.nav.computers": "Computers",
+    "settings.nav.app": "App",
+    "settings.nav.filesGit": "Files & Git",
+    "settings.nav.files": "Files",
+    "settings.appearance.adeSidebar": "ADE sidebar",
+    "settings.appearance.ideWindow": "IDE window"
+  },
+  "zh-Hans": {
+    "settings.nav.agents": "Agent",
+    "settings.nav.models": "模型",
+    "settings.nav.computers": "电脑",
+    "settings.nav.app": "应用",
+    "settings.nav.filesGit": "文件与 Git",
+    "settings.nav.files": "文件",
+    "settings.appearance.adeSidebar": "ADE 侧栏",
+    "settings.appearance.ideWindow": "IDE 窗口"
+  }
+}"#;
 
 /// Localized copy for the ADE View right-sidebar Finder-style 3-view `Files` browser.
 const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
@@ -3412,7 +3439,7 @@ fn month_day_in(code: &str, year: Option<i32>, month: u32, day: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     /// `fixtures/ui/number-format-oracle.json`: Intl itself, in every
     /// product language.
     #[test]
@@ -3725,46 +3752,6 @@ mod tests {
         })
         .join()
         .unwrap();
-    }
-    /// Every message the native code names literally exists somewhere: in a
-    /// product catalog, the asset projection, or the native catalog. A key
-    /// the product dropped shows as itself, so it fails here instead.
-    #[test]
-    fn every_literal_message_key_resolves() {
-        let pattern = regex::Regex::new(
-            r#"\b(?:t|tr|tf)\(\s*"([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+)""#,
-        )
-        .unwrap();
-        let known = |key: &str| {
-            data()["catalogs"]["en"][key].is_string() || native()["catalogs"]["en"][key].is_string()
-        };
-        let mut missing = Vec::new();
-        let mut dirs = vec![std::path::PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../src"
-        ))];
-        while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    dirs.push(path);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    let source = std::fs::read_to_string(&path).unwrap();
-                    for found in pattern.captures_iter(&source) {
-                        let key = &found[1];
-                        if !known(key) {
-                            missing.push(format!("{}: {key}", path.display()));
-                        }
-                    }
-                }
-            }
-        }
-        missing.sort();
-        assert!(
-            missing.is_empty(),
-            "unknown message keys:\n{}",
-            missing.join("\n")
-        );
     }
     #[test]
     fn sign_in_explainer_messages_resolve_in_every_product_locale() {
@@ -4124,12 +4111,60 @@ mod tests {
                 if code.starts_with("zh") {
                     for term in forbidden_zh {
                         assert!(
-                            !value.to_ascii_lowercase().contains(&term.to_ascii_lowercase()),
+                            !value
+                                .to_ascii_lowercase()
+                                .contains(&term.to_ascii_lowercase()),
                             "Chinese copy for {key} ({code}) contains forbidden term {term}: {value}"
                         );
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+
+    /// Every message the native code names literally exists somewhere: in a
+    /// product catalog, the asset projection, or the native catalog. A key
+    /// the product dropped shows as itself, so it fails here instead.
+    #[test]
+    fn every_literal_message_key_resolves() {
+        let pattern = regex::Regex::new(
+            r#"\b(?:t|tr|tf)\(\s*"([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+)""#,
+        )
+        .unwrap();
+        let known = |key: &str| {
+            data()["catalogs"]["en"][key].is_string() || native()["catalogs"]["en"][key].is_string()
+        };
+        let mut missing = Vec::new();
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../src"
+        ))];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    for found in pattern.captures_iter(&source) {
+                        let key = &found[1];
+                        if !known(key) {
+                            missing.push(format!("{}: {key}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        missing.sort();
+        assert!(
+            missing.is_empty(),
+            "unknown message keys:\n{}",
+            missing.join("\n")
+        );
     }
 }

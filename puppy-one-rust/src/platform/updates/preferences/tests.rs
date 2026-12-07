@@ -126,8 +126,12 @@ fn absent_directory_is_not_a_valid_persistence_destination() {
     const CHILD: &str = "PUPPYONE_UPDATE_EMPTY_PATH_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let dir = tempfile::tempdir().unwrap();
+        let child_test = format!(
+            "{}::absent_directory_is_not_a_valid_persistence_destination",
+            module_path!().split_once("::").unwrap().1
+        );
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "platform::updates::preferences::tests::absent_directory_is_not_a_valid_persistence_destination", "--nocapture"])
+            .args(["--exact", child_test.as_str(), "--nocapture"])
             .env(CHILD, "1")
             .current_dir(dir.path())
             .output().unwrap();
@@ -137,6 +141,7 @@ fn absent_directory_is_not_a_valid_persistence_destination() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
         return;
     }

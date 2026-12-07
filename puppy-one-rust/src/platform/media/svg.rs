@@ -174,7 +174,7 @@ pub fn decode_svg_for_viewer(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

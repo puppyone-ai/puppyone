@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 
 #[cfg(test)]
 #[path = "command_environment_tests.rs"]
-mod tests;
+mod unit_tests;
 
 /// A process environment (`{ NAME: value }`).
 pub type EnvMap = BTreeMap<String, String>;

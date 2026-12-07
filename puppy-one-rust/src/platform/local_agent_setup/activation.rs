@@ -1047,7 +1047,11 @@ fn parse_snapshot(value: &Value) -> Option<Vec<Operation>> {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "activation"]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-mod journal_tests;
+    mod journal_tests;
+    mod tests;
+}

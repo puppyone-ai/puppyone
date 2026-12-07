@@ -203,7 +203,7 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::find;
 
     #[test]

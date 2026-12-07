@@ -96,6 +96,7 @@ pub(in crate::app) enum HomeEvent {
         attempt: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     OpenCloud(String),
+    ShowCreatingMachineStatus,
     OpenDevice(crate::workspace::cloud::catalog::RemoteFolder, String),
     OpenCreated {
         path: PathBuf,
@@ -482,6 +483,7 @@ impl Homepage {
 
     fn open_cloud(&mut self, project: String, cx: &mut Context<Self>) {
         if self.catalog.read(cx).is_creating(&project) {
+            cx.emit(HomeEvent::ShowCreatingMachineStatus);
             return;
         }
         cx.emit(HomeEvent::OpenCloud(project));

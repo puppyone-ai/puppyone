@@ -232,7 +232,7 @@ pub fn fixture(level: Level, eligible: bool, notice_required: bool) -> Snapshot 
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     use fixture as snapshot;

@@ -311,11 +311,10 @@ fn transcode_with(
 }
 
 #[cfg(test)]
-#[path = "../image_fallback_tests.rs"]
-mod fallback_tests;
-
-#[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
+    #[path = "../image_fallback_tests.rs"]
+    mod fallback_tests;
     use super::*;
     use crate::platform::media::{QUICK_LOOK_TIMEOUT, quick_look_preview};
 

@@ -159,7 +159,7 @@ pub fn evaluate(channel: Channel, current: &str, candidate: Option<&str>) -> Eva
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

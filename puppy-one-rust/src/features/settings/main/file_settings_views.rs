@@ -1,5 +1,6 @@
-//! Port of `FileSettingsViews.tsx` ("Git Ignore"): Explorer visibility —
-//! show hidden files, and newline-separated exclude patterns with Apply/Reset.
+//! Port of `FileSettingsViews.tsx` ("Git Ignore"), now Settings › Files:
+//! Explorer visibility — show hidden files, file icons and their set (moved
+//! from Appearance), and newline-separated exclude patterns with Apply/Reset.
 use super::super::{
     preference_types::{FilesVisibility, normalize_patterns},
     settings_workspace_surface::SettingsWorkspaceSurface,
@@ -8,7 +9,10 @@ use super::Page;
 use crate::{
     localization::t as tr,
     theme::{self, Theme},
-    ui::components::{Button, Icon, SettingRow, SettingsSection, SettingsSubsection, Switch},
+    ui::components::{
+        Button, FileIcon, Icon, Segment, SegmentLayout, SegmentedControl, SettingRow,
+        SettingsSection, SettingsSubsection, Switch,
+    },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -27,6 +31,31 @@ impl SettingsWorkspaceSurface {
             // below owns the 148px minimum so lines start at the top inset.
             i.min_height = 0.;
         });
+        let theme_id = self.preferences.read(cx).state.file_icon_theme.clone();
+        let show_icons = self.preferences.read(cx).state.show_file_icons;
+        // File icons, from Appearance: their set and whether rows show them.
+        let icon_options = crate::file_kind::themes()
+            .map(|id| {
+                let prefs = self.preferences.clone();
+                Segment::new(tr(&format!("settings.appearance.fileIcons.{id}.label")))
+                    .leading(FileIcon::file("document.md", id).size_px(14.))
+                    .selected(theme_id == id)
+                    .on_select(move |_, cx| {
+                        prefs.update(cx, |p, cx| p.change(|p| p.file_icon_theme = id.into(), cx))
+                    })
+            })
+            .collect::<Vec<_>>();
+        let icon_prefs = self.preferences.clone();
+        let show_icons = SettingRow::new(tr("settings.appearance.showFileIcons.title")).control(
+            Switch::new(
+                "show-file-icons",
+                tr("settings.appearance.showFileIcons.title"),
+            )
+            .checked(show_icons)
+            .on_change(move |on, _, cx| {
+                icon_prefs.update(cx, |p, cx| p.change(|p| p.show_file_icons = on, cx));
+            }),
+        );
         let prefs = self.preferences.clone();
         let show_hidden = SettingRow::new(tr("settings.files.showHidden")).control(
             Switch::new("show-hidden-files", tr("settings.files.showHidden"))
@@ -112,6 +141,16 @@ impl SettingsWorkspaceSurface {
                 SettingsSubsection::new()
                     .lead(true)
                     .child(show_hidden)
+                    .child(show_icons)
+                    .when(icon_options.len() > 1, |list| {
+                        list.child(
+                            SettingRow::new(tr("settings.appearance.fileIcons.title")).control(
+                                SegmentedControl::new("file-icons")
+                                    .layout(SegmentLayout::Equal(360.))
+                                    .segments(icon_options),
+                            ),
+                        )
+                    })
                     .child(editor),
             )
             .into_any_element()

@@ -296,13 +296,13 @@ impl PreparedUpdate {
 }
 
 #[cfg(test)]
-#[path = "prepared_integration_tests.rs"]
-mod integration_tests;
-
-#[cfg(test)]
-mod tests {
+#[path = "."]
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[path = "prepared_integration_tests.rs"]
+    mod prepared_integration;
 
     /// A signed app (ad hoc is enough: its designated requirement is its
     /// own code hash, which the update must then match exactly).

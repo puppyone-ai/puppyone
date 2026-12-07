@@ -192,7 +192,7 @@ pub fn collect_emoji_in_range(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

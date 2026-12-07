@@ -150,7 +150,7 @@ pub fn fit_widths(current: &[f32], available: f32, maximum: f32) -> Vec<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     /// `editableTableLayout.test.ts`: one bounded visual-width model for CSV

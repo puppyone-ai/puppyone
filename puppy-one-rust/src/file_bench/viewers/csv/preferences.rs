@@ -218,7 +218,7 @@ pub fn update(id: &str, patch: impl FnOnce(&mut Entry)) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     /// `csvViewPreferences.test.ts`: header interpretation and row numbers

@@ -1,7 +1,8 @@
 //! Native CSV / TSV editor (product `editor/viewers/csv`): the structured
 //! model owns the document while live; source mode edits the raw text.
-#[cfg(all(test, target_os = "macos"))]
-mod bench;
+#[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
+#[path = "bench.rs"]
+mod perf_bench_tests;
 mod cell;
 pub mod diff;
 pub mod document;

@@ -231,4 +231,5 @@ fn observation(result: &ProductResult) -> Observation {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "discovery/tests.rs"]
+mod component_tests;

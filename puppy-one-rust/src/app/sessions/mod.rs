@@ -172,6 +172,14 @@ impl Sessions {
             }
         })
         .detach();
+        let cloud_catalog = crate::features::cloud::global_catalog(cx);
+        cx.observe(&cloud_catalog, |s, catalog, cx| {
+            let entries = catalog.read(cx).projects().to_vec();
+            if !entries.is_empty() {
+                s.sync_cloud_appearances(&entries, cx);
+            }
+        })
+        .detach();
         cx.observe(&workbench, |s, _, cx| s.refresh(cx)).detach();
         cx.observe_in(&launcher, window, |s, _, window, cx| {
             s.on_launcher_changed(window, cx)
@@ -195,6 +203,13 @@ impl Sessions {
         if cfg!(test) {
             cx.defer_in(window, |s, window, cx| {
                 s.loaded = true;
+                let catalog_entries = crate::features::cloud::global_catalog(cx)
+                    .read(cx)
+                    .projects()
+                    .to_vec();
+                if !catalog_entries.is_empty() {
+                    s.sync_cloud_appearances(&catalog_entries, cx);
+                }
                 s.refresh(cx);
                 s.ensure_started(window, cx);
             });
@@ -331,6 +346,13 @@ impl Sessions {
                         // The first run brings in the app's earlier conversations.
                         Ok(None) => self.import_earlier_sessions(cx),
                         Err(_) => {}
+                    }
+                    let catalog_entries = crate::features::cloud::global_catalog(cx)
+                        .read(cx)
+                        .projects()
+                        .to_vec();
+                    if !catalog_entries.is_empty() {
+                        self.sync_cloud_appearances(&catalog_entries, cx);
                     }
                     self.refresh(cx);
                     self.ensure_started(window, cx);
@@ -1809,7 +1831,23 @@ impl Sessions {
         cx.notify();
     }
 
-    pub fn set_computer_identity(
+    /// Hydrates cloud-persisted Cloud Machine appearances from `CloudCatalog`
+    /// into the local identity cache so every device renders the same Logo & Banner.
+    pub fn sync_cloud_appearances(
+        &mut self,
+        entries: &[crate::workspace::cloud::catalog::CloudEntry],
+        cx: &mut Context<Self>,
+    ) {
+        if self.library.sync_cloud_appearances(entries) {
+            self.persist();
+            self.launcher.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
+    }
+
+    /// Saves a computer identity locally without pushing a cloud `PUT /projects/{id}`
+    /// (used when creation already persisted `appearance` on `POST /projects/`).
+    pub fn set_computer_identity_local(
         &mut self,
         key: String,
         identity: crate::ui::components::ComputerIdentity,
@@ -1819,6 +1857,68 @@ impl Sessions {
         self.persist();
         self.launcher.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// Updates a computer's visual identity locally (0ms optimistic) and, for
+    /// Cloud Machines whose `shape`, `color`, or `banner` changed, pushes the
+    /// updated `ProjectAppearance` to `PUT /projects/{id}` in the background.
+    pub fn set_computer_identity(
+        &mut self,
+        key: String,
+        identity: crate::ui::components::ComputerIdentity,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_appearance = self
+            .library
+            .computer_identities
+            .get(&key)
+            .map(|existing| existing.to_cloud_appearance());
+        let mut next_appearance = identity.to_cloud_appearance();
+        let appearance_changed = key != "local" && prev_appearance.as_ref() != Some(&next_appearance);
+
+        self.library.set_computer_identity(key.clone(), identity);
+        self.persist();
+        self.launcher.update(cx, |_, cx| cx.notify());
+        cx.notify();
+
+        if !appearance_changed {
+            return;
+        }
+        let catalog = crate::features::cloud::global_catalog(cx);
+        if let Some(existing_extra) = catalog
+            .read(cx)
+            .projects()
+            .iter()
+            .find(|entry| entry.id == key)
+            .and_then(|entry| entry.appearance.as_ref())
+            .map(|app| app.extra.clone())
+        {
+            next_appearance.extra = existing_extra;
+        }
+        catalog.update(cx, |c, cx| {
+            c.apply_appearance(&key, next_appearance.clone(), cx);
+        });
+        if let Some(client) = crate::features::cloud::services_client(cx) {
+            let project_id = key;
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(err) = client.update_project(
+                        &project_id,
+                        crate::workspace::cloud::services::ProjectUpdate {
+                            appearance: Some(next_appearance),
+                            ..Default::default()
+                        },
+                    ) && !matches!(
+                        err,
+                        crate::workspace::cloud::services::Error::Status(422)
+                    ) {
+                        po_platform::diagnosticln!(
+                            "[cloud] failed to persist project appearance for {project_id}: {err:?}"
+                        );
+                    }
+                })
+                .detach();
+        }
     }
 
     pub fn move_card(

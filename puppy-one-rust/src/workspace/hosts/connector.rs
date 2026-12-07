@@ -748,7 +748,7 @@ impl Gateway for HttpGateway {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::{
         identity::MemoryKeys,
         ssh::{Access, Authorities, HostIdentity, new_key, public_line},

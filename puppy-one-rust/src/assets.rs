@@ -362,7 +362,7 @@ pub fn has_icon(name: &str) -> bool {
         || matches!(gpui_kit::assets::Assets.load(&path), Ok(Some(_)))
 }
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     /// Every literal icon name passed to the shared icon helpers must resolve.
     #[test]

@@ -702,7 +702,7 @@ pub(super) fn card_can_combine(card: &crate::app::sessions::Card) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::app::agent_sidebar::layout::{CardRowStyle, LayoutBuilder, SidebarRowKind};
     use crate::features::settings::LeftSidebarLayout;

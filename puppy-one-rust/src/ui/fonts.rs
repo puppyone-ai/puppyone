@@ -420,7 +420,7 @@ pub mod test_support {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
 

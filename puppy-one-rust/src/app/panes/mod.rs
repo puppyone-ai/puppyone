@@ -595,7 +595,7 @@ fn coordinates(point: Point<Pixels>) -> (f32, f32) {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui::{TestAppContext, point, px};

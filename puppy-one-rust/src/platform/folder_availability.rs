@@ -143,7 +143,7 @@ pub fn renamed_in_place(original: &Path, identity_was: &str) -> Option<PathBuf> 
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     #[test]

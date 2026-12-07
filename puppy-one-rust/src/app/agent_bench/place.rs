@@ -621,6 +621,7 @@ impl AgentBenchLauncher {
                     updated: None,
                     can_rename: false,
                     can_delete: false,
+                    appearance: None,
                 },
             );
         }
@@ -752,6 +753,8 @@ impl AgentBenchLauncher {
             .as_ref()
             .is_some_and(|c| c.read(cx).is_creating(&project_id))
         {
+            self.close_place_menu(slot, cx);
+            cx.emit(LauncherEvent::ShowCreatingMachineStatus);
             return;
         }
         self.close_place_menu(slot, cx);
@@ -1587,6 +1590,8 @@ impl AgentBenchLauncher {
                     .line_height(px(m.left.line_height))
                     .text_color(muted)
                     .opacity(0.75)
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(row_hover_bg))
                     .child(icon_slot(div().opacity(0.6).child(leading)))
                     .child(
                         div()
@@ -1616,7 +1621,11 @@ impl AgentBenchLauncher {
                                     .text_color(subtle)
                                     .child(badge),
                             ),
-                    );
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.close_place_menu(slot, cx);
+                        cx.emit(LauncherEvent::ShowCreatingMachineStatus);
+                    }));
                 cloud_list = cloud_list.child(creating_row);
                 creating_matched = true;
             }
@@ -1650,6 +1659,8 @@ impl AgentBenchLauncher {
                         .line_height(px(m.left.line_height))
                         .text_color(muted)
                         .opacity(0.75)
+                        .cursor(theme::clickable_cursor())
+                        .hover(move |s| s.bg(row_hover_bg))
                         .child(icon_slot(div().opacity(0.6).child(leading)))
                         .child(
                             div()
@@ -1679,7 +1690,11 @@ impl AgentBenchLauncher {
                                         .text_color(subtle)
                                         .child(badge),
                                 ),
-                        );
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.close_place_menu(slot, cx);
+                            cx.emit(LauncherEvent::ShowCreatingMachineStatus);
+                        }));
                     cloud_list = cloud_list.child(machine_row);
                     continue;
                 }
@@ -2115,6 +2130,12 @@ mod unit_tests {
             ]
         );
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use core::prelude::v1::test;
 
     #[test]
     fn list_immediate_subdirs_sorts_skips_hidden_and_detects_nested_children() {

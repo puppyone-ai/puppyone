@@ -254,7 +254,7 @@ impl RenderOnce for FolderIcon {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         FOLDER_HOME_GRID_SIZE, FOLDER_MINI_SIZE, FOLDER_TILE_SIZE, FolderIcon, FolderStyle,
         FolderTone,

@@ -85,7 +85,7 @@ pub(super) fn should_show_jump_to_latest(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::should_show_jump_to_latest;
     use core::prelude::v1::test;
 

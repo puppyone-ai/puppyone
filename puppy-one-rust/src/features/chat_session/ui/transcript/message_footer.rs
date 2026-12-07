@@ -254,7 +254,7 @@ impl TranscriptModel {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::format_message_time_at;
     use chrono::{Local, TimeZone};
 

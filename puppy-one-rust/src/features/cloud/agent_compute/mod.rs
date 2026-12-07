@@ -13,7 +13,8 @@ pub mod picker_rows;
 pub mod setup_card;
 pub mod store;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 #[allow(unused_imports)]
 pub use login::ActiveOAuthFlow;

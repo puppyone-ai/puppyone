@@ -338,7 +338,7 @@ fn character_em(ch: char) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

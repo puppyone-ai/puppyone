@@ -36,7 +36,7 @@ impl MarkdownFeature for InlineSyntaxFeature {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::FEATURE;
     use crate::file_bench::{
         viewers::markdown::core::{

@@ -23,7 +23,8 @@ pub mod preparation;
 pub mod receipt;
 pub mod telemetry;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod transfer;
 pub mod vault;
 

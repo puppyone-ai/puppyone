@@ -403,7 +403,7 @@ fn header_card(file: &FileDiff, p: &DiffPalette, closed: bool) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::platform::git_diff::{DiffLine, LineKind, Side};
     use core::prelude::v1::test;
