@@ -13,6 +13,7 @@ use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::host::create_agent_runtime_host::{
     DefaultRuntimeHostOptions, create_default_agent_runtime_host,
 };
+use crate::agent::host::session_status::SessionStatusObservation;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
 use crate::agent::storage::agent_conversation_catalog::{AgentConversationCatalog, CatalogOptions};
@@ -63,6 +64,12 @@ enum Command {
     ConfigureRemoteGuest {
         window: u64,
         allowed_roots: Vec<String>,
+    },
+    SubscribeSessionStatuses {
+        tx: tokio::sync::mpsc::UnboundedSender<SessionStatusObservation>,
+    },
+    SnapshotSessionStatuses {
+        reply: oneshot::Sender<Vec<SessionStatusObservation>>,
     },
     InvalidateReadiness {
         runtime_id: Option<String>,
@@ -180,6 +187,14 @@ impl AgentHostHandle {
                                     .service
                                     .register_remote_guest(window, allowed_roots);
                             }
+                            Command::SubscribeSessionStatuses { tx } => {
+                                services.service.on_session_status(Rc::new(move |obs| {
+                                    let _ = tx.send(obs);
+                                }));
+                            }
+                            Command::SnapshotSessionStatuses { reply } => {
+                                let _ = reply.send(services.service.snapshot_session_statuses());
+                            }
                             Command::InvalidateReadiness { runtime_id } => {
                                 services
                                     .service
@@ -271,6 +286,32 @@ impl AgentHostHandle {
             window,
             allowed_roots: roots,
         });
+    }
+
+    /// Subscribes to read-only coarse session status changes across all windows
+    /// in this process (used by Machine A's P4 status reporter and P5 sidebar).
+    pub fn subscribe_session_statuses(
+        &self,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<SessionStatusObservation> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = self.commands.send(Command::SubscribeSessionStatuses { tx });
+        rx
+    }
+
+    /// Snapshots all non-draft live sessions across all windows in this process.
+    pub fn snapshot_session_statuses(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<SessionStatusObservation>> + Send + 'static {
+        let (reply, done) = oneshot::channel();
+        let sent = self
+            .commands
+            .send(Command::SnapshotSessionStatuses { reply });
+        async move {
+            if sent.is_err() {
+                return Vec::new();
+            }
+            done.await.unwrap_or_default()
+        }
     }
 
     /// The window closed: its sessions and staged attachments are released.

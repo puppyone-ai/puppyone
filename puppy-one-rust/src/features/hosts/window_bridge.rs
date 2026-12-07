@@ -33,6 +33,8 @@ struct ScopeState {
     folders: HashMap<String, PathBuf>,
     /// Window process's single `AgentHostHandle`, synced whenever shared folders change.
     agent_host: Option<AgentHostHandle>,
+    /// Subscribers notified whenever sharing status, device_id, or allowed folders change.
+    watchers: Vec<tokio::sync::mpsc::UnboundedSender<()>>,
 }
 
 /// Thread-safe view of this computer's currently shared, `folder.agent`-enabled
@@ -103,6 +105,7 @@ impl SharedAgentScope {
                 guard.device_id = None;
                 guard.folders.clear();
             }
+            guard.watchers.retain(|tx| tx.send(()).is_ok());
             guard.agent_host.clone().map(|handle| {
                 let roots = Self::compute_allowed_roots(&self.state_dir, &guard);
                 (handle, roots)
@@ -111,6 +114,23 @@ impl SharedAgentScope {
         if let Some((handle, roots)) = sync_target {
             handle.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, roots);
         }
+    }
+
+    /// Subscribes to notifications whenever this computer's sharing status or
+    /// shared-with-agent folder set changes.
+    pub fn subscribe(&self) -> tokio::sync::mpsc::UnboundedReceiver<()> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.inner.write().unwrap().watchers.push(tx);
+        rx
+    }
+
+    /// This computer's active device ID once `HostLink` has hydrated.
+    pub fn device_id(&self) -> Option<String> {
+        let guard = self.inner.read().unwrap();
+        if !guard.hydrated {
+            return None;
+        }
+        guard.device_id.clone()
     }
 
     /// Returns `true` iff `(folder_id, folder_root)` is a real, non-`$HOME`
@@ -289,7 +309,8 @@ pub fn start_window_agent_bridge(cx: &mut App) {
         }
     };
     let executor = build_window_host_agent_executor(handle.clone());
-    scope.attach_agent_host(handle);
+    scope.attach_agent_host(handle.clone());
+    super::status_reporter::start_window_status_reporter(cx, handle, scope.clone());
     let service = Arc::new(HostAgentSessionService::new(executor));
     let dir = state_dir(&crate::platform::data_dir());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);

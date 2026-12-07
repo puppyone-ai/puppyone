@@ -106,7 +106,7 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
         h.service
             .start_turn(
                 &guest,
-                &json!({"sessionId": sid, "commandId": "cmd-1", "prompt": "from machine B"}),
+                &json!({"sessionId": sid, "commandId": "op-1", "prompt": "from machine B"}),
                 Some(root),
             )
             .await
@@ -155,7 +155,7 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
                     "sessionId": sid,
                     "turnId": "turn-1",
                     "requestId": "apr-1",
-                    "commandId": "cmd-apr-1",
+                    "commandId": "op-apr-1",
                     "decision": "accept",
                 }),
                 Some(root),
@@ -186,7 +186,7 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
                     "sessionId": sid,
                     "turnId": "turn-1",
                     "requestId": "q-1",
-                    "commandId": "cmd-q-1",
+                    "commandId": "op-q-1",
                     "answers": [["dev"]],
                 }),
                 Some(root),
@@ -222,7 +222,7 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
         h.service
             .interrupt_turn(
                 &guest,
-                &json!({"sessionId": sid, "turnId": "turn-1", "commandId": "cmd-stop-1"}),
+                &json!({"sessionId": sid, "turnId": "turn-1", "commandId": "op-stop-1"}),
                 Some(root),
             )
             .await
@@ -276,7 +276,7 @@ fn duplicate_approval_from_owner_and_guest_executes_strictly_once() {
         h.service
             .start_turn(
                 &owner,
-                &json!({"sessionId": sid, "commandId": "cmd-1", "prompt": "run"}),
+                &json!({"sessionId": sid, "commandId": "op-1", "prompt": "run"}),
                 Some(root),
             )
             .await
@@ -360,7 +360,7 @@ fn duplicate_approval_from_owner_and_guest_executes_strictly_once() {
                     "sessionId": sid,
                     "turnId": "turn-1",
                     "requestId": "apr-race",
-                    "commandId": "guest-cmd-late",
+                    "commandId": "guest-op-late",
                     "decision": "accept",
                 }),
                 Some(root),
@@ -543,7 +543,7 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
         h.service
             .start_turn(
                 &local_ui,
-                &json!({"sessionId": sid, "commandId": "cmd-local", "prompt": "hi from A"}),
+                &json!({"sessionId": sid, "commandId": "op-local", "prompt": "hi from A"}),
                 Some(root),
             )
             .await
@@ -574,5 +574,175 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
         assert!(!proxy_frames.borrow().is_empty());
 
         h.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
+    use crate::agent::host::{HostSessionState, SessionStatusObservation};
+
+    run(async {
+        let mut opts = HarnessOptions::default();
+        opts.capabilities = Some(json!({
+            "structuredQuestions": true,
+            "interactiveApprovals": true,
+        }));
+        let h = create_service_harness(opts);
+        let (owner, _) = create_sender(404);
+        let root = "/workspace/shared-status";
+
+        let observed: Rc<RefCell<Vec<SessionStatusObservation>>> = Rc::new(RefCell::new(Vec::new()));
+        let observed_ref = observed.clone();
+        let _unsub = h.service.on_session_status(Rc::new(move |obs| {
+            observed_ref.borrow_mut().push(obs);
+        }));
+
+        // 1. Creating an untouched draft emits nothing and is excluded from snapshot.
+        let created = h
+            .service
+            .create_session(&owner, &json!({"runtimeId": "codex"}), root)
+            .await
+            .unwrap();
+        let sid = created["session"]["id"].as_str().unwrap().to_owned();
+        settle().await;
+        assert!(observed.borrow().is_empty());
+        assert!(h.service.snapshot_session_statuses().is_empty());
+
+        // 2. Starting a turn -> Running.
+        let emit = h.adapter(0).emitter();
+        h.adapter(0).once("startTurn", move |_| {
+            emit(native("turn.started", "turn-s", json!({})));
+            Box::pin(async { Ok(json!({"turnId": "turn-s"})) })
+        });
+        h.service
+            .start_turn(
+                &owner,
+                &json!({"sessionId": sid, "commandId": "op-s1", "prompt": "go"}),
+                Some(root),
+            )
+            .await
+            .unwrap();
+        settle().await;
+        assert!(
+            observed
+                .borrow()
+                .iter()
+                .any(|o| o.session_id == sid && o.state == HostSessionState::Running && o.owner_window_id == 404)
+        );
+
+        // 3. Approval requested -> NeedsApproval, reflected in snapshot.
+        h.adapter(0).emitter()(native(
+            "approval.requested",
+            "turn-s",
+            json!({
+                "requestId": "apr-s1",
+                "kind": "command",
+                "title": "Run tool",
+                "command": "echo hi",
+                "availableDecisions": ["accept", "decline"],
+            }),
+        ));
+        settle().await;
+        assert_eq!(
+            observed.borrow().last().unwrap().state,
+            HostSessionState::NeedsApproval
+        );
+        let snap = h.service.snapshot_session_statuses();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].session_id, sid);
+        assert_eq!(snap[0].workspace_root, root);
+        assert_eq!(snap[0].state, HostSessionState::NeedsApproval);
+
+        // 4. Resolve approval -> Running, then question -> NeedsAnswer.
+        h.service
+            .resolve_approval(
+                &owner,
+                &json!({
+                    "sessionId": sid,
+                    "turnId": "turn-s",
+                    "requestId": "apr-s1",
+                    "decision": "accept",
+                    "commandId": "op-a1",
+                }),
+                Some(root),
+            )
+            .await
+            .unwrap();
+        h.adapter(0).emitter()(native(
+            "approval.resolved",
+            "turn-s",
+            json!({"requestId": "apr-s1", "decision": "accept"}),
+        ));
+        settle().await;
+        h.adapter(0).emitter()(native(
+            "question.requested",
+            "turn-s",
+            json!({
+                "requestId": "q-s1",
+                "title": "Choice",
+                "questions": [{
+                    "id": "q1",
+                    "prompt": "Proceed?",
+                    "options": [{"label": "Yes", "value": "yes"}],
+                }],
+            }),
+        ));
+        settle().await;
+        assert_eq!(
+            observed.borrow().last().unwrap().state,
+            HostSessionState::NeedsAnswer
+        );
+
+        // 5. Resolve question & turn completes -> Finished.
+        h.service
+            .resolve_question(
+                &owner,
+                &json!({
+                    "sessionId": sid,
+                    "turnId": "turn-s",
+                    "requestId": "q-s1",
+                    "answers": [["yes"]],
+                    "commandId": "op-q1",
+                }),
+                Some(root),
+            )
+            .await
+            .unwrap();
+        h.adapter(0).emitter()(native(
+            "question.resolved",
+            "turn-s",
+            json!({"requestId": "q-s1"}),
+        ));
+        h.adapter(0).emitter()(native("turn.completed", "turn-s", json!({})));
+        settle().await;
+        assert_eq!(
+            observed.borrow().last().unwrap().state,
+            HostSessionState::Finished
+        );
+
+        // 6. Closing the session emits Closed with strictly larger revision and clears snapshot.
+        h.service
+            .close_session(&owner, &json!({"sessionId": sid}), Some(root))
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(
+            observed.borrow().last().unwrap().state,
+            HostSessionState::Closed
+        );
+        assert!(h.service.snapshot_session_statuses().is_empty());
+
+        // Revisions across distinct state observations must be monotonically non-decreasing,
+        // and the final Closed revision must strictly exceed the previous observation.
+        let list = observed.borrow();
+        for pair in list.windows(2) {
+            assert!(
+                pair[1].revision >= pair[0].revision,
+                "revision went backwards: {} -> {}",
+                pair[0].revision,
+                pair[1].revision
+            );
+        }
+        assert!(list.last().unwrap().revision > list[list.len() - 2].revision);
     });
 }

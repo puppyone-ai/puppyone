@@ -25,5 +25,6 @@ pub mod registry;
 pub mod remote;
 pub mod service;
 pub mod ssh;
+pub mod status_client;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

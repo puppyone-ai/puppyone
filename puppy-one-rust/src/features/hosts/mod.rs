@@ -9,12 +9,18 @@ mod agent_executor;
 mod computer_access;
 mod link;
 mod recents;
+mod status_reporter;
 mod tools;
 mod window_bridge;
 #[allow(unused_imports)]
 pub use agent_executor::{
     HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
     build_runtime_host_agent_executor, build_window_host_agent_executor,
+};
+#[allow(unused_imports)]
+pub use status_reporter::{
+    is_remote_initiated_session, remote_initiated_sessions, request_status_snapshot,
+    sync_status_reporter_account,
 };
 #[allow(unused_imports)]
 pub use window_bridge::{SharedAgentScope, shared_agent_scope, start_window_agent_bridge};

@@ -2,8 +2,11 @@
 pub mod agent_host;
 pub mod create_agent_runtime_host;
 pub mod remote_byo;
+pub mod session_status;
 #[cfg(test)]
 mod tests;
+
+pub use session_status::{HostSessionState, SessionStatusObservation, derive_session_state};
 
 mod installation_host;
 pub use crate::agent::tooling::installation::executable_resolver::{

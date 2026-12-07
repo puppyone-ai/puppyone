@@ -187,6 +187,7 @@ impl HostLink {
     /// The account changed: the host borrows this one now. Signing out or
     /// another person stops sharing; a new session for the same person does not.
     pub fn sync_account(&mut self, cx: &mut Context<Self>) {
+        super::status_reporter::sync_status_reporter_account(cx);
         let next = crate::features::cloud::account::broker_and_binding(cx);
         let user = next.as_ref().map(|(_, b)| b.user.clone());
         *self.account.lock().unwrap() = next;

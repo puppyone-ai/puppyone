@@ -142,6 +142,22 @@ impl AgentService {
         self.feed.detach_sender(window_id);
     }
 
+    /// Registers a read-only listener for coarse live session status changes
+    /// across every window in this process (P4).
+    pub fn on_session_status(
+        &self,
+        listener: Rc<dyn Fn(crate::agent::host::session_status::SessionStatusObservation)>,
+    ) {
+        self.store.on_status_change(listener);
+    }
+
+    /// Snapshots all non-draft live sessions across every window in this process.
+    pub fn snapshot_session_statuses(
+        &self,
+    ) -> Vec<crate::agent::host::session_status::SessionStatusObservation> {
+        self.store.snapshot_statuses()
+    }
+
     fn require_feed_session(
         &self,
         sender: &Sender,
