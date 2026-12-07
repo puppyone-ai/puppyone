@@ -193,6 +193,7 @@ pub struct ProjectPersonalAgent {
     pub auth_in_flight: Option<ActiveOAuthFlow>,
     pub logging_out: Option<CliAgentId>,
     pub installing: Option<CliAgentId>,
+    pub auto_updated: HashSet<CliAgentId>,
     pub last_error: Option<String>,
     /// `None` = Hosted `Puppyone Agent`; `Some(cli)` = Personal BYO CLI.
     pub selected_agent: Option<CliAgentId>,
@@ -1407,6 +1408,7 @@ impl PersonalAgentStore {
                         entry.vm_state = PersonalVmState::Running(wb);
                         entry.apply_discovered_agents(agents);
                         entry.last_error = None;
+                        s.maybe_trigger_background_update(&project, cx);
                     }
                     Err(WakeError::Api(err)) if Client::is_route_missing(&err) => {
                         entry.vm_state = PersonalVmState::Unsupported;
@@ -1492,6 +1494,7 @@ impl PersonalAgentStore {
                         }
                         entry.apply_discovered_agents(agents);
                         entry.last_error = None;
+                        s.maybe_trigger_background_update(&project, cx);
                     }
                     Err(WakeError::Api(err)) if Client::is_route_missing(&err) => {
                         entry.vm_state = PersonalVmState::Unsupported;
@@ -1537,7 +1540,32 @@ impl PersonalAgentStore {
             self.ensure_ready(project_id, cx);
         } else if needs_discover {
             self.refresh_agents(project_id, cx);
+        } else if agent.is_some() {
+            self.maybe_trigger_background_update(project_id, cx);
         }
+    }
+
+    /// Triggers a single silent background reinstall when the selected CLI's
+    /// `installed_version` differs from catalog `wanted_version` (never touches
+    /// credential files inside `/home/node`).
+    fn maybe_trigger_background_update(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let Some(cli) = self.projects.get(project_id).and_then(|entry| {
+            let cli = entry.selected_agent?;
+            if entry.installing.is_some()
+                || entry.auto_updated.contains(&cli)
+                || !entry.is_vm_running()
+            {
+                return None;
+            }
+            let discovered = entry.discovered_cli(cli)?;
+            (discovered.installable && discovered.needs_version_update()).then_some(cli)
+        }) else {
+            return;
+        };
+        if let Some(entry) = self.projects.get_mut(project_id) {
+            entry.auto_updated.insert(cli);
+        }
+        self.install_cli(project_id, cli, cx);
     }
 
     /// Selects a model or reasoning effort for the active BYO CLI in `project_id`.
@@ -2758,6 +2786,9 @@ mod tests {
             installable: false,
             binary_path: Some("/usr/local/bin/codex".into()),
             version: Some("0.9.0".into()),
+            installed_version: Some("0.9.0".into()),
+            wanted_version: Some("0.9.0".into()),
+            needs_update: false,
             auth_state: if logged_in {
                 "logged_in".into()
             } else {
@@ -2982,6 +3013,9 @@ mod tests {
             installable: true,
             binary_path: None,
             version: None,
+            installed_version: None,
+            wanted_version: Some("2.1.337".into()),
+            needs_update: false,
             auth_state: "not_installed".into(),
             auth_methods: Vec::new(),
             account: None,
@@ -3670,6 +3704,9 @@ mod tests {
             installable: true,
             binary_path: Some("/home/node/.local/bin/claude".into()),
             version: Some("2.1.337".into()),
+            installed_version: Some("2.1.337".into()),
+            wanted_version: Some("2.1.337".into()),
+            needs_update: false,
             auth_state: "unknown".into(),
             auth_methods: vec!["loopback".into(), "code_paste".into()],
             account: None,
@@ -3723,6 +3760,106 @@ mod tests {
                 Some(t("cloud.personalAgent.retry"))
             );
             assert!(notice.secondary_action_label.is_none());
+            assert!(proj.auth_in_flight.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn selecting_outdated_cli_triggers_background_reinstall_without_requiring_relogin(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let transport = ScriptedTransport::new(vec![
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "binary_path": "/home/node/.local/bin/codex",
+                "version": "codex-cli 0.174.0",
+                "installed_version": "0.174.0",
+                "wanted_version": "0.174.0",
+                "needs_update": false,
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "models": []
+            })),
+            Ok(serde_json::json!({
+                "agents": [{
+                    "id": "codex",
+                    "name": "Codex",
+                    "tier": 1,
+                    "installed": true,
+                    "installable": true,
+                    "binary_path": "/home/node/.local/bin/codex",
+                    "version": "codex-cli 0.174.0",
+                    "installed_version": "0.174.0",
+                    "wanted_version": "0.174.0",
+                    "needs_update": false,
+                    "auth_state": "logged_in",
+                    "auth_methods": ["device_code", "loopback"]
+                }]
+            })),
+            Ok(serde_json::json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "binary_path": "/home/node/.local/bin/codex",
+                "version": "codex-cli 0.174.0",
+                "installed_version": "0.174.0",
+                "wanted_version": "0.174.0",
+                "needs_update": false,
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "is_default": true }]
+            })),
+        ]);
+
+        let store = cx.new(|_| PersonalAgentStore::default());
+        let outdated_codex = DiscoveredCloudCliAgent {
+            id: "codex".into(),
+            name: "Codex".into(),
+            tier: 1,
+            installed: true,
+            installable: true,
+            binary_path: Some("/home/node/.local/bin/codex".into()),
+            version: Some("codex-cli 0.170.0".into()),
+            installed_version: Some("0.170.0".into()),
+            wanted_version: Some("0.174.0".into()),
+            needs_update: true,
+            auth_state: "logged_in".into(),
+            auth_methods: vec!["device_code".into(), "loopback".into()],
+            account: None,
+            models: Vec::new(),
+            modes: vec!["agent".into()],
+        };
+        assert!(outdated_codex.needs_version_update());
+
+        store.update(cx, |s, cx| {
+            let t: Arc<dyn crate::workspace::cloud::services::Transport> = transport.clone();
+            s.set_client_factory(Some(Arc::new(move || Some(Client::new(t.clone())))));
+            s.seed_for_test("proj-upgrade", sample_running_wb(), vec![outdated_codex], cx);
+            s.select_agent("proj-upgrade", Some(CliAgentId::Codex), cx);
+        });
+        cx.run_until_parked();
+
+        let paths = transport.paths.lock().unwrap();
+        assert!(
+            paths
+                .iter()
+                .any(|(m, p)| *m == reqwest::Method::POST && p.ends_with("/agents/codex/install")),
+            "expected background install request, got {:?}",
+            *paths
+        );
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-upgrade").unwrap();
+            let codex = proj.discovered_cli(CliAgentId::Codex).unwrap();
+            assert_eq!(codex.installed_version.as_deref(), Some("0.174.0"));
+            assert_eq!(codex.wanted_version.as_deref(), Some("0.174.0"));
+            assert!(!codex.needs_version_update());
+            assert!(codex.is_logged_in());
             assert!(proj.auth_in_flight.is_none());
         });
     }
