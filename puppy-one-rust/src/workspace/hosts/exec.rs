@@ -107,6 +107,7 @@ pub fn agent_state_paths(launcher: &str) -> &'static [&'static str] {
         ],
         "pi" => &[".pi"],
         "hermes" => &[".hermes"],
+        "workbuddy" => &[".workbuddy", ".workbuddy-ai"],
         _ => &[],
     }
 }
@@ -721,6 +722,10 @@ mod integration_tests {
         assert_eq!(
             agent_state_paths("claude"),
             [".claude", ".claude.json", ".config/claude"]
+        );
+        assert_eq!(
+            agent_state_paths("workbuddy"),
+            [".workbuddy", ".workbuddy-ai"]
         );
         assert!(agent_state_paths("shell").is_empty());
     }
