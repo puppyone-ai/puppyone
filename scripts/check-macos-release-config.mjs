@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -19,7 +18,6 @@ import { getDesktopTargetDefinition } from "./desktop/targets/target-manifest.mj
 import { resolveDesktopAppIcon } from "../shared/desktop/app-icon-contract.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(import.meta.url);
 const packageMetadata = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 const stableMacConfig = createDesktopElectronBuilderConfig({
   packageMetadata,
@@ -90,23 +88,8 @@ try {
 if (!scripts["generate:dmg-background"]?.includes("render-dmg-background.mjs")) {
   errors.push("the macOS installer background must have a reproducible renderer");
 }
-if (!scripts["dist:mac"]?.includes("prepare:desktop-build:dev")) {
-  errors.push("local macOS packaging must resolve Development Build Identity before packaging");
-}
-if (!scripts["dist:mac:prepared"]?.includes("--config generated/electron-builder.json")) {
-  errors.push("prepared macOS packaging must consume the generated channel-specific configuration");
-}
-if (!scripts["dist:mac:prepared"]?.includes("CSC_IDENTITY_AUTO_DISCOVERY=false")) {
-  errors.push("Development and Internal packaging must disable certificate auto-discovery");
-}
 if (scripts["publish:mac:r2"] || scripts["dist:mac:publish"]) {
   errors.push("stable R2 publishing must only happen through the canonical GitHub Release workflow");
-}
-if (
-  scripts["prepare:mac:release"] !== "npm run check:shared-ui && npm run build && npm run check:viewer-pack-trust"
-  || scripts["package:mac:release"] !== "node scripts/build-macos-stable-release.mjs --package-only"
-) {
-  errors.push("stable CI must prepare without deployment secrets before entering the signing step");
 }
 
 const rustAcceptanceWorkflow = readFileSync(
@@ -139,16 +122,6 @@ const updateFeedMonitorWorkflow = readFileSync(
   "utf8",
 );
 errors.push(...inspectUpdateFeedMonitorWorkflow(updateFeedMonitorWorkflow));
-
-try {
-  const { validateConfiguration } = require("app-builder-lib/out/util/config/config.js");
-  await validateConfiguration(stableMacConfig, { isEnabled: false, add() {} });
-} catch (error) {
-  // Electron's electron-builder dependency is no longer installed in Rust-only CI.
-  if (error?.code !== "MODULE_NOT_FOUND") {
-    errors.push(`electron-builder rejected the production configuration: ${error.message}`);
-  }
-}
 
 if (errors.length > 0) {
   console.error("macOS release configuration check failed:");

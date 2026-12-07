@@ -18,7 +18,7 @@ puppyone started with a very simple question:
 
 You have a bunch of files on your computer. How do you let the agent on your phone edit them, or your teammates' agents edit them, or an agent on another computer edit them?
 So we built puppyone, a local & cloud folder for agents. Put your files in the cloud folder, and you and every agent in your organization can read and write them.
-![A folder open in puppyone](public/assets/media/screenshots/puppyone-editor-overview.png)
+![A folder open in puppyone](assets/readme/puppyone-editor-overview.png)
 
 ## Get started
 
