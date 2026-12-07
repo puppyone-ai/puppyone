@@ -1502,13 +1502,14 @@ impl PersonalAgentStore {
                 ..Default::default()
             },
         };
-        let offered = |id: &str, name: &str, base: DiscoveredCloudCliAgent| DiscoveredCloudCliAgent {
-            id: id.into(),
-            name: name.into(),
-            tier: 1,
-            installable: true,
-            ..base
-        };
+        let offered =
+            |id: &str, name: &str, base: DiscoveredCloudCliAgent| DiscoveredCloudCliAgent {
+                id: id.into(),
+                name: name.into(),
+                tier: 1,
+                installable: true,
+                ..base
+            };
         let not_installed = || DiscoveredCloudCliAgent {
             auth_state: "not_installed".into(),
             ..Default::default()

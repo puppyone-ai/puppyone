@@ -740,9 +740,7 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
 }
 
 #[gpui::test]
-fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(
-    cx: &mut TestAppContext,
-) {
+fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut TestAppContext) {
     use crate::cloud::auth::{Cancellation, model::ApiRequest};
     use crate::features::cloud::Hub;
     use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
@@ -813,8 +811,13 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(
         w.draw(cx).clear(cx);
     });
     let row = cx.debug_bounds("cloud-status-row").expect("status row");
-    let composer = cx.debug_bounds("launcher-agent-picker").expect("composer trigger");
-    assert!(row.top() > composer.bottom(), "the row sits under the composer");
+    let composer = cx
+        .debug_bounds("launcher-agent-picker")
+        .expect("composer trigger");
+    assert!(
+        row.top() > composer.bottom(),
+        "the row sits under the composer"
+    );
     assert!(cx.debug_bounds("cloud-status-sign-in").is_some());
     assert!(cx.debug_bounds("cloud-setup-step-1").is_none());
 

@@ -111,7 +111,9 @@ pub(super) fn attach_cloud_picker(
                     .project(&pid)
                     .is_some_and(|p| p.discovered && !p.is_cli_logged_in(cli));
                 if explicitly_logged_out {
-                    return BeforeSubmitOutcome::Block(Some(start_sign_in_notice(&store, &pid, cli, cx)));
+                    return BeforeSubmitOutcome::Block(Some(start_sign_in_notice(
+                        &store, &pid, cli, cx,
+                    )));
                 }
                 byo_port.update_exec_context(capture_byo_exec_context(&pid, cx));
                 return BeforeSubmitOutcome::Proceed;

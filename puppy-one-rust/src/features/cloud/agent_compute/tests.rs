@@ -377,7 +377,10 @@ fn uninstalled_byo_cli_offers_one_sign_in_that_installs_along_the_way(
                 )
             }]
         );
-        assert_eq!(s.readiness_notice("proj-fresh", CliAgentId::Claude, "Trash can"), row.text);
+        assert_eq!(
+            s.readiness_notice("proj-fresh", CliAgentId::Claude, "Trash can"),
+            row.text
+        );
         let notice = build_cloud_menu_notice(
             "proj-fresh",
             "Trash can",
@@ -491,11 +494,21 @@ fn starting_computer_reads_as_one_preparing_line_with_no_vm_jargon() {
     assert_eq!(row.hint, None);
     // A sent message waiting on it says it goes out on its own.
     let row = cloud_status_row_model(&store, "proj-waking", "Trash can", true).unwrap();
-    assert_eq!(row.hint.as_deref(), Some(t("cloud.agentCompute.status.thenSend")));
+    assert_eq!(
+        row.hint.as_deref(),
+        Some(t("cloud.agentCompute.status.thenSend"))
+    );
     // After "Sign in" the same line promises the sign-in page instead.
-    store.projects.get_mut("proj-waking").unwrap().sign_in_requested = Some(CliAgentId::Codex);
+    store
+        .projects
+        .get_mut("proj-waking")
+        .unwrap()
+        .sign_in_requested = Some(CliAgentId::Codex);
     let row = cloud_status_row_model(&store, "proj-waking", "Trash can", true).unwrap();
-    assert_eq!(row.hint.as_deref(), Some(t("cloud.agentCompute.status.thenSignIn")));
+    assert_eq!(
+        row.hint.as_deref(),
+        Some(t("cloud.agentCompute.status.thenSignIn"))
+    );
     for text in [row.text.as_str(), row.hint.as_deref().unwrap()] {
         for jargon in ["VM", "Step", "1/2", "quota"] {
             assert!(!text.contains(jargon), "{text:?} contains {jargon}");
@@ -1401,7 +1414,10 @@ fn readiness_tracks_install_sign_in_unknown_and_clears_when_ready(cx: &mut gpui:
             cx,
         );
     });
-    assert_eq!(readiness(cx), CloudCliReadiness::NeedsSignIn { expired: true });
+    assert_eq!(
+        readiness(cx),
+        CloudCliReadiness::NeedsSignIn { expired: true }
+    );
 
     store.update(cx, |s, cx| {
         s.seed_for_test(
@@ -1431,12 +1447,20 @@ fn readiness_tracks_install_sign_in_unknown_and_clears_when_ready(cx: &mut gpui:
     });
     assert_eq!(readiness(cx), CloudCliReadiness::Ready);
     store.read_with(cx, |s, _| {
-        assert_eq!(cloud_status_row_model(s, "proj-card", "Trash can", true), None);
+        assert_eq!(
+            cloud_status_row_model(s, "proj-card", "Trash can", true),
+            None
+        );
     });
 
     // A computer whose catalog does not list the CLI says so instead of spinning.
     store.update(cx, |s, cx| {
-        s.seed_for_test("proj-card", sample_running_wb(), vec![sample_codex(true)], cx);
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![sample_codex(true)],
+            cx,
+        );
     });
     assert_eq!(readiness(cx), CloudCliReadiness::NotOffered);
 }
@@ -1456,7 +1480,10 @@ fn sign_in_prefers_device_codes_and_names_the_right_account() {
         CloudCliAuthMethod::Loopback
     );
     assert_eq!(
-        preferred_auth_method(CliAgentId::Claude, Some(&claude_with_auth(true, "needs_auth"))),
+        preferred_auth_method(
+            CliAgentId::Claude,
+            Some(&claude_with_auth(true, "needs_auth"))
+        ),
         CloudCliAuthMethod::Loopback
     );
     assert_eq!(
@@ -1554,7 +1581,9 @@ fn one_sign_in_request_installs_then_signs_in_then_clears(cx: &mut gpui::TestApp
     );
     let paths = transport.paths.lock().unwrap().clone();
     assert!(
-        paths.iter().any(|(_, p)| p.ends_with("/agents/codex/install")),
+        paths
+            .iter()
+            .any(|(_, p)| p.ends_with("/agents/codex/install")),
         "{paths:?}"
     );
     store.read_with(cx, |s, _| {
@@ -1598,7 +1627,9 @@ fn a_failed_step_drops_the_sign_in_intent_and_offers_retry(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn selecting_uninstalled_cli_installs_on_its_own_and_waits_for_sign_in(cx: &mut gpui::TestAppContext) {
+fn selecting_uninstalled_cli_installs_on_its_own_and_waits_for_sign_in(
+    cx: &mut gpui::TestAppContext,
+) {
     let transport = ScriptedTransport::new(vec![
         Ok(serde_json::json!({
             "id": "codex",

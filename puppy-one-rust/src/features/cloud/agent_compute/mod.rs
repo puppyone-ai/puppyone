@@ -33,8 +33,7 @@ pub use picker_rows::{
 };
 #[allow(unused_imports)]
 pub use readiness::{
-    CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness,
-    preferred_auth_method,
+    CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness, preferred_auth_method,
 };
 #[allow(unused_imports)]
 pub use status_row::{

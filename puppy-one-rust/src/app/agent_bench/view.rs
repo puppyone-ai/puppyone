@@ -806,7 +806,8 @@ impl AgentBenchLauncher {
                                         .min_w_0()
                                         .max_w(px(HERO_COLUMN_MAX))
                                         .children(
-                                            cloud_status_row.map(|row| div().mt(px(10.)).child(row)),
+                                            cloud_status_row
+                                                .map(|row| div().mt(px(10.)).child(row)),
                                         )
                                         .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
                                         .children(error_row.map(|e| div().mt(px(10.)).child(e)))

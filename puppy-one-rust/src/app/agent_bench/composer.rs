@@ -56,8 +56,7 @@ impl AgentBenchLauncher {
         } else {
             self.has_attachments(slot)
         };
-        let can_send =
-            (has_text || has_attachments) && chats && active.is_some();
+        let can_send = (has_text || has_attachments) && chats && active.is_some();
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, cx);
         let has_visual = visual.is_some();

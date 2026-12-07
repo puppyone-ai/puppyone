@@ -273,7 +273,10 @@ impl AgentBenchLauncher {
         self.active_cloud_target = Some(PROJECT.to_owned());
         self.pool.register_test_hub(hub, &self.wake);
         self.show(PathBuf::from(PROJECT), cx);
-        let blank = workbench.read(cx).active_blank_launcher().map(|(_, tab)| tab);
+        let blank = workbench
+            .read(cx)
+            .active_blank_launcher()
+            .map(|(_, tab)| tab);
         let Some(tab) = blank.or_else(|| {
             let group = workbench.read(cx).active_group();
             workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))
