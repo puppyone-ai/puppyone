@@ -630,16 +630,35 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
                     state: "running".into(),
                     ..Default::default()
                 },
-                vec![DiscoveredCloudCliAgent {
-                    id: "codex".into(),
-                    name: "Codex".into(),
-                    tier: 1,
-                    installed: true,
-                    installable: false,
-                    auth_state: "logged_out".into(),
-                    models: vec![],
-                    ..Default::default()
-                }],
+                vec![
+                    DiscoveredCloudCliAgent {
+                        id: "codex".into(),
+                        name: "Codex".into(),
+                        tier: 1,
+                        installed: true,
+                        installable: false,
+                        auth_state: "logged_out".into(),
+                        models: vec![],
+                        ..Default::default()
+                    },
+                    // The computer's catalog lists the others as installable.
+                    DiscoveredCloudCliAgent {
+                        id: "claude".into(),
+                        name: "Claude Code".into(),
+                        tier: 1,
+                        installable: true,
+                        auth_state: "not_installed".into(),
+                        ..Default::default()
+                    },
+                    DiscoveredCloudCliAgent {
+                        id: "copilot".into(),
+                        name: "GitHub Copilot".into(),
+                        tier: 1,
+                        installable: true,
+                        auth_state: "not_installed".into(),
+                        ..Default::default()
+                    },
+                ],
                 cx,
             );
             store.select_agent("project-byo", Some(CliAgentId::Codex), cx);
@@ -658,11 +677,25 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
     assert!(cx.debug_bounds("launcher-agent-cloud-byo-codex").is_some());
     assert!(cx.debug_bounds("launcher-agent-cloud-byo-claude").is_some());
     assert!(
-        cx.debug_bounds("launcher-agent-cloud-byo-opencode")
+        cx.debug_bounds("launcher-agent-cloud-byo-copilot")
             .is_some()
     );
     assert!(cx.debug_bounds("cloud-byo-sign-in").is_some());
-    assert!(cx.debug_bounds("launcher-notice-action").is_some());
+    let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
+
+    // The card's one button asks for the sign-in and closes the menu.
+    cx.simulate_click(sign_in, Modifiers::none());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(!launcher.read_with(cx, |l, _| l.is_picker_open(LauncherSlot::Tab(tab))));
+    let requested = cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx)
+            .read(cx)
+            .project("project-byo")
+            .and_then(|p| p.sign_in_requested)
+    });
+    assert_eq!(requested, Some(CliAgentId::Codex));
 
     // Once signed in, Codex lists real discovered models instead of the sign-in card.
     cx.update(|_, cx| {
@@ -696,12 +729,18 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
+    launcher.update(cx, |l, cx| {
+        l.set_picker_open(LauncherSlot::Tab(tab), true, cx);
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
     assert!(cx.debug_bounds("launcher-model-0").is_some());
     assert!(cx.debug_bounds("cloud-byo-sign-in").is_none());
 }
 
 #[gpui::test]
-fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready(
+fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(
     cx: &mut TestAppContext,
 ) {
     use crate::cloud::auth::{Cancellation, model::ApiRequest};
@@ -744,7 +783,7 @@ fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
 
-    // 1. Installed but needs_auth -> renders two-step card above composer with login CTA.
+    // 1. Installed but needs_auth -> one row under the composer with the sign-in.
     cx.update(|_, cx| {
         crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
             store.seed_for_test(
@@ -773,12 +812,13 @@ fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("cloud-setup-card").is_some());
-    assert!(cx.debug_bounds("cloud-setup-step-1").is_some());
-    assert!(cx.debug_bounds("cloud-setup-step-2").is_some());
-    assert!(cx.debug_bounds("cloud-setup-login").is_some());
+    let row = cx.debug_bounds("cloud-status-row").expect("status row");
+    let composer = cx.debug_bounds("launcher-agent-picker").expect("composer trigger");
+    assert!(row.top() > composer.bottom(), "the row sits under the composer");
+    assert!(cx.debug_bounds("cloud-status-sign-in").is_some());
+    assert!(cx.debug_bounds("cloud-setup-step-1").is_none());
 
-    // 2. auth_state == unknown -> renders checking + retry, NEVER login button.
+    // 2. auth_state == unknown -> checking + retry, never a sign-in button.
     cx.update(|_, cx| {
         crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
             store.seed_for_test(
@@ -804,12 +844,11 @@ fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("cloud-setup-card").is_some());
-    assert!(cx.debug_bounds("cloud-setup-checking").is_some());
-    assert!(cx.debug_bounds("cloud-setup-retry").is_some());
-    assert!(cx.debug_bounds("cloud-setup-login").is_none());
+    assert!(cx.debug_bounds("cloud-status-row").is_some());
+    assert!(cx.debug_bounds("cloud-status-retry").is_some());
+    assert!(cx.debug_bounds("cloud-status-sign-in").is_none());
 
-    // 3. Logged in -> setup card disappears cleanly.
+    // 3. Signed in with models -> the row goes away.
     cx.update(|_, cx| {
         crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
             store.seed_for_test(
@@ -826,6 +865,11 @@ fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready
                     installed: true,
                     installable: true,
                     auth_state: "logged_in".into(),
+                    models: vec![crate::workspace::cloud::personal_agent::CloudCliModel {
+                        id: "gpt-5.4".into(),
+                        label: "GPT-5.4".into(),
+                        ..Default::default()
+                    }],
                     ..Default::default()
                 }],
                 cx,
@@ -835,7 +879,7 @@ fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("cloud-setup-card").is_none());
+    assert!(cx.debug_bounds("cloud-status-row").is_none());
 }
 
 /// `uses detected ... and keeps Terminal in the same launch group`,

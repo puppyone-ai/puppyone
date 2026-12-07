@@ -40,15 +40,16 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
 
         let input = self.ensure_page_input(slot, group, tab, window, cx);
-        let cloud_cli_blocked = cloud_project
-            .is_some_and(|pid| crate::features::cloud::is_cloud_setup_blocking_input(pid, cx));
-        if input.read(cx).disabled != cloud_cli_blocked {
-            input.update(cx, |field, cx| {
-                field.disabled = cloud_cli_blocked;
-                cx.notify();
-            });
+        // A cloud CLI that is still getting ready never locks the composer: a
+        // sent message waits and goes out once it is signed in. The prompt
+        // names whichever Agent is chosen on this computer.
+        if cloud {
+            let placeholder = launcher_placeholder(active);
+            if input.read(cx).placeholder() != placeholder {
+                input.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+            }
         }
-        let focused = !cloud_cli_blocked && input.focus_handle(cx).contains_focused(window, cx);
+        let focused = input.focus_handle(cx).contains_focused(window, cx);
         let has_text = !input.read(cx).current_text(cx).trim().is_empty();
         let has_attachments = if cloud {
             self.has_cloud_attachments(slot)
@@ -56,7 +57,7 @@ impl AgentBenchLauncher {
             self.has_attachments(slot)
         };
         let can_send =
-            (has_text || has_attachments) && chats && active.is_some() && !cloud_cli_blocked;
+            (has_text || has_attachments) && chats && active.is_some();
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, cx);
         let has_visual = visual.is_some();

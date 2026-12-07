@@ -1522,23 +1522,6 @@ mod tests {
     #[test]
     fn cloud_agent_compute_messages_complete_and_zh_free_of_engineering_jargon() {
         let keys = [
-            "cloud.personalAgent.authUnknownHint",
-            "cloud.personalAgent.authUnknownNotice",
-            "cloud.agentCompute.setup.step1",
-            "cloud.agentCompute.setup.step2",
-            "cloud.agentCompute.setup.installTitle",
-            "cloud.agentCompute.setup.loginTitle",
-            "cloud.agentCompute.setup.installedDone",
-            "cloud.agentCompute.setup.installing",
-            "cloud.agentCompute.setup.installFailed",
-            "cloud.agentCompute.setup.installButton",
-            "cloud.agentCompute.setup.waitingInstall",
-            "cloud.agentCompute.setup.loginBrowser",
-            "cloud.agentCompute.setup.loginDevice",
-            "cloud.agentCompute.setup.waitingBrowser",
-            "cloud.agentCompute.setup.checkingAuth",
-            "cloud.agentCompute.setup.preparing",
-            "cloud.agentCompute.setup.composerLocked",
             "cloud.agentCompute.error.signInCloudFirst",
             "cloud.agentCompute.error.startingOrReconnecting",
             "cloud.agentCompute.error.connectionInterrupted",
@@ -1568,9 +1551,36 @@ mod tests {
             "cloud.agentCompute.error.deviceAuthFailed",
             "cloud.agentCompute.error.authStillLoggedOut",
             "cloud.agentCompute.error.logoutStillSignedIn",
-            "cloud.agentCompute.error.noModelsLoaded",
+            "cloud.agentCompute.thisComputer",
+            "cloud.agentCompute.billing.hosted",
+            "cloud.agentCompute.billing.byo",
+            "cloud.agentCompute.signIn",
+            "cloud.agentCompute.signInAgain",
+            "cloud.agentCompute.signedIn",
+            "cloud.agentCompute.signedInAs",
+            "cloud.agentCompute.setup.firstUseTitle",
+            "cloud.agentCompute.setup.firstUseBody",
+            "cloud.agentCompute.setup.anotherComputerBody",
+            "cloud.agentCompute.setup.signedOutTitle",
+            "cloud.agentCompute.setup.signedOutBody",
+            "cloud.agentCompute.status.preparing",
+            "cloud.agentCompute.status.thenSignIn",
+            "cloud.agentCompute.status.thenSend",
+            "cloud.agentCompute.status.needsSignIn",
+            "cloud.agentCompute.status.signedOut",
+            "cloud.agentCompute.status.pasteCode",
+            "cloud.agentCompute.status.authorize",
+            "cloud.agentCompute.status.openingSignIn",
+            "cloud.agentCompute.status.reopen",
+            "cloud.agentCompute.status.checkingSignIn",
+            "cloud.agentCompute.status.signingOut",
+            "cloud.agentCompute.status.noModels",
+            "cloud.agentCompute.status.failed",
+            "cloud.agentCompute.status.notOffered",
         ];
-        let forbidden_zh = ["VM", "exec", "stream", "HTTP"];
+        // The person never needs our machinery's words: no VM, step numbers,
+        // or quota labels in Chinese copy.
+        let forbidden_zh = ["VM", "exec", "stream", "HTTP", "Step", "quota"];
         for (code, _) in Locale::choices() {
             let locale = Locale { code: code.into() };
             for key in keys {

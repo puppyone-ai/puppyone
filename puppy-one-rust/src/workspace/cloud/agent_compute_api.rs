@@ -2,7 +2,7 @@
 //!
 //! Each Space member owns an isolated per-user Agent Compute VM mounted onto
 //! the Project Host's `/workspace/repo`. Personal OAuth credentials
-//! (`~/.claude`, `~/.codex`, `~/.local/share/opencode`, etc.) live exclusively
+//! (`~/.claude`, `~/.codex`, `~/.copilot`) live exclusively
 //! inside that member's persistent `/home/node` and never touch PuppyOne's
 //! database or another member's VM.
 
@@ -19,8 +19,7 @@ use std::sync::Arc;
 pub enum CliAgentId {
     Claude,
     Codex,
-    Opencode,
-    Pi,
+    Copilot,
 }
 
 impl CliAgentId {
@@ -28,8 +27,7 @@ impl CliAgentId {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Opencode => "opencode",
-            Self::Pi => "pi",
+            Self::Copilot => "copilot",
         }
     }
 }
@@ -809,7 +807,7 @@ mod tests {
         let inspected = client.inspect_agent("proj-1", CliAgentId::Claude).unwrap();
         assert_eq!(inspected.models[0].id, "claude-opus-4-6");
 
-        let installed = client.install_agent("proj-1", CliAgentId::Pi).unwrap();
+        let installed = client.install_agent("proj-1", CliAgentId::Copilot).unwrap();
         assert_eq!(installed.id, "pi");
         assert!(installed.installed);
 

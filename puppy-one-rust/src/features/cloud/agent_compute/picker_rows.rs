@@ -1,6 +1,8 @@
 //! Model picker installation rows, trigger chip summaries, and Cloud session
 //! menu notices for Cloud Agent Compute.
 
+use super::readiness::{CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness};
+use super::status_row::cloud_computer_name;
 use super::store::{PersonalAgentStore, PersonalVmState, ProjectPersonalAgent};
 use super::{
     DEFAULT_CLOUD_BYO_AGENTS, cli_icon_key, cli_label, cloud_byo_agent_from_installation_id,
@@ -8,14 +10,12 @@ use super::{
 };
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::features::chat_session::session_menu::{
-    self, AgentChoice, SessionMenu, SessionMenuNotice,
+    self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };
 use crate::features::cloud::agent::hosted_installation;
 use crate::localization::{Arg, t, tf};
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::agent_compute_api::{
-    CliAgentId, CloudCliAuthMethod, DiscoveredCloudCliAgent, ReasoningEffort,
-};
+use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use gpui::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -40,9 +40,21 @@ pub fn cloud_visible_installations(
         return list;
     }
     let mut seen: HashSet<CliAgentId> = HashSet::new();
+    // Before the computer has answered, offer the default CLIs; afterwards,
+    // only those its catalog offers (plus the chosen one, whose row explains).
+    let offered = |cli: CliAgentId| {
+        project.is_none_or(|p| {
+            !p.discovered
+                || p.selected_agent == Some(cli)
+                || p.discovered_cli(cli)
+                    .is_some_and(|a| a.installed || a.installable)
+        })
+    };
     for &cli in DEFAULT_CLOUD_BYO_AGENTS {
-        seen.insert(cli);
-        list.push(cloud_byo_installation(cli));
+        if offered(cli) {
+            seen.insert(cli);
+            list.push(cloud_byo_installation(cli));
+        }
     }
     if let Some(project) = project {
         for agent in &project.agents {
@@ -86,28 +98,9 @@ pub fn cloud_trigger_summary(
         let (label, effort) = session_menu::trigger_summary(&controls, fallback);
         return (icon, label, effort);
     }
-    let hint = if project.installing == Some(cli) {
-        Some(t("cloud.personalAgent.installingChip").to_owned())
-    } else if matches!(project.vm_state, PersonalVmState::Waking) {
-        Some(t("cloud.personalAgent.startingVmChip").to_owned())
-    } else if matches!(project.vm_state, PersonalVmState::Checking) || project.discovering {
-        Some(t("cloud.personalAgent.checkingChip").to_owned())
-    } else if project.discovered_cli(cli).is_some_and(|a| !a.installed) {
-        Some(t("cloud.personalAgent.notInstalledChip").to_owned())
-    } else if project
-        .discovered_cli(cli)
-        .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown)
-    {
-        Some(t("cloud.personalAgent.checkingChip").to_owned())
-    } else if project
-        .discovered_cli(cli)
-        .is_some_and(|a| a.installed && !a.is_logged_in())
-    {
-        Some(t("cloud.personalAgent.signInChip").to_owned())
-    } else {
-        None
-    };
-    (icon, fallback.to_owned(), hint)
+    // Not ready yet: just the Agent's name. What it waits on is said once,
+    // in the status row under the composer.
+    (icon, fallback.to_owned(), None)
 }
 
 /// Composer trigger summary `(icon_key, label, secondary_effort_or_hint)` for
@@ -128,28 +121,8 @@ pub fn cloud_pinned_byo_trigger_summary(
             let (label, effort) = session_menu::trigger_summary(&controls, fallback);
             return (icon, label, effort);
         }
-        let hint = if project.installing == Some(cli) {
-            Some(t("cloud.personalAgent.installingChip").to_owned())
-        } else if matches!(project.vm_state, PersonalVmState::Waking) {
-            Some(t("cloud.personalAgent.startingVmChip").to_owned())
-        } else if matches!(project.vm_state, PersonalVmState::Checking) || project.discovering {
-            Some(t("cloud.personalAgent.checkingChip").to_owned())
-        } else if project.discovered_cli(cli).is_some_and(|a| !a.installed) {
-            Some(t("cloud.personalAgent.notInstalledChip").to_owned())
-        } else if project
-            .discovered_cli(cli)
-            .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown)
-        {
-            Some(t("cloud.personalAgent.checkingChip").to_owned())
-        } else if project
-            .discovered_cli(cli)
-            .is_some_and(|a| a.installed && !a.is_logged_in())
-        {
-            Some(t("cloud.personalAgent.signInChip").to_owned())
-        } else {
-            saved_effort
-                .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)))
-        };
+        let hint = saved_effort
+            .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)));
         let label = saved_model
             .map(str::trim)
             .filter(|m| !m.is_empty())
@@ -188,7 +161,16 @@ pub fn cloud_pinned_byo_session_menu(
     let project_snapshot = store.project(&project_id).cloned().unwrap_or_default();
     let controls =
         project_snapshot.controls_for_with_selection(cli, saved_model.as_deref(), saved_effort);
-    let notice = build_cloud_menu_notice(&project_id, Some(cli), &project_snapshot, &store_entity);
+    let computer = cloud_computer_name(&project_id, cx);
+    let elsewhere = store.signed_in_elsewhere(&project_id, cli);
+    let notice = build_cloud_menu_notice(
+        &project_id,
+        &computer,
+        Some(cli),
+        &project_snapshot,
+        elsewhere,
+        &store_entity,
+    );
 
     let store_for_control = store_entity.clone();
     let project_for_control = project_id;
@@ -206,7 +188,7 @@ pub fn cloud_pinned_byo_session_menu(
         on_agent: None,
         models_caption: Some(cli_label(cli).into()),
         controls,
-        loading: project_snapshot.is_busy_loading(),
+        loading: menu_loading(&project_snapshot, cli),
         query,
         show_mode: false,
         on_control,
@@ -232,6 +214,7 @@ pub fn cloud_session_menu(
     let active = cloud_active_installation(store, &project_id);
     let selected_cli = store.selected_agent(&project_id);
     let project_snapshot = store.project(&project_id).cloned().unwrap_or_default();
+    let elsewhere = selected_cli.is_some_and(|cli| store.signed_in_elsewhere(&project_id, cli));
 
     let agents: Vec<AgentChoice> = visible
         .iter()
@@ -248,8 +231,15 @@ pub fn cloud_session_menu(
         .map(|cli| project_snapshot.controls_for(cli))
         .unwrap_or_default();
 
-    let notice =
-        build_cloud_menu_notice(&project_id, selected_cli, &project_snapshot, &store_entity);
+    let computer = cloud_computer_name(&project_id, cx);
+    let notice = build_cloud_menu_notice(
+        &project_id,
+        &computer,
+        selected_cli,
+        &project_snapshot,
+        elsewhere,
+        &store_entity,
+    );
 
     let store_for_agent = store_entity.clone();
     let project_for_agent = project_id.clone();
@@ -277,7 +267,7 @@ pub fn cloud_session_menu(
         on_agent: Some(on_agent),
         models_caption: None,
         controls,
-        loading: selected_cli.is_some() && project_snapshot.is_busy_loading(),
+        loading: selected_cli.is_some_and(|cli| menu_loading(&project_snapshot, cli)),
         query,
         show_mode: false,
         on_control,
@@ -286,413 +276,153 @@ pub fn cloud_session_menu(
     }
 }
 
+/// The model column shows "Loading models…" while nothing is known yet about
+/// `cli` on this computer (or it is checking / signing out).
+fn menu_loading(project: &ProjectPersonalAgent, cli: CliAgentId) -> bool {
+    matches!(
+        cloud_cli_readiness(project, cli),
+        CloudCliReadiness::Preparing
+            | CloudCliReadiness::CheckingSignIn
+            | CloudCliReadiness::SigningOut
+    ) && project.sign_in_requested != Some(cli)
+}
+
+/// `signed_in_elsewhere`: the CLI is signed in on another cloud computer this
+/// session has seen, so the card says each computer signs in on its own.
 pub(super) fn build_cloud_menu_notice(
     project_id: &str,
+    computer: &str,
     selected_cli: Option<CliAgentId>,
     project: &ProjectPersonalAgent,
+    signed_in_elsewhere: bool,
     store_entity: &Entity<PersonalAgentStore>,
 ) -> Option<SessionMenuNotice> {
     let Some(cli) = selected_cli else {
-        // Hosted Cloud Agent: show subtle "Managed cloud" pill and fall through
-        // to the standard "Default ✓" row.
+        // Hosted Puppyone Agent: billed to PuppyOne credits, nothing to set up.
         return Some(SessionMenuNotice {
-            badge: Some(t("cloud.personalAgent.managedCloud").into()),
+            heading: Some(t("cloud.agentCompute.billing.hosted").into()),
             selector: "cloud-hosted-notice",
             ..Default::default()
         });
     };
-
-    let badge = Some(t("cloud.personalAgent.personalQuota").into());
-    let agent_name = cli_label(cli);
-    let prefers_device_code = cli == CliAgentId::Codex
-        || project
-            .discovered_cli(cli)
-            .is_some_and(DiscoveredCloudCliAgent::supports_device_code);
-
-    // 1. OAuth sign-in currently waiting on device-code confirmation or browser redirect.
-    if let Some(active) = project
-        .auth_in_flight
-        .as_ref()
-        .filter(|active| active.cli == cli)
-    {
-        let store = store_entity.clone();
-        let pid = project_id.to_owned();
-        if let Some(code) = active.user_code.as_deref().filter(|c| !c.trim().is_empty()) {
-            let verify_url = active.auth_url.clone();
-            return Some(SessionMenuNotice {
-                badge,
-                message: t("cloud.personalAgent.waitingDeviceCode").into(),
-                code_display: Some(code.to_owned().into()),
-                action_label: verify_url
-                    .as_ref()
-                    .map(|_| t("cloud.personalAgent.openVerifyPage").into()),
-                on_action: verify_url.map(|url| -> Rc<dyn Fn(&mut Window, &mut App)> {
-                    Rc::new(move |_, _| {
-                        let _ = crate::platform::desktop::open_url(&url);
-                    })
-                }),
-                secondary_action_label: Some(t("cloud.personalAgent.cancelAuth").into()),
-                on_secondary_action: Some(Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.cancel_oauth_login(&pid, cx));
-                })),
-                loading: true,
-                selector: "cloud-byo-auth-device-code",
-                ..Default::default()
-            });
-        }
-        return Some(SessionMenuNotice {
-            badge,
-            message: t("cloud.personalAgent.waitingAuth").into(),
-            action_label: Some(t("cloud.personalAgent.cancelAuth").into()),
-            on_action: Some(Rc::new(move |_, cx| {
-                store.update(cx, |s, cx| s.cancel_oauth_login(&pid, cx));
-            })),
-            loading: true,
-            selector: "cloud-byo-auth-waiting",
-            ..Default::default()
-        });
-    }
-
-    // 1b. Signing out of the Cloud VM.
-    if project.logging_out == Some(cli) {
-        return Some(SessionMenuNotice {
-            badge,
-            message: tf(
-                "cloud.personalAgent.signingOut",
-                &[("agent", Arg::Text(agent_name.to_owned()))],
-            )
-            .into(),
-            loading: true,
-            selector: "cloud-byo-signing-out",
-            ..Default::default()
-        });
-    }
-
-    // 2. BYO CLI currently installing on demand.
-    if project.installing == Some(cli) {
-        let elapsed_suffix = project
-            .install_started_at
-            .map(|s| s.elapsed().as_secs())
-            .filter(|&secs| secs > 0)
-            .map(|secs| format!(" ({secs}s)"))
-            .unwrap_or_default();
-        return Some(SessionMenuNotice {
-            badge,
-            message: tf(
-                "cloud.personalAgent.installing",
-                &[
-                    ("agent", Arg::Text(agent_name.to_owned())),
-                    ("elapsed", Arg::Text(elapsed_suffix)),
-                ],
-            )
-            .into(),
-            loading: true,
-            selector: "cloud-byo-installing",
-            ..Default::default()
-        });
-    }
-
-    // 3. VM waking / checking / discovering CLIs.
-    if project.is_busy_loading() {
-        let raw_phase = project.wake_phase.lock().unwrap().clone();
-        let message = match &project.vm_state {
-            PersonalVmState::Waking if raw_phase.as_deref() == Some("discovering") => tf(
-                "cloud.personalAgent.discovering",
-                &[("agent", Arg::Text(agent_name.to_owned()))],
-            ),
-            PersonalVmState::Waking => {
-                let phase_key = match raw_phase.as_deref() {
-                    Some("allocating") => "cloud.personalAgent.wakingPhase.allocating",
-                    Some("connecting" | "initializing" | "resuming") => {
-                        "cloud.personalAgent.wakingPhase.mounting"
-                    }
-                    Some("checking_files" | "ready") => "cloud.personalAgent.wakingPhase.verifying",
-                    _ => "cloud.personalAgent.wakingPhase.queueing",
-                };
-                let elapsed = project
-                    .wake_started_at
-                    .map(|s| s.elapsed().as_secs())
-                    .filter(|&secs| secs > 0)
-                    .map(|secs| format!(" · {secs}s"))
-                    .unwrap_or_default();
-                let phase_label = format!("{}{elapsed}", t(phase_key));
-                tf(
-                    "cloud.personalAgent.waking",
-                    &[
-                        ("phase", Arg::Text(phase_label)),
-                        ("agent", Arg::Text(agent_name.to_owned())),
-                    ],
-                )
-            }
-            PersonalVmState::Checking => t("cloud.personalAgent.checking").to_owned(),
-            _ => tf(
-                "cloud.personalAgent.discovering",
-                &[("agent", Arg::Text(agent_name.to_owned()))],
-            ),
-        };
-        return Some(SessionMenuNotice {
-            badge,
-            message: message.into(),
-            loading: true,
-            selector: "cloud-byo-loading",
-            ..Default::default()
-        });
-    }
-
-    // 4. Error from VM wake / discovery / OAuth.
-    if let Some(error) = project
-        .last_error
-        .as_deref()
-        .or_else(|| match &project.vm_state {
-            PersonalVmState::Error(msg) => Some(msg.as_str()),
-            _ => None,
-        })
-    {
-        let store = store_entity.clone();
-        let pid = project_id.to_owned();
-        let retry_sign_in = project
-            .discovered_cli(cli)
-            .is_some_and(DiscoveredCloudCliAgent::needs_auth);
-        let (secondary_label, on_secondary) = if retry_sign_in && prefers_device_code {
-            let store_fb = store_entity.clone();
-            let pid_fb = project_id.to_owned();
-            (
-                Some(t("cloud.personalAgent.signInBrowserFallbackButton").into()),
-                Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                    store_fb.update(cx, |s, cx| {
-                        s.start_oauth_login_with_method(
-                            &pid_fb,
-                            cli,
-                            CloudCliAuthMethod::Loopback,
-                            cx,
-                        );
-                    });
-                }) as Rc<dyn Fn(&mut Window, &mut App)>),
-            )
-        } else {
-            (None, None)
-        };
-        return Some(SessionMenuNotice {
-            badge,
-            message: error.to_owned().into(),
-            action_label: Some(
-                t(if retry_sign_in {
-                    if prefers_device_code {
-                        "cloud.personalAgent.signInDeviceButton"
-                    } else {
-                        "cloud.personalAgent.signInButton"
-                    }
-                } else {
-                    "cloud.personalAgent.retry"
-                })
-                .into(),
-            ),
-            on_action: Some(Rc::new(move |_, cx| {
-                store.update(cx, |s, cx| {
-                    if retry_sign_in {
-                        let method = if prefers_device_code {
-                            CloudCliAuthMethod::DeviceCode
-                        } else {
-                            CloudCliAuthMethod::Loopback
-                        };
-                        s.start_oauth_login_with_method(&pid, cli, method, cx);
-                    } else {
-                        s.ensure_ready(&pid, cx);
-                    }
-                });
-            })),
-            secondary_action_label: secondary_label,
-            on_secondary_action: on_secondary,
-            is_error: true,
-            selector: "cloud-byo-error",
-            ..Default::default()
-        });
-    }
-
-    // 5. Discovered CLI states.
-    if let Some(discovered) = project.discovered_cli(cli) {
-        if !discovered.installed {
-            let store = store_entity.clone();
-            let pid = project_id.to_owned();
-            return Some(SessionMenuNotice {
-                badge,
-                message: tf(
-                    "cloud.personalAgent.notInstalledHint",
-                    &[("agent", Arg::Text(agent_name.to_owned()))],
-                )
-                .into(),
-                action_label: discovered.installable.then(|| {
-                    tf(
-                        "cloud.personalAgent.installButton",
-                        &[("agent", Arg::Text(agent_name.to_owned()))],
-                    )
-                    .into()
-                }),
-                on_action: discovered
-                    .installable
-                    .then(|| -> Rc<dyn Fn(&mut Window, &mut App)> {
-                        Rc::new(move |_: &mut Window, cx: &mut App| {
-                            store.update(cx, |s, cx| s.install_cli(&pid, cli, cx));
-                        })
-                    }),
-                selector: "cloud-byo-not-installed",
-                ..Default::default()
-            });
-        }
-
-        if discovered.is_auth_unknown() {
-            let store = store_entity.clone();
-            let pid = project_id.to_owned();
-            return Some(SessionMenuNotice {
-                badge,
-                message: tf(
-                    "cloud.personalAgent.authUnknownHint",
-                    &[("agent", Arg::Text(agent_name.to_owned()))],
-                )
-                .into(),
-                action_label: Some(t("cloud.personalAgent.retry").into()),
-                on_action: Some(Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.refresh_agents(&pid, cx));
-                })),
-                loading: true,
-                selector: "cloud-byo-auth-unknown",
-                ..Default::default()
-            });
-        }
-
-        if !discovered.is_logged_in() {
-            let store = store_entity.clone();
-            let pid = project_id.to_owned();
-            let hint_key = if discovered.is_expired() {
-                "cloud.personalAgent.expiredHint"
-            } else {
-                "cloud.personalAgent.signInHint"
-            };
-            let (primary_label, primary_method, secondary_label, on_secondary) =
-                if prefers_device_code {
-                    let store_fb = store_entity.clone();
-                    let pid_fb = project_id.to_owned();
-                    (
-                        t("cloud.personalAgent.signInDeviceButton"),
-                        CloudCliAuthMethod::DeviceCode,
-                        Some(t("cloud.personalAgent.signInBrowserFallbackButton").into()),
-                        Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                            store_fb.update(cx, |s, cx| {
-                                s.start_oauth_login_with_method(
-                                    &pid_fb,
-                                    cli,
-                                    CloudCliAuthMethod::Loopback,
-                                    cx,
-                                );
-                            });
-                        })
-                            as Rc<dyn Fn(&mut Window, &mut App)>),
-                    )
-                } else {
-                    (
-                        t("cloud.personalAgent.signInButton"),
-                        CloudCliAuthMethod::Loopback,
-                        None,
-                        None,
-                    )
-                };
-            return Some(SessionMenuNotice {
-                badge,
-                message: tf(hint_key, &[("agent", Arg::Text(agent_name.to_owned()))]).into(),
-                action_label: Some(primary_label.into()),
-                on_action: Some(Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| {
-                        s.start_oauth_login_with_method(&pid, cli, primary_method, cx);
-                    });
-                })),
-                secondary_action_label: secondary_label,
-                on_secondary_action: on_secondary,
-                is_error: discovered.is_expired(),
-                selector: if discovered.is_expired() {
-                    "cloud-byo-expired"
-                } else {
-                    "cloud-byo-sign-in"
-                },
-                ..Default::default()
-            });
-        }
-
-        if discovered.models.is_empty() {
-            let store = store_entity.clone();
-            let pid = project_id.to_owned();
-            let store_out = store_entity.clone();
-            let pid_out = project_id.to_owned();
-            return Some(SessionMenuNotice {
-                badge,
-                message: tf(
-                    "cloud.agentCompute.error.noModelsLoaded",
-                    &[("agent", Arg::Text(agent_name.to_owned()))],
-                )
-                .into(),
-                action_label: Some(t("cloud.personalAgent.retry").into()),
-                on_action: Some(Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.refresh_agents(&pid, cx));
-                })),
-                secondary_action_label: Some(t("cloud.personalAgent.signOut").into()),
-                on_secondary_action: Some(Rc::new(move |_, cx| {
-                    store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
-                })),
-                selector: "cloud-byo-models-empty",
-                ..Default::default()
-            });
-        }
-
-        // Logged in! Show the flat model list + reasoning slider, with a quiet
-        // footer displaying the isolated Cloud VM account & Sign-out button.
-        let store_out = store_entity.clone();
-        let pid_out = project_id.to_owned();
-        let footer_account: SharedString = discovered
-            .account
-            .as_ref()
-            .map(|a| a.label.trim())
-            .filter(|l| !l.is_empty())
-            .map(|l| format!("Cloud VM · {l}"))
-            .unwrap_or_else(|| t("cloud.personalAgent.cloudAccountFallback").to_owned())
-            .into();
-        return Some(SessionMenuNotice {
-            badge,
-            footer_account: Some(footer_account),
-            footer_action_label: Some(t("cloud.personalAgent.signOut").into()),
-            on_footer_action: Some(Rc::new(move |_, cx| {
-                store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
-            })),
-            selector: "cloud-byo-ready",
-            ..Default::default()
-        });
-    }
-
-    // 6. Idle / not yet discovered: offer Sign in / wake button.
-    let store = store_entity.clone();
-    let pid = project_id.to_owned();
-    let primary_method = if prefers_device_code {
-        CloudCliAuthMethod::DeviceCode
-    } else {
-        CloudCliAuthMethod::Loopback
+    let agent = cli_label(cli).to_owned();
+    let account = cli_account_name(cli).to_owned();
+    let args = || {
+        vec![
+            ("agent", Arg::Text(agent.clone())),
+            ("computer", Arg::Text(computer.to_owned())),
+            ("account", Arg::Text(account.clone())),
+        ]
     };
-    let primary_label = if prefers_device_code {
-        t("cloud.personalAgent.signInDeviceButton")
-    } else {
-        t("cloud.personalAgent.signInButton")
-    };
-    Some(SessionMenuNotice {
-        badge,
-        message: tf(
-            "cloud.personalAgent.signInHint",
-            &[("agent", Arg::Text(agent_name.to_owned()))],
+    let heading = Some(
+        tf(
+            "cloud.agentCompute.billing.byo",
+            &[("plan", Arg::Text(cli_plan_name(cli).to_owned()))],
         )
         .into(),
-        action_label: Some(primary_label.into()),
-        on_action: Some(Rc::new(move |_, cx| {
-            store.update(cx, |s, cx| {
-                s.start_oauth_login_with_method(&pid, cli, primary_method, cx);
-            });
-        })),
-        selector: "cloud-byo-idle",
-        ..Default::default()
-    })
+    );
+    let readiness = cloud_cli_readiness(project, cli);
+
+    // The one thing the person does: sign in. Waking and installing ride along.
+    if readiness.offers_sign_in() || project.sign_in_requested == Some(cli) {
+        let expired = matches!(readiness, CloudCliReadiness::NeedsSignIn { expired: true });
+        let signed_in_elsewhere = !expired && signed_in_elsewhere;
+        let store = store_entity.clone();
+        let pid = project_id.to_owned();
+        return Some(SessionMenuNotice {
+            heading,
+            setup: Some(SessionMenuSetup {
+                title: tf(
+                    if expired {
+                        "cloud.agentCompute.setup.signedOutTitle"
+                    } else {
+                        "cloud.agentCompute.setup.firstUseTitle"
+                    },
+                    &args(),
+                )
+                .into(),
+                body: tf(
+                    if expired {
+                        "cloud.agentCompute.setup.signedOutBody"
+                    } else if signed_in_elsewhere {
+                        "cloud.agentCompute.setup.anotherComputerBody"
+                    } else {
+                        "cloud.agentCompute.setup.firstUseBody"
+                    },
+                    &args(),
+                )
+                .into(),
+                action_label: tf(
+                    if expired {
+                        "cloud.agentCompute.signInAgain"
+                    } else {
+                        "cloud.agentCompute.signIn"
+                    },
+                    &args(),
+                )
+                .into(),
+                on_action: Rc::new(move |_, cx| {
+                    store.update(cx, |s, cx| s.request_sign_in(&pid, cli, cx));
+                }),
+            }),
+            selector: "cloud-byo-sign-in",
+            ..Default::default()
+        });
+    }
+
+    match readiness {
+        CloudCliReadiness::Ready => {
+            let store_out = store_entity.clone();
+            let pid_out = project_id.to_owned();
+            let signed_in_as = project
+                .discovered_cli(cli)
+                .and_then(|a| a.account.as_ref())
+                .map(|a| a.label.trim().to_owned())
+                .filter(|label| !label.is_empty());
+            let footer_account = match signed_in_as {
+                Some(label) => tf(
+                    "cloud.agentCompute.signedInAs",
+                    &[
+                        ("computer", Arg::Text(computer.to_owned())),
+                        ("label", Arg::Text(label)),
+                    ],
+                ),
+                None => tf(
+                    "cloud.agentCompute.signedIn",
+                    &[("computer", Arg::Text(computer.to_owned()))],
+                ),
+            };
+            Some(SessionMenuNotice {
+                heading,
+                footer_account: Some(footer_account.into()),
+                footer_action_label: Some(t("cloud.personalAgent.signOut").into()),
+                on_footer_action: Some(Rc::new(move |_, cx| {
+                    store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
+                })),
+                selector: "cloud-byo-ready",
+                ..Default::default()
+            })
+        }
+        CloudCliReadiness::NoModels => Some(SessionMenuNotice {
+            heading,
+            message: tf("cloud.agentCompute.status.noModels", &args()).into(),
+            is_error: true,
+            selector: "cloud-byo-models-empty",
+            ..Default::default()
+        }),
+        CloudCliReadiness::NotOffered => Some(SessionMenuNotice {
+            heading,
+            message: tf("cloud.agentCompute.status.notOffered", &args()).into(),
+            is_error: true,
+            selector: "cloud-byo-not-offered",
+            ..Default::default()
+        }),
+        // Preparing / checking / signing out: the model column shows its
+        // loading row; the status row under the composer says the rest.
+        _ => Some(SessionMenuNotice {
+            heading,
+            selector: "cloud-byo-loading",
+            ..Default::default()
+        }),
+    }
 }

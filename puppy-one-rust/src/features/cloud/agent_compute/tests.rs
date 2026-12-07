@@ -120,12 +120,7 @@ fn sample_codex(logged_in: bool) -> DiscoveredCloudCliAgent {
 
 #[test]
 fn installation_id_roundtrip_matches_cli_agent_ids() {
-    for cli in [
-        CliAgentId::Codex,
-        CliAgentId::Claude,
-        CliAgentId::Opencode,
-        CliAgentId::Pi,
-    ] {
+    for cli in [CliAgentId::Codex, CliAgentId::Claude, CliAgentId::Copilot] {
         let id = cloud_byo_installation_id(cli);
         assert_eq!(cloud_byo_agent_from_installation_id(id), Some(cli));
     }
@@ -173,7 +168,7 @@ fn visible_installations_hide_byo_when_server_reports_unsupported() {
     assert_eq!(default_list[0].id, hosted_installation().id);
     assert!(default_list.iter().any(|i| i.id == "cloud-byo-codex"));
     assert!(default_list.iter().any(|i| i.id == "cloud-byo-claude"));
-    assert!(default_list.iter().any(|i| i.id == "cloud-byo-opencode"));
+    assert!(default_list.iter().any(|i| i.id == "cloud-byo-copilot"));
 
     store.projects.insert(
         "proj-1".into(),
@@ -188,7 +183,36 @@ fn visible_installations_hide_byo_when_server_reports_unsupported() {
 }
 
 #[test]
-fn trigger_summary_shows_sign_in_chip_when_logged_out_and_model_when_logged_in() {
+fn visible_installations_follow_what_the_computer_offers_after_it_answers() {
+    // An older server whose catalog has Codex but not Copilot.
+    let mut store = PersonalAgentStore::default();
+    let mut project = ProjectPersonalAgent {
+        vm_state: PersonalVmState::Running(sample_running_wb()),
+        ..Default::default()
+    };
+    project.apply_discovered_agents(vec![sample_codex(false)]);
+    store.projects.insert("proj-old".into(), project);
+    let ids: Vec<_> = cloud_visible_installations(&store, "proj-old")
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(ids, vec![hosted_installation().id, "cloud-byo-codex"]);
+
+    // The chosen CLI stays listed so its status row can explain itself.
+    store.projects.get_mut("proj-old").unwrap().selected_agent = Some(CliAgentId::Copilot);
+    let ids: Vec<_> = cloud_visible_installations(&store, "proj-old")
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert!(ids.contains(&"cloud-byo-copilot"));
+    assert_eq!(
+        cloud_cli_readiness(store.project("proj-old").unwrap(), CliAgentId::Copilot),
+        CloudCliReadiness::NotOffered
+    );
+}
+
+#[test]
+fn trigger_summary_names_the_agent_when_logged_out_and_the_model_when_logged_in() {
     let mut store = PersonalAgentStore::default();
     let mut project = ProjectPersonalAgent {
         vm_state: PersonalVmState::Running(sample_running_wb()),
@@ -201,7 +225,8 @@ fn trigger_summary_shows_sign_in_chip_when_logged_out_and_model_when_logged_in()
     let (icon, label, hint) = cloud_trigger_summary(&store, "proj-1");
     assert_eq!(icon, Some("codex"));
     assert_eq!(label, "Codex");
-    assert!(hint.is_some());
+    // What it waits on is the status row's job, not the trigger's.
+    assert_eq!(hint, None);
 
     store
         .projects
@@ -301,7 +326,9 @@ fn store_probe_discovers_running_vm_and_inspects_cli_models(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn uninstalled_byo_cli_shows_not_installed_chip_and_install_button(cx: &mut gpui::TestAppContext) {
+fn uninstalled_byo_cli_offers_one_sign_in_that_installs_along_the_way(
+    cx: &mut gpui::TestAppContext,
+) {
     let store = cx.update(|cx| global_personal_agent(cx));
     let uninstalled_claude = DiscoveredCloudCliAgent {
         id: "claude".into(),
@@ -331,29 +358,57 @@ fn uninstalled_byo_cli_shows_not_installed_chip_and_install_button(cx: &mut gpui
     });
 
     store.read_with(cx, |s, _| {
+        // The trigger only names the Agent; no install/sign-in jargon.
         let (_icon, label, hint) = cloud_trigger_summary(s, "proj-fresh");
         assert_eq!(label, "Claude Code");
+        assert_eq!(hint, None);
+        let project = s.project("proj-fresh").unwrap();
         assert_eq!(
-            hint.as_deref(),
-            Some(t("cloud.personalAgent.notInstalledChip"))
+            cloud_cli_readiness(project, CliAgentId::Claude),
+            CloudCliReadiness::NeedsSignIn { expired: false }
         );
+        let row = cloud_status_row_model(s, "proj-fresh", "Trash can", false).unwrap();
         assert_eq!(
-            s.readiness_notice("proj-fresh", CliAgentId::Claude),
-            tf(
-                "cloud.personalAgent.installRequiredNotice",
-                &[("agent", Arg::Text("Claude Code".to_owned()))]
-            )
+            row.actions,
+            vec![StatusAction::SignIn {
+                label: tf(
+                    "cloud.agentCompute.signIn",
+                    &[("account", Arg::Text("Claude".to_owned()))]
+                )
+            }]
         );
+        assert_eq!(s.readiness_notice("proj-fresh", CliAgentId::Claude, "Trash can"), row.text);
         let notice = build_cloud_menu_notice(
             "proj-fresh",
+            "Trash can",
             Some(CliAgentId::Claude),
-            s.project("proj-fresh").unwrap(),
+            project,
+            false,
             &store,
         )
-        .expect("not-installed notice");
-        assert_eq!(notice.selector, "cloud-byo-not-installed");
-        assert!(notice.action_label.is_some());
-        assert!(notice.on_action.is_some());
+        .expect("sign-in card");
+        assert_eq!(notice.selector, "cloud-byo-sign-in");
+        let setup = notice.setup.expect("first-use card");
+        assert_eq!(
+            setup.title.as_ref(),
+            tf(
+                "cloud.agentCompute.setup.firstUseTitle",
+                &[
+                    ("agent", Arg::Text("Claude Code".to_owned())),
+                    ("computer", Arg::Text("Trash can".to_owned())),
+                ]
+            )
+        );
+        assert_eq!(
+            notice.heading.as_deref(),
+            Some(
+                tf(
+                    "cloud.agentCompute.billing.byo",
+                    &[("plan", Arg::Text("Claude".to_owned()))]
+                )
+                .as_str()
+            )
+        );
     });
 }
 
@@ -411,7 +466,7 @@ fn open_and_wait_surfaces_backend_operation_error_immediately() {
 }
 
 #[test]
-fn readiness_notice_and_trigger_chip_never_mislead_while_vm_is_starting() {
+fn starting_computer_reads_as_one_preparing_line_with_no_vm_jargon() {
     let mut store = PersonalAgentStore::default();
     let entry = store.projects.entry("proj-waking".into()).or_default();
     entry.vm_state = PersonalVmState::Waking;
@@ -420,17 +475,32 @@ fn readiness_notice_and_trigger_chip_never_mislead_while_vm_is_starting() {
 
     let (_icon, label, chip) = cloud_trigger_summary(&store, "proj-waking");
     assert_eq!(label, "Codex");
+    assert_eq!(chip, None);
+    let row = cloud_status_row_model(&store, "proj-waking", "Trash can", false).unwrap();
+    assert_eq!(row.tone, StatusTone::Busy);
     assert_eq!(
-        chip.as_deref(),
-        Some(t("cloud.personalAgent.startingVmChip"))
-    );
-    assert_eq!(
-        store.readiness_notice("proj-waking", CliAgentId::Codex),
+        row.text,
         tf(
-            "cloud.personalAgent.startingVmNotice",
-            &[("agent", Arg::Text("Codex".to_owned()))]
+            "cloud.agentCompute.status.preparing",
+            &[
+                ("agent", Arg::Text("Codex".to_owned())),
+                ("computer", Arg::Text("Trash can".to_owned())),
+            ]
         )
     );
+    assert_eq!(row.hint, None);
+    // A sent message waiting on it says it goes out on its own.
+    let row = cloud_status_row_model(&store, "proj-waking", "Trash can", true).unwrap();
+    assert_eq!(row.hint.as_deref(), Some(t("cloud.agentCompute.status.thenSend")));
+    // After "Sign in" the same line promises the sign-in page instead.
+    store.projects.get_mut("proj-waking").unwrap().sign_in_requested = Some(CliAgentId::Codex);
+    let row = cloud_status_row_model(&store, "proj-waking", "Trash can", true).unwrap();
+    assert_eq!(row.hint.as_deref(), Some(t("cloud.agentCompute.status.thenSignIn")));
+    for text in [row.text.as_str(), row.hint.as_deref().unwrap()] {
+        for jargon in ["VM", "Step", "1/2", "quota"] {
+            assert!(!text.contains(jargon), "{text:?} contains {jargon}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -1035,12 +1105,28 @@ fn device_code_oauth_polls_to_logged_in_shows_account_and_logout_wipes_cloud_sta
         assert!(proj.auth_in_flight.is_none());
         assert!(proj.last_error.is_none());
         assert!(proj.is_cli_logged_in(CliAgentId::Codex));
-        let notice =
-            build_cloud_menu_notice("proj-dev-e2e", Some(CliAgentId::Codex), proj, &store).unwrap();
+        let notice = build_cloud_menu_notice(
+            "proj-dev-e2e",
+            "Trash can",
+            Some(CliAgentId::Codex),
+            proj,
+            false,
+            &store,
+        )
+        .unwrap();
         assert_eq!(notice.selector, "cloud-byo-ready");
         assert_eq!(
             notice.footer_account.as_deref(),
-            Some("Cloud VM · alice@puppyone.dev (Plus)")
+            Some(
+                tf(
+                    "cloud.agentCompute.signedInAs",
+                    &[
+                        ("computer", Arg::Text("Trash can".into())),
+                        ("label", Arg::Text("alice@puppyone.dev (Plus)".into())),
+                    ]
+                )
+                .as_str()
+            )
         );
         assert!(notice.footer_action_label.is_some());
     });
@@ -1054,11 +1140,24 @@ fn device_code_oauth_polls_to_logged_in_shows_account_and_logout_wipes_cloud_sta
         let proj = s.project("proj-dev-e2e").unwrap();
         assert!(proj.logging_out.is_none());
         assert!(!proj.is_cli_logged_in(CliAgentId::Codex));
-        let notice =
-            build_cloud_menu_notice("proj-dev-e2e", Some(CliAgentId::Codex), proj, &store).unwrap();
+        let notice = build_cloud_menu_notice(
+            "proj-dev-e2e",
+            "Trash can",
+            Some(CliAgentId::Codex),
+            proj,
+            false,
+            &store,
+        )
+        .unwrap();
         assert_eq!(notice.selector, "cloud-byo-sign-in");
-        assert!(notice.action_label.is_some());
-        assert!(notice.secondary_action_label.is_some());
+        // One button, one account: "Sign in to ChatGPT".
+        assert_eq!(
+            notice.setup.map(|setup| setup.action_label.to_string()),
+            Some(tf(
+                "cloud.agentCompute.signIn",
+                &[("account", Arg::Text("ChatGPT".into()))]
+            ))
+        );
     });
 }
 
@@ -1101,31 +1200,33 @@ fn t10_unknown_auth_state_shows_checking_with_retry_and_never_prompts_login(
     store.read_with(cx, |s, _| {
         let proj = s.project("proj-unknown").unwrap();
         let (_icon, _label, chip) = cloud_trigger_summary(s, "proj-unknown");
-        assert_eq!(chip.as_deref(), Some(t("cloud.personalAgent.checkingChip")));
+        assert_eq!(chip, None);
         let (_icon, _label, pinned_chip) =
             cloud_pinned_byo_trigger_summary(s, "proj-unknown", CliAgentId::Claude, None, None);
+        assert_eq!(pinned_chip, None);
         assert_eq!(
-            pinned_chip.as_deref(),
-            Some(t("cloud.personalAgent.checkingChip"))
+            cloud_cli_readiness(proj, CliAgentId::Claude),
+            CloudCliReadiness::CheckingSignIn
         );
+        let row = cloud_status_row_model(s, "proj-unknown", "Trash can", false).unwrap();
+        assert_eq!(row.tone, StatusTone::Busy);
+        assert_eq!(row.actions, vec![StatusAction::Retry]);
         assert_eq!(
-            s.readiness_notice("proj-unknown", CliAgentId::Claude),
-            tf(
-                "cloud.personalAgent.authUnknownNotice",
-                &[("agent", Arg::Text("Claude Code".into()))],
-            )
+            s.readiness_notice("proj-unknown", CliAgentId::Claude, "Trash can"),
+            row.text
         );
-        let notice =
-            build_cloud_menu_notice("proj-unknown", Some(CliAgentId::Claude), proj, &store)
-                .unwrap();
-        assert_eq!(notice.selector, "cloud-byo-auth-unknown");
-        assert!(notice.loading);
-        assert!(!notice.is_error);
-        assert_eq!(
-            notice.action_label.as_deref(),
-            Some(t("cloud.personalAgent.retry"))
-        );
-        assert!(notice.secondary_action_label.is_none());
+        // The menu never offers a sign-in while the answer is unknown.
+        let notice = build_cloud_menu_notice(
+            "proj-unknown",
+            "Trash can",
+            Some(CliAgentId::Claude),
+            proj,
+            false,
+            &store,
+        )
+        .unwrap();
+        assert_eq!(notice.selector, "cloud-byo-loading");
+        assert!(notice.setup.is_none());
         assert!(proj.auth_in_flight.is_none());
     });
 }
@@ -1235,145 +1336,269 @@ fn selecting_outdated_cli_triggers_background_reinstall_without_requiring_relogi
     });
 }
 
-#[gpui::test]
-fn setup_card_model_tracks_install_login_unknown_and_disappears_when_ready(
-    cx: &mut gpui::TestAppContext,
-) {
-    let store = cx.new(|_| PersonalAgentStore::default());
-
-    // 1. Uninstalled CLI -> TwoStep(Pending / WaitingForInstall)
-    let uninstalled = DiscoveredCloudCliAgent {
+fn claude_with_auth(installed: bool, auth_state: &str) -> DiscoveredCloudCliAgent {
+    DiscoveredCloudCliAgent {
         id: "claude".into(),
         name: "Claude Code".into(),
         tier: 1,
-        installed: false,
+        installed,
         installable: true,
-        binary_path: None,
-        version: None,
-        installed_version: None,
+        binary_path: installed.then(|| "/home/node/.local/bin/claude".into()),
+        version: installed.then(|| "2.1.337".into()),
+        installed_version: installed.then(|| "2.1.337".into()),
         wanted_version: Some("2.1.337".into()),
         needs_update: false,
-        auth_state: "not_installed".into(),
+        auth_state: auth_state.into(),
         auth_methods: vec!["loopback".into()],
         account: None,
         models: Vec::new(),
         modes: vec!["agent".into()],
+    }
+}
+
+#[gpui::test]
+fn readiness_tracks_install_sign_in_unknown_and_clears_when_ready(cx: &mut gpui::TestAppContext) {
+    let store = cx.new(|_| PersonalAgentStore::default());
+    let readiness = |cx: &mut gpui::TestAppContext| {
+        store.read_with(cx, |s, _| {
+            cloud_cli_readiness(s.project("proj-card").unwrap(), CliAgentId::Claude)
+        })
     };
+
+    // Not installed yet: still one sign-in (it installs along the way).
     store.update(cx, |s, cx| {
-        s.seed_for_test("proj-card", sample_running_wb(), vec![uninstalled], cx);
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![claude_with_auth(false, "not_installed")],
+            cx,
+        );
         s.select_agent("proj-card", Some(CliAgentId::Claude), cx);
     });
-    store.read_with(cx, |s, _| {
-        assert_eq!(
-            cloud_setup_card_model(s, "proj-card"),
-            Some(CloudSetupCardModel::TwoStep {
-                cli: CliAgentId::Claude,
-                agent_name: "Claude Code".into(),
-                version_hint: Some("2.1.337".into()),
-                install: SetupInstallStep::Pending,
-                auth: SetupAuthStep::WaitingForInstall,
-            })
+    assert_eq!(
+        readiness(cx),
+        CloudCliReadiness::NeedsSignIn { expired: false }
+    );
+
+    store.update(cx, |s, cx| {
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![claude_with_auth(true, "needs_auth")],
+            cx,
         );
     });
+    assert_eq!(
+        readiness(cx),
+        CloudCliReadiness::NeedsSignIn { expired: false }
+    );
 
-    // 2. Installed + needs_auth -> Step 1 Done, Step 2 ReadyToSignIn
-    let needs_auth = DiscoveredCloudCliAgent {
-        id: "claude".into(),
-        name: "Claude Code".into(),
-        tier: 1,
-        installed: true,
-        installable: true,
-        binary_path: Some("/home/node/.local/bin/claude".into()),
-        version: Some("2.1.337".into()),
-        installed_version: Some("2.1.337".into()),
-        wanted_version: Some("2.1.337".into()),
-        needs_update: false,
-        auth_state: "needs_auth".into(),
-        auth_methods: vec!["loopback".into()],
-        account: None,
-        models: Vec::new(),
-        modes: vec!["agent".into()],
-    };
     store.update(cx, |s, cx| {
-        s.seed_for_test("proj-card", sample_running_wb(), vec![needs_auth], cx);
-    });
-    store.read_with(cx, |s, _| {
-        assert_eq!(
-            cloud_setup_card_model(s, "proj-card"),
-            Some(CloudSetupCardModel::TwoStep {
-                cli: CliAgentId::Claude,
-                agent_name: "Claude Code".into(),
-                version_hint: Some("2.1.337".into()),
-                install: SetupInstallStep::Done,
-                auth: SetupAuthStep::ReadyToSignIn {
-                    prefers_device_code: false,
-                    expired: false,
-                    error: None,
-                },
-            })
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![claude_with_auth(true, "expired")],
+            cx,
         );
     });
+    assert_eq!(readiness(cx), CloudCliReadiness::NeedsSignIn { expired: true });
 
-    // 3. Unknown status -> CheckingStatus with unknown_status = true (never ReadyToSignIn)
-    let unknown = DiscoveredCloudCliAgent {
-        id: "claude".into(),
-        name: "Claude Code".into(),
-        tier: 1,
-        installed: true,
-        installable: true,
-        binary_path: Some("/home/node/.local/bin/claude".into()),
-        version: Some("2.1.337".into()),
-        installed_version: Some("2.1.337".into()),
-        wanted_version: Some("2.1.337".into()),
-        needs_update: false,
-        auth_state: "unknown".into(),
-        auth_methods: vec!["loopback".into()],
-        account: None,
-        models: Vec::new(),
-        modes: vec!["agent".into()],
-    };
     store.update(cx, |s, cx| {
-        s.seed_for_test("proj-card", sample_running_wb(), vec![unknown], cx);
-    });
-    store.read_with(cx, |s, _| {
-        assert_eq!(
-            cloud_setup_card_model(s, "proj-card"),
-            Some(CloudSetupCardModel::CheckingStatus {
-                cli: CliAgentId::Claude,
-                agent_name: "Claude Code".into(),
-                unknown_status: true,
-            })
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![claude_with_auth(true, "unknown")],
+            cx,
         );
     });
+    assert_eq!(readiness(cx), CloudCliReadiness::CheckingSignIn);
 
-    // 4. Logged in -> card disappears (None)
-    let logged_in = DiscoveredCloudCliAgent {
-        id: "claude".into(),
-        name: "Claude Code".into(),
-        tier: 1,
-        installed: true,
-        installable: true,
-        binary_path: Some("/home/node/.local/bin/claude".into()),
-        version: Some("2.1.337".into()),
-        installed_version: Some("2.1.337".into()),
-        wanted_version: Some("2.1.337".into()),
-        needs_update: false,
-        auth_state: "logged_in".into(),
-        auth_methods: vec!["loopback".into()],
-        account: None,
-        models: Vec::new(),
-        modes: vec!["agent".into()],
-    };
+    // Signed in but no models yet: says so, never asks to sign in again.
     store.update(cx, |s, cx| {
-        s.seed_for_test("proj-card", sample_running_wb(), vec![logged_in], cx);
+        s.seed_for_test(
+            "proj-card",
+            sample_running_wb(),
+            vec![claude_with_auth(true, "logged_in")],
+            cx,
+        );
     });
+    assert_eq!(readiness(cx), CloudCliReadiness::NoModels);
+
+    let mut ready = claude_with_auth(true, "logged_in");
+    ready.models = sample_codex(true).models;
+    store.update(cx, |s, cx| {
+        s.seed_for_test("proj-card", sample_running_wb(), vec![ready], cx);
+    });
+    assert_eq!(readiness(cx), CloudCliReadiness::Ready);
     store.read_with(cx, |s, _| {
-        assert_eq!(cloud_setup_card_model(s, "proj-card"), None);
+        assert_eq!(cloud_status_row_model(s, "proj-card", "Trash can", true), None);
+    });
+
+    // A computer whose catalog does not list the CLI says so instead of spinning.
+    store.update(cx, |s, cx| {
+        s.seed_for_test("proj-card", sample_running_wb(), vec![sample_codex(true)], cx);
+    });
+    assert_eq!(readiness(cx), CloudCliReadiness::NotOffered);
+}
+
+#[test]
+fn sign_in_prefers_device_codes_and_names_the_right_account() {
+    assert_eq!(
+        preferred_auth_method(CliAgentId::Codex, None),
+        CloudCliAuthMethod::DeviceCode
+    );
+    assert_eq!(
+        preferred_auth_method(CliAgentId::Copilot, None),
+        CloudCliAuthMethod::DeviceCode
+    );
+    assert_eq!(
+        preferred_auth_method(CliAgentId::Claude, None),
+        CloudCliAuthMethod::Loopback
+    );
+    assert_eq!(
+        preferred_auth_method(CliAgentId::Claude, Some(&claude_with_auth(true, "needs_auth"))),
+        CloudCliAuthMethod::Loopback
+    );
+    assert_eq!(
+        preferred_auth_method(CliAgentId::Codex, Some(&sample_codex(false))),
+        CloudCliAuthMethod::DeviceCode
+    );
+    assert_eq!(cli_account_name(CliAgentId::Codex), "ChatGPT");
+    assert_eq!(cli_account_name(CliAgentId::Claude), "Claude");
+    assert_eq!(cli_account_name(CliAgentId::Copilot), "GitHub");
+    assert_eq!(cli_plan_name(CliAgentId::Copilot), "GitHub Copilot");
+}
+
+#[gpui::test]
+fn one_sign_in_request_installs_then_signs_in_then_clears(cx: &mut gpui::TestAppContext) {
+    let installed_needs_auth = serde_json::json!({
+        "id": "codex",
+        "name": "Codex",
+        "tier": 1,
+        "installed": true,
+        "installable": true,
+        "binary_path": "/home/node/.local/bin/codex",
+        "installed_version": "0.174.0",
+        "wanted_version": "0.174.0",
+        "auth_state": "needs_auth",
+        "auth_methods": ["device_code", "loopback"],
+        "models": []
+    });
+    let transport = ScriptedTransport::new(vec![
+        // 1. POST .../agents/codex/install
+        Ok(installed_needs_auth.clone()),
+        // 2. Refresh after install: discover (not signed in, so no inspect)
+        Ok(serde_json::json!({ "agents": [installed_needs_auth] })),
+        // 3. The intent moves on by itself: POST .../auth/start (device code)
+        Ok(serde_json::json!({
+            "session_id": "sess-chain",
+            "agent_id": "codex",
+            "mode": "device_code",
+            "auth_url": "https://github.com/login/device",
+            "user_code": "KQ7M-4XR2P",
+            "callback_port": null,
+            "expires_at": "2099-01-01T00:00:00Z"
+        })),
+        // 4. GET .../auth/status -> logged_in
+        Ok(serde_json::json!({
+            "status": "logged_in",
+            "agent_id": "codex",
+            "mode": "device_code",
+            "auth_state": "logged_in"
+        })),
+        // 5. Refresh after sign-in: discover + inspect
+        Ok(serde_json::json!({
+            "agents": [{
+                "id": "codex", "name": "Codex", "tier": 1,
+                "installed": true, "installable": true,
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "models": []
+            }]
+        })),
+        Ok(serde_json::json!({
+            "id": "codex", "name": "Codex", "tier": 1,
+            "installed": true, "installable": true,
+            "auth_state": "logged_in",
+            "auth_methods": ["device_code", "loopback"],
+            "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["medium"], "is_default": true }]
+        })),
+    ]);
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let opened_clone = opened.clone();
+    let store = cx.new(|_| PersonalAgentStore::default());
+    let mut uninstalled = sample_codex(false);
+    uninstalled.installed = false;
+    uninstalled.installable = true;
+    uninstalled.auth_state = "not_installed".into();
+    uninstalled.models.clear();
+    store.update(cx, |s, cx| {
+        let t: Arc<dyn crate::workspace::cloud::services::Transport> = transport.clone();
+        s.set_client_factory(Some(Arc::new(move || Some(Client::new(t.clone())))));
+        s.set_browser_opener(Some(Arc::new(move |url| {
+            opened_clone.lock().unwrap().push(url.to_owned());
+            Ok(())
+        })));
+        s.seed_for_test("proj-chain", sample_running_wb(), vec![uninstalled], cx);
+        s.request_sign_in("proj-chain", CliAgentId::Codex, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        opened.lock().unwrap().as_slice(),
+        ["https://github.com/login/device"]
+    );
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("KQ7M-4XR2P".to_owned())
+    );
+    let paths = transport.paths.lock().unwrap().clone();
+    assert!(
+        paths.iter().any(|(_, p)| p.ends_with("/agents/codex/install")),
+        "{paths:?}"
+    );
+    store.read_with(cx, |s, _| {
+        let project = s.project("proj-chain").unwrap();
+        assert_eq!(project.sign_in_requested, None);
+        assert!(project.auth_in_flight.is_none());
+        assert_eq!(
+            cloud_cli_readiness(project, CliAgentId::Codex),
+            CloudCliReadiness::Ready
+        );
     });
 }
 
 #[gpui::test]
-fn selecting_uninstalled_cli_auto_installs_and_advances_to_step_two(cx: &mut gpui::TestAppContext) {
+fn a_failed_step_drops_the_sign_in_intent_and_offers_retry(cx: &mut gpui::TestAppContext) {
+    let transport = ScriptedTransport::new(vec![Err(ServiceError::Status(500))]);
+    let store = cx.new(|_| PersonalAgentStore::default());
+    let mut uninstalled = sample_codex(false);
+    uninstalled.installed = false;
+    uninstalled.installable = true;
+    uninstalled.auth_state = "not_installed".into();
+    store.update(cx, |s, cx| {
+        let t: Arc<dyn crate::workspace::cloud::services::Transport> = transport.clone();
+        s.set_client_factory(Some(Arc::new(move || Some(Client::new(t.clone())))));
+        s.seed_for_test("proj-fail", sample_running_wb(), vec![uninstalled], cx);
+        s.select_agent("proj-fail", Some(CliAgentId::Codex), cx);
+        s.request_sign_in("proj-fail", CliAgentId::Codex, cx);
+    });
+    cx.run_until_parked();
+    store.read_with(cx, |s, _| {
+        let project = s.project("proj-fail").unwrap();
+        assert_eq!(project.sign_in_requested, None);
+        assert!(matches!(
+            cloud_cli_readiness(project, CliAgentId::Codex),
+            CloudCliReadiness::Failed { .. }
+        ));
+        let row = cloud_status_row_model(s, "proj-fail", "Trash can", false).unwrap();
+        assert_eq!(row.tone, StatusTone::Failed);
+        assert_eq!(row.actions, vec![StatusAction::Retry]);
+    });
+}
+
+#[gpui::test]
+fn selecting_uninstalled_cli_installs_on_its_own_and_waits_for_sign_in(cx: &mut gpui::TestAppContext) {
     let transport = ScriptedTransport::new(vec![
         Ok(serde_json::json!({
             "id": "codex",
@@ -1439,19 +1664,14 @@ fn selecting_uninstalled_cli_auto_installs_and_advances_to_step_two(cx: &mut gpu
     cx.run_until_parked();
 
     store.read_with(cx, |s, _| {
+        let project = s.project("proj-auto").unwrap();
+        // Choosing the CLI installed it on its own; only the sign-in is left,
+        // and nothing opened a sign-in page without a click.
         assert_eq!(
-            cloud_setup_card_model(s, "proj-auto"),
-            Some(CloudSetupCardModel::TwoStep {
-                cli: CliAgentId::Codex,
-                agent_name: "Codex".into(),
-                version_hint: Some("0.174.0".into()),
-                install: SetupInstallStep::Done,
-                auth: SetupAuthStep::ReadyToSignIn {
-                    prefers_device_code: true,
-                    expired: false,
-                    error: None,
-                },
-            })
+            cloud_cli_readiness(project, CliAgentId::Codex),
+            CloudCliReadiness::NeedsSignIn { expired: false }
         );
+        assert!(project.auth_in_flight.is_none());
+        assert_eq!(project.sign_in_requested, None);
     });
 }

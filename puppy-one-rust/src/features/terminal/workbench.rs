@@ -51,7 +51,7 @@ fn launcher_name(runtime: Option<Runtime>) -> Option<&'static str> {
         Some(Runtime::OpenCode) => "terminal.launcher.opencode.name",
         Some(Runtime::Pi) => "terminal.launcher.pi.name",
         Some(Runtime::Hermes) => "terminal.launcher.hermes.name",
-        Some(Runtime::PuppyOne | Runtime::WorkBuddy) => return None,
+        Some(Runtime::PuppyOne | Runtime::WorkBuddy | Runtime::Copilot) => return None,
     })
 }
 

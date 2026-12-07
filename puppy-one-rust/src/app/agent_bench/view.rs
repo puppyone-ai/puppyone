@@ -749,9 +749,12 @@ impl AgentBenchLauncher {
             .then(|| self.render_terminal_switch(slot, group, tab, cloud, terminals, cx))
             .flatten();
 
-        let cloud_setup_card = cloud_project
-            .as_deref()
-            .and_then(|project_id| crate::features::cloud::render_cloud_setup_card(project_id, cx));
+        // The one line that says what the chosen cloud CLI waits on; it sits
+        // under the composer and goes away once the CLI is signed in.
+        let cloud_status_row = cloud_project.as_deref().and_then(|project_id| {
+            let auto_send = self.has_pending_byo_send(slot, project_id);
+            crate::features::cloud::render_cloud_status_row(project_id, auto_send, cx)
+        });
         let scroll = self.page_scroll(slot, cx);
         div()
             .relative()
@@ -791,7 +794,6 @@ impl AgentBenchLauncher {
                                         .min_w_0()
                                         .max_w(px(HERO_COLUMN_MAX))
                                         .child(heading)
-                                        .children(cloud_setup_card)
                                         .children(place_bar)
                                         .child(hero_card)
                                         .child(availability),
@@ -803,6 +805,9 @@ impl AgentBenchLauncher {
                                         .w_full()
                                         .min_w_0()
                                         .max_w(px(HERO_COLUMN_MAX))
+                                        .children(
+                                            cloud_status_row.map(|row| div().mt(px(10.)).child(row)),
+                                        )
                                         .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
                                         .children(error_row.map(|e| div().mt(px(10.)).child(e)))
                                         .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
