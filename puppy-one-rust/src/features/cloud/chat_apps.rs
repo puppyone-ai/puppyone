@@ -557,6 +557,15 @@ impl CloudChats {
         self.slack_start_when_ready(cx);
         cx.notify();
     }
+    /// Starts a fresh Slack OAuth install flow (without an existing connection_id)
+    /// so an already-connected workspace refreshes its bot token with updated file scopes.
+    pub fn reinstall_slack(&mut self, cx: &mut Context<Self>) {
+        self.managing = None;
+        self.confirming_remove = false;
+        self.end_wait(cx);
+        self.flow = Some(AddFlow::new(Platform::Slack));
+        self.begin(None, cx);
+    }
     /// Starts (or restarts) the wait: a new link or code, ten minutes.
     fn begin(&mut self, connection: Option<String>, cx: &mut Context<Self>) {
         let (Some(scope), Some(flow)) = (&self.scope, &mut self.flow) else {

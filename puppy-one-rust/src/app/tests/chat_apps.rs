@@ -47,8 +47,15 @@ fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> O
             "connections": [], "platforms": ["telegram", "slack", "wecom"]}),
         ("POST", "/links") => {
             s.link_state = "waiting".into();
-            json!({"link": link(&s), "links": {"group": "https://t.me/PuppyOneBot?startgroup=abc",
-                "dm": "https://t.me/PuppyOneBot?start=abc"}})
+            if request.body.as_ref().and_then(|b| b["platform"].as_str()) == Some("slack") {
+                json!({
+                    "link": link(&s),
+                    "install_url": "https://slack.com/oauth/v2/authorize?state=s1"
+                })
+            } else {
+                json!({"link": link(&s), "links": {"group": "https://t.me/PuppyOneBot?startgroup=abc",
+                    "dm": "https://t.me/PuppyOneBot?start=abc"}})
+            }
         }
         ("GET", "/links/l1") => link(&s),
         (_, rest) if rest.starts_with("/conversations/") => {
@@ -797,4 +804,58 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
         cx.debug_bounds("chat-sync-toggle").is_none(),
         "Non-chat Cloud session must not render a composer sync toggle"
     );
+}
+
+/// Phase 2: managing an active Slack chat offers a Reconnect Slack button that starts
+/// a fresh OAuth install flow (without connection_id) so existing workspaces pick up
+/// file scopes. Telegram chats do not show this prompt.
+#[gpui::test]
+fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
+    let mut slack_chat = chat("c-slack", "#launch", "active");
+    slack_chat["platform"] = "slack".into();
+    let tg_chat = chat("c-tg", "Design team", "active");
+    let server: Shared = Arc::new(Mutex::new(ChatServer {
+        manage: true,
+        chats: vec![slack_chat, tg_chat],
+        ..Default::default()
+    }));
+    let (view, cx) = open(cx, server.clone());
+
+    // Telegram manage view must NOT render the Slack reconnect prompt.
+    view.update_in(cx, |s, window, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.open_chat(Some("c-tg".into()), window, cx))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-slack-reconnect").is_none());
+
+    // Slack manage view shows the reconnect prompt and clicking it starts a fresh Slack OAuth flow.
+    view.update_in(cx, |s, window, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.open_chat(Some("c-slack".into()), window, cx))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-slack-reconnect").is_some());
+    let btn = cx
+        .debug_bounds("cloud-chat-slack-reinstall")
+        .expect("Slack manage view should show Reconnect Slack button");
+    cx.simulate_click(btn.center(), Modifiers::none());
+    settle_cloud(&view, cx, "slack reinstall flow started", &|s, cx| {
+        matches!(
+            s.cloud
+                .read(cx)
+                .chats
+                .read(cx)
+                .flow
+                .as_ref()
+                .map(|f| (f.platform, &f.stage)),
+            Some((
+                crate::workspace::cloud::chat_apps::Platform::Slack,
+                crate::features::cloud::ChatStage::Installing
+            ))
+        )
+    });
+    assert_eq!(writes(&server)[0].0, "POST");
+    assert_eq!(writes(&server)[0].1, "/links");
+    assert_eq!(writes(&server)[0].2, json!({"platform": "slack"}));
 }

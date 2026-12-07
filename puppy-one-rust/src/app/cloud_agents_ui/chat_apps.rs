@@ -1297,6 +1297,38 @@ impl WindowCloud {
             } else {
                 tf("native.chatApps.worksAs", &[("name", owner.into())])
             });
+        let slack_reconnect = (chat.platform == Platform::Slack && !frozen).then(|| {
+            let entity = entity.clone();
+            h_flex()
+                .id("cloud-chat-slack-reconnect")
+                .debug_selector(|| "cloud-chat-slack-reconnect".into())
+                .gap(px(10.))
+                .items_center()
+                .justify_between()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(t.control)
+                .border_1()
+                .border_color(t.border_subtle)
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(ty.caption))
+                        .line_height(px(16.))
+                        .text_color(t.subtle)
+                        .child(tr("native.chatApps.slackMediaReconnect")),
+                )
+                .child(marked(
+                    "cloud-chat-slack-reinstall",
+                    action(
+                        "cloud-chat-slack-reinstall",
+                        tr("native.chatApps.reconnectSlack"),
+                        ButtonVariant::Outline,
+                    )
+                    .on_click(move |_, _, cx| entity.update(cx, |c, cx| c.reinstall_slack(cx))),
+                ))
+        });
         let remove = {
             let (entity, keep, id) = (entity.clone(), entity.clone(), id.clone());
             if confirming {
@@ -1367,6 +1399,7 @@ impl WindowCloud {
             )
             .child(rows)
             .child(facts)
+            .children(slack_reconnect)
             .when(change_failed, |d| {
                 d.child(hint(tr("cloud.share.agent.changeFailed")).text_color(t.danger))
             })
