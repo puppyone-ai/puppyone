@@ -2,9 +2,9 @@
 //! [`AgentSessionPort`] directly over `byo_store` + `po-agent::host::remote_byo`
 //! (`spawn_personal_byo_stream_turn`), with zero GPUI dependencies and zero
 //! Hosted Control Plane calls.
-use super::byo_store::{self, ByoSessionRecord};
-use super::controller::Hub;
-use super::projection::project_cloud_agent_runs_with_context;
+use crate::features::cloud::agent::byo_store::{self, ByoSessionRecord};
+use crate::features::session_ports::cloud_hosted::Hub;
+use crate::features::cloud::agent::project_cloud_agent_runs_with_context;
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
     ProviderCapability, RunEvent, SessionBackendSnapshot, SessionBindingMode, SessionControlAction,
@@ -373,7 +373,7 @@ impl AgentSessionPort for CloudByoSessionPort {
         Ok(s.runs
             .iter()
             .cloned()
-            .map(super::session_port_adapter::map_run)
+            .map(crate::features::session_ports::cloud_hosted::map_run)
             .collect())
     }
 
@@ -556,7 +556,7 @@ impl AgentSessionPort for CloudByoSessionPort {
             }
         });
 
-        Ok(super::session_port_adapter::map_run(pending_run))
+        Ok(crate::features::session_ports::cloud_hosted::map_run(pending_run))
     }
 
     fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {

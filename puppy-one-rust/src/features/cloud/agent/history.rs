@@ -1,7 +1,7 @@
 //! `CloudAgentHistory` as a History browser's source: the hosted target's
 //! shared locators, adapted to the browser's state; never transcripts.
 use super::byo_store;
-use super::{Hub, LABEL};
+use crate::features::session_ports::cloud_hosted::{Hub, LABEL};
 use crate::agent::contract::dto::{RuntimeDescriptor, SessionDiscovery, SessionMetadata};
 use crate::features::chat_session::{ConversationHistorySource, ConversationHistoryState};
 use crate::features::cloud::agent_compute::{cli_icon_key, cli_label};

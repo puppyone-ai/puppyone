@@ -31,11 +31,6 @@ pub use application::agent_reference_preview_store::{
 pub use application::agent_session_controller::AgentSessionController;
 #[cfg(feature = "dev-capture")]
 pub use application::agent_session_controller::DisplayDraft;
-#[allow(unused_imports)]
-pub use application::session_port_adapter::{
-    LocalAgentSessionPort, LocalExecutionMode, LocalRunSink, LocalSessionBackend, LocalTurnPayload,
-    derive_local_machine_capabilities,
-};
 pub use application::ui_runtime::UiRuntime;
 pub use domain::agent_workspace_path::resolve_agent_workspace_provider_path;
 #[cfg(feature = "dev-capture")]

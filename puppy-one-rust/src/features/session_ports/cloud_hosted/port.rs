@@ -7,7 +7,7 @@
 //!   stateless Channel 1 unit/parity tests.
 #![allow(dead_code)]
 use super::controller::{CloudAgentController, CloudAgentState, CloudHistory, Hub, LABEL};
-use super::projection::project_cloud_agent_runs_with_context;
+use crate::features::cloud::agent::project_cloud_agent_runs_with_context;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, DurableToolCall,

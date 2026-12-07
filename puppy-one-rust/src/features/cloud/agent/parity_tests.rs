@@ -1,11 +1,11 @@
 //! End-to-end Cloud Hosted (`cloud-pi`) and Cloud Personal BYO parity tests
 //! running strictly through [`UnifiedChatConversation`], [`UnifiedChatItem`],
 //! [`CloudHostedSessionPort`], [`CloudByoSessionPort`], and [`HostedChats`].
-use super::byo_port_adapter::apply_byo_stream_update;
+use crate::features::session_ports::cloud_byo::apply_byo_stream_update;
 use super::byo_store::{self, ByoSessionRecord};
-use super::controller::{CloudAgentState, Hub};
+use crate::features::session_ports::cloud_hosted::{CloudAgentState, Hub};
 use super::picker::attach_cloud_picker;
-use super::session_port_adapter::{
+use crate::features::session_ports::cloud_hosted::{
     CloudHostedSessionPort, error_diagnostic_lines, error_label_key,
 };
 use super::{HostedChats, HostedHistory};

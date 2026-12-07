@@ -6,7 +6,7 @@
 //! [`account`] is the account's public face (sign-in, status, the broker
 //! and binding); everything else is reached through these exports.
 pub mod account;
-mod agent;
+pub(crate) mod agent;
 pub mod agent_compute;
 mod billing;
 mod catalog;
@@ -22,14 +22,20 @@ mod workspace_presence;
 
 #[allow(unused_imports)]
 pub use agent::{
-    ByoSessionRecord, ByoSessionSummary, CloudAgentSessionPort, CloudByoSessionPort,
-    CloudHostedSessionPort, HostedChats, Hub, hosted_installation, is_byo_retained,
+    ByoSessionRecord, ByoSessionSummary, HostedChats, hosted_installation, is_byo_retained,
     is_byo_session_id,
 };
 #[cfg(test)]
-pub use agent::{
-    LABEL as HOSTED_AGENT_LABEL,
-    byo_store::{clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test},
+pub use agent::byo_store::{
+    clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test,
+};
+pub use crate::features::session_ports::cloud_hosted::Hub;
+#[cfg(test)]
+pub use crate::features::session_ports::cloud_hosted::LABEL as HOSTED_AGENT_LABEL;
+#[allow(unused_imports)]
+pub use crate::features::session_ports::{
+    cloud_byo::CloudByoSessionPort,
+    cloud_hosted::{CloudAgentSessionPort, CloudHostedSessionPort},
 };
 #[allow(unused_imports)]
 pub use agent_compute::{

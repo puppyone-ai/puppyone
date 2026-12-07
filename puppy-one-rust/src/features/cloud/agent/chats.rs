@@ -1,11 +1,13 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
-use super::byo_port_adapter::CloudByoSessionPort;
+use crate::features::session_ports::cloud_byo::CloudByoSessionPort;
 use super::byo_store::{self, ByoSessionRecord, ByoSessionSummary};
 use super::picker::{attach_cloud_picker, capture_byo_exec_context};
-use super::session_port_adapter::{CloudHostedSessionPort, HOSTED_RUNTIME_ID};
-use super::{HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
+use crate::features::session_ports::cloud_hosted::{
+    CloudHostedSessionPort, HOSTED_RUNTIME_ID, Hub, INSTALLATION_ID, LABEL, storage_dir,
+};
+use super::HostedHistory;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart};

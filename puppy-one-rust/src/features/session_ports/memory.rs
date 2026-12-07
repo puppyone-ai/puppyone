@@ -1,22 +1,23 @@
-//! Local Channel 1 adapter bridging [`super::agent_controller_state::AgentControllerState`]
-//! into the unified [`crate::agent::contract::session_port::AgentSessionPort`]
-//! contract and capability matrix.
+//! In-memory [`AgentSessionPort`] (`MemorySessionPort`): a complete Channel 1
+//! implementation that keeps its sessions, runs and cursor-ordered events in
+//! memory and hands turn execution to a [`MemoryBackend`]. It is the reference
+//! implementation the conformance suite (`conformance.rs`) checks every other
+//! port against, and the backend chat tests drive.
 #![allow(dead_code)]
-use super::agent_controller_state::AgentControllerState;
 use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRun, DurableRunState, DurableToolCall, InlineAttachment, InputPart,
-    MachineCapabilities, ProviderCapability, RunArtifact, RunEvent, RunEventKind,
+    MachineCapabilities, RunArtifact, RunEvent, RunEventKind,
     SessionControlAction, SessionPortError, SessionSummary, SubmitTurn,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const LOCAL_LONG_POLL_TIMEOUT: Duration = Duration::from_millis(250);
+const LONG_POLL_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Validated local turn payload derived from a unified [`SubmitTurn`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalTurnPayload {
+pub struct MemoryTurnPayload {
     pub request_id: String,
     pub session_id: Option<String>,
     pub provider_id: Option<String>,
@@ -25,51 +26,12 @@ pub struct LocalTurnPayload {
     pub inline_attachments: Vec<InlineAttachment>,
 }
 
-/// Derives unified [`MachineCapabilities`] from the local Agent controller's
-/// runtime inspection snapshot — keeping all provider affordances data-driven.
-pub fn derive_local_machine_capabilities(state: &AgentControllerState) -> MachineCapabilities {
-    let mut providers = Vec::new();
-    let mut supports_steer = false;
-    let mut supports_questions = false;
-    if let Some(inspection) = &state.inspection {
-        if let Some(caps) = &inspection.capabilities {
-            supports_steer = caps.steer;
-            supports_questions = caps.structured_questions;
-        }
-        let modes: Vec<String> = inspection
-            .modes
-            .as_ref()
-            .map(|list| list.iter().map(|m| m.id.clone()).collect())
-            .unwrap_or_default();
-        if let Some(catalog) = &inspection.runtimes {
-            for entry in catalog {
-                providers.push(ProviderCapability::from_catalog(
-                    entry.descriptor.id.clone(),
-                    entry.descriptor.display_name.clone(),
-                    entry.descriptor.icon_key.clone(),
-                    Vec::new(),
-                    modes.clone(),
-                ));
-            }
-        } else if let Some(runtime) = &inspection.runtime {
-            providers.push(ProviderCapability::from_catalog(
-                runtime.id.clone(),
-                runtime.display_name.clone(),
-                runtime.icon_key.clone(),
-                Vec::new(),
-                modes,
-            ));
-        }
-    }
-    MachineCapabilities::local(providers, supports_steer, supports_questions)
-}
-
 /// Validates and maps a unified [`SubmitTurn`] into a local submission payload
 /// (prompt text + workspace mentions + staged inline attachments).
-pub fn submit_turn_to_local_payload(
+pub fn submit_turn_to_payload(
     turn: &SubmitTurn,
     capabilities: &MachineCapabilities,
-) -> Result<LocalTurnPayload, SessionPortError> {
+) -> Result<MemoryTurnPayload, SessionPortError> {
     turn.validate_for(capabilities)?;
     let prompt = turn.prompt_text();
     let workspace_mentions = turn
@@ -85,7 +47,7 @@ pub fn submit_turn_to_local_payload(
             _ => None,
         })
         .collect();
-    Ok(LocalTurnPayload {
+    Ok(MemoryTurnPayload {
         request_id: turn.request_id.clone(),
         session_id: turn.session_id.clone(),
         provider_id: turn.provider_id.clone(),
@@ -95,24 +57,24 @@ pub fn submit_turn_to_local_payload(
     })
 }
 
-/// Execution mode reported by [`LocalSessionBackend::start_turn`].
+/// Execution mode reported by [`MemoryBackend::start_turn`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LocalExecutionMode {
-    /// Complete turn output was delivered synchronously into [`LocalRunSink`].
+pub enum MemoryExecutionMode {
+    /// Complete turn output was delivered synchronously into [`MemoryRunSink`].
     Completed,
-    /// Turn was accepted and is streaming live deltas asynchronously into [`LocalRunSink`].
+    /// Turn was accepted and is streaming live deltas asynchronously into [`MemoryRunSink`].
     Streaming,
 }
 
-/// Thread-safe event sink handed to streaming [`LocalSessionBackend`] drivers.
+/// Thread-safe event sink handed to streaming [`MemoryBackend`] drivers.
 #[derive(Clone)]
-pub struct LocalRunSink {
-    store: Arc<Mutex<LocalStore>>,
+pub struct MemoryRunSink {
+    store: Arc<Mutex<MemoryStore>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
     run_id: String,
 }
 
-impl LocalRunSink {
+impl MemoryRunSink {
     /// Appends one incremental Channel 1 event onto the local run and wakes
     /// any waiting `poll_events` call. Returns `false` if already terminal.
     pub fn emit(&self, kind: RunEventKind) -> bool {
@@ -142,10 +104,10 @@ impl LocalRunSink {
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }
                 | RunEventKind::ToolCompleted { tool } => {
-                    upsert_local_tool(&mut run.tools, tool.clone());
+                    upsert_tool(&mut run.tools, tool.clone());
                 }
                 RunEventKind::ArtifactPublished { artifact } => {
-                    upsert_local_artifact(&mut run.artifacts, artifact.clone());
+                    upsert_artifact(&mut run.artifacts, artifact.clone());
                 }
                 RunEventKind::StateChanged { state, error_code } => {
                     run.state = *state;
@@ -159,7 +121,7 @@ impl LocalRunSink {
             true
         };
         if emitted {
-            notify_local_signal(&self.signal);
+            notify_signal(&self.signal);
         }
         emitted
     }
@@ -192,7 +154,7 @@ impl LocalRunSink {
             true
         };
         if finished {
-            notify_local_signal(&self.signal);
+            notify_signal(&self.signal);
         }
         finished
     }
@@ -213,7 +175,7 @@ impl LocalRunSink {
     }
 }
 
-fn upsert_local_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
+fn upsert_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
     if let Some(existing) = tools.iter_mut().find(|t| t.call_id == next.call_id) {
         *existing = next;
     } else {
@@ -221,7 +183,7 @@ fn upsert_local_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
     }
 }
 
-fn upsert_local_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
+fn upsert_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
     if let Some(existing) = artifacts.iter_mut().find(|a| a.id == next.id) {
         *existing = next;
     } else {
@@ -229,25 +191,25 @@ fn upsert_local_artifact(artifacts: &mut Vec<RunArtifact>, next: RunArtifact) {
     }
 }
 
-fn notify_local_signal(signal: &(Mutex<u64>, Condvar)) {
+fn notify_signal(signal: &(Mutex<u64>, Condvar)) {
     let (lock, cvar) = signal;
     let mut epoch = lock.lock().unwrap();
     *epoch = epoch.wrapping_add(1);
     cvar.notify_all();
 }
 
-/// Pluggable local execution backend invoked by [`LocalAgentSessionPort`].
-pub trait LocalSessionBackend: Send + Sync {
-    fn execute_turn(&self, payload: LocalTurnPayload) -> Result<String, SessionPortError>;
+/// Pluggable local execution backend invoked by [`MemorySessionPort`].
+pub trait MemoryBackend: Send + Sync {
+    fn execute_turn(&self, payload: MemoryTurnPayload) -> Result<String, SessionPortError>;
 
     /// Non-blocking streaming turn execution. Default bridges synchronous
     /// [`Self::execute_turn`] into `sink`.
     fn start_turn(
         &self,
         _run_id: &str,
-        payload: LocalTurnPayload,
-        sink: LocalRunSink,
-    ) -> Result<LocalExecutionMode, SessionPortError> {
+        payload: MemoryTurnPayload,
+        sink: MemoryRunSink,
+    ) -> Result<MemoryExecutionMode, SessionPortError> {
         match self.execute_turn(payload) {
             Ok(text) => {
                 if !text.is_empty() {
@@ -259,14 +221,14 @@ pub trait LocalSessionBackend: Send + Sync {
                 sink.fail(err);
             }
         }
-        Ok(LocalExecutionMode::Completed)
+        Ok(MemoryExecutionMode::Completed)
     }
 
     fn stop_run(&self, run_id: &str) -> Result<(), SessionPortError>;
 }
 
 #[derive(Default)]
-struct LocalStore {
+struct MemoryStore {
     sessions: HashMap<String, SessionSummary>,
     runs_by_session: HashMap<String, Vec<String>>,
     runs_by_id: HashMap<String, DurableRun>,
@@ -275,7 +237,7 @@ struct LocalStore {
     next_id: u64,
 }
 
-impl LocalStore {
+impl MemoryStore {
     fn append_event(&mut self, run_id: &str, kind: RunEventKind) -> u64 {
         let seq = {
             let run = self
@@ -300,15 +262,15 @@ impl LocalStore {
 /// Local Channel 1 implementation of [`AgentSessionPort`] providing idempotent
 /// `request_id` receipts, event-driven `Condvar` long-poll event cursors, and
 /// uniform [`DurableRun`] snapshots identical to Remote Host and Cloud.
-pub struct LocalAgentSessionPort {
+pub struct MemorySessionPort {
     capabilities: MachineCapabilities,
-    backend: Arc<dyn LocalSessionBackend>,
-    store: Arc<Mutex<LocalStore>>,
+    backend: Arc<dyn MemoryBackend>,
+    store: Arc<Mutex<MemoryStore>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
 }
 
-impl LocalAgentSessionPort {
-    pub fn new(capabilities: MachineCapabilities, backend: Arc<dyn LocalSessionBackend>) -> Self {
+impl MemorySessionPort {
+    pub fn new(capabilities: MachineCapabilities, backend: Arc<dyn MemoryBackend>) -> Self {
         Self {
             capabilities,
             backend,
@@ -317,13 +279,13 @@ impl LocalAgentSessionPort {
         }
     }
 
-    fn alloc_id(store: &mut LocalStore, prefix: &str) -> String {
+    fn alloc_id(store: &mut MemoryStore, prefix: &str) -> String {
         store.next_id += 1;
         format!("{prefix}-{}", store.next_id)
     }
 
-    fn sink_for(&self, run_id: &str) -> LocalRunSink {
-        LocalRunSink {
+    fn sink_for(&self, run_id: &str) -> MemoryRunSink {
+        MemoryRunSink {
             store: self.store.clone(),
             signal: self.signal.clone(),
             run_id: run_id.to_owned(),
@@ -331,7 +293,7 @@ impl LocalAgentSessionPort {
     }
 }
 
-impl AgentSessionPort for LocalAgentSessionPort {
+impl AgentSessionPort for MemorySessionPort {
     fn capabilities(&self) -> MachineCapabilities {
         self.capabilities.clone()
     }
@@ -360,7 +322,7 @@ impl AgentSessionPort for LocalAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        let payload = submit_turn_to_local_payload(&turn, &self.capabilities)?;
+        let payload = submit_turn_to_payload(&turn, &self.capabilities)?;
         {
             let store = self.store.lock().unwrap();
             if let Some(existing_id) = store.runs_by_request.get(&payload.request_id)
@@ -437,7 +399,7 @@ impl AgentSessionPort for LocalAgentSessionPort {
     }
 
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        let deadline = Instant::now() + LOCAL_LONG_POLL_TIMEOUT;
+        let deadline = Instant::now() + LONG_POLL_TIMEOUT;
         loop {
             let observed_epoch = *self.signal.0.lock().unwrap();
             let should_wait = {
@@ -499,7 +461,7 @@ impl AgentSessionPort for LocalAgentSessionPort {
                     }
                     store.runs_by_id.get(run_id).cloned().unwrap()
                 };
-                notify_local_signal(&self.signal);
+                notify_signal(&self.signal);
                 Ok(run)
             }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
@@ -522,19 +484,15 @@ impl AgentSessionPort for LocalAgentSessionPort {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::contract::dto::{
-        Capabilities, Mode, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
-        RuntimeReadiness,
-    };
-    use crate::agent::contract::session_port::{AttachmentKind, MachineKind, SessionPortErrorCode};
+    use crate::agent::contract::session_port::{AttachmentKind, SessionPortErrorCode};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct EchoBackend {
         calls: AtomicUsize,
     }
 
-    impl LocalSessionBackend for EchoBackend {
-        fn execute_turn(&self, payload: LocalTurnPayload) -> Result<String, SessionPortError> {
+    impl MemoryBackend for EchoBackend {
+        fn execute_turn(&self, payload: MemoryTurnPayload) -> Result<String, SessionPortError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(format!(
                 "echo:{} (mentions={}, attachments={})",
@@ -549,57 +507,12 @@ mod unit_tests {
     }
 
     #[test]
-    fn local_capabilities_derive_from_inspection_with_multi_provider_support() {
-        let mut state = AgentControllerState::default();
-        state.inspection = Some(RuntimeInspection {
-            runtimes: Some(vec![
-                RuntimeCatalogEntry {
-                    descriptor: RuntimeDescriptor {
-                        id: "provider-a".into(),
-                        display_name: "Provider A".into(),
-                        ..Default::default()
-                    },
-                    readiness: RuntimeReadiness::default(),
-                },
-                RuntimeCatalogEntry {
-                    descriptor: RuntimeDescriptor {
-                        id: "provider-b".into(),
-                        display_name: "Provider B".into(),
-                        ..Default::default()
-                    },
-                    readiness: RuntimeReadiness::default(),
-                },
-            ]),
-            modes: Some(vec![Mode {
-                id: "agent".into(),
-                display_name: "Agent".into(),
-                ..Default::default()
-            }]),
-            capabilities: Some(Capabilities {
-                steer: true,
-                structured_questions: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-
-        let caps = derive_local_machine_capabilities(&state);
-        assert_eq!(caps.machine_kind, MachineKind::Local);
-        assert!(caps.supports_provider_picker());
-        assert!(caps.supports_steer);
-        assert!(caps.supports_questions);
-        assert!(caps.attachments.images);
-        assert!(caps.attachments.files);
-        assert!(!caps.collaboration.team_visibility);
-    }
-
-    #[test]
-    fn local_session_port_submits_text_mentions_and_images_idempotently() {
+    fn memory_port_submits_text_mentions_and_images_idempotently() {
         let backend = Arc::new(EchoBackend {
             calls: AtomicUsize::new(0),
         });
         let caps = MachineCapabilities::local(vec![], true, false);
-        let port = LocalAgentSessionPort::new(caps, backend.clone());
+        let port = MemorySessionPort::new(caps, backend.clone());
 
         let turn = SubmitTurn {
             request_id: "req-local-1".into(),
@@ -641,7 +554,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn local_session_port_streams_incremental_deltas_and_supports_mid_stream_stop() {
+    fn memory_port_streams_incremental_deltas_and_supports_mid_stream_stop() {
         use crate::agent::contract::session_port::apply_run_event;
         use std::sync::atomic::AtomicBool;
 
@@ -650,17 +563,17 @@ mod unit_tests {
             stopped: Arc<AtomicBool>,
         }
 
-        impl LocalSessionBackend for StreamingLocalBackend {
-            fn execute_turn(&self, _: LocalTurnPayload) -> Result<String, SessionPortError> {
+        impl MemoryBackend for StreamingLocalBackend {
+            fn execute_turn(&self, _: MemoryTurnPayload) -> Result<String, SessionPortError> {
                 unreachable!("uses start_turn")
             }
 
             fn start_turn(
                 &self,
                 _run_id: &str,
-                payload: LocalTurnPayload,
-                sink: LocalRunSink,
-            ) -> Result<LocalExecutionMode, SessionPortError> {
+                payload: MemoryTurnPayload,
+                sink: MemoryRunSink,
+            ) -> Result<MemoryExecutionMode, SessionPortError> {
                 let gate = self.gate.clone();
                 let stopped = self.stopped.clone();
                 std::thread::spawn(move || {
@@ -694,7 +607,7 @@ mod unit_tests {
                     });
                     sink.finish(DurableRunState::Succeeded, None);
                 });
-                Ok(LocalExecutionMode::Streaming)
+                Ok(MemoryExecutionMode::Streaming)
             }
 
             fn stop_run(&self, _: &str) -> Result<(), SessionPortError> {
@@ -709,7 +622,7 @@ mod unit_tests {
             gate: gate.clone(),
             stopped,
         });
-        let port = Arc::new(LocalAgentSessionPort::new(
+        let port = Arc::new(MemorySessionPort::new(
             MachineCapabilities::local(vec![], true, false),
             backend,
         ));

@@ -81,7 +81,7 @@ fn cache_path(dir: &Path, key: &str) -> PathBuf {
 /// Loads the last known `Vec<Run>` for `(dir, storage, session_id)` synchronously
 /// (in-memory LRU first, then atomic on-disk snapshot). Returns empty on miss
 /// or unreadable/corrupt cache files.
-pub(super) fn load(dir: &Path, storage: &str, session_id: &str) -> Vec<Run> {
+pub(crate) fn load(dir: &Path, storage: &str, session_id: &str) -> Vec<Run> {
     let mem_key = memory_key(dir, storage, session_id);
     if let Ok(mut guard) = cache().lock()
         && let Some(hit) = guard.get(&mem_key)
@@ -105,7 +105,7 @@ pub(super) fn load(dir: &Path, storage: &str, session_id: &str) -> Vec<Run> {
 
 /// Persists `runs` for `(dir, storage, session_id)` to the in-memory LRU and
 /// atomically to disk when changed. Never blocks or fails chat on disk error.
-pub(super) fn store(dir: &Path, storage: &str, session_id: &str, runs: &[Run]) {
+pub(crate) fn store(dir: &Path, storage: &str, session_id: &str, runs: &[Run]) {
     if runs.is_empty() || session_id.trim().is_empty() {
         return;
     }
@@ -130,7 +130,7 @@ pub(super) fn store(dir: &Path, storage: &str, session_id: &str, runs: &[Run]) {
 }
 
 /// Clears all in-memory cached transcripts (called on sign-out / account change).
-pub(super) fn clear_memory() {
+pub(crate) fn clear_memory() {
     if let Ok(mut guard) = cache().lock() {
         guard.clear();
     }

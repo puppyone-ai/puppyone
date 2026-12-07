@@ -4,7 +4,7 @@
 //!
 //! Strictly capability-driven via [`MachineCapabilities`] — zero machine
 //! conditionals.
-use super::controller::UnifiedSessionState;
+use super::session::UnifiedSessionState;
 use super::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 use crate::agent::contract::dto::{
     AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,

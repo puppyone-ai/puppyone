@@ -9,7 +9,6 @@
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
-mod controller;
 mod conversation;
 mod domain;
 #[cfg(feature = "dev-capture")]
@@ -17,6 +16,7 @@ mod fixture;
 mod item;
 mod local_bridge;
 mod presentation;
+mod session;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod integration_tests;
@@ -59,7 +59,7 @@ pub use compute_dock::filter_launcher_inspection;
 
 // Unified Session Controller, Conversation Shell & Workbench Item
 #[allow(unused_imports)]
-pub use controller::{UnifiedSessionController, UnifiedSessionState};
+pub use session::{UnifiedSessionController, UnifiedSessionState};
 #[allow(unused_imports)]
 pub use conversation::{
     BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, DiagnosticsBlock,

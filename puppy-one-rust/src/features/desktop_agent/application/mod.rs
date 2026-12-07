@@ -15,7 +15,6 @@ pub mod agent_session_preparer;
 pub mod agent_session_replica;
 pub mod agent_turn_submission_coordinator;
 pub mod conversation_history_controller;
-pub mod session_port_adapter;
 pub mod session_ui_state_store;
 #[cfg(test)]
 pub(super) mod tests;

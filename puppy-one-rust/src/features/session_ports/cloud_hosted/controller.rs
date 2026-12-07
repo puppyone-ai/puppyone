@@ -395,13 +395,13 @@ impl Hub {
                             .iter()
                             .map(|s| (s.session_id.as_str(), s.updated_at_ms))
                             .collect();
-                        let summaries: Vec<super::byo_store::ByoSessionSummary> = remote
+                        let summaries: Vec<crate::features::cloud::agent::byo_store::ByoSessionSummary> = remote
                             .sessions
                             .iter()
                             .cloned()
-                            .filter_map(super::byo_store::ByoSessionSummary::from_wire)
+                            .filter_map(crate::features::cloud::agent::byo_store::ByoSessionSummary::from_wire)
                             .collect();
-                        super::byo_store::merge_remote_summaries(
+                        crate::features::cloud::agent::byo_store::merge_remote_summaries(
                             hub.dir(),
                             hub.storage(),
                             &summaries,
@@ -410,7 +410,7 @@ impl Hub {
                         // Backfill local BYO sessions created before cloud sync
                         // or while offline (bounded to 20 per refresh).
                         let mut uploaded = 0usize;
-                        for local in super::byo_store::list(hub.dir(), hub.storage()) {
+                        for local in crate::features::cloud::agent::byo_store::list(hub.dir(), hub.storage()) {
                             if uploaded >= 20 {
                                 break;
                             }
@@ -424,7 +424,7 @@ impl Hub {
                                 continue;
                             }
                             if let Some(record) =
-                                super::byo_store::load(hub.dir(), hub.storage(), &local.session_id)
+                                crate::features::cloud::agent::byo_store::load(hub.dir(), hub.storage(), &local.session_id)
                                 && !record.runs.is_empty()
                             {
                                 let wire = record.to_wire();
@@ -467,16 +467,16 @@ impl Hub {
         &self.client.project
     }
     /// Local persistence root for this Hub (`<data_dir>/cloud-agent`).
-    pub(super) fn dir(&self) -> &std::path::Path {
+    pub(crate) fn dir(&self) -> &std::path::Path {
         &self.dir
     }
     /// Deterministic persistence namespace (`(api, user, project, root)`).
-    pub(super) fn storage(&self) -> &str {
+    pub(crate) fn storage(&self) -> &str {
         &self.storage
     }
     /// Signals watchers (e.g. History browsers & `Sessions`) that locally
     /// catalogued Personal BYO sessions for this Hub changed.
-    pub(super) fn notify_history_changed(&self) {
+    pub(crate) fn notify_history_changed(&self) {
         {
             let mut history = self.history.lock().unwrap();
             history.revision += 1;
@@ -564,7 +564,7 @@ impl Hub {
     }
     /// Allocates an actor id for a Personal BYO tab and optionally claims
     /// `session_id` in `hub.open` so duplicate-open and History guards stay accurate.
-    pub(super) fn register_open_actor(
+    pub(crate) fn register_open_actor(
         &self,
         session_id: Option<&str>,
     ) -> Result<u64, String> {
@@ -578,7 +578,7 @@ impl Hub {
         Ok(actor)
     }
     /// Updates the open session id recorded for `actor`.
-    pub(super) fn set_open_session(&self, actor: u64, session_id: &str) {
+    pub(crate) fn set_open_session(&self, actor: u64, session_id: &str) {
         if !session_id.trim().is_empty() {
             self.open
                 .lock()
@@ -587,7 +587,7 @@ impl Hub {
         }
     }
     /// Releases `actor` from `hub.open` when its tab drops.
-    pub(super) fn unregister_actor(&self, actor: u64) {
+    pub(crate) fn unregister_actor(&self, actor: u64) {
         self.open.lock().unwrap().remove(&actor);
     }
 }
@@ -705,7 +705,7 @@ impl Core {
             (s.saved.session_id.clone(), s.runs.clone())
         };
         if let Some(sid) = session_id {
-            super::transcript_cache::store(&self.hub.dir, &self.hub.storage, &sid, &runs);
+            crate::features::cloud::agent::transcript_cache::store(&self.hub.dir, &self.hub.storage, &sid, &runs);
         }
     }
     fn revision(&self) -> u64 {
@@ -1822,7 +1822,7 @@ impl CloudAgentController {
         let initial_runs = saved
             .session_id
             .as_deref()
-            .map(|sid| super::transcript_cache::load(&hub.dir, &hub.storage, sid))
+            .map(|sid| crate::features::cloud::agent::transcript_cache::load(&hub.dir, &hub.storage, sid))
             .unwrap_or_default();
         if saved
             .agent_id

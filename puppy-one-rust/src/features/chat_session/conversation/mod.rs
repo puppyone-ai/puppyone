@@ -20,7 +20,7 @@ pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_not
 pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 
 use super::SubmitPrompt;
-use super::controller::{UnifiedSessionController, UnifiedSessionState};
+use super::session::{UnifiedSessionController, UnifiedSessionState};
 use super::local_bridge::LocalHostState;
 use super::presentation::{
     AgentChatTabPresentation, apply_capabilities_to_view_model, build_presentation, build_task_bar,
