@@ -308,6 +308,11 @@ impl AgentSessionLifecycle {
                     .unwrap_or("default")
                     .to_string(),
             );
+            // A conversation started for another computer stays sandboxed for
+            // good, and anything reopened on another computer's behalf starts
+            // sandboxed: a native process outside the sandbox never takes its turns.
+            state.sandboxed =
+                persisted["sandboxed"] == Value::Bool(true) || store.is_remote_guest(owner_id);
         }
         store.add(&session)?;
         let thread_id = session.provider_session_id();

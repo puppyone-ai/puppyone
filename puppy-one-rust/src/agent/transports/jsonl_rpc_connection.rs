@@ -137,12 +137,17 @@ pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentRes
                     format!("Remote Agent sandbox refused to launch `{launcher_name}` ({code})."),
                 )
             })?;
-        // Preserve the caller's environment (so CLI auth/runtime settings work),
-        // adding macOS `SSL_CERT_FILE` from `prepared.env` when not already set.
-        let mut merged_env: Vec<(String, String)> = options
-            .env
-            .clone()
-            .unwrap_or_else(|| std::env::vars().collect());
+        // Like a remote terminal, which starts from an empty environment, the
+        // Agent keeps only what it needs to run (see
+        // [`sandboxed_agent_environment`]); the user's other tokens stay out.
+        // macOS `SSL_CERT_FILE` comes from `prepared.env` when not already set.
+        let mut merged_env = sandboxed_agent_environment(
+            &launcher_name,
+            options
+                .env
+                .clone()
+                .unwrap_or_else(|| std::env::vars().collect()),
+        );
         for (key, value) in &prepared.env {
             if key == "SSL_CERT_FILE"
                 && !merged_env.iter().any(|(existing, _)| existing == key)
@@ -158,6 +163,56 @@ pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentRes
         wrapped.spawner = None;
         spawn_managed_process(&wrapped)
     }))
+}
+
+/// The environment a sandboxed (remotely started) Agent process keeps from
+/// the one it would otherwise inherit: general variables (paths, locale,
+/// terminal, certificates, proxies), the model-API keys the built-in Agent
+/// also accepts, and the launcher's own configuration namespace. Everything
+/// else — GitHub and npm tokens, `SSH_AUTH_SOCK`, AWS / Google Cloud account
+/// credentials, other apps' secrets — is dropped, matching the folder
+/// sandbox, which already keeps those files out of reach.
+pub fn sandboxed_agent_environment(
+    launcher: &str,
+    source: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    use crate::agent::runtimes::puppyone_agent::puppyone_agent_environment::{
+        EXACT_ENVIRONMENT_KEYS, PUPPYONE_PROVIDER_ENVIRONMENT_KEYS,
+    };
+    const SHARED: &[&str] = &["PUPPYONE_", "XDG_", "LC_"];
+    const NODE: &[&str] = &["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"];
+    let own: &[&str] = match launcher {
+        "claude" => &["CLAUDE_", "ANTHROPIC_", "DISABLE_", "MCP_"],
+        "codex" => &["CODEX_", "OPENAI_"],
+        "cursor" => &["CURSOR_"],
+        "opencode" => &["OPENCODE_"],
+        "hermes" => &["HERMES_"],
+        "pi" | "puppyone-agent" => &["PI_"],
+        "workbuddy" => &["WORKBUDDY_", "CODEBUDDY_", "ACC_PRODUCT_"],
+        _ => &[],
+    };
+    // Model keys stay; keys to a whole cloud or code-hosting account do not
+    // (the sandbox also keeps `~/.aws`, `~/.config/gcloud` and `gh` out).
+    const ACCOUNT_CREDENTIALS: &[&str] = &[
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "CLOUDFLARE_API_KEY",
+        "COPILOT_GITHUB_TOKEN",
+        "HF_TOKEN",
+    ];
+    let provider_key = |key: &str| {
+        PUPPYONE_PROVIDER_ENVIRONMENT_KEYS.contains(&key)
+            && !key.starts_with("AWS_")
+            && !ACCOUNT_CREDENTIALS.contains(&key)
+    };
+    source
+        .into_iter()
+        .filter(|(key, _)| {
+            EXACT_ENVIRONMENT_KEYS.contains(&key.as_str())
+                || provider_key(key)
+                || NODE.contains(&key.as_str())
+                || SHARED.iter().chain(own).any(|prefix| key.starts_with(prefix))
+        })
+        .collect()
 }
 
 /// `new JsonlRpcConnection({ executablePath, args, cwd, env, spawn, … })`.

@@ -362,7 +362,8 @@
       "hosts.agent.remoteSessionFallback": "Agent chat",
       "hosts.agent.noAgentFolder": "No shared folder on {computer} allows Agent chats yet.",
       "hosts.agent.state.appNotRunning": "PuppyOne not open",
-      "hosts.agent.remoteRunningHint": "Running on the other computer — you can stop, approve, or answer"
+      "hosts.agent.remoteRunningHint": "Running on the other computer — you can stop, approve, or answer",
+      "hosts.computerRemoved": "This computer was removed from your account. Sign in again to reach your other computers."
     },
     "zh-Hans": {
       "native.agent.fork": "分叉对话",
@@ -725,7 +726,8 @@
       "hosts.agent.remoteSessionFallback": "Agent 对话",
       "hosts.agent.noAgentFolder": "{computer} 上还没有开启 Agent 的共享文件夹。",
       "hosts.agent.state.appNotRunning": "PuppyOne 没开",
-      "hosts.agent.remoteRunningHint": "另一台电脑上正在运行，你可以停止、批准或回答"
+      "hosts.agent.remoteRunningHint": "另一台电脑上正在运行，你可以停止、批准或回答",
+      "hosts.computerRemoved": "这台电脑已从你的账号中移除。重新登录后才能连接你的其他电脑。"
     },
     "ja": {
       "native.agent.fork": "会話をフォーク",
@@ -1088,7 +1090,8 @@
       "hosts.agent.remoteSessionFallback": "Agent チャット",
       "hosts.agent.noAgentFolder": "{computer} には Agent を有効にした共有フォルダーがありません。",
       "hosts.agent.state.appNotRunning": "PuppyOne 未起動",
-      "hosts.agent.remoteRunningHint": "別のコンピュータで実行中です。停止・承認・回答ができます"
+      "hosts.agent.remoteRunningHint": "別のコンピュータで実行中です。停止・承認・回答ができます",
+      "hosts.computerRemoved": "このコンピュータはアカウントから削除されました。ほかのコンピュータに接続するには、もう一度サインインしてください。"
     },
     "ko": {
       "native.agent.fork": "대화 포크",
@@ -1451,7 +1454,8 @@
       "hosts.agent.remoteSessionFallback": "Agent 대화",
       "hosts.agent.noAgentFolder": "{computer}에 Agent가 켜진 공유 폴더가 아직 없습니다.",
       "hosts.agent.state.appNotRunning": "PuppyOne 미실행",
-      "hosts.agent.remoteRunningHint": "다른 컴퓨터에서 실행 중입니다 — 중지, 승인 또는 응답할 수 있습니다"
+      "hosts.agent.remoteRunningHint": "다른 컴퓨터에서 실행 중입니다 — 중지, 승인 또는 응답할 수 있습니다",
+      "hosts.computerRemoved": "이 컴퓨터는 계정에서 제거되었습니다. 다른 컴퓨터에 연결하려면 다시 로그인하세요."
     },
     "es": {
       "native.agent.fork": "Bifurcar conversación",
@@ -1814,7 +1818,8 @@
       "hosts.agent.remoteSessionFallback": "Chat del Agent",
       "hosts.agent.noAgentFolder": "Ninguna carpeta compartida en {computer} permite Agent aún.",
       "hosts.agent.state.appNotRunning": "PuppyOne no abierto",
-      "hosts.agent.remoteRunningHint": "Ejecutándose en la otra computadora: puedes detener, aprobar o responder"
+      "hosts.agent.remoteRunningHint": "Ejecutándose en la otra computadora: puedes detener, aprobar o responder",
+      "hosts.computerRemoved": "Este ordenador se quitó de tu cuenta. Vuelve a iniciar sesión para acceder a tus otros ordenadores."
     },
     "pt-BR": {
       "native.agent.fork": "Bifurcar conversa",
@@ -2177,7 +2182,8 @@
       "hosts.agent.remoteSessionFallback": "Chat do Agent",
       "hosts.agent.noAgentFolder": "Nenhuma pasta compartilhada em {computer} permite Agent ainda.",
       "hosts.agent.state.appNotRunning": "PuppyOne fechado",
-      "hosts.agent.remoteRunningHint": "Em execução no outro computador — você pode parar, aprovar ou responder"
+      "hosts.agent.remoteRunningHint": "Em execução no outro computador — você pode parar, aprovar ou responder",
+      "hosts.computerRemoved": "Este computador foi removido da sua conta. Entre novamente para acessar seus outros computadores."
     },
     "fr": {
       "native.agent.fork": "Dupliquer la conversation",
@@ -2540,7 +2546,8 @@
       "hosts.agent.remoteSessionFallback": "Discussion Agent",
       "hosts.agent.noAgentFolder": "Aucun dossier partagé sur {computer} n’autorise Agent pour l’instant.",
       "hosts.agent.state.appNotRunning": "PuppyOne fermé",
-      "hosts.agent.remoteRunningHint": "En cours sur l'autre ordinateur — vous pouvez arrêter, approuver ou répondre"
+      "hosts.agent.remoteRunningHint": "En cours sur l'autre ordinateur — vous pouvez arrêter, approuver ou répondre",
+      "hosts.computerRemoved": "Cet ordinateur a été retiré de votre compte. Reconnectez-vous pour accéder à vos autres ordinateurs."
     },
     "de": {
       "native.agent.fork": "Unterhaltung abzweigen",
@@ -2903,7 +2910,8 @@
       "hosts.agent.remoteSessionFallback": "Agent-Chat",
       "hosts.agent.noAgentFolder": "Kein geteilter Ordner auf {computer} erlaubt derzeit Agent-Chats.",
       "hosts.agent.state.appNotRunning": "PuppyOne nicht geöffnet",
-      "hosts.agent.remoteRunningHint": "Läuft auf dem anderen Computer — du kannst stoppen, genehmigen oder antworten"
+      "hosts.agent.remoteRunningHint": "Läuft auf dem anderen Computer — du kannst stoppen, genehmigen oder antworten",
+      "hosts.computerRemoved": "Dieser Computer wurde aus deinem Konto entfernt. Melde dich erneut an, um deine anderen Computer zu erreichen."
     }
   }
 }

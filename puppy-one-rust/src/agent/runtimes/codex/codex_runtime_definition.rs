@@ -1,5 +1,7 @@
 //! `runtimes/codex/codex-runtime-definition.mjs`.
-use super::codex_app_server_adapter::{CodexAdapterOptions, CodexAppServerAdapter};
+use super::codex_app_server_adapter::{
+    CodexAdapterOptions, CodexAppServerAdapter, OUTER_SANDBOX_MARKER,
+};
 use super::codex_discovery::{CodexDiscoveryOptions, create_codex_discovery};
 use super::codex_identity::CODEX_RUNTIME_MANIFEST;
 use super::codex_standby::CodexStandbyPool;
@@ -72,13 +74,17 @@ pub fn create_codex_runtime_definition_with_standby(
                     None => "none",
                 };
                 env_obj.insert(
-                    "PUPPYONE_OUTER_SANDBOX".into(),
+                    OUTER_SANDBOX_MARKER.into(),
                     Value::String(outer_kind.into()),
                 );
                 environment = Some(Value::Object(env_obj));
                 // Sandboxed remote sessions NEVER claim an unsandboxed standby process.
                 (Some(sandboxed_agent_spawner("codex", root)?), None)
             } else {
+                // Only the sandboxed path may say Codex is already sandboxed.
+                if let Some(Value::Object(env_obj)) = environment.as_mut() {
+                    env_obj.remove(OUTER_SANDBOX_MARKER);
+                }
                 (None, standby_for_adapter.clone())
             };
             adapter_factory(CodexAdapterOptions {

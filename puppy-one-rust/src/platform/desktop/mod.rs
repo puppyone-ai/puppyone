@@ -163,7 +163,6 @@ pub fn send_notification(title: &str, body: &str) {
         if let Some(sent) = NOTIFICATIONS.with(|n| n.borrow().clone()) {
             sent.borrow_mut().push((title.to_owned(), body.to_owned()));
         }
-        return;
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {

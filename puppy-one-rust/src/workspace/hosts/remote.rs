@@ -150,6 +150,14 @@ pub trait Cloud: Send + Sync {
 
 /// `normalize`: a Cloud refusal keeps its status; anything else is a lost network.
 pub fn auth_failure(error: &AuthError) -> HostError {
+    if super::status_client::removal_code(error).is_some() {
+        // This computer was removed from the account: say so, not "folder unavailable".
+        return HostError {
+            code: "computer_removed".into(),
+            status: 403,
+            outcome_unknown: false,
+        };
+    }
     let status = match error {
         AuthError::Http(status)
         | AuthError::Service(status, _)
@@ -215,7 +223,7 @@ impl Cloud for BrokerCloud {
             .broker
             .request_scoped_with_headers(&self.binding, &request, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::maybe_forget_revoked_caller(&self.binding, err);
+            super::status_client::note_caller_refusal(&self.binding, err);
         }
         result.map_err(|e| auth_failure(&e))
     }
@@ -256,7 +264,7 @@ impl Cloud for BrokerCloud {
             .broker
             .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::maybe_forget_revoked_caller(&self.binding, err);
+            super::status_client::note_caller_refusal(&self.binding, err);
         }
         result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)

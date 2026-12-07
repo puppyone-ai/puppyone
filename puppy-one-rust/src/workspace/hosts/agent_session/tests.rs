@@ -982,8 +982,10 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
     use crate::agent::contract::session_port::{DurableRun, QuestionAnswerEntry, SessionSummary};
     use tokio::sync::watch;
 
+    /// (session, question, answers) per resolved question.
+    type Answered = Vec<(String, String, Vec<Vec<String>>)>;
     struct RichWindowExecutor {
-        answered: Mutex<Vec<(String, String, Vec<Vec<String>>)>>,
+        answered: Mutex<Answered>,
     }
 
     impl HostAgentExecutor for RichWindowExecutor {

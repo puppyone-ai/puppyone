@@ -135,6 +135,12 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
 /// Ensures this computer has a registered device identity for `binding` (once
 /// per account/deployment, even if it has not shared any folder yet) and signs
 /// caller-identity headers for `scope` + `target`.
+///
+/// Once the Cloud has said this computer was removed from the account
+/// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
+/// nothing more is sent for this sign-in: the app does not quietly register
+/// itself again as a "new" computer. Signing in again starts a new sign-in
+/// (a new `binding.epoch`), which may register afresh.
 pub fn caller_headers_for_account(
     broker: &Arc<Broker>,
     binding: &Binding,
@@ -142,47 +148,107 @@ pub fn caller_headers_for_account(
     target: &str,
     cancel: &Cancellation,
 ) -> Result<Vec<(String, String)>, AuthError> {
+    if is_removed(binding) {
+        return Err(removed_error("session_revoked"));
+    }
     let identity = identity_for_binding(binding);
-    let owner: Owner = identity
-        .register(&binding.user, |public_key| {
-            let name = crate::platform::environment::hostname();
-            let request = ApiRequest {
-                idempotency_key: None,
-                method: reqwest::Method::POST,
-                path: "/hosts/devices".into(),
-                query: vec![],
-                body: Some(json!({
-                    "public_key": public_key,
-                    "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
-                    "platform": host_platform(),
-                })),
-            };
-            let body = broker
-                .request_scoped(binding, &request, cancel)
-                .map_err(|e| format!("{e:?}"))?;
-            body["device_id"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "missing device_id".to_owned())
-        })
-        .map_err(|_| AuthError::Unavailable)?;
+    let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
+    let owner = identity.register(&binding.user, |public_key| {
+        let name = crate::platform::environment::hostname();
+        let request = ApiRequest {
+            idempotency_key: None,
+            method: reqwest::Method::POST,
+            path: "/hosts/devices".into(),
+            query: vec![],
+            body: Some(json!({
+                "public_key": public_key,
+                "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
+                "platform": host_platform(),
+            })),
+        };
+        let body = broker
+            .request_scoped(binding, &request, cancel)
+            .map_err(|e| {
+                let text = format!("{e:?}");
+                *refused.borrow_mut() = Some(e);
+                text
+            })?;
+        body["device_id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "missing device_id".to_owned())
+    });
+    let owner: Owner = match owner {
+        Ok(owner) => owner,
+        Err(_) => {
+            let error = refused.into_inner().unwrap_or(AuthError::Unavailable);
+            note_caller_refusal(binding, &error);
+            return Err(if removal_code(&error).is_some() {
+                error
+            } else {
+                AuthError::Unavailable
+            });
+        }
+    };
     identity
         .caller_proof_headers(&owner, scope, target)
         .map_err(|_| AuthError::Unavailable)
 }
 
-/// Forgets the local device key if the Cloud definitely reported `device_revoked`.
-pub fn maybe_forget_revoked_caller(binding: &Binding, error: &AuthError) {
-    let revoked = matches!(
-        error,
-        AuthError::Response(403, Some(code), _) if *code == "device_revoked"
-    );
-    if !revoked {
-        return;
+/// `device_revoked` / `session_revoked`, when the Cloud refused for one of them.
+pub fn removal_code(error: &AuthError) -> Option<&'static str> {
+    match error {
+        AuthError::Response(403, Some(code), _)
+            if matches!(*code, "device_revoked" | "session_revoked") =>
+        {
+            Some(*code)
+        }
+        _ => None,
     }
-    let identity = identity_for_binding(binding);
-    if let Some(owner) = identity.existing_for(&binding.user) {
-        identity.forget(&owner);
+}
+
+fn removed_error(code: &'static str) -> AuthError {
+    AuthError::Response(403, Some(code), Default::default())
+}
+
+/// Sign-ins (deployment, account, auth epoch) the Cloud has refused as removed.
+static REMOVED: std::sync::Mutex<Vec<(String, String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn removal_key(binding: &Binding) -> (String, String, u64) {
+    (
+        binding.environment.api().to_owned(),
+        binding.user.clone(),
+        binding.epoch,
+    )
+}
+
+fn is_removed(binding: &Binding) -> bool {
+    let key = removal_key(binding);
+    REMOVED.lock().map(|removed| removed.contains(&key)).unwrap_or(false)
+}
+
+/// Records a Cloud refusal of this computer. `device_revoked` also drops the
+/// local key (it can never sign again); either way this sign-in sends nothing
+/// more until the person signs in again.
+pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
+    let Some(code) = removal_code(error) else {
+        return;
+    };
+    if code == "device_revoked" {
+        let identity = identity_for_binding(binding);
+        if let Some(owner) = identity.existing_for(&binding.user) {
+            identity.forget(&owner);
+        }
+    }
+    if let Ok(mut removed) = REMOVED.lock() {
+        let key = removal_key(binding);
+        if !removed.contains(&key) {
+            // Bounded: one entry per sign-in that was refused in this process.
+            if removed.len() >= 64 {
+                removed.remove(0);
+            }
+            removed.push(key);
+        }
     }
 }
 
@@ -220,7 +286,7 @@ pub fn report_session_status(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        maybe_forget_revoked_caller(binding, err);
+        note_caller_refusal(binding, err);
     }
     result
 }
@@ -248,7 +314,7 @@ pub fn report_session_snapshot(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        maybe_forget_revoked_caller(binding, err);
+        note_caller_refusal(binding, err);
     }
     result
 }
@@ -272,7 +338,7 @@ pub fn renew_window_heartbeat(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        maybe_forget_revoked_caller(binding, err);
+        note_caller_refusal(binding, err);
     }
     result
 }
@@ -312,7 +378,7 @@ pub fn fetch_statuses(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        maybe_forget_revoked_caller(binding, err);
+        note_caller_refusal(binding, err);
     }
     let value = result?;
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
@@ -466,7 +532,7 @@ pub fn stream_status_events(
         }
     });
     if let Err(ref err) = result {
-        maybe_forget_revoked_caller(binding, err);
+        note_caller_refusal(binding, err);
     }
     result
 }
@@ -1136,6 +1202,44 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
+    fn removal_binding(user: &str, epoch: u64) -> Binding {
+        Binding {
+            user: user.into(),
+            instance: uuid::Uuid::new_v4(),
+            epoch,
+            environment: crate::cloud::auth::model::Environment::new(
+                "http://127.0.0.1:9/api/v1",
+                "http://127.0.0.1:9",
+            )
+            .unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_removed_sign_in_sends_nothing_more_until_the_person_signs_in_again() {
+        let user = uuid::Uuid::new_v4().to_string();
+        let signed_in = removal_binding(&user, 7);
+        assert!(!is_removed(&signed_in));
+
+        // Ordinary failures do not stop this computer.
+        note_caller_refusal(&signed_in, &AuthError::Http(403));
+        note_caller_refusal(&signed_in, &AuthError::Unavailable);
+        assert!(!is_removed(&signed_in));
+
+        note_caller_refusal(&signed_in, &removed_error("session_revoked"));
+        assert!(is_removed(&signed_in));
+        assert_eq!(removal_code(&removed_error("device_revoked")), Some("device_revoked"));
+        // Another sign-in (a new auth epoch) or another account is not affected.
+        assert!(!is_removed(&removal_binding(&user, 8)));
+        assert!(!is_removed(&removal_binding("someone-else", 7)));
+        let refused = remote_failure_code(&removed_error("session_revoked"));
+        assert_eq!(refused, "computer_removed");
+    }
+
+    fn remote_failure_code(error: &AuthError) -> String {
+        super::super::remote::auth_failure(error).code
+    }
+
     #[test]
     fn status_payload_serializes_only_opaque_ids_and_state() {
         let payload = SessionStatusPayload {
@@ -1264,7 +1368,7 @@ mod tests {
                 revision: 1,
                 occurred_at: "2026-12-08T01:00:00Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         if !home.as_os_str().is_empty() {
@@ -1276,7 +1380,7 @@ mod tests {
                     revision: 1,
                     occurred_at: "2026-12-08T01:00:00Z".into(),
                 },
-                &resolve,
+                resolve,
                 &transport,
             ));
         }
@@ -1291,7 +1395,7 @@ mod tests {
                 revision: 2,
                 occurred_at: "2026-12-08T01:00:00Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         // Token-delta commit keeping Running state is NOT spammed over HTTP.
@@ -1303,7 +1407,7 @@ mod tests {
                 revision: 3,
                 occurred_at: "2026-12-08T01:00:01Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         assert!(core.handle_observation(
@@ -1314,7 +1418,7 @@ mod tests {
                 revision: 7,
                 occurred_at: "2026-12-08T01:00:02Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         // Simulate transient offline failure -> sets needs_snapshot.
@@ -1327,7 +1431,7 @@ mod tests {
                 revision: 9,
                 occurred_at: "2026-12-08T01:00:03Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         assert!(core.needs_snapshot());
@@ -1351,13 +1455,13 @@ mod tests {
                     occurred_at: "2026-12-08T01:00:03Z".into(),
                 },
             ],
-            &resolve,
+            resolve,
             &transport,
         ));
         assert!(!core.needs_snapshot());
         let snaps = transport.snapshots.lock().unwrap();
         assert_eq!(snaps.len(), 1);
-        assert_eq!(snaps[0].1, true);
+        assert!(snaps[0].1);
         assert_eq!(snaps[0].2.len(), 1);
         assert_eq!(snaps[0].2[0].session_id, "s1");
         assert_eq!(snaps[0].2[0].state, RemoteSessionState::Finished);
@@ -1372,7 +1476,7 @@ mod tests {
                 revision: 10,
                 occurred_at: "2026-12-08T01:00:04Z".into(),
             },
-            &resolve,
+            resolve,
             &transport,
         ));
         let sent = transport.statuses.lock().unwrap();

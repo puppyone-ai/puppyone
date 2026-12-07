@@ -621,18 +621,19 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
     use crate::agent::host::{HostSessionState, SessionStatusObservation};
 
     run(async {
-        let mut opts = HarnessOptions::default();
-        opts.capabilities = Some(json!({
-            "structuredQuestions": true,
-            "interactiveApprovals": true,
-        }));
-        let h = create_service_harness(opts);
+        let h = create_service_harness(HarnessOptions {
+            capabilities: Some(json!({
+                "structuredQuestions": true,
+                "interactiveApprovals": true,
+            })),
+            ..HarnessOptions::default()
+        });
         let (owner, _) = create_sender(404);
         let root = "/workspace/shared-status";
 
         let observed: Rc<RefCell<Vec<SessionStatusObservation>>> = Rc::new(RefCell::new(Vec::new()));
         let observed_ref = observed.clone();
-        let _unsub = h.service.on_session_status(Rc::new(move |obs| {
+        h.service.on_session_status(Rc::new(move |obs| {
             observed_ref.borrow_mut().push(obs);
         }));
 
@@ -831,5 +832,82 @@ fn sandboxed_agent_spawner_confines_child_process_to_shared_folder() {
         .expect("sandboxed escape test spawn");
         let (code, _, _) = denied_proc.exit.await;
         assert_ne!(code, Some(0), "sandboxed child must NOT read ~/.ssh or write to $HOME");
+    });
+}
+
+#[test]
+fn a_conversation_started_for_another_computer_reopens_sandboxed_for_everyone() {
+    run(async {
+        let h = create_service_harness(HarnessOptions::default());
+        let (local_ui, _local_frames) = create_sender(900);
+        let (remote_proxy, _proxy_frames) = create_sender(999);
+        let root = "/workspace/shared";
+        h.service
+            .register_remote_guest(999, vec![root.to_owned()]);
+
+        let created = h
+            .service
+            .create_session(&remote_proxy, &json!({"runtimeId": "codex"}), root)
+            .await
+            .unwrap();
+        let sid = created["session"]["id"].as_str().unwrap().to_owned();
+        settle().await;
+
+        // The native process ends (as after a restart); this computer's own
+        // window reopens the conversation: still sandboxed, so the other
+        // computer keeps sending turns.
+        h.adapter(0)
+            .exit(json!({"expected": false, "diagnostics": "restart"}));
+        settle().await;
+        h.service
+            .close_sessions_for_window(999)
+            .await
+            .unwrap();
+        settle().await;
+        assert!(
+            h.persistence
+                .saves
+                .borrow()
+                .iter()
+                .any(|(record, _)| record["sessionId"] == sid.as_str()
+                    && record["sandboxed"] == json!(true)),
+            "the conversation record remembers that it was started sandboxed"
+        );
+        let resumed = h
+            .service
+            .resume_session(&local_ui, &json!({"sessionId": sid}), root)
+            .await
+            .unwrap();
+        assert_eq!(resumed["session"]["id"], sid.as_str());
+        assert_eq!(
+            h.last_adapter().options.sandbox_folder_root,
+            Some(std::path::PathBuf::from(root)),
+            "a conversation started for another computer reopens sandboxed"
+        );
+
+        // A conversation this computer started itself, reopened on behalf of
+        // the other computer, starts sandboxed too.
+        let own = h
+            .service
+            .create_session(&local_ui, &json!({"runtimeId": "codex"}), root)
+            .await
+            .unwrap();
+        let own_id = own["session"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(h.last_adapter().options.sandbox_folder_root, None);
+        settle().await;
+        h.last_adapter()
+            .exit(json!({"expected": false, "diagnostics": "restart"}));
+        settle().await;
+        h.service.close_sessions_for_window(900).await.unwrap();
+        settle().await;
+        h.service
+            .resume_session(&remote_proxy, &json!({"sessionId": own_id}), root)
+            .await
+            .unwrap();
+        assert_eq!(
+            h.last_adapter().options.sandbox_folder_root,
+            Some(std::path::PathBuf::from(root)),
+            "anything reopened for another computer starts sandboxed"
+        );
     });
 }

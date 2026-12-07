@@ -316,14 +316,7 @@ impl CodexAppServerAdapter {
         let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.started"));
-        let inner_sandbox = if self
-            .0
-            .environment
-            .as_ref()
-            .and_then(|e| e.get("PUPPYONE_OUTER_SANDBOX"))
-            .and_then(Value::as_str)
-            == Some("seatbelt")
-        {
+        let inner_sandbox = if self.0.outer_seatbelt() {
             // macOS Seatbelt forbids nested `sandbox-exec`; the entire codex
             // app-server tree is already confined by `exec::FolderSandbox` (S5d).
             "danger-full-access"
@@ -366,14 +359,7 @@ impl CodexAppServerAdapter {
         let model = request.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = request.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.resumed"));
-        let inner_sandbox = if self
-            .0
-            .environment
-            .as_ref()
-            .and_then(|e| e.get("PUPPYONE_OUTER_SANDBOX"))
-            .and_then(Value::as_str)
-            == Some("seatbelt")
-        {
+        let inner_sandbox = if self.0.outer_seatbelt() {
             "danger-full-access"
         } else {
             "workspace-write"

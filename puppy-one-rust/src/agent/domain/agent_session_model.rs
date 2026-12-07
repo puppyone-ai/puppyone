@@ -457,6 +457,7 @@ pub fn persisted_record_from_session(session: &AgentSession) -> Value {
         )
         .set("selectedEffort", state.selected_effort.clone())
         .set("selectedMode", state.selected_mode.clone())
+        .opt("sandboxed", state.sandboxed.then_some(true))
         .set("lastSequence", session.sequence())
         .set("events", session.events())
         .build()
