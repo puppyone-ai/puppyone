@@ -14,11 +14,11 @@
 //!   at `0ms` without waking any Cloud sandbox or Personal Agent VM.
 //! - Bounded process-local LRU cache (`MAX_MEMORY_SESSIONS`) to avoid redundant
 //!   disk I/O while keeping every write atomic (`0600` temp file + rename).
-use crate::features::cloud::personal_agent::{
+use crate::features::cloud::agent_compute::{
     cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
 };
 use crate::workspace::cloud::agent::Run;
-use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
+use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
@@ -314,11 +314,7 @@ fn write_atomic_private<T: Serialize>(path: &Path, value: &T) {
     {
         return;
     }
-    let tmp = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        next_temp_nonce()
-    ));
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), next_temp_nonce()));
     let written = crate::platform::fs::open_private_truncate(&tmp)
         .and_then(|mut file| file.write_all(&bytes));
     if written.is_ok() {
@@ -480,7 +476,14 @@ mod tests {
     use crate::workspace::cloud::agent::{RunSnapshot, Tool, ToolResult};
     use core::prelude::v1::test;
 
-    fn sample_run(id: &str, session_id: &str, state: &str, seq: u64, prompt: &str, text: &str) -> Run {
+    fn sample_run(
+        id: &str,
+        session_id: &str,
+        state: &str,
+        seq: u64,
+        prompt: &str,
+        text: &str,
+    ) -> Run {
         Run {
             id: id.into(),
             project_id: "proj-bondi".into(),
@@ -567,7 +570,10 @@ mod tests {
         assert_eq!(loaded.model.as_deref(), Some("gpt-5.4"));
         assert_eq!(loaded.reasoning_effort, Some(ReasoningEffort::High));
         assert_eq!(
-            loaded.provider_sessions.get(&CliAgentId::Codex).map(String::as_str),
+            loaded
+                .provider_sessions
+                .get(&CliAgentId::Codex)
+                .map(String::as_str),
             Some("codex-thread-xyz")
         );
         assert_eq!(loaded.runs.len(), 1);

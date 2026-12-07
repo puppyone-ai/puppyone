@@ -4,17 +4,17 @@
 use super::byo_port_adapter::{ByoExecContext, CloudByoSessionPort};
 use super::controller::{Hub, LABEL};
 use super::session_port_adapter::HOSTED_ICON_KEY;
+use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
 use crate::features::chat_session::{
     BeforeSubmitOutcome, UnifiedChatConversation, UnifiedSessionController,
 };
 use crate::features::cloud::account;
-use crate::features::cloud::clients::personal_agent_client;
-use crate::features::cloud::personal_agent::{
+use crate::features::cloud::agent_compute::{
     cli_icon_key, cli_label, cloud_pinned_byo_session_menu, cloud_pinned_byo_trigger_summary,
     cloud_session_menu, cloud_trigger_summary, global_personal_agent, reasoning_effort_from_str,
     try_selected_agent,
 };
-use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
+use crate::features::cloud::clients::personal_agent_client;
 use crate::localization::t;
 use crate::ui::{
     components::{Menu, PopoverMenu},
@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 /// Captures live Cloud credentials & Personal VM running state on the GPUI
 /// foreground thread for [`CloudByoSessionPort`].
 pub(super) fn capture_byo_exec_context(project_id: &str, cx: &App) -> ByoExecContext {
-    let vm_known_running = crate::features::cloud::personal_agent::try_is_vm_running(cx, project_id);
+    let vm_known_running = crate::features::cloud::agent_compute::try_is_vm_running(cx, project_id);
     ByoExecContext {
         broker_and_binding: account::broker_and_binding(cx),
         client: personal_agent_client(cx),
@@ -67,7 +67,10 @@ pub(super) fn attach_cloud_picker(
         let pid = project_id.clone();
         let slot = byo_slot.clone();
         conv.set_draft_runtime_override(Some(Rc::new(move |snap, cx| {
-            if slot.lock().unwrap().is_some() || snap.session_id.is_some() || !snap.is_empty_conversation() {
+            if slot.lock().unwrap().is_some()
+                || snap.session_id.is_some()
+                || !snap.is_empty_conversation()
+            {
                 return None;
             }
             let cli = try_selected_agent(cx, &pid)?;
@@ -161,18 +164,18 @@ pub(super) fn attach_cloud_picker(
             }
 
             let pinned = byo_port.as_ref().map(|p| p.selection());
-            let (icon_key, label, effort) = if let Some((cli, ref saved_model, saved_effort)) = pinned
-            {
-                cloud_pinned_byo_trigger_summary(
-                    store_for_picker.read(cx),
-                    &project_id,
-                    cli,
-                    saved_model.as_deref(),
-                    saved_effort,
-                )
-            } else {
-                cloud_trigger_summary(store_for_picker.read(cx), &project_id)
-            };
+            let (icon_key, label, effort) =
+                if let Some((cli, ref saved_model, saved_effort)) = pinned {
+                    cloud_pinned_byo_trigger_summary(
+                        store_for_picker.read(cx),
+                        &project_id,
+                        cli,
+                        saved_model.as_deref(),
+                        saved_effort,
+                    )
+                } else {
+                    cloud_trigger_summary(store_for_picker.read(cx), &project_id)
+                };
             let selector = SharedString::from(format!("cloud-chat-agent-picker:{label}"));
             let trigger = session_trigger(
                 "cloud-chat-agent-picker-trigger",
