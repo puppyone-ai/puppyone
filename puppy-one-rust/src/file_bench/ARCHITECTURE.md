@@ -79,7 +79,7 @@ Taffy engine runs in-process inside `EditorElement::prepaint`:
 
 All three image consumers — Image Preview (`viewers/image/`), Markdown inline/block
 images (`viewers/markdown/platform/brokers/assets/`), and Agent Chat inline media
-(`features/desktop_agent/ui/agent_markdown/media.rs`) — share one two-layer media
+(`features/chat_session/ui/markdown/media.rs`) — share one two-layer media
 architecture:
 
 - **`src/platform/media/` (`po-platform::media`, pure codecs — zero GPUI)**:
