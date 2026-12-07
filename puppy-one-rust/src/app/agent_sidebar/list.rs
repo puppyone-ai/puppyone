@@ -269,23 +269,6 @@ impl AgentSidebar {
         )
     }
 
-    /// An open computer heading names the Agent its cards usually run, once,
-    /// so the rows below only mark the exceptions.
-    fn usual_agent_mark(&self, machine: &Machine, key: &str, t: &Theme) -> Option<AnyElement> {
-        let agent = self.machine_descriptor(machine)?.usual_agent.clone()?;
-        let selector = format!("agent-sidebar-machine-agent-{key}");
-        Some(
-            div()
-                .debug_selector(move || selector.clone())
-                .child(super::card_mark::inline_agent_glyph(
-                    Some(&agent),
-                    ROW_AGENT_GLYPH,
-                    t,
-                ))
-                .into_any_element(),
-        )
-    }
-
     /// A folded heading's inline count, quiet and tucked right beside its title.
     fn count(count: usize, selector: Option<String>, t: &Theme) -> Option<AnyElement> {
         (count > 0).then(|| {
@@ -1018,13 +1001,9 @@ impl AgentSidebar {
                 t,
             )
         });
-        let trailing: Vec<AnyElement> = match folded {
-            Some(sum) => Self::folded_status_marks(sum, &format!("machine-{key}"), t),
-            None => self
-                .usual_agent_mark(&Machine::Local, key, t)
-                .into_iter()
-                .collect(),
-        };
+        let trailing: Vec<AnyElement> = folded
+            .map(|sum| Self::folded_status_marks(sum, &format!("machine-{key}"), t))
+            .unwrap_or_default();
         let new_chat = div()
             .when(!pinned, |d| {
                 d.debug_selector(|| "agent-sidebar-new-chat-local".into())
@@ -1140,8 +1119,6 @@ impl AgentSidebar {
                 &format!("machine-{key}"),
                 t,
             ));
-        } else {
-            trailing.extend(self.usual_agent_mark(&machine, &key, t));
         }
         let new_chat_id = entry.id.clone();
         let new_chat_selector = format!("agent-sidebar-cloud-new-{}", entry.id);
@@ -1319,8 +1296,6 @@ impl AgentSidebar {
                 &format!("section-{key}"),
                 t,
             ));
-        } else {
-            trailing.extend(self.usual_agent_mark(&machine, &key, t));
         }
 
         let new_machine = machine.clone();
@@ -1411,6 +1386,9 @@ impl AgentSidebar {
         }))
     }
 
+    /// The preview's toggle without words (`ade-sidebar-redesign`): three
+    /// small dots while cards are hidden, a small up chevron once they show;
+    /// what it does is in its tooltip.
     fn render_show_more_row(
         &self,
         machine_key: &str,
@@ -1429,8 +1407,8 @@ impl AgentSidebar {
         };
         let toggle_key = machine_key.to_owned();
         let selector = format!("agent-sidebar-show-more-{machine_key}");
+        let group = SharedString::from(format!("agent-sidebar-show-more-group-{machine_key}"));
         let hover_bg = t.hover;
-        let hover_fg = t.text;
         let text_inset = if self.layout.mode == LeftSidebarLayout::TwoLine
             && self.hide_computer_logo(cx)
         {
@@ -1441,11 +1419,37 @@ impl AgentSidebar {
         } else {
             metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
         };
+        let glyph = if expanded {
+            Icon::new("chevron-up")
+                .small()
+                .stroke(1.8)
+                .color(t.subtle)
+                .group_hover_color(group.clone(), t.text)
+                .into_any_element()
+        } else {
+            let dots_selector = format!("agent-sidebar-show-more-dots-{machine_key}");
+            let dot = |group: SharedString| {
+                div()
+                    .size(px(3.5))
+                    .rounded_full()
+                    .bg(t.subtle)
+                    .group_hover(group, |s| s.bg(t.text))
+            };
+            h_flex()
+                .debug_selector(move || dots_selector.clone())
+                .gap(px(3.))
+                .items_center()
+                .child(dot(group.clone()))
+                .child(dot(group.clone()))
+                .child(dot(group.clone()))
+                .into_any_element()
+        };
         div()
             .id(SharedString::from(format!(
                 "agent-sidebar-show-more-{machine_key}"
             )))
             .debug_selector(move || selector.clone())
+            .group(group)
             .w_full()
             .min_w_0()
             .h(px(SHOW_MORE_HEIGHT))
@@ -1454,17 +1458,16 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .flex()
             .items_center()
-            .text_size(px(theme::ty().left.meta))
-            .text_color(t.subtle)
             .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .hover(move |s| s.bg(hover_bg))
+            .tooltip(tooltip(label))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if !s.section_expanded.remove(&toggle_key) {
                     s.section_expanded.insert(toggle_key.clone());
                 }
                 s.mark_dirty(cx);
             }))
-            .child(label)
+            .child(glyph)
             .into_any_element()
     }
 

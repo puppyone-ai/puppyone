@@ -19,25 +19,11 @@ pub(super) struct MachineDescriptor {
     pub connecting: bool,
     pub summary: Summary,
     pub entry: Option<CloudEntry>,
-    /// The Agent most of this computer's cards run, named once on its heading
-    /// so rows only mark the exceptions (`ade-sidebar-redesign/language.html`).
-    pub usual_agent: Option<String>,
 }
 
 impl MachineDescriptor {
     pub(super) fn is_local(&self) -> bool {
         self.entry.is_none()
-    }
-
-    /// Whether a card's Agents differ from the ones this computer usually
-    /// runs, so its row names them.
-    pub(super) fn is_agent_exception(&self, info: &CardPresentation) -> bool {
-        let mut keys = info.agent_icon_keys.iter().flatten();
-        match (keys.next(), keys.next()) {
-            (Some(_), Some(_)) => true,
-            (Some(key), None) => self.usual_agent.as_deref() != Some(key.as_str()),
-            _ => false,
-        }
     }
 }
 
@@ -141,7 +127,6 @@ impl AgentSidebar {
             connecting: false,
             summary: Self::machine_summary(s, &Machine::Local),
             entry: None,
-            usual_agent: Self::usual_agent(s, &Machine::Local, cx),
         });
 
         let fallback = ComputerIdentity::local_default();
@@ -156,7 +141,6 @@ impl AgentSidebar {
             let connecting = self.is_cloud_connecting(s, &entry.id, cx);
             out.push(MachineDescriptor {
                 summary: Self::machine_summary(s, &machine),
-                usual_agent: Self::usual_agent(s, &machine, cx),
                 machine,
                 key: entry.id.clone(),
                 display_name,
@@ -166,29 +150,6 @@ impl AgentSidebar {
             });
         }
         out
-    }
-
-    /// The Agent most of `machine`'s listed cards lead with (the earliest
-    /// listed wins a tie), or `None` before it has any.
-    fn usual_agent(s: &Sessions, machine: &Machine, cx: &App) -> Option<String> {
-        let mut counts: Vec<(String, usize)> = Vec::new();
-        for card in s
-            .library()
-            .cards
-            .iter()
-            .filter(|c| &c.machine == machine && s.listed(c))
-        {
-            let front = s.focused(card).or(card.sessions.first());
-            let Some(key) = front.and_then(|c| s.icon_key(c, cx)) else {
-                continue;
-            };
-            match counts.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((key, 1)),
-            }
-        }
-        let best = counts.iter().map(|(_, n)| *n).max()?;
-        counts.into_iter().find(|(_, n)| *n == best).map(|(k, _)| k)
     }
 
     /// Projects one [`Card`] into its display-ready [`CardPresentation`].

@@ -5,17 +5,15 @@
 //! spring-load feedback, inline rename, teammate owner avatar, private-task
 //! lock icon, and hover `...` menu button). Every row follows the sidebar's
 //! design language (`ade-sidebar-redesign/language.html`): one piece of
-//! information in one place, drawn one way.
-//! - [`CardRowStyle::Standard`] grouped by computer (`Default`,
-//!   `MachineSections`): status in the leading lane, the Agent only when it is
-//!   not the computer's usual one (or the split mark of a multi-session card)
-//!   at the end.
-//! - [`CardRowStyle::Standard`] on one chosen computer (`ComputerGrid`,
-//!   `ComputerRail`): the Agent leads every row, status at the end.
-//! - [`CardRowStyle::TwoLine`]: status lane + title on line 1; time, then the
-//!   Agent and the status words that need the person on line 2.
+//! information in one place, drawn one way, and every row names its provider
+//! — providers are equals, no computer has a default one.
+//! - [`CardRowStyle::Standard`] (every single-line layout): the provider's
+//!   one-colour logo (or a multi-session card's split mark) leads, the status
+//!   mark sits at the end.
+//! - [`CardRowStyle::TwoLine`]: status lane + title on line 1; time, the
+//!   provider logo(s) and the status words that need the person on line 2.
 use super::layout::{CardRowStyle, two_line_row_height};
-use super::model::{CardPresentation, MachineDescriptor, format_compact_time};
+use super::model::{CardPresentation, format_compact_time};
 use super::*;
 
 impl AgentSidebar {
@@ -98,72 +96,35 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_card_mark;
-        let status_id = if ghost {
-            format!("ghost-{id}")
-        } else {
-            id.clone()
-        };
-        let status_leads = self.status_leads();
+        let leading_mark = card_mark::render_card_mark(
+            s,
+            card,
+            card_mark_style,
+            info.shown,
+            row_group,
+            ghost,
+            t,
+            cx,
+        );
         let align_to_machine = matches!(
             self.layout.mode,
             crate::features::settings::LeftSidebarLayout::MachineSections
                 | crate::features::settings::LeftSidebarLayout::ComputerGrid
         );
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
-        // Grouped by computer, a multi-session card's split mark or an unusual
-        // Agent moves to the row's end; on one chosen computer the Agent leads.
-        let card_mark_el = |selector: String| {
-            div()
-                .when(!ghost, |d| d.debug_selector(move || selector.clone()))
-                .child(card_mark::render_card_mark(
-                    s,
-                    card,
-                    card_mark_style,
-                    info.shown,
-                    row_group.clone(),
-                    ghost,
-                    t,
-                    cx,
-                ))
-        };
-        let leading = if status_leads {
-            let lane_selector = format!("agent-sidebar-status-lane-{id}");
-            div()
-                .mr(px(3.))
-                .size(px(ROW_MARK))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(!ghost, |d| d.debug_selector(move || lane_selector.clone()))
-                .when_some(info.mark, |d, mark| {
-                    d.child(Self::status_mark(mark, &status_id, STATUS_MARK))
-                })
-        } else {
-            card_mark_el(leading_selector.clone()).mr(px(3.))
-        };
-        let trailing_agent = status_leads
-            .then(|| {
-                if card.sessions.len() > 1 {
-                    Some(card_mark_el(leading_selector.clone()).into_any_element())
-                } else {
-                    self.machine_descriptor(&card.machine)
-                        .is_some_and(|d| d.is_agent_exception(info))
-                        .then(|| {
-                            let agent_selector = format!("agent-sidebar-row-agent-{id}");
-                            card_mark::agent_glyphs(&info.agent_icon_keys, ROW_AGENT_GLYPH, t)
-                                .when(!ghost, |d| d.debug_selector(move || agent_selector.clone()))
-                                .into_any_element()
-                        })
-                }
-            })
-            .flatten();
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
             .selected(info.shown)
             .open(menu_open)
-            .leading(leading)
+            .leading(
+                div()
+                    .mr(px(3.))
+                    .when(!ghost, |d| {
+                        d.debug_selector(move || leading_selector.clone())
+                    })
+                    .child(leading_mark),
+            )
             .text_color(if info.draft {
                 t.subtle
             } else if info.shown || menu_open || info.unread {
@@ -225,10 +186,12 @@ impl AgentSidebar {
         if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
             row = row.child(owner_el);
         }
-        if let Some(agent) = trailing_agent {
-            row = row.child(div().flex_shrink_0().flex().items_center().child(agent));
-        }
-        if let Some(mark) = info.mark.filter(|_| !status_leads) {
+        if let Some(mark) = info.mark {
+            let status_id = if ghost {
+                format!("ghost-{id}")
+            } else {
+                id.clone()
+            };
             row = row.child(
                 div()
                     .flex_shrink_0()
@@ -312,11 +275,7 @@ impl AgentSidebar {
                 .into_any_element(),
         };
 
-        let show_agents = !self.status_leads()
-            || self
-                .machine_descriptor(&card.machine)
-                .is_some_and(|d| d.is_agent_exception(info));
-        let meta_line = Self::two_line_meta_line(&id, info, subtitle, show_agents, ghost, t);
+        let meta_line = Self::two_line_meta_line(&id, info, subtitle, ghost, t);
 
         let has_more = !info.draft && !ghost;
         let two_line_pl = if in_rail {
@@ -494,7 +453,6 @@ impl AgentSidebar {
         card_id: &str,
         info: &CardPresentation,
         subtitle: Option<&SharedString>,
-        show_agents: bool,
         ghost: bool,
         t: &Theme,
     ) -> AnyElement {
@@ -528,9 +486,8 @@ impl AgentSidebar {
             has_prev = true;
         }
 
-        // 2. Icon-only provider/Agent logo(s) after the time: always on one
-        // chosen computer, only the unusual ones when grouped by computer.
-        if show_agents && !info.agent_icon_keys.is_empty() {
+        // 2. Icon-only provider logo(s) right after the time, on every row.
+        if !info.agent_icon_keys.is_empty() {
             let logo_selector = format!("agent-sidebar-two-line-provider-logo-{card_id}");
             let mut logos = h_flex()
                 .flex_shrink_0()
@@ -593,22 +550,6 @@ impl AgentSidebar {
         }
 
         line.into_any_element()
-    }
-
-    /// Whether rows lead with their status (grouped by computer) rather than
-    /// their Agent (one chosen computer).
-    pub(super) fn status_leads(&self) -> bool {
-        matches!(
-            self.layout.mode,
-            crate::features::settings::LeftSidebarLayout::Default
-                | crate::features::settings::LeftSidebarLayout::MachineSections
-                | crate::features::settings::LeftSidebarLayout::TwoLine
-        )
-    }
-
-    /// The resolved computer `machine` names, from the cached layout.
-    pub(super) fn machine_descriptor(&self, machine: &Machine) -> Option<&MachineDescriptor> {
-        self.layout.rail_machines.iter().find(|d| &d.machine == machine)
     }
 
     fn locked_title_element(

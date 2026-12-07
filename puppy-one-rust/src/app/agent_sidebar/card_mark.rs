@@ -233,19 +233,9 @@ fn render_split_tree(
     }
 }
 
-/// Renders an inline Agent brand glyph at `size` (two-line metadata rows and
-/// the exception slot of grouped rows).
+/// Renders an inline Agent brand glyph at `size` (two-line metadata rows).
 pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     row_glyph(key, size, t)
-}
-
-/// A card's Agent glyphs side by side, each in one colour.
-pub(super) fn agent_glyphs(keys: &[Option<String>], size: f32, t: &Theme) -> Div {
-    let mut row = div().flex().flex_shrink_0().items_center().gap(px(3.));
-    for key in keys {
-        row = row.child(row_glyph(key.as_deref(), size, t));
-    }
-    row
 }
 
 /// A row's Agent glyph at `size`, in one quiet colour and without a tile
