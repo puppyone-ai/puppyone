@@ -55,9 +55,10 @@ pub use machines::{
     name as machine_name, read as global_machines_read,
 };
 pub use personal_agent::{
-    PersonalAgentSelection, cli_runtime, cloud_active_installation,
-    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_trigger_summary,
-    cloud_visible_installations, global_personal_agent,
+    CloudSetupCardModel, PersonalAgentSelection, cli_runtime, cloud_active_installation,
+    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_setup_card_model,
+    cloud_trigger_summary, cloud_visible_installations, global_personal_agent,
+    is_cloud_setup_blocking_input, render_cloud_setup_card,
 };
 #[cfg(test)]
 pub use publish::install_factory;
