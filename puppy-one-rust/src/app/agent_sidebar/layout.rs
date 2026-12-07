@@ -101,6 +101,13 @@ pub(super) enum MachineMeta {
         folded: Option<Summary>,
         frame: motion::DisclosureFrame,
     },
+    /// A brand-new Cloud Computer still being created & provisioned: shown in
+    /// loading/"Creating…" state and non-interactive until it reaches `Live`.
+    Creating {
+        key: String,
+        display_name: SharedString,
+        identity: ComputerIdentity,
+    },
 }
 
 /// Exact unscrolled vertical span of one computer block in list coordinates.

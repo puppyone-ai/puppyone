@@ -156,25 +156,37 @@ impl Homepage {
         };
         let modified = super::tile::modified_ago(item);
         let dragging = self.dragging_item(item, cx);
+        let is_creating = item
+            .cloud_project
+            .as_deref()
+            .is_some_and(|id| self.catalog.read(cx).is_creating(id));
+        let blocked = busy || is_creating;
         let inactive = item.remote.as_ref().is_some_and(|r| !r.available());
         let fade = if inactive {
             Some(0.5 * 0.58)
+        } else if is_creating {
+            Some(0.45)
         } else {
             status.map(|_| 0.4)
         };
         let name_color = if inactive { t.text_disabled } else { t.text };
-        let actions = self.project_actions_trigger(index, item, is_stop, busy, cx);
-        let cloud_link = item
-            .linked
-            .clone()
-            .map(|linked| self.linked_cloud_button(index, linked, false, is_stop, busy, cx));
+        let actions = (!is_creating)
+            .then(|| self.project_actions_trigger(index, item, is_stop, busy, cx))
+            .flatten();
+        let cloud_link = (!is_creating)
+            .then(|| {
+                item.linked
+                    .clone()
+                    .map(|linked| self.linked_cloud_button(index, linked, false, is_stop, busy, cx))
+            })
+            .flatten();
         let reserve = if cloud_link.is_some() && lit {
             132.
         } else {
             0.
         };
         let row = self
-            .open_control(("home-project", index), item, focus, busy, keys, cx)
+            .open_control(("home-project", index), item, focus, blocked, keys, cx)
             .w_full()
             .min_w_0()
             .h(px(44.))
@@ -187,8 +199,8 @@ impl Homepage {
             .text_size(px(ty.body))
             .line_height(px(18.))
             .text_color(t.text)
-            .when(lit && !busy, |d| d.bg(t.hover))
-            .when(busy, |d| d.opacity(0.58))
+            .when(lit && !blocked, |d| d.bg(t.hover))
+            .when(blocked, |d| d.opacity(0.58))
             .when(dragging, |d| d.bg(t.hover).opacity(0.62))
             .child(
                 div()
@@ -213,13 +225,13 @@ impl Homepage {
                                 power,
                                 self.item_previews(item),
                             )
-                            .lit(lit)
+                            .lit(lit && !blocked)
                             .fade(fade)
                             .into_any_element()
                         }
                         _ => ProjectFolderGlyph::compact(self.item_previews(item))
                             .theme(t)
-                            .lit(lit)
+                            .lit(lit && !blocked)
                             .fade(fade)
                             .into_any_element(),
                     }),
@@ -258,14 +270,14 @@ impl Homepage {
                     })),
             )
             .children(
-                (!narrow)
+                (!narrow && !is_creating)
                     .then(|| {
                         let cloud_agents = self.item_cloud_agents(item);
                         item.cloud_project.as_deref().and_then(|id| {
                             super::super::folder::list_agent_badges(
                                 id,
                                 cloud_agents,
-                                lit && !busy,
+                                lit && !blocked,
                                 t,
                             )
                         })
@@ -273,16 +285,38 @@ impl Homepage {
                     .flatten()
                     .map(|badges| div().flex_none().when(lit, |d| d.invisible()).child(badges)),
             )
-            .children(modified.map(|time| {
-                div()
-                    .flex_none()
-                    .max_w(px(if narrow { 76. } else { 112. }))
-                    .truncate()
-                    .text_size(px(ty.meta))
-                    .text_color(t.subtle)
-                    .when(lit, |d| d.invisible())
-                    .child(time)
-            }));
+            .children(if is_creating {
+                Some(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(Spinner::new(
+                            SharedString::from(format!("home-row-creating-{index}")),
+                            theme::alpha(t.muted, 0.35),
+                            t.text,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(ty.meta))
+                                .text_color(t.muted)
+                                .child(tr("ade.newMachine.creatingBadge")),
+                        )
+                        .into_any_element(),
+                )
+            } else {
+                modified.map(|time| {
+                    div()
+                        .flex_none()
+                        .max_w(px(if narrow { 76. } else { 112. }))
+                        .truncate()
+                        .text_size(px(ty.meta))
+                        .text_color(t.subtle)
+                        .when(lit, |d| d.invisible())
+                        .child(time)
+                        .into_any_element()
+                })
+            });
         div()
             .relative()
             .min_w_0()
@@ -332,6 +366,7 @@ impl Homepage {
             "cloud.home.linkedCloudProjectHint",
             &[("project", linked.name.clone().into())],
         );
+        let linked_creating = self.catalog.read(cx).is_creating(&linked.id);
         let project = linked.id.clone();
         div()
             .id(("home-project-cloud-link", index))
@@ -348,7 +383,7 @@ impl Homepage {
                 d.tooltip(crate::ui::components::tooltip(hint))
             })
             .debug_selector(move || format!("cloud-link:{label}"))
-            .when(!busy, |d| {
+            .when(!busy && !linked_creating, |d| {
                 d.cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(t.hover).text_color(t.text))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

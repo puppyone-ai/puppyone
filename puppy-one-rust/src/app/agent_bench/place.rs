@@ -747,6 +747,13 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .cloud_catalog
+            .as_ref()
+            .is_some_and(|c| c.read(cx).is_creating(&project_id))
+        {
+            return;
+        }
         self.close_place_menu(slot, cx);
         if let Some(tab) = tab {
             self.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
@@ -1538,19 +1545,147 @@ impl AgentBenchLauncher {
             // Each Cloud Project is an independent Cloud Machine (Personal/Team
             // Org sits above Machines as ownership/livery metadata, never as a
             // fake parent computer in ADE).
+            let creating_machine = self
+                .cloud_catalog
+                .as_ref()
+                .and_then(|c| c.read(cx).creating.clone());
+            let mut creating_matched = false;
             let mut cloud_list = v_flex()
                 .w_full()
                 .debug_selector(|| "place-machine-cloud".into());
+
+            if let Some(cm) = creating_machine.as_ref()
+                && !cm
+                    .project_id
+                    .as_deref()
+                    .is_some_and(|pid| cloud_projects.iter().any(|e| e.id == pid))
+            {
+                let identity = ComputerIdentity {
+                    name: Some(cm.name.clone()),
+                    shape: cm.shape,
+                    color: cm.color,
+                    banner_color: None,
+                    banner: None,
+                };
+                let badge = tr("ade.newMachine.creatingBadge");
+                let key = cm
+                    .project_id
+                    .clone()
+                    .unwrap_or_else(|| "__creating__".to_owned());
+                let selector = format!("place-cloud-project:{key}");
+                let leading = ComputerMark::from_identity(&identity).size(16.).still(true);
+                let creating_row = h_flex()
+                    .id(("place-cloud-creating", slot.element_key()))
+                    .debug_selector(move || selector.clone())
+                    .relative()
+                    .w_full()
+                    .h(px(MACHINE_ROW_HEIGHT))
+                    .px(px(8.))
+                    .items_center()
+                    .rounded(px(7.))
+                    .text_size(px(m.left.content))
+                    .line_height(px(m.left.line_height))
+                    .text_color(muted)
+                    .opacity(0.75)
+                    .child(icon_slot(div().opacity(0.6).child(leading)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(cm.name.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .ml(px(6.))
+                            .flex_none()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(Spinner::new(
+                                SharedString::from(format!(
+                                    "place-cloud-creating-placeholder-{}",
+                                    slot.element_key()
+                                )),
+                                theme::alpha(muted, 0.35),
+                                ink,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(m.ui.caption))
+                                    .text_color(subtle)
+                                    .child(badge),
+                            ),
+                    );
+                cloud_list = cloud_list.child(creating_row);
+                creating_matched = true;
+            }
 
             for (proj_idx, entry) in cloud_projects.iter().enumerate() {
                 let fallback = ComputerIdentity::local_default();
                 let identity = identities.get(&entry.id).unwrap_or(&fallback);
                 let display_name = identity.name.clone().unwrap_or_else(|| entry.name.clone());
+                let is_creating = !creating_matched
+                    && creating_machine
+                        .as_ref()
+                        .and_then(|cm| cm.project_id.as_deref())
+                        == Some(entry.id.as_str());
+                let selector = format!("place-cloud-project:{}", entry.id);
+                let leading = ComputerMark::from_identity(identity).size(16.).still(true);
+                if is_creating {
+                    let badge = tr("ade.newMachine.creatingBadge");
+                    let machine_row = h_flex()
+                        .id((
+                            "place-cloud-project",
+                            slot.element_key() * 256 + proj_idx as u64,
+                        ))
+                        .debug_selector(move || selector.clone())
+                        .relative()
+                        .w_full()
+                        .h(px(MACHINE_ROW_HEIGHT))
+                        .px(px(8.))
+                        .items_center()
+                        .rounded(px(7.))
+                        .text_size(px(m.left.content))
+                        .line_height(px(m.left.line_height))
+                        .text_color(muted)
+                        .opacity(0.75)
+                        .child(icon_slot(div().opacity(0.6).child(leading)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(display_name),
+                        )
+                        .child(
+                            h_flex()
+                                .ml(px(6.))
+                                .flex_none()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(Spinner::new(
+                                    SharedString::from(format!(
+                                        "place-cloud-creating-{}-{proj_idx}",
+                                        slot.element_key()
+                                    )),
+                                    theme::alpha(muted, 0.35),
+                                    ink,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(m.ui.caption))
+                                        .text_color(subtle)
+                                        .child(badge),
+                                ),
+                        );
+                    cloud_list = cloud_list.child(machine_row);
+                    continue;
+                }
                 let selected = active_cloud_id == Some(entry.id.as_str());
                 let connecting = self.pool.is_connecting(&entry.id);
                 let project_id = entry.id.clone();
-                let selector = format!("place-cloud-project:{}", entry.id);
-                let leading = ComputerMark::from_identity(identity).size(16.).still(true);
                 let status: AnyElement = if connecting {
                     Spinner::new(
                         SharedString::from(format!(

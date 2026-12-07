@@ -83,18 +83,27 @@ impl Homepage {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        let tooltip = [
-            cut.then(|| name.clone()),
-            Some(place),
-            shared,
-            agents,
-            modified,
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let is_creating = item
+            .cloud_project
+            .as_deref()
+            .is_some_and(|id| self.catalog.read(cx).is_creating(id));
+        let blocked = busy || is_creating;
+        let tooltip = if is_creating {
+            format!("{name} · {}", tr("ade.newMachine.creatingBadge"))
+        } else {
+            [
+                cut.then(|| name.clone()),
+                Some(place),
+                shared,
+                agents,
+                modified,
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+        };
         let fade = item
             .remote
             .as_ref()
@@ -105,17 +114,55 @@ impl Homepage {
             .as_deref()
             .and_then(|path| self.folder_status(Path::new(path)))
             .map(super::super::folder_status::status_caption);
+        let glyph_fade = fade.or(is_creating.then_some(0.45)).or(status.map(|_| 0.4));
         let folder_agents = item.cloud_project.as_deref().and_then(|id| {
             super::super::folder::folder_agent_badges(
                 id,
                 cloud_agents,
-                lit && !busy,
-                fade.or(status.map(|_| 0.4)),
+                lit && !blocked,
+                glyph_fade,
                 t,
             )
         });
+        let caption_el: Option<AnyElement> = if is_creating {
+            Some(
+                h_flex()
+                    .max_w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .child(Spinner::new(
+                        SharedString::from(format!("home-tile-creating-{index}")),
+                        theme::alpha(t.muted, 0.35),
+                        t.text,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(ty.meta))
+                            .line_height(px(16.))
+                            .text_color(t.muted)
+                            .child(tr("ade.newMachine.creatingBadge")),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            status
+                .map(|key| (tr(key).to_owned(), t.muted))
+                .or(caption.map(|caption| (caption, t.subtle)))
+                .map(|(text, color)| {
+                    div()
+                        .when_some(fade, |d, fade| d.opacity(fade))
+                        .max_w_full()
+                        .truncate()
+                        .text_size(px(ty.meta))
+                        .line_height(px(16.))
+                        .text_color(color)
+                        .child(text)
+                        .into_any_element()
+                })
+        };
         let tile = self
-            .open_control(("home-tile", index), item, focus, busy, keys, cx)
+            .open_control(("home-tile", index), item, focus, blocked, keys, cx)
             .w_full()
             .min_w_0()
             .flex()
@@ -127,8 +174,8 @@ impl Homepage {
             .px(px(6.))
             .rounded(px(metric::CARD_RADIUS))
             .text_color(t.text)
-            .when(lit && !busy, |d| d.bg(t.hover))
-            .when(busy, |d| d.opacity(0.58))
+            .when(lit && !blocked, |d| d.bg(t.hover))
+            .when(blocked, |d| d.opacity(0.58))
             .when(self.dragging_item(item, cx), |d| d.opacity(0.62))
             .tooltip(crate::ui::components::tooltip(tooltip))
             .child(
@@ -141,13 +188,13 @@ impl Homepage {
                             power.unwrap_or(super::super::folder::ComputerPower::Running),
                             self.item_previews(item),
                         )
-                        .lit(lit)
-                        .fade(fade.or(status.map(|_| 0.4)))
+                        .lit(lit && !blocked)
+                        .fade(glyph_fade)
                         .into_any_element(),
                         _ => ProjectFolderGlyph::grid(self.item_previews(item))
                             .theme(t)
-                            .lit(lit)
-                            .fade(fade.or(status.map(|_| 0.4)))
+                            .lit(lit && !blocked)
+                            .fade(glyph_fade)
                             .into_any_element(),
                     })
                     .children(folder_agents),
@@ -170,26 +217,17 @@ impl Homepage {
                     )
                     .when(linked, |d| d.child(super::row::linked_mark(t))),
             )
-            .children(
-                status
-                    .map(|key| (tr(key).to_owned(), t.muted))
-                    .or(caption.map(|caption| (caption, t.subtle)))
-                    .map(|(text, color)| {
-                        div()
-                            .when_some(fade, |d, fade| d.opacity(fade))
-                            .max_w_full()
-                            .truncate()
-                            .text_size(px(ty.meta))
-                            .line_height(px(16.))
-                            .text_color(color)
-                            .child(text)
-                    }),
-            );
-        let actions = self.project_actions_trigger(index, item, is_stop, busy, cx);
-        let cloud_link = item
-            .linked
-            .clone()
-            .map(|linked| self.linked_cloud_button(index, linked, true, is_stop, busy, cx));
+            .children(caption_el);
+        let actions = (!is_creating)
+            .then(|| self.project_actions_trigger(index, item, is_stop, busy, cx))
+            .flatten();
+        let cloud_link = (!is_creating)
+            .then(|| {
+                item.linked
+                    .clone()
+                    .map(|linked| self.linked_cloud_button(index, linked, true, is_stop, busy, cx))
+            })
+            .flatten();
         div()
             .relative()
             .min_w_0()

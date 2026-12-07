@@ -10,20 +10,24 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct MachineDescriptor {
     pub machine: Machine,
-    /// `"local"` for This Mac, or the Cloud project id.
+    /// `"local"` for This Mac, or the Cloud project id (or `"__creating__"`
+    /// before the server `create_project` RPC returns an id).
     pub key: String,
     pub display_name: SharedString,
     pub identity: ComputerIdentity,
     /// Whether this Cloud Computer is currently opening/connecting (for the
     /// quiet heading spinner only).
     pub connecting: bool,
+    /// Whether this Cloud Computer is still being created & provisioned
+    /// (renders as loading/"Creating…" and blocks entering until `Live`).
+    pub creating: bool,
     pub summary: Summary,
     pub entry: Option<CloudEntry>,
 }
 
 impl MachineDescriptor {
     pub(super) fn is_local(&self) -> bool {
-        self.entry.is_none()
+        matches!(self.machine, Machine::Local)
     }
 }
 
@@ -118,19 +122,29 @@ impl AgentSidebar {
             .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
             .into();
 
-        let mut out = Vec::with_capacity(1 + cloud_entries.len());
+        let mut out = Vec::with_capacity(1 + cloud_entries.len() + 1);
         out.push(MachineDescriptor {
             machine: Machine::Local,
             key: "local".into(),
             display_name: local_name,
             identity: local_identity,
             connecting: false,
+            creating: false,
             summary: Self::machine_summary(s, &Machine::Local),
             entry: None,
         });
 
+        let creating_machine = self.catalog.read(cx).creating.clone();
+        let mut creating_matched = false;
         let fallback = ComputerIdentity::local_default();
         for entry in cloud_entries {
+            let is_creating = creating_machine
+                .as_ref()
+                .and_then(|cm| cm.project_id.as_deref())
+                == Some(entry.id.as_str());
+            if is_creating {
+                creating_matched = true;
+            }
             let identity = identities.get(&entry.id).unwrap_or(&fallback).clone();
             let display_name: SharedString = identity
                 .name
@@ -138,7 +152,7 @@ impl AgentSidebar {
                 .unwrap_or_else(|| entry.name.clone())
                 .into();
             let machine = Machine::Cloud(entry.id.clone());
-            let connecting = self.is_cloud_connecting(s, &entry.id, cx);
+            let connecting = is_creating || self.is_cloud_connecting(s, &entry.id, cx);
             out.push(MachineDescriptor {
                 summary: Self::machine_summary(s, &machine),
                 machine,
@@ -146,8 +160,41 @@ impl AgentSidebar {
                 display_name,
                 identity,
                 connecting,
+                creating: is_creating,
                 entry: Some(entry.clone()),
             });
+        }
+        if let Some(cm) = creating_machine
+            && !creating_matched
+        {
+            let key = cm
+                .project_id
+                .clone()
+                .unwrap_or_else(|| "__creating__".to_owned());
+            let identity = ComputerIdentity {
+                name: Some(cm.name.clone()),
+                shape: cm.shape,
+                color: cm.color,
+                banner_color: None,
+                banner: None,
+            };
+            // Place the creating placeholder right at the top of the Cloud
+            // machines (index 1, after `This Mac`) so it does not jump when
+            // `create_project` completes and the catalog sorts the newest
+            // machine first.
+            out.insert(
+                1,
+                MachineDescriptor {
+                    machine: Machine::Cloud(key.clone()),
+                    key,
+                    display_name: cm.name.into(),
+                    identity,
+                    connecting: true,
+                    creating: true,
+                    summary: Summary::default(),
+                    entry: None,
+                },
+            );
         }
         out
     }

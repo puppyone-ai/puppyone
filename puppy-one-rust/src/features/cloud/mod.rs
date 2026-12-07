@@ -42,7 +42,9 @@ pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
     settle as settle_billing,
 };
-pub use catalog::{CloudCatalog, State as CatalogState, global as global_catalog, owner_of};
+pub use catalog::{
+    CloudCatalog, CreatingCloudMachine, State as CatalogState, global as global_catalog, owner_of,
+};
 #[cfg(feature = "dev-capture")]
 pub use chat_apps::lab_client as lab_chats_client;
 pub use chat_apps::{

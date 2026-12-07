@@ -15,7 +15,7 @@ use crate::app::{
     dialogs::{DialogKey, DialogLayer},
     sessions::Sessions,
 };
-use crate::features::cloud::{CatalogState, CloudCatalog};
+use crate::features::cloud::{CatalogState, CloudCatalog, CreatingCloudMachine};
 use crate::localization::t as tr;
 use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
@@ -34,11 +34,16 @@ use std::{
 
 /// Events `NewCloudMachine` asks the window shell to execute.
 pub(in crate::app) enum NewCloudMachineEvent {
-    /// Machine created & workspace configured: connect Compute Plane and switch
-    /// the active blank composer tray to `project_id`.
+    /// Machine record created & workspace configured: provision Compute Plane
+    /// in the background while keeping the machine marked "Creating…".
     Connect { project_id: String },
-    /// Machine reached `Live`: flash its heading in `AgentSidebar`.
-    Ready { project_id: String },
+    /// Machine reached `Live`: flash its heading in `AgentSidebar`, and switch
+    /// the composer tray to it when `switch_on_ready` is true (user stayed on
+    /// the boot dialog rather than dismissing via "Keep working").
+    Ready {
+        project_id: String,
+        switch_on_ready: bool,
+    },
 }
 impl EventEmitter<NewCloudMachineEvent> for NewCloudMachine {}
 
@@ -164,6 +169,7 @@ pub(in crate::app) struct NewCloudMachine {
     pub(super) team_members: HashMap<String, Vec<Member>>,
     loading_members: HashSet<String>,
     next_attempt: u64,
+    last_roll: Option<(ComputerShape, u32)>,
 }
 
 impl NewCloudMachine {
@@ -194,6 +200,7 @@ impl NewCloudMachine {
             team_members: HashMap::new(),
             loading_members: HashSet::new(),
             next_attempt: 0,
+            last_roll: None,
         }
     }
 
@@ -215,8 +222,15 @@ impl NewCloudMachine {
             return;
         }
 
-        let shape = ComputerShape::CLOUD_PICKER_ORDER[0];
-        let color = crate::ui::components::COMPUTER_COLORS[1];
+        let (used_shapes, used_colors) = self.existing_cloud_appearances(cx);
+        let (shape, color) = pick_random_appearance(
+            &used_shapes,
+            &used_colors,
+            self.last_roll,
+            random_u64(self.next_attempt.wrapping_mul(2).wrapping_add(1)),
+            random_u64(self.next_attempt.wrapping_mul(2).wrapping_add(2)),
+        );
+        self.last_roll = Some((shape, color));
         let default_name = self.unique_default_name(shape, cx);
         let name_input = cx.new(|cx| {
             let mut input = TextInput::new(
@@ -375,10 +389,29 @@ impl NewCloudMachine {
                 sheet.team_menu_open = false;
             }
         } else {
-            self.sheet = None;
+            if let Some(sheet) = self.sheet.take() {
+                let attempt = sheet.attempt;
+                self.catalog
+                    .update(cx, |c, cx| c.clear_creating(attempt, cx));
+            }
         }
         self.close_on_dialog_layer(cx);
         cx.notify();
+    }
+
+    /// Collects silhouettes and colors already claimed by existing Cloud
+    /// Computers so newly opened sheets surprise the user with fresh picks.
+    fn existing_cloud_appearances(&self, cx: &App) -> (HashSet<ComputerShape>, HashSet<u32>) {
+        let mut shapes = HashSet::new();
+        let mut colors = HashSet::new();
+        for (key, identity) in &self.sessions.read(cx).library().computer_identities {
+            if key == "local" {
+                continue;
+            }
+            shapes.insert(identity.shape);
+            colors.insert(identity.color);
+        }
+        (shapes, colors)
     }
 
     /// Builds a non-colliding default name for `shape` against existing Cloud
@@ -756,6 +789,14 @@ impl NewCloudMachine {
             shared_count,
             error: None,
         };
+        let creating = CreatingCloudMachine {
+            attempt,
+            project_id: None,
+            name: name.clone(),
+            shape,
+            color,
+        };
+        self.catalog.update(cx, |c, cx| c.set_creating(creating, cx));
         cx.notify();
         self.start_boot_ticker(attempt, window, cx);
 
@@ -772,6 +813,7 @@ impl NewCloudMachine {
                 Ok(project) => project,
                 Err(error) => {
                     let _ = this.update(cx, |s, cx| {
+                        s.catalog.update(cx, |c, cx| c.clear_creating(attempt, cx));
                         if let Some(sheet) = s.sheet.as_mut()
                             && sheet.attempt == attempt
                         {
@@ -803,6 +845,9 @@ impl NewCloudMachine {
                 .update(cx, |s, cx| {
                     s.sessions.update(cx, |sess, cx| {
                         sess.set_computer_identity(project_id.clone(), identity, cx);
+                    });
+                    s.catalog.update(cx, |c, cx| {
+                        c.set_creating_project_id(attempt, project_id.clone(), cx);
                     });
                     if let Some(sheet) = s.sheet.as_mut()
                         && sheet.attempt == attempt
@@ -949,18 +994,33 @@ impl NewCloudMachine {
         let stage = self.launcher.read(cx).cloud_boot_stage(&project_id);
         match state {
             CloudConnectionState::Live => {
-                let minimized = self.sheet.as_ref().is_some_and(|s| s.minimized);
+                let (minimized, attempt) = self
+                    .sheet
+                    .as_ref()
+                    .map(|s| (s.minimized, s.attempt))
+                    .unwrap_or((false, 0));
                 self.sheet = None;
+                self.catalog
+                    .update(cx, |c, cx| c.clear_creating(attempt, cx));
                 if !minimized {
                     self.close_on_dialog_layer(cx);
                 }
-                cx.emit(NewCloudMachineEvent::Ready { project_id });
+                cx.emit(NewCloudMachineEvent::Ready {
+                    project_id,
+                    switch_on_ready: !minimized,
+                });
                 cx.notify();
             }
             CloudConnectionState::Failed(reason) => {
-                let minimized = self.sheet.as_ref().is_some_and(|s| s.minimized);
+                let (minimized, attempt) = self
+                    .sheet
+                    .as_ref()
+                    .map(|s| (s.minimized, s.attempt))
+                    .unwrap_or((false, 0));
                 if minimized {
                     self.sheet = None;
+                    self.catalog
+                        .update(cx, |c, cx| c.clear_creating(attempt, cx));
                 } else if let Some(sheet) = self.sheet.as_mut()
                     && let Phase::Booting { error, .. } = &mut sheet.phase
                 {
@@ -1001,6 +1061,87 @@ impl NewCloudMachine {
     }
 }
 
+fn random_u64(salt: u64) -> u64 {
+    getrandom::u64().unwrap_or_else(|_| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        nanos.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(salt)
+    })
+}
+
+/// Picks a random retro silhouette and color for the "New cloud machine"
+/// sheet so every open feels like a fresh surprise:
+/// - Prefers silhouettes not yet claimed by existing cloud machines (falling
+///   back to all 11 retro silhouettes once every shape is owned).
+/// - Prefers vibrant palette colors (`COMPUTER_COLORS[1..]`, keeping `This Mac`'s
+///   neutral Slate distinct) not yet claimed by existing cloud machines (falling
+///   back to all 8 colors once exhausted).
+/// - Avoids repeating the immediately preceding roll when reopening the sheet.
+fn pick_random_appearance(
+    used_shapes: &HashSet<ComputerShape>,
+    used_colors: &HashSet<u32>,
+    last: Option<(ComputerShape, u32)>,
+    shape_roll: u64,
+    color_roll: u64,
+) -> (ComputerShape, u32) {
+    let last_shape = last.map(|(s, _)| s);
+    let last_color = last.map(|(_, c)| c);
+
+    let mut shape_pool: Vec<ComputerShape> = ComputerShape::CLOUD_PICKER_ORDER
+        .iter()
+        .copied()
+        .filter(|s| !used_shapes.contains(s) && Some(*s) != last_shape)
+        .collect();
+    if shape_pool.is_empty() {
+        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
+            .iter()
+            .copied()
+            .filter(|s| !used_shapes.contains(s))
+            .collect();
+    }
+    if shape_pool.is_empty() {
+        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
+            .iter()
+            .copied()
+            .filter(|s| Some(*s) != last_shape)
+            .collect();
+    }
+    if shape_pool.is_empty() {
+        shape_pool = ComputerShape::CLOUD_PICKER_ORDER.to_vec();
+    }
+    let shape = shape_pool[(shape_roll as usize) % shape_pool.len()];
+
+    let vibrant_colors = &crate::ui::components::COMPUTER_COLORS[1..];
+    let all_colors = &crate::ui::components::COMPUTER_COLORS;
+    let mut color_pool: Vec<u32> = vibrant_colors
+        .iter()
+        .copied()
+        .filter(|c| !used_colors.contains(c) && Some(*c) != last_color)
+        .collect();
+    if color_pool.is_empty() {
+        color_pool = vibrant_colors
+            .iter()
+            .copied()
+            .filter(|c| !used_colors.contains(c))
+            .collect();
+    }
+    if color_pool.is_empty() {
+        color_pool = all_colors
+            .iter()
+            .copied()
+            .filter(|c| Some(*c) != last_color)
+            .collect();
+    }
+    if color_pool.is_empty() {
+        color_pool = all_colors.to_vec();
+    }
+    let color = color_pool[(color_roll as usize) % color_pool.len()];
+
+    (shape, color)
+}
+
 fn create_error(error: &ServiceError) -> String {
     match error {
         ServiceError::Status(401) => tr("cloud.auth.signInRequired").into(),
@@ -1014,8 +1155,61 @@ fn create_error(error: &ServiceError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{BootDetail, BootStep, step_for_boot_stage};
+    use super::{BootDetail, BootStep, pick_random_appearance, step_for_boot_stage};
+    use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
     use crate::workspace::cloud::opening::BootStage;
+    use std::collections::HashSet;
+
+    #[test]
+    fn random_appearance_covers_all_retro_shapes_and_vibrant_colors() {
+        let empty_shapes = HashSet::new();
+        let empty_colors = HashSet::new();
+        let mut seen_shapes = HashSet::new();
+        let mut seen_colors = HashSet::new();
+        for i in 0..32u64 {
+            let (shape, color) =
+                pick_random_appearance(&empty_shapes, &empty_colors, None, i, i);
+            seen_shapes.insert(shape);
+            seen_colors.insert(color);
+        }
+        assert_eq!(seen_shapes.len(), ComputerShape::CLOUD_PICKER_ORDER.len());
+        assert_eq!(seen_colors.len(), COMPUTER_COLORS.len() - 1);
+        assert!(
+            !seen_colors.contains(&COMPUTER_COLORS[0]),
+            "first picks keep This Mac's neutral Slate distinct"
+        );
+    }
+
+    #[test]
+    fn random_appearance_prefers_unclaimed_and_avoids_immediate_repeat() {
+        let used_shapes: HashSet<ComputerShape> = ComputerShape::CLOUD_PICKER_ORDER[..9]
+            .iter()
+            .copied()
+            .collect();
+        let used_colors: HashSet<u32> = COMPUTER_COLORS[1..6].iter().copied().collect();
+
+        let first = pick_random_appearance(&used_shapes, &used_colors, None, 0, 0);
+        assert!(!used_shapes.contains(&first.0));
+        assert!(!used_colors.contains(&first.1));
+
+        // Reopening immediately should pick a different unclaimed silhouette & color.
+        let second = pick_random_appearance(&used_shapes, &used_colors, Some(first), 0, 0);
+        assert!(!used_shapes.contains(&second.0));
+        assert!(!used_colors.contains(&second.1));
+        assert_ne!(second.0, first.0);
+        assert_ne!(second.1, first.1);
+
+        // Once every shape & vibrant color is already claimed, falls back gracefully
+        // across the full catalog while still avoiding the immediately previous pick.
+        let all_shapes: HashSet<ComputerShape> =
+            ComputerShape::CLOUD_PICKER_ORDER.iter().copied().collect();
+        let all_vibrant: HashSet<u32> = COMPUTER_COLORS[1..].iter().copied().collect();
+        let fallback = pick_random_appearance(&all_shapes, &all_vibrant, Some(second), 0, 0);
+        assert!(ComputerShape::CLOUD_PICKER_ORDER.contains(&fallback.0));
+        assert!(COMPUTER_COLORS.contains(&fallback.1));
+        assert_ne!(fallback.0, second.0);
+        assert_ne!(fallback.1, second.1);
+    }
 
     #[test]
     fn server_boot_stages_map_truthfully_across_three_steps() {

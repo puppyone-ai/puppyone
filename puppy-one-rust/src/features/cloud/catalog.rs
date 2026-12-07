@@ -10,11 +10,27 @@
 //! still authorized), are never used offline, and signing out removes them.
 use crate::{
     cloud::auth::model::ApiRequest,
+    ui::components::ComputerShape,
     workspace::cloud::catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
 };
 use gpui::*;
 use reqwest::Method;
 use std::collections::HashMap;
+
+/// A Cloud Computer currently being created / provisioned in the background
+/// (from clicking "Turn on" until its VM reaches `Live`). Views render this
+/// computer in a muted loading ("Creating…" / "新建中") state and block
+/// entering it until provisioning finishes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreatingCloudMachine {
+    pub attempt: u64,
+    /// Real server `project_id` once `create_project` completes; `None` while
+    /// the initial record-creation RPC is still in flight.
+    pub project_id: Option<String>,
+    pub name: String,
+    pub shape: ComputerShape,
+    pub color: u32,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -26,6 +42,9 @@ pub enum State {
 pub struct CloudCatalog {
     pub state: State,
     pub activity: HashMap<String, i64>,
+    /// Cloud Computer currently being created & provisioned (shared across
+    /// Sidebar Grid/Rail/Tree views, Composer Place menu, and Homepage Grid).
+    pub creating: Option<CreatingCloudMachine>,
     /// This session's own listing and history have arrived, so the order is
     /// the real one (`fresh`).
     pub fresh: bool,
@@ -122,6 +141,7 @@ pub fn global(cx: &mut App) -> Entity<CloudCatalog> {
     let catalog = cx.new(|_| CloudCatalog {
         state: State::Idle,
         activity: HashMap::new(),
+        creating: None,
         fresh: false,
         epoch: 0,
         loaded_for: None,
@@ -187,11 +207,59 @@ impl CloudCatalog {
             _ => &[],
         }
     }
+
+    /// Whether `project_id` is currently being created & provisioned (should
+    /// render in loading/"Creating…" state and not be entered yet).
+    pub fn is_creating(&self, project_id: &str) -> bool {
+        self.creating
+            .as_ref()
+            .and_then(|c| c.project_id.as_deref())
+            == Some(project_id)
+    }
+
+    /// Marks a new Cloud Computer as creating/provisioning across all views.
+    pub fn set_creating(&mut self, machine: CreatingCloudMachine, cx: &mut Context<Self>) {
+        if self.creating.as_ref() != Some(&machine) {
+            self.creating = Some(machine);
+            cx.notify();
+        }
+    }
+
+    /// Attaches the real server `project_id` to an in-flight creating machine.
+    pub fn set_creating_project_id(
+        &mut self,
+        attempt: u64,
+        project_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(creating) = self.creating.as_mut()
+            && creating.attempt == attempt
+            && creating.project_id.as_deref() != Some(project_id.as_str())
+        {
+            creating.project_id = Some(project_id);
+            cx.notify();
+        }
+    }
+
+    /// Clears the in-flight creating marker for `attempt` (on `Live`, failure,
+    /// or cancellation).
+    pub fn clear_creating(&mut self, attempt: u64, cx: &mut Context<Self>) {
+        if self
+            .creating
+            .as_ref()
+            .is_some_and(|c| c.attempt == attempt)
+        {
+            self.creating = None;
+            cx.notify();
+        }
+    }
+
     /// A new launch's catalog: nothing loaded for any account yet.
     #[cfg(test)]
     pub fn forget(&mut self) {
         self.state = State::Idle;
         self.activity.clear();
+        self.creating = None;
         self.loaded_for = None;
         self.fresh = false;
     }
@@ -255,8 +323,9 @@ impl CloudCatalog {
                 cache::clear(dir);
                 super::home_details_cache::clear_disk_cache(dir);
             }
-            if self.state != State::Idle {
+            if self.state != State::Idle || self.creating.is_some() {
                 self.state = State::Idle;
+                self.creating = None;
                 self.loaded_for = None;
                 self.fresh = false;
                 cx.notify();

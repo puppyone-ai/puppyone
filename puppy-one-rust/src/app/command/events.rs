@@ -1225,15 +1225,25 @@ impl Shell {
         match event {
             NewCloudMachineEvent::Connect { project_id } => {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                self.agent
-                    .launcher
-                    .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
-                self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+                if self.is_agent_view(cx) {
+                    self.prewarm_cloud_machine(project_id.clone(), cx);
+                } else {
+                    self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+                }
             }
-            NewCloudMachineEvent::Ready { project_id } => {
+            NewCloudMachineEvent::Ready {
+                project_id,
+                switch_on_ready,
+            } => {
                 self.agent
                     .sidebar
                     .update(cx, |s, cx| s.flash_new_machine(project_id.clone(), cx));
+                if *switch_on_ready {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                    self.sync_cloud_workspace_silently(project_id.clone(), false, window, cx);
+                }
             }
         }
         cx.notify();
@@ -1287,6 +1297,11 @@ impl Shell {
                 surface,
                 new_chat,
             } => {
+                if let sessions::Machine::Cloud(project_id) = machine
+                    && self.cloud.read(cx).catalog.read(cx).is_creating(project_id)
+                {
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 let local_root = matches!(
@@ -1363,6 +1378,9 @@ impl Shell {
                 project_id,
                 new_chat,
             } => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 let chat_ready = self.is_agent_view(cx)

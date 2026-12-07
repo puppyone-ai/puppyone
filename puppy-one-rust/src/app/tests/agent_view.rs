@@ -5298,3 +5298,250 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         "top-right Computer badge switches back to Local emblem"
     );
 }
+
+#[gpui::test]
+fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::sessions::Machine;
+    use crate::features::cloud::{CatalogState, CreatingCloudMachine, account};
+    use crate::features::settings::LeftSidebarLayout;
+    use crate::ui::components::ComputerShape;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(
+                s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty()
+            )
+    });
+    draw(cx);
+
+    // 1. Before `create_project` returns a project id, a creating placeholder
+    //    appears in ComputerGrid with loading badge and clicking it does not switch machines.
+    view.update(cx, |s, cx| {
+        let catalog = s.cloud.read(cx).catalog.clone();
+        catalog.update(cx, |c, cx| {
+            c.set_creating(
+                CreatingCloudMachine {
+                    attempt: 1,
+                    project_id: None,
+                    name: "Lamp".into(),
+                    shape: ComputerShape::IMacG4,
+                    color: 0x059669,
+                },
+                cx,
+            );
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-creating-__creating__")
+            .is_some(),
+        "placeholder creating badge renders in ComputerGrid before project_id arrives"
+    );
+    let placeholder_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-__creating__")
+        .expect("placeholder creating pill renders in ComputerGrid");
+    cx.simulate_click(placeholder_tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking placeholder creating pill must not enter the creating machine"
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+
+    // 2. Once `create_project` binds to `project-a`, it stays locked across
+    //    Grid View, Default Tree, MachineSections, Rail View, and Place Menu.
+    view.update(cx, |s, cx| {
+        let catalog = s.cloud.read(cx).catalog.clone();
+        catalog.update(cx, |c, cx| {
+            c.set_creating_project_id(1, "project-a".into(), cx);
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-creating-project-a")
+            .is_some(),
+        "creating badge renders on bound Cloud Machine in ComputerGrid"
+    );
+    let grid_creating_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .expect("bound creating pill in ComputerGrid");
+    cx.simulate_click(grid_creating_tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking creating machine in ComputerGrid must not enter it"
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+
+    // Default Tree sidebar view: shows creating heading + badge, blocks clicks.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::Default,
+                cx,
+            )
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-creating-badge-project-a")
+            .is_some(),
+        "Default sidebar renders creating badge"
+    );
+    let tree_creating = cx
+        .debug_bounds("agent-sidebar-creating-project-a")
+        .expect("Default sidebar renders creating machine heading");
+    cx.simulate_click(tree_creating.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking creating machine in Default sidebar must not enter it"
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+
+    // MachineSections sidebar view: shows creating heading + badge, blocks clicks.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::MachineSections,
+                cx,
+            )
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-creating-badge-project-a")
+            .is_some(),
+        "MachineSections sidebar renders creating badge"
+    );
+    let section_creating = cx
+        .debug_bounds("agent-sidebar-creating-project-a")
+        .expect("MachineSections sidebar renders creating machine heading");
+    cx.simulate_click(section_creating.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking creating machine in MachineSections sidebar must not enter it"
+        );
+    });
+
+    // ComputerRail view: shows creating corner spinner disc, blocks clicks.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerRail,
+                cx,
+            )
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-creating-project-a")
+            .is_some(),
+        "ComputerRail renders creating spinner disc"
+    );
+    let rail_creating = cx
+        .debug_bounds("agent-sidebar-rail-machine-project-a")
+        .expect("ComputerRail renders creating machine tile");
+    cx.simulate_click(rail_creating.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking creating machine in ComputerRail must not enter it"
+        );
+    });
+
+    // Place menu: clicking creating cloud machine row does not switch target.
+    let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    let place_creating = cx
+        .debug_bounds("place-cloud-project:project-a")
+        .expect("creating machine listed in place menu");
+    cx.simulate_click(place_creating.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::Local,
+            "clicking creating machine in Place Menu must not enter it"
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+    // Close the place menu before returning to ComputerGrid.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+
+    // 3. Once provisioning finishes (`clear_creating`), the creating state
+    //    clears and the machine becomes normally clickable in ComputerGrid.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid,
+                cx,
+            )
+        });
+        let catalog = s.cloud.read(cx).catalog.clone();
+        catalog.update(cx, |c, cx| {
+            c.clear_creating(1, cx);
+        });
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-creating-project-a")
+            .is_none(),
+        "creating badge disappears once machine finishes provisioning"
+    );
+    let ready_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .expect("ready Cloud Machine tile in ComputerGrid");
+    cx.simulate_click(ready_tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::cloud("project-a"),
+            "once Live, clicking Cloud Machine enters it normally"
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
+    });
+}

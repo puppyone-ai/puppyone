@@ -126,6 +126,13 @@ impl AgentSidebar {
         folded: Option<Summary>,
         frame: motion::DisclosureFrame,
     ) -> MachineMeta {
+        if desc.creating {
+            return MachineMeta::Creating {
+                key: desc.key.clone(),
+                display_name: desc.display_name.clone(),
+                identity: desc.identity.clone(),
+            };
+        }
         match &desc.entry {
             None => MachineMeta::Local {
                 identity: desc.identity.clone(),
@@ -161,7 +168,9 @@ impl AgentSidebar {
         let mut first_cloud = true;
 
         for desc in machines {
-            let expanded = if desc.is_local() {
+            let expanded = if desc.creating {
+                false
+            } else if desc.is_local() {
                 query.is_some() || !self.local_folded
             } else {
                 query.is_some() || self.is_cloud_expanded(s, &desc.key, active_hosted)
@@ -169,12 +178,20 @@ impl AgentSidebar {
             let frame = self
                 .motion
                 .frame(&format!("machine:{}", desc.key), expanded);
-            let matches_query =
-                query.is_none() || self.machine_has_matching_content(s, &desc.machine, query);
+            let matches_query = query.is_none()
+                || if desc.creating {
+                    query.is_some_and(|q| {
+                        desc.display_name
+                            .to_lowercase()
+                            .contains(&q.to_lowercase())
+                    })
+                } else {
+                    self.machine_has_matching_content(s, &desc.machine, query)
+                };
             if !matches_query {
                 continue;
             }
-            let folded = (!expanded).then_some(desc.summary);
+            let folded = (!desc.creating && !expanded).then_some(desc.summary);
             let machine_idx = builder.push_machine(Self::machine_meta_for(desc, folded, frame));
             let top_pad = if has_prev_block { MACHINE_GAP } else { TOP_PAD };
             let heading_top = builder.cursor_y() + top_pad;
@@ -191,23 +208,27 @@ impl AgentSidebar {
                     first_cloud_section,
                 },
             );
-            let chats_key = if desc.is_local() {
-                "chats".to_owned()
+            let open = if desc.creating {
+                false
             } else {
-                format!("cloud-chats-{}", desc.key)
+                let chats_key = if desc.is_local() {
+                    "chats".to_owned()
+                } else {
+                    format!("cloud-chats-{}", desc.key)
+                };
+                self.append_tree_machine_body(
+                    &mut builder,
+                    s,
+                    &desc.machine,
+                    &desc.key,
+                    &chats_key,
+                    expanded,
+                    frame,
+                    query,
+                    &mut display_index,
+                    row_stride,
+                )
             };
-            let open = self.append_tree_machine_body(
-                &mut builder,
-                s,
-                &desc.machine,
-                &desc.key,
-                &chats_key,
-                expanded,
-                frame,
-                query,
-                &mut display_index,
-                row_stride,
-            );
             builder.push_block(MachineBlockSpan {
                 machine_idx,
                 heading_top,
@@ -322,15 +343,25 @@ impl AgentSidebar {
         let mut first_cloud = true;
 
         for desc in machines {
-            let expanded = if query.is_some() {
+            let expanded = if desc.creating {
+                false
+            } else if query.is_some() {
                 true
             } else if desc.is_local() {
                 !self.local_folded
             } else {
                 self.is_cloud_expanded(s, &desc.key, active_hosted)
             };
-            let matches_query =
-                query.is_none() || self.machine_has_matching_content(s, &desc.machine, query);
+            let matches_query = query.is_none()
+                || if desc.creating {
+                    query.is_some_and(|q| {
+                        desc.display_name
+                            .to_lowercase()
+                            .contains(&q.to_lowercase())
+                    })
+                } else {
+                    self.machine_has_matching_content(s, &desc.machine, query)
+                };
             if !matches_query {
                 continue;
             }
@@ -339,7 +370,7 @@ impl AgentSidebar {
                 animating: false,
                 closing_ghost: false,
             };
-            let folded = (!expanded).then_some(desc.summary);
+            let folded = (!desc.creating && !expanded).then_some(desc.summary);
             let machine_idx = builder.push_machine(Self::machine_meta_for(desc, folded, frame));
             let top_pad = if has_prev_block {
                 SECTION_GAP

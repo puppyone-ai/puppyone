@@ -1194,6 +1194,110 @@ impl AgentSidebar {
         }))
     }
 
+    /// Non-clickable loading heading shown while a newly created Cloud Machine
+    /// is still provisioning (before reaching `CloudConnectionState::Live`).
+    #[allow(clippy::too_many_arguments)]
+    fn render_creating_machine_heading(
+        &self,
+        key_base: &str,
+        display_name: SharedString,
+        identity: &ComputerIdentity,
+        section_style: bool,
+        pinned: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let prefix = if section_style {
+            if pinned {
+                "pinned-section-creating"
+            } else {
+                "section-creating"
+            }
+        } else if pinned {
+            "pinned-creating"
+        } else {
+            "creating"
+        };
+        let id = SharedString::from(format!("agent-sidebar-{prefix}-{key_base}"));
+        let selector = format!("agent-sidebar-creating-{key_base}");
+        let badge_selector = format!("agent-sidebar-creating-badge-{key_base}");
+        let show_mark = !section_style || !self.hide_computer_logo(cx);
+        let mark_slot = show_mark.then(|| {
+            div()
+                .size(px(AVATAR))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(0.55)
+                .child(
+                    ComputerMark::from_identity(identity)
+                        .size(MACHINE_MARK)
+                        .still(true),
+                )
+        });
+        let badge = tr("ade.newMachine.creatingBadge");
+        let tip = format!("{display_name} · {badge}");
+        let row_height = if section_style {
+            layout::section_heading_height()
+        } else {
+            theme::control()
+        };
+        h_flex()
+            .id(id)
+            .when(!pinned, |d| d.debug_selector(move || selector.clone()))
+            .flex_shrink_0()
+            .h(px(row_height))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT
+                + if show_mark {
+                    AVATAR_INSET
+                } else {
+                    SECTION_ICON_ALIGN_INSET
+                }))
+            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
+            .gap(px(AVATAR_GAP))
+            .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .text_size(px(theme::ty().left.content))
+            .font_weight(if section_style {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::SEMIBOLD
+            })
+            .text_color(t.muted)
+            .tooltip(tooltip(tip))
+            .children(mark_slot)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .opacity(0.75)
+                    .child(display_name),
+            )
+            .child(
+                h_flex()
+                    .when(!pinned, |d| d.debug_selector(move || badge_selector.clone()))
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(Spinner::new(
+                        SharedString::from(format!(
+                            "agent-sidebar-creating-spinner-{prefix}-{key_base}"
+                        )),
+                        theme::alpha(t.muted, 0.35),
+                        t.text,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(theme::ty().left.meta))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.subtle)
+                            .child(badge),
+                    ),
+            )
+    }
+
     fn render_machine_heading_from_meta(
         &self,
         s: &Sessions,
@@ -1214,6 +1318,19 @@ impl AgentSidebar {
                 folded,
                 frame,
             } => self.cloud_heading(s, entry, identity, *folded, *frame, pinned, t, cx),
+            MachineMeta::Creating {
+                key,
+                display_name,
+                identity,
+            } => self.render_creating_machine_heading(
+                key,
+                display_name.clone(),
+                identity,
+                false,
+                pinned,
+                t,
+                cx,
+            ),
         }
     }
 
@@ -1230,6 +1347,22 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if let MachineMeta::Creating {
+            key,
+            display_name,
+            identity,
+        } = meta
+        {
+            return self.render_creating_machine_heading(
+                key,
+                display_name.clone(),
+                identity,
+                true,
+                pinned,
+                t,
+                cx,
+            );
+        }
         let (key_base, machine, identity, display_name, folded, frame) = match meta {
             MachineMeta::Local {
                 identity,
@@ -1263,6 +1396,7 @@ impl AgentSidebar {
                     *frame,
                 )
             }
+            MachineMeta::Creating { .. } => unreachable!("handled above"),
         };
         let key = if pinned {
             format!("pinned-section-{key_base}")
@@ -1969,6 +2103,7 @@ impl AgentSidebar {
                 let divider_key = match meta {
                     MachineMeta::Local { .. } => "local".to_owned(),
                     MachineMeta::Cloud { entry, .. } => entry.id.clone(),
+                    MachineMeta::Creating { key, .. } => key.clone(),
                 };
                 if *show_divider {
                     let above = ((*top_pad - 1.) / 2.).max(0.).floor();
@@ -2248,7 +2383,7 @@ impl AgentSidebar {
         let heading = match self.layout.mode {
             LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
                 let connecting = match meta {
-                    MachineMeta::Local { .. } => false,
+                    MachineMeta::Local { .. } | MachineMeta::Creating { .. } => false,
                     MachineMeta::Cloud { entry, .. } => {
                         self.is_cloud_connecting(s, &entry.id, cx)
                     }

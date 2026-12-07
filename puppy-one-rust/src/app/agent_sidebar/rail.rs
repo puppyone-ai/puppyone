@@ -30,6 +30,9 @@ impl AgentSidebar {
         self.menu = None;
         self.customizing = None;
         if let Machine::Cloud(ref project_id) = machine {
+            if project_id == "__creating__" || self.catalog.read(cx).is_creating(project_id) {
+                return;
+            }
             self.sync_cloud_sessions_if_needed(project_id, cx);
         }
         let next = Some(machine.clone());
@@ -49,15 +52,20 @@ impl AgentSidebar {
     pub(super) fn effective_rail_machine(&self, machines: &[MachineDescriptor]) -> Machine {
         self.rail_filter
             .as_ref()
-            .filter(|m| machines.iter().any(|d| &d.machine == *m))
+            .filter(|m| machines.iter().any(|d| !d.creating && &d.machine == *m))
             .cloned()
             .or_else(|| {
                 machines
                     .iter()
-                    .find(|d| d.machine == self.last_active_machine)
+                    .find(|d| !d.creating && d.machine == self.last_active_machine)
                     .map(|d| d.machine.clone())
             })
-            .or_else(|| machines.first().map(|m| m.machine.clone()))
+            .or_else(|| {
+                machines
+                    .iter()
+                    .find(|d| !d.creating)
+                    .map(|m| m.machine.clone())
+            })
             .unwrap_or(Machine::Local)
     }
 
@@ -70,6 +78,39 @@ impl AgentSidebar {
         let active_machine = self.effective_rail_machine(machines);
 
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
+            if m.creating {
+                let tip = format!("{} · {}", m.display_name, tr("ade.newMachine.creatingBadge"));
+                let selector = format!("agent-sidebar-rail-machine-{}", m.key);
+                let creating_sel = format!("agent-sidebar-rail-creating-{}", m.key);
+                let mark = ComputerMark::from_identity(&m.identity)
+                    .size(RAIL_MARK_SIZE)
+                    .still(true)
+                    .into_any_element();
+                return div()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-rail-machine-{}",
+                        m.key
+                    )))
+                    .debug_selector(move || selector.clone())
+                    .relative()
+                    .size(px(RAIL_TILE_SIZE))
+                    .flex_shrink_0()
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .tooltip(tooltip(tip))
+                    .child(div().opacity(0.48).child(mark))
+                    .child(
+                        div()
+                            .debug_selector(move || creating_sel.clone())
+                            .absolute()
+                            .right(px(0.))
+                            .bottom(px(0.))
+                            .child(Self::tile_creating_disc(&format!("rail-{}", m.key), t)),
+                    )
+                    .into_any_element();
+            }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
             let status = Self::tile_status(m);
@@ -245,6 +286,24 @@ impl AgentSidebar {
             .into_any_element()
     }
 
+    /// Corner spinner disc shown on a rail tile while a new Cloud Machine is
+    /// being created & provisioned.
+    fn tile_creating_disc(id: &str, t: &Theme) -> AnyElement {
+        div()
+            .size(px(TILE_STATUS + 3.))
+            .rounded_full()
+            .bg(t.sidebar)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Spinner::new(
+                SharedString::from(format!("agent-sidebar-creating-spinner-{id}")),
+                theme::alpha(t.muted, 0.35),
+                t.text,
+            ))
+            .into_any_element()
+    }
+
     /// Renders the top borderless square icon-only computer grid for
     /// `LeftSidebarLayout::ComputerGrid` (C2 in
     /// `ade-sidebar-redesign/language.html`): transparent `32×32` squares at
@@ -289,6 +348,53 @@ impl AgentSidebar {
         });
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
+            if m.creating {
+                let badge = tr("ade.newMachine.creatingBadge");
+                let tip = format!("{} · {}", m.display_name, badge);
+                let selector = format!("agent-sidebar-grid-machine-{}", m.key);
+                let creating_sel = format!("agent-sidebar-grid-creating-{}", m.key);
+                let mark = ComputerMark::from_identity(&m.identity)
+                    .size(15.)
+                    .still(true)
+                    .into_any_element();
+                let pill_bg = theme::alpha(t.text, if t.dark { 0.06 } else { 0.045 });
+                return h_flex()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-grid-machine-{}",
+                        m.key
+                    )))
+                    .debug_selector(move || selector.clone())
+                    .h(px(GRID_TILE_SIZE))
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .gap(px(5.))
+                    .rounded(px(8.))
+                    .bg(pill_bg)
+                    .items_center()
+                    .tooltip(tooltip(tip))
+                    .child(div().opacity(0.55).child(mark))
+                    .child(
+                        h_flex()
+                            .debug_selector(move || creating_sel.clone())
+                            .items_center()
+                            .gap(px(4.))
+                            .child(Spinner::new(
+                                SharedString::from(format!(
+                                    "agent-sidebar-grid-creating-spinner-{}",
+                                    m.key
+                                )),
+                                theme::alpha(t.muted, 0.35),
+                                t.text,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
+                                    .text_color(t.muted)
+                                    .child(badge),
+                            ),
+                    )
+                    .into_any_element();
+            }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
             let status = Self::tile_status(m)
@@ -437,11 +543,8 @@ impl AgentSidebar {
             _ => MenuTarget::LocalMachine,
         };
         let name_color = theme::sidebar_machine_name_soft(m.identity.color, t.dark);
-        let new_shortcut = format!(
-            "{}  {}T",
-            tr("puppytwo.sidebar.newChat"),
-            crate::platform::conventions::Conventions::current().primary_modifier_symbol
-        );
+        let new_shortcut =
+            crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
         let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
         let new_hover_bg = t.hover;
         let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
@@ -457,7 +560,10 @@ impl AgentSidebar {
             .justify_center()
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(new_hover_bg))
-            .tooltip(tooltip(new_shortcut))
+            .tooltip(crate::ui::components::tooltip_with_shortcut(
+                tr("puppytwo.sidebar.newChat"),
+                new_shortcut,
+            ))
             .on_click(cx.listener(move |s, _, window, cx| match &new_machine {
                 Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
                 _ => s.new_local_chat(window, cx),
