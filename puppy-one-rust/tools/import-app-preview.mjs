@@ -9,10 +9,10 @@ await bundleProductPage({
   entry: 'tools/app-preview-entry.tsx',
   styles: [
     ...BASE_STYLES.slice(0, -1),
-    'src/shared-ui/styles/floating-notice.css',
-    'src/shared-ui/styles/editor/editor-chrome.css',
-    'src/shared-ui/styles/editor/code-editor.css',
-    'src/shared-ui/styles/editor/preview-surfaces.css',
+    'web-ui/shared-ui/styles/floating-notice.css',
+    'web-ui/shared-ui/styles/editor/editor-chrome.css',
+    'web-ui/shared-ui/styles/editor/code-editor.css',
+    'web-ui/shared-ui/styles/editor/preview-surfaces.css',
     BASE_STYLES.at(-1),
   ],
 });

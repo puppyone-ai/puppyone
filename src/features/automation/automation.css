@@ -1,7 +1,0 @@
-@import "./styles/shell-and-catalog.css" layer(features);
-@import "./styles/template-card.css" layer(features);
-@import "./styles/existing-automations.css" layer(features);
-@import "./styles/responsive.css" layer(features);
-@import "./styles/provider-sidebar.css" layer(features);
-@import "./styles/connections.css" layer(features);
-@import "./automation-dialog.css";

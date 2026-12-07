@@ -11,9 +11,9 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useMemo } from "react";
 import { LocalizationProvider } from "@puppyone/localization/react";
-import { OfficeViewer } from "./src/shared-ui/editor/viewers/office/OfficeViewer";
-import { getPresetViewerDefinition } from "./src/shared-ui/editor/registry/presetViewerManifest";
-import { DesktopTooltipLayer } from "./src/components/DesktopTooltipLayer";
+import { OfficeViewer } from "./web-ui/shared-ui/editor/viewers/office/OfficeViewer";
+import { getPresetViewerDefinition } from "./web-ui/shared-ui/editor/registry/presetViewerManifest";
+import { DesktopTooltipLayer } from "./web-ui/components/DesktopTooltipLayer";
 
 type Boot = Readonly<{
   name: string; path: string; extension: string; fileUrl: string | null; fileError: string | null;

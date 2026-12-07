@@ -7,7 +7,7 @@
 // (mathWidget.ts). Nothing here reaches the network.
 import { render as renderKatex } from "katex";
 import type { MermaidConfig } from "mermaid";
-import { sanitizeMermaidSvg } from "./src/shared-ui/editor/markdown/features/mermaid/mermaidRenderer";
+import { sanitizeMermaidSvg } from "./web-ui/shared-ui/editor/markdown/features/mermaid/mermaidRenderer";
 
 type Job =
   | { id: number; kind: "mermaid"; source: string; config: MermaidConfig; background: string }

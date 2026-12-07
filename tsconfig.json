@@ -13,10 +13,9 @@
     "moduleResolution": "Node",
     "baseUrl": ".",
     "paths": {
-      "@puppyone/localization": ["src/lib/localization/index.ts"],
-      "@puppyone/localization/*": ["src/lib/localization/*"],
-      "@puppyone/shared-ui": ["src/shared-ui/index.ts"],
-      "@puppyone/shared-ui/markdown-presentation-preview": ["src/shared-ui/editor/markdown/MarkdownPresentationPreview.tsx"],
+      "@puppyone/localization": ["web-ui/lib/localization/index.ts"],
+      "@puppyone/localization/*": ["web-ui/lib/localization/*"],
+      "@puppyone/shared-ui": ["web-ui/shared-ui/primitives/Tooltip.tsx"],
       "lucide-react": ["node_modules/lucide-react/dist/lucide-react.d.ts"],
       "react": ["node_modules/@types/react/index.d.ts"],
       "react/jsx-runtime": ["node_modules/@types/react/jsx-runtime.d.ts"]
@@ -26,6 +25,6 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "shared/agent-contract/**/*.ts", "shared/agent-activity-contract/**/*.ts", "shared/local-agent-installation/**/*.ts", "shared/host-contract/**/*.ts"],
+  "include": ["web-ui", "puppy-one-rust/tools/*-entry.ts", "puppy-one-rust/tools/*-entry.tsx"],
   "references": []
 }

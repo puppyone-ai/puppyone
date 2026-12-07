@@ -17,16 +17,16 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LocalizationProvider } from "@puppyone/localization/react";
-import { EditableDocumentSourceProvider } from "./src/shared-ui/editor/document-session/EditableDocumentSourceContext";
-import type { EditableDocumentSource } from "./src/shared-ui/editor/document-session/types";
+import { EditableDocumentSourceProvider } from "./web-ui/shared-ui/editor/document-session/EditableDocumentSourceContext";
+import type { EditableDocumentSource } from "./web-ui/shared-ui/editor/document-session/types";
 import {
   EditorPaneMenuContributionProvider,
   type EditorPaneMenuContribution,
-} from "./src/shared-ui/editor/editorPaneMenuContribution";
-import { PuppyFlowViewer } from "./src/shared-ui/editor/viewers/puppyflow/PuppyFlowViewer";
-import { ContextMapViewer } from "./src/shared-ui/editor/viewers/context-map/ContextMapViewer";
-import type { DataNode, FileContent } from "./src/shared-ui/core/types";
-import { DesktopTooltipLayer } from "./src/components/DesktopTooltipLayer";
+} from "./web-ui/shared-ui/editor/editorPaneMenuContribution";
+import { PuppyFlowViewer } from "./web-ui/shared-ui/editor/viewers/puppyflow/PuppyFlowViewer";
+import { ContextMapViewer } from "./web-ui/shared-ui/editor/viewers/context-map/ContextMapViewer";
+import type { DataNode, FileContent } from "./web-ui/shared-ui/core/types";
+import { DesktopTooltipLayer } from "./web-ui/components/DesktopTooltipLayer";
 
 type Boot = Readonly<{
   kind: "puppyflow" | "context-map"; text: string; generation: number; name: string; path: string; canEdit: boolean;

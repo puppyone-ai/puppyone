@@ -3,10 +3,10 @@
 // into Excalidraw. No alternate model or snapshot-only string assertions.
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {root, productRoot, importProductModule} from './product-bundle.mjs';
-const product = await productRoot();
+import {root, importProductModule} from './product-bundle.mjs';
+const product = path.resolve(root, process.env.PUPPYONE_PRODUCT_ROOT ?? '..');
 const {ExcalidrawDocumentModel: Model, parseWhiteboard, createWhiteboardBridge} = await importProductModule(product, `
-export {ExcalidrawDocumentModel, parseWhiteboard} from './src/shared-ui/editor/viewers/excalidraw/ExcalidrawDocumentModel';
+export {ExcalidrawDocumentModel, parseWhiteboard} from './web-ui/shared-ui/editor/viewers/excalidraw/ExcalidrawDocumentModel';
 export {createWhiteboardBridge} from ${JSON.stringify(path.join(root,'tools/native-whiteboard-bridge.ts'))};
 `);
 const blank=JSON.stringify({type:'excalidraw',version:2,elements:[],appState:{},files:{}});

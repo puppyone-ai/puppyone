@@ -64,7 +64,7 @@ const {product, modules, receipt, files: builtFiles} = await bundleProductPage({
   styles: [
     ...BASE_STYLES.slice(0, -1),
     `node_modules/${PACKAGE}/dist/prod/index.css`,
-    'src/shared-ui/editor/viewers/excalidraw/whiteboard.css',
+    'web-ui/shared-ui/editor/viewers/excalidraw/whiteboard.css',
     BASE_STYLES.at(-1),
   ],
   // The SDK's own interface font, beside the others on disk.

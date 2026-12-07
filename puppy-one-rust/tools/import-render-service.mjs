@@ -10,7 +10,7 @@ await bundleProductPage({
   name: 'render-service',
   entry: 'tools/render-service-entry.ts',
   styles: [
-    'src/styles/typography/foundations.css',
+    'web-ui/styles/typography/foundations.css',
     'node_modules/katex/dist/katex.min.css',
   ],
   packages: ['mermaid', 'katex'],

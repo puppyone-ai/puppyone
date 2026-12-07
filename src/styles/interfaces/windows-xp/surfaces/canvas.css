@@ -1,6 +1,0 @@
-:root[data-interface-style="windows-xp"]
-  .po-viewer-surface-boundary[data-viewer-surface-family="canvas"] {
-  --po-canvas: #ffffff;
-  --po-panel: #ece9d8;
-  --po-border: #aca899;
-}

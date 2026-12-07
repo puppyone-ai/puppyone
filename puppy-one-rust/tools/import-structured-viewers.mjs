@@ -13,10 +13,10 @@ await bundleProductPage({
   baseUrl: '__assets__/public/',
   styles: [
     ...BASE_STYLES.slice(0, -1),
-    'src/shared-ui/styles/floating-notice.css',
-    'src/shared-ui/styles/file-icons.css',
-    'src/shared-ui/styles/editor/puppyflow-editor.css',
-    'src/shared-ui/styles/editor/context-map-viewer.css',
+    'web-ui/shared-ui/styles/floating-notice.css',
+    'web-ui/shared-ui/styles/file-icons.css',
+    'web-ui/shared-ui/styles/editor/puppyflow-editor.css',
+    'web-ui/shared-ui/styles/editor/context-map-viewer.css',
     BASE_STYLES.at(-1),
   ],
 });
