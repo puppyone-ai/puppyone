@@ -4,7 +4,6 @@
 //! (`AgentToolEvidenceTree/Node`, `AgentToolTextEvidence`, search results),
 //! `AgentPlanItem`, the context divider and `AgentRunFeedback`.
 use super::theme::AgentTheme;
-use crate::localization::t;
 use crate::theme::{self};
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
@@ -113,19 +112,21 @@ pub fn mention_chip(a: &AgentTheme, label: String, resolving: bool) -> Div {
         .child(label)
 }
 
-/// `agent.effort.*` label for a reasoning effort id.
+/// A reasoning effort in its provider's own word (Claude: Low … Max; Codex:
+/// None … Extra high). These are the providers' names for their steps, so they
+/// are not translated.
 pub fn effort_label(id: &str) -> String {
-    let key = match id {
-        "none" => "puppytwo.picker.effortNone",
-        "minimal" => "puppytwo.picker.effortMinimal",
-        "low" => "puppytwo.picker.effortLow",
-        "medium" => "puppytwo.picker.effortMedium",
-        "high" => "puppytwo.picker.effortHigh",
-        "xhigh" => "puppytwo.picker.effortXhigh",
-        "max" => "puppytwo.picker.effortMax",
-        _ => return id.to_owned(),
-    };
-    t(key).to_owned()
+    match id {
+        "none" => "None",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra high",
+        "max" => "Max",
+        other => return other.to_owned(),
+    }
+    .to_owned()
 }
 
 /// `.desktop-agent-button` tones.

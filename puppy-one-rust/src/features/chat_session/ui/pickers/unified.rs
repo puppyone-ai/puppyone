@@ -42,10 +42,7 @@ impl SessionPickers {
         let host = cx.weak_entity();
         let controls = controls.to_vec();
         let query = self.query.clone();
-        // A conversation keeps its Agent to the end: no rail, its name over
-        // the models.
-        let caption: Option<SharedString> =
-            (!runtime_label.is_empty()).then(|| runtime_label.to_owned().into());
+        // A conversation keeps its Agent to the end: no rail, just its models.
         PopoverMenu::new("agent-unified-popover-menu")
             // The trigger sits beside send at the composer's right edge, so
             // the menu hangs from the trigger's right edge.
@@ -72,11 +69,9 @@ impl SessionPickers {
                     agents: Vec::new(),
                     current_agent: None,
                     on_agent: None,
-                    models_caption: caption.clone(),
                     controls,
                     loading: false,
                     query: Some(query),
-                    show_mode: true,
                     on_control: Rc::new(move |id, value, _, cx| {
                         let _ = host.update(cx, |_, cx| cx.emit(PickerEvent::Select { id, value }));
                     }),

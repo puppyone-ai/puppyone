@@ -81,11 +81,9 @@ impl AgentBenchLauncher {
             agents,
             current_agent: active.map(|i| i.id.to_owned()),
             on_agent: Some(on_agent),
-            models_caption: None,
             controls: self.active_controls(cx),
             loading: self.is_inspecting_active() || self.discovery_label().is_some(),
             query: Some(self.ensure_model_search(slot, window, cx)),
-            show_mode: false,
             on_control: Rc::new(move |id, value, _, cx| {
                 let _ = host.update(cx, |s, cx| s.select_control(slot, id, value, cx));
             }),

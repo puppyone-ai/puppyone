@@ -1,16 +1,15 @@
 //! The session menu: the composer's one trigger and the popover it opens,
 //! shared by the launcher's hero composer and an open conversation's
-//! composer (`ade-empty-chat-picker/v2.2.html`).
+//! composer (`ade-empty-chat-picker/v2.8.html`).
 //!
-//! On the first screen the Agents stand as a 48px rail of their brand marks on the left
-//! beside the chosen Agent's flat model list and bottom Reasoning slider. A
-//! conversation keeps its Agent to the end, so its menu shows the models and
-//! Reasoning slider under the Agent's name (plus a compact inline Mode toggle
-//! when the runtime offers more than one mode). Choosing a model keeps the
-//! popover open so reasoning effort can be adjusted immediately; clicking
-//! outside or pressing Escape closes it.
-use super::super::theme::AgentTheme;
+//! On the first screen the Agents stand as a 48px rail of their brand marks
+//! (in colour) on the left, beside the chosen Agent's flat model list with the
+//! reasoning bar at its foot. A conversation keeps its Agent to the end, so its
+//! menu is the model list and the bar alone. No captions, no Mode, nothing that
+//! opens on hover. Choosing a model keeps the popover open so its reasoning can
+//! be set at once; clicking outside or pressing Escape closes it.
 use super::super::elements::effort_label;
+use super::super::theme::AgentTheme;
 use super::reasoning_slider::ReasoningFooter;
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
@@ -95,18 +94,11 @@ pub struct SessionMenu {
     pub agents: Vec<AgentChoice>,
     pub current_agent: Option<String>,
     pub on_agent: Option<ChooseAgent>,
-    /// The model column's caption when there is no rail to name the Agent
-    /// (a conversation's own Agent).
-    pub models_caption: Option<SharedString>,
     pub controls: Vec<AgentSessionControl>,
     /// The model list is still being read from the Agent.
     pub loading: bool,
     /// Filters the models when there are more than [`SEARCH_THRESHOLD`].
     pub query: Option<Entity<TextInput>>,
-    /// Whether to show an inline Mode toggle in the footer when the runtime
-    /// offers multiple modes (shown in active conversations, omitted on the
-    /// empty-chat launcher).
-    pub show_mode: bool,
     pub on_control: ChooseControl,
     pub disabled: bool,
     /// Optional status / OAuth / install notice for Cloud Personal BYO Agents.
@@ -344,7 +336,7 @@ impl SessionMenu {
 
     /// Fills `menu` (already wired to its popover's dismissal): the Agent rail as its leading column, the Agent's name (and optional search
     /// filter) as its header, the flat model list as its rows, and the
-    /// discrete Reasoning slider (plus optional active-chat Mode strip) as its
+    /// reasoning bar of the chosen model as its
     /// footer.
     pub fn build(self, menu: Menu, cx: &mut App) -> Menu {
         let pal = cx.palette();
@@ -360,13 +352,7 @@ impl SessionMenu {
             menu = menu.leading(rail);
         }
 
-        // The Agent's name over its models, and a filter once there are many.
-        let agent_name = self
-            .current_agent
-            .as_ref()
-            .and_then(|id| self.agents.iter().find(|a| &a.id == id))
-            .map(|a| a.label.clone())
-            .or_else(|| self.models_caption.clone());
+        // A filter over the models once there are many.
         let models = self.control(AgentSessionControlId::Model);
         let searchable = models.is_some_and(|c| c.options.len() > SEARCH_THRESHOLD);
         let query = self
@@ -394,15 +380,11 @@ impl SessionMenu {
                 .child(div().flex_1().min_w_0().child(input))
         });
         let notice_badge = self.notice.as_ref().and_then(|n| n.badge.clone());
-        if agent_name.is_some() || notice_badge.is_some() || search.is_some() {
-            let header_row = (agent_name.is_some() || notice_badge.is_some()).then(|| {
-                caption_with_badge(
-                    agent_name.clone().unwrap_or_default(),
-                    notice_badge,
-                    inset,
-                    cx,
-                )
-            });
+        // No caption naming the Agent over its versions: the rail already shows
+        // which one is chosen. The row stays only to carry a notice badge.
+        if notice_badge.is_some() || search.is_some() {
+            let header_row = notice_badge
+                .map(|badge| caption_with_badge(SharedString::default(), Some(badge), inset, cx));
             menu = menu.header(
                 v_flex()
                     .pt(px(metric::MENU_PADDING))
@@ -474,8 +456,7 @@ impl SessionMenu {
             }
         }
 
-        // Bottom Reasoning slider (for the chosen model) + optional compact
-        // inline Mode toggle in active conversations.
+        // The chosen model's reasoning bar; nothing for a model without efforts.
         let effort_control = self.control(AgentSessionControlId::Effort);
         let reasoning_footer = (!self.loading)
             .then(|| {
@@ -485,26 +466,13 @@ impl SessionMenu {
                         .find(|o| c.value.as_deref() == Some(o.value.as_str()))
                         .or_else(|| c.options.first())
                 });
-                if active_model.is_none() && effort_control.is_none() {
-                    return None;
-                }
-                let model_label = active_model
-                    .and_then(|o| {
-                        if o.value.eq_ignore_ascii_case("default") {
-                            agent_name.as_ref().map(|n| n.to_string())
-                        } else {
-                            Some(clean_model_label(&o.label))
-                        }
-                    })
-                    .or_else(|| agent_name.as_ref().map(|n| n.to_string()))
-                    .unwrap_or_else(|| t("puppytwo.picker.defaultModel").to_owned());
                 let efforts = active_model
                     .map(|o| o.efforts.clone())
                     .filter(|e| !e.is_empty())
                     .or_else(|| {
                         effort_control.map(|c| c.options.iter().map(|o| o.value.clone()).collect())
                     })
-                    .unwrap_or_default();
+                    .filter(|e| !e.is_empty())?;
                 let default_effort = active_model
                     .and_then(|o| o.default_effort.clone())
                     .or_else(|| efforts.first().cloned());
@@ -515,11 +483,9 @@ impl SessionMenu {
                 let on_control = self.on_control.clone();
                 Some(ReasoningFooter {
                     prefix,
-                    model_label,
                     efforts,
                     current,
                     default_effort,
-                    fallback_track_width: MODELS_WIDTH - 32.,
                     disabled: self.disabled,
                     on_select: Rc::new(move |value, window, cx| {
                         on_control(AgentSessionControlId::Effort, value, window, cx)
@@ -528,25 +494,17 @@ impl SessionMenu {
             })
             .flatten();
 
-        let mode_footer = self
-            .show_mode
-            .then(|| self.control(AgentSessionControlId::Mode))
-            .flatten()
-            .filter(|mode| mode.options.len() > 1)
-            .map(|mode| self.mode_strip(mode, cx));
-
         let account_footer = (!blocking_notice)
             .then(|| self.notice.as_ref())
             .flatten()
             .filter(|n| n.footer_account.is_some() || n.footer_action_label.is_some())
             .map(|n| render_account_footer(prefix, n, self.disabled, cx));
 
-        if reasoning_footer.is_some() || mode_footer.is_some() || account_footer.is_some() {
+        if reasoning_footer.is_some() || account_footer.is_some() {
             menu = menu.footer(
                 v_flex()
                     .w_full()
                     .children(reasoning_footer)
-                    .children(mode_footer)
                     .children(account_footer),
             );
         }
@@ -583,69 +541,6 @@ impl SessionMenu {
         row.on_click(move |window, cx| {
             on_control(AgentSessionControlId::Model, model.clone(), window, cx)
         })
-    }
-
-    /// Compact inline segmented Mode strip for active conversations (never a
-    /// hover fly-out submenu).
-    fn mode_strip(&self, mode: &AgentSessionControl, cx: &App) -> AnyElement {
-        let pal = cx.palette();
-        let m = theme::ty();
-        let prefix = self.prefix;
-        let disabled = self.disabled;
-        let container_selector = format!("{prefix}-mode");
-        let mut pills = h_flex().items_center().gap(px(4.));
-        for (row, option) in mode.options.iter().enumerate() {
-            let chosen = mode.value.as_deref() == Some(option.value.as_str());
-            let value = option.value.clone();
-            let on_control = self.on_control.clone();
-            let selector = format!("{prefix}-mode-{row}");
-            let hover_bg = pal.hover;
-            let text_col = pal.text;
-            pills = pills.child(
-                gpui_kit::base::Button::new(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .accessibility_label(option.label.clone())
-                    .selected(chosen)
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(m.ui.caption))
-                    .line_height(px(m.right.caption_line_height))
-                    .text_color(if chosen { pal.text } else { pal.muted })
-                    .when(chosen, |b| b.bg(pal.hover))
-                    .disabled(disabled)
-                    .when(disabled, |b| b.opacity(0.45))
-                    .when(!disabled && !chosen, |b| {
-                        b.cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(hover_bg).text_color(text_col))
-                    })
-                    .on_click(move |_, window, cx| {
-                        on_control(AgentSessionControlId::Mode, value.clone(), window, cx);
-                    })
-                    .child(option.label.clone()),
-            );
-        }
-        h_flex()
-            .id(SharedString::from(container_selector.clone()))
-            .debug_selector(move || container_selector.clone())
-            .w_full()
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .border_t_1()
-            .border_color(pal.divider)
-            .px(px(16.))
-            .py(px(10.))
-            .child(
-                div()
-                    .text_size(px(m.ui.caption))
-                    .line_height(px(m.right.caption_line_height))
-                    .text_color(pal.subtle)
-                    .child(t("puppytwo.picker.mode")),
-            )
-            .child(pills)
-            .into_any_element()
     }
 
     /// The Agents as a 48px column of their 18px coloured brand marks, the
