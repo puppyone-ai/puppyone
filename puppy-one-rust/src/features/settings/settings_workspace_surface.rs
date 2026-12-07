@@ -10,9 +10,7 @@ use crate::{
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
-        components::{
-            Button, Icon, IconButton, MutedRow, SettingsSection, SurfaceCorners, SurfaceStyledExt,
-        },
+        components::{Button, Icon, IconButton, MutedRow, SettingsSection},
     },
 };
 use gpui::{prelude::*, *};
@@ -225,7 +223,10 @@ impl SettingsWorkspaceSurface {
     }
     /// `resolveSettingsSpace`: the one space Settings manages, while the
     /// account is signed in and its spaces are known.
-    pub fn settings_machine(&self, cx: &App) -> Option<crate::workspace::cloud::machines::CloudMachine> {
+    pub fn settings_machine(
+        &self,
+        cx: &App,
+    ) -> Option<crate::workspace::cloud::machines::CloudMachine> {
         // The CloudMachine group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
@@ -403,7 +404,7 @@ impl SettingsWorkspaceSurface {
         if std::env::var_os("PUPPYONE_SCREENSHOT").is_some()
             && let Ok(name) = std::env::var("PUPPYONE_CAPTURE_SETTINGS_PAGE")
         {
-            use super::sidebar::settings_sidebar_model::groups;
+            use super::sidebar::settings_sidebar_model::{foot, groups};
             let all = |scope| Visibility {
                 local_workspace: true,
                 other_app_imports: true,
@@ -419,8 +420,12 @@ impl SettingsWorkspaceSurface {
                 all(Scope::Team { owner: true }),
             ]
             .into_iter()
-            .flat_map(groups)
-            .flat_map(|g| g.items)
+            .flat_map(|v| {
+                groups(v)
+                    .into_iter()
+                    .flat_map(|g| g.items)
+                    .chain(foot(v).items)
+            })
             .find(|i| format!("{:?}", i.page).eq_ignore_ascii_case(&name))
             {
                 s.capture_page = Some(item.page);
@@ -598,6 +603,18 @@ impl Render for SettingsWorkspaceSurface {
                             })),
                     )
             });
+        // The ADE View's dialog in either view: no title band; "Settings"
+        // heads the directory and the close button sits in the page's corner.
+        let close = div().absolute().top(px(10.)).right(px(10.)).child(
+            // `DesktopDialogCloseButton`: 32×28, its own 16-unit cross at 14px.
+            IconButton::new("settings-close", Icon::new("dialog-close").small())
+                .label(tr("common.action.close"))
+                .no_tooltip()
+                .color(t.muted)
+                .w(px(theme::control()))
+                .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+        );
         v_flex()
             .size_full()
             .font_weight(FontWeight::NORMAL)
@@ -605,53 +622,6 @@ impl Render for SettingsWorkspaceSurface {
             .child(
                 h_flex()
                     .relative()
-                    .h(px(metric::CHROME_HEIGHT))
-                    .flex_shrink_0()
-                    .pl(px(10.))
-                    .pr(px(6.))
-                    .gap(px(6.))
-                    .bg(t.header)
-                    .surface_corners(metric::TASK_DIALOG_RADIUS, SurfaceCorners::top())
-                    .child(
-                        div()
-                            .size(px(20.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new("settings").color(t.muted)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(theme::ty().header.content))
-                            .line_height(px(theme::ty().header.line_height))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.muted)
-                            .child(tr("shell.navigation.settings")),
-                    )
-                    .child(
-                        // `DesktopDialogCloseButton` in the task header: 32×28,
-                        // its own 16-unit cross drawn at 14px.
-                        IconButton::new("settings-close", Icon::new("dialog-close").small())
-                            .label(tr("common.action.close"))
-                            .no_tooltip()
-                            .color(t.muted)
-                            .w(px(theme::control()))
-                            .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(1.))
-                            .right(px(1.))
-                            .bottom_0()
-                            .h(px(1.))
-                            .bg(t.shell_divider),
-                    ),
-            )
-            .child(
-                h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
@@ -666,7 +636,7 @@ impl Render for SettingsWorkspaceSurface {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .pt(px(48.))
+                            .pt(px(44.))
                             .pb(px(metric::UTILITY_PADDING_BOTTOM))
                             .pl(px(metric::UTILITY_PADDING_INLINE))
                             // `data-po-scrollbar="content"`: an overflowing page
@@ -702,7 +672,8 @@ impl Render for SettingsWorkspaceSurface {
                                 "settings-content-scrollbar",
                                 &self.content_scroll,
                             )),
-                    ),
+                    )
+                    .child(close),
             )
     }
 }

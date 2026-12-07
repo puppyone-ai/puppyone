@@ -1,22 +1,24 @@
-//! Settings' sidebar on the sidebar components. The first group is headed by
-//! the scope switcher, one of the sidebar's own rows: the space Settings
-//! manages (a person's circle for Personal, a rounded square for a team
-//! space) with a quiet chevron, no chrome until hovered. Its menu lists
-//! Personal, then the team spaces with the reader's role and plan, then
-//! creating one.
+//! Settings' sidebar, drawn as the ADE View's sidebar in either view: its
+//! fill, its 13px rows and quiet headings without dividers, "Settings" over
+//! the directory. The foot is the space Settings manages, as the ADE
+//! sidebar's foot is the account: one of the sidebar's own rows (a person's
+//! circle for Personal, a rounded square for a team space) with a quiet
+//! chevron. Its menu opens on the space's own pages (Account and Plan, or
+//! Members, Plan and its settings), then lists Personal, the team spaces with
+//! the reader's role and plan, and creating one.
 use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
-use super::settings_sidebar_model::groups;
+use super::settings_sidebar_model::{Item, foot, groups};
 use crate::{
     localization::t as tr,
-    theme::{self, metric},
+    theme::{self, Theme, metric},
     ui::{
         appearance::ActiveAppearance,
         components::{
-            Icon, MenuItem, PersonMark, PopoverMenu, RowVariant, SidebarGroup, SidebarRow,
-            SurfaceCorners, SurfaceStyledExt,
+            Icon, MenuItem, PersonMark, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners,
+            SurfaceStyledExt,
         },
     },
-    workspace::cloud::machines::{PlanKey, CloudMachine, mark_initial, mark_tone},
+    workspace::cloud::machines::{CloudMachine, PlanKey, mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -26,7 +28,10 @@ use gpui_kit::{
 
 /// The mark a space is shown with: Personal is the person, every other
 /// space its rounded square.
-pub(in crate::features::settings) fn scope_mark(space: &CloudMachine, email: Option<&str>) -> AnyElement {
+pub(in crate::features::settings) fn scope_mark(
+    space: &CloudMachine,
+    email: Option<&str>,
+) -> AnyElement {
     match email.filter(|_| space.is_default) {
         Some(email) => {
             PersonMark::new(mark_tone(email) as usize, mark_initial(email)).into_any_element()
@@ -53,68 +58,136 @@ fn role_and_plan(space: &CloudMachine) -> String {
     }
 }
 
+/// The ADE View's palette, whichever view the window shows: Settings looks
+/// the same from either.
+pub(in crate::features::settings) fn ade_palette(cx: &App) -> Theme {
+    let t = cx.palette();
+    if t.agent_stage {
+        t
+    } else {
+        t.with_agent_stage(true)
+    }
+}
+
 impl SettingsWorkspaceSurface {
-    pub(in crate::features::settings) fn sidebar(
-        &self,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let t = cx.palette();
-        let space = self.settings_machine(cx);
-        let nav = v_flex()
+    pub(in crate::features::settings) fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = ade_palette(cx);
+        let left = theme::scale().agent_metrics().left;
+        let visibility = self.visibility(cx);
+        let foot = foot(visibility);
+        let menu_width = width - metric::SIDEBAR_ROW_LEFT_GAP - metric::SIDEBAR_ROW_RIGHT_GAP;
+        let heading = |key: &'static str, first: bool| {
+            div()
+                .flex()
+                .items_center()
+                .h(px(28.))
+                .when(!first, |d| d.mt(px(10.)))
+                .px(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+                .text_size(px(left.meta))
+                .line_height(px(left.line_height))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.subtle)
+                .child(tr(key))
+        };
+        let directory = v_flex()
             .id("settings-navigation")
+            .flex_1()
+            .min_h_0()
+            .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+            .pb(px(8.))
+            .overflow_y_scroll()
+            .track_scroll(&self.sidebar_scroll)
+            .children(
+                groups(visibility)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, group)| {
+                        v_flex()
+                            .children(group.key.map(|key| heading(key, index == 0)))
+                            .children(
+                                group
+                                    .items
+                                    .into_iter()
+                                    .map(|item| self.nav_row(item, t, cx)),
+                            )
+                    }),
+            )
+            .child(crate::ui::scrollbar::vertical(
+                "settings-navigation-scrollbar",
+                &self.sidebar_scroll,
+            ));
+        let space = self.settings_machine(cx).filter(|_| foot.switcher);
+        let foot_rows: Vec<AnyElement> = match space {
+            Some(space) => vec![self.scope_switcher(&space, foot.items, menu_width, cx)],
+            None => foot
+                .items
+                .into_iter()
+                .map(|item| self.nav_row(item, t, cx).into_any_element())
+                .collect(),
+        };
+        v_flex()
             .w(px(width))
             .h_full()
             .flex_shrink_0()
             .bg(t.sidebar)
-            .surface_corners(metric::TASK_DIALOG_RADIUS, SurfaceCorners::bottom_left())
+            .surface_corners(metric::TASK_DIALOG_RADIUS, SurfaceCorners::left())
             .border_r_1()
-            .border_color(t.border_subtle)
-            .py(px(metric::SIDEBAR_LIST_PADDING_BLOCK))
-            .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
-            .overflow_y_scroll()
-            .track_scroll(&self.sidebar_scroll);
-        let menu_width = width - metric::SIDEBAR_ROW_LEFT_GAP - metric::SIDEBAR_ROW_RIGHT_GAP;
-        nav.children(
-            groups(self.visibility(cx))
-                .into_iter()
-                .enumerate()
-                .map(|(index, group)| {
-                    let mut heading =
-                        SidebarGroup::new((!group.switcher).then(|| tr(group.key).into()));
-                    if group.switcher
-                        && let Some(space) = &space
-                    {
-                        heading = heading.child(self.scope_switcher(space, menu_width, cx));
-                    }
-                    heading
-                        .first(index == 0)
-                        .children(group.items.into_iter().map(|item| {
-                            SidebarRow::new(item.key)
-                                .variant(RowVariant::Nav)
-                                .icon(item.icon)
-                                .label(tr(item.key))
-                                .selected(self.page == item.page)
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.select_page(item.page, cx)),
-                                )
-                        }))
-                }),
-        )
-        .child(crate::ui::scrollbar::vertical(
-            "settings-navigation-scrollbar",
-            &self.sidebar_scroll,
-        ))
+            .border_color(t.sidebar_divider)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(52.))
+                    .flex_shrink_0()
+                    .px(px(
+                        metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
+                    ))
+                    .text_size(px(left.content + 1.))
+                    .line_height(px(left.line_height))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(tr("shell.navigation.settings")),
+            )
+            .child(directory)
+            .when(!foot_rows.is_empty(), |d| {
+                d.child(
+                    v_flex()
+                        .flex_shrink_0()
+                        .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+                        .py(px(6.))
+                        .children(foot_rows),
+                )
+            })
     }
 
-    /// The scope switcher: a row like the ones under it, and its menu.
+    /// One directory row, in the ADE View's palette and sidebar type.
+    fn nav_row(&self, item: Item, t: Theme, cx: &mut Context<Self>) -> SidebarRow {
+        let left = theme::scale().agent_metrics().left;
+        SidebarRow::new(item.key)
+            .debug_selector(move || format!("settings-nav-{:?}", item.page))
+            .palette(t)
+            .variant(RowVariant::Nav)
+            .icon(item.icon)
+            .label(tr(item.key))
+            .selected(self.page == item.page)
+            .text_size(px(left.content))
+            .line_height(px(left.line_height))
+            .on_click(cx.listener(move |s, _, _, cx| s.select_page(item.page, cx)))
+    }
+
+    /// The scope switcher: a row like the ones above it, and its menu, which
+    /// opens on the space's own `pages`.
     fn scope_switcher(
         &self,
         current: &CloudMachine,
+        pages: Vec<Item>,
         menu_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = cx.palette();
+        let t = ade_palette(cx);
+        let left = theme::scale().agent_metrics().left;
+        let on_page = pages.iter().any(|item| item.page == self.page);
+        let page = self.page;
         let email = crate::features::cloud::account::snapshot(cx)
             .and_then(|s| s.account)
             .map(|a| a.email);
@@ -124,15 +197,23 @@ impl SettingsWorkspaceSurface {
         let entity = cx.entity();
         let current_id = current.id.clone();
         let trigger = SidebarRow::new("settings-scope")
+            .debug_selector(|| "settings-scope".into())
+            .palette(t)
             .variant(RowVariant::Nav)
             .leading(scope_mark(current, email.as_deref()))
             .label(crate::features::cloud::machine_name(current))
+            .selected(on_page)
+            .text_size(px(left.content))
+            .line_height(px(left.line_height))
             .child(
                 Icon::new("chevrons-up-down")
                     .with_size(px(14.))
                     .color(t.subtle),
             );
         PopoverMenu::new("settings-scope-menu")
+            .w_full()
+            .anchor(Anchor::BottomLeft)
+            .offset(px(4.))
             .trigger(trigger)
             .menu(move |menu, _, cx| {
                 let t = cx.palette();
@@ -172,6 +253,26 @@ impl SettingsWorkspaceSurface {
                     .map(option)
                     .collect();
                 let mut menu = menu.w(px(menu_width.max(200.)));
+                let own: Vec<MenuItem> = pages
+                    .iter()
+                    .map(|item| {
+                        let entity = entity.clone();
+                        let target = item.page;
+                        MenuItem::new(tr(item.key))
+                            .id(SharedString::from(format!(
+                                "settings-scope-page-{target:?}"
+                            )))
+                            .selector(format!("settings-scope-page-{target:?}"))
+                            .icon(item.icon)
+                            .selected(page == target)
+                            .on_click(move |_, cx| {
+                                entity.update(cx, |s, cx| s.select_page(target, cx))
+                            })
+                    })
+                    .collect();
+                if !own.is_empty() {
+                    menu = menu.items(own).separator();
+                }
                 if !personal.is_empty() {
                     menu = menu.items(personal);
                 }

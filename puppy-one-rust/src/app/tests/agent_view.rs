@@ -2008,7 +2008,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     });
 
     // 2. Open Settings → Experimental Features and choose the ADE View.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_on = cx
@@ -2050,7 +2050,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     );
 
     // 3. Re-open Settings → Experimental Features and choose the IDE View -> back to Files shell.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let switch_off = cx
@@ -3502,13 +3502,13 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
         "Vertical split renders two stacked minimap cells: {top_pane:?} vs {bottom_pane:?}"
     );
 
-    // 3. Switch via Settings → Experimental Features → Left Sidebar Features to Scheme A (Badge).
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    // 3. Switch via Settings → Appearance → ADE sidebar to Scheme A (Badge).
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let badge_seg = cx
         .debug_bounds("experimental-left-sidebar-card-mark-badge")
-        .expect("Badge option painted under Left Sidebar Features");
+        .expect("Badge option painted under Appearance › ADE sidebar");
     cx.simulate_click(badge_seg.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
@@ -3557,7 +3557,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     );
 
     // 4. Switch back to Scheme D (Minimap) via Settings → Experimental Features.
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
     let minimap_seg = cx
@@ -4616,7 +4616,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let switch_layout =
         |view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str| {
-            view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+            view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
             cx.run_until_parked();
             draw(cx);
             let seg = cx.debug_bounds(selector).expect("layout button");
@@ -4707,12 +4707,12 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
 
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let switch_layout = |view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str| {
-        view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
         cx.run_until_parked();
         draw(cx);
         let seg = cx
             .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("expected experimental layout button `{selector}`"));
+            .unwrap_or_else(|| panic!("expected the ADE sidebar layout button `{selector}` on Appearance"));
         cx.simulate_click(seg.center(), Modifiers::none());
         cx.run_until_parked();
         command(view, cx, Command::Escape);

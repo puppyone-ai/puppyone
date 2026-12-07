@@ -61,6 +61,7 @@ fn native() -> &'static Value {
             PUPPY_TWO_AGENT_VIEW_MESSAGES,
             SPACE_LIVERY_MESSAGES,
             ADE_FILES_BROWSER_MESSAGES,
+            SETTINGS_LAYOUT_MESSAGES,
         ] {
             let extra: Value = serde_json::from_str(raw).expect("native extension catalogs");
             let extra_obj = extra.as_object().unwrap();
@@ -81,6 +82,32 @@ fn native() -> &'static Value {
         data
     })
 }
+
+/// Settings' directory, Agents first (`settings-ade-first/v1.2.html`): its
+/// group headings, the short names of its first rows, and Appearance's two
+/// view groups.
+const SETTINGS_LAYOUT_MESSAGES: &str = r#"{
+  "en": {
+    "settings.nav.agents": "Agents",
+    "settings.nav.models": "Models",
+    "settings.nav.computers": "Computers",
+    "settings.nav.app": "App",
+    "settings.nav.filesGit": "Files & Git",
+    "settings.nav.files": "Files",
+    "settings.appearance.adeSidebar": "ADE sidebar",
+    "settings.appearance.ideWindow": "IDE window"
+  },
+  "zh-Hans": {
+    "settings.nav.agents": "Agent",
+    "settings.nav.models": "模型",
+    "settings.nav.computers": "电脑",
+    "settings.nav.app": "应用",
+    "settings.nav.filesGit": "文件与 Git",
+    "settings.nav.files": "文件",
+    "settings.appearance.adeSidebar": "ADE 侧栏",
+    "settings.appearance.ideWindow": "IDE 窗口"
+  }
+}"#;
 
 /// Localized copy for the ADE View right-sidebar Finder-style 3-view `Files` browser.
 const ADE_FILES_BROWSER_MESSAGES: &str = r#"{
