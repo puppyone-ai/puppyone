@@ -1,9 +1,10 @@
-//! 16×16 card mark for left-sidebar cards (`ade-card-marks/v1.html`), in one
-//! colour like every sidebar logo (`ade-sidebar-redesign/language.html`):
-//! - Single-session cards draw the Agent glyph at 16px.
+//! Leading 16×16 mark for left-sidebar cards (`ade-card-marks/v1.html`):
+//! - Single-session cards always draw the Agent glyph at 16px in its brand
+//!   colours.
 //! - Multi-session cards follow the experimental `LeftSidebarCardMark` flag:
 //!   - Scheme D (`Minimap`, default): a `16×13` framed split minimap whose
-//!     cells mirror the card's live `Arrangement` tree.
+//!     cells mirror the card's live `Arrangement` tree tinted by each Agent's
+//!     brand tone.
 //!   - Scheme A (`Badge`): active session's 15px Agent mark nudged to
 //!     `(-1, -1)` with an `11×9` miniature split badge (1.5px row-bg cutout
 //!     halo) tucked in the bottom-right corner and the focused pane highlighted.
@@ -13,7 +14,7 @@ use crate::{
     features::{agent_bench::Axis, settings::LeftSidebarCardMark},
     theme::{self, Theme},
     ui::{
-        agent_brand_mark::{LauncherIdentity, mono_glyph_at},
+        agent_brand_mark::{LauncherIdentity, tile_glyph_at},
         components::Icon,
     },
 };
@@ -69,7 +70,7 @@ pub(super) fn render_card_mark(
             render_badge_mark(s, card, &layout, front.map(|c| c.id.as_str()), selected, row_group, ghost, t, cx)
         }
         LeftSidebarCardMark::Minimap => {
-            render_minimap_mark(card, &layout, ghost, t)
+            render_minimap_mark(s, card, &layout, ghost, t, cx)
         }
     }
 }
@@ -151,12 +152,24 @@ fn render_badge_mark(
         .into_any_element()
 }
 
-/// Scheme D (`ade-card-marks/v1.html`): framed 16×13 miniature split map in
-/// one quiet tone.
-fn render_minimap_mark(card: &Card, layout: &Arrangement, ghost: bool, t: &Theme) -> AnyElement {
+/// Scheme D (`ade-card-marks/v1.html`): framed 16×13 miniature split map where
+/// each pane cell wears its Agent's brand tone.
+fn render_minimap_mark(
+    s: &Sessions,
+    card: &Card,
+    layout: &Arrangement,
+    ghost: bool,
+    t: &Theme,
+    cx: &App,
+) -> AnyElement {
     let map_selector = format!("agent-sidebar-card-mark-minimap-{}", card.id);
     let grid = render_split_tree(layout, MINIMAP_GAP, true, &|session_id| {
-        let fill = theme::sidebar_card_minimap_fill(t);
+        let key = card
+            .sessions
+            .iter()
+            .find(|c| c.id == session_id)
+            .and_then(|c| s.icon_key(c, cx));
+        let fill = theme::sidebar_card_minimap_fill(key.as_deref(), t);
         let cell_selector = format!("agent-sidebar-card-mark-minimap-pane-{session_id}");
         div()
             .rounded(px(1.2))
@@ -238,11 +251,11 @@ pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div
     row_glyph(key, size, t)
 }
 
-/// A row's Agent glyph at `size`, in one quiet colour and without a tile
-/// (`ade-sidebar-redesign/language.html`: sidebar logos are monochrome).
+/// A row's Agent glyph at `size` in its brand colours, without a tile, so
+/// every provider is recognised at a glance.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     let glyph = match key {
-        Some(key) => mono_glyph_at(LauncherIdentity::brand(key), size, t.dark, t.muted),
+        Some(key) => tile_glyph_at(LauncherIdentity::brand(key), size, t.dark, t.muted),
         None => Icon::new("message-square")
             .with_size(px(size))
             .stroke(1.7)

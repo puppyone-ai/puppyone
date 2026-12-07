@@ -240,11 +240,29 @@ pub fn sidebar_nav_row_bg(selected: bool, hovered: bool, t: &Theme) -> Rgba {
     };
     composite_over(overlay, t.sidebar)
 }
-/// Cell tint for Scheme D's multi-session split minimap in the left sidebar:
-/// one quiet neutral for every Agent, as sidebar logos are monochrome
-/// (`ade-sidebar-redesign/language.html`).
-pub fn sidebar_card_minimap_fill(t: &Theme) -> Rgba {
-    alpha(t.muted, 0.55)
+/// Brand cell tint for Scheme D's multi-session split minimap in the left
+/// sidebar (`ade-card-marks/v1.html`): Claude terracotta, Gemini blue, Codex
+/// medium neutral, terminal light neutral, plus quiet distinct tones for the
+/// remaining built-in runtimes.
+pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
+    match icon_key {
+        Some("claude") => rgb(0xD97757),
+        Some("gemini") => rgb(0x4E86F5),
+        Some("built-in-agent" | "puppyone-agent") => {
+            if t.dark {
+                rgb(0xF29D4B)
+            } else {
+                rgb(0xE8862A)
+            }
+        }
+        Some("cursor") => rgb(0x6E78FF),
+        Some("opencode") => rgb(0x3DA672),
+        Some("pi") => rgb(0x9B6CE0),
+        Some("hermes") => rgb(0xC98A3D),
+        Some("workbuddy") => rgb(0x3B9BB8),
+        Some("codex") => alpha(t.text, 0.45),
+        _ => alpha(t.text, 0.22),
+    }
 }
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {

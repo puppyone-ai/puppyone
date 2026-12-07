@@ -219,44 +219,6 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
         .child(inner)
 }
 
-/// A brand glyph in one colour at the open marks' optical size, for the ADE
-/// left sidebar where every logo is monochrome
-/// (`ade-sidebar-redesign/language.html`). Hermes and WorkBuddy only ship
-/// raster marks, so they turn grey instead of taking `color`.
-pub fn mono_glyph_at(
-    identity: LauncherIdentity,
-    glyph: f32,
-    dark: bool,
-    color: Rgba,
-) -> AnyElement {
-    let mask = |path: &'static str, scale: f32| {
-        svg()
-            .path(path)
-            .size(px(glyph * scale))
-            .flex_shrink_0()
-            .text_color(color)
-            .into_any_element()
-    };
-    match identity {
-        LauncherIdentity::Brand(AgentMark::Codex) => mask(CHATGPT_MARK, 11. / 12.),
-        LauncherIdentity::Brand(AgentMark::Claude) => mask("agents/claude-code.svg", 1.),
-        LauncherIdentity::Brand(AgentMark::PuppyOne) => mask("agents/built-in-agent.svg", 1.19),
-        LauncherIdentity::Brand(AgentMark::Cursor) => mask("agents/cursor-monochrome.svg", 0.92),
-        LauncherIdentity::Brand(AgentMark::Pi) => mask("agents/pi-monochrome.svg", 0.92),
-        LauncherIdentity::Brand(AgentMark::OpenCode) => mask("agents/opencode-monochrome.svg", 1.),
-        LauncherIdentity::Brand(runtime) => brand_image(runtime, dark, glyph)
-            .grayscale(true)
-            .flex_shrink_0()
-            .opacity(0.8)
-            .into_any_element(),
-        LauncherIdentity::Shell => Icon::new("square-terminal")
-            .with_size(px(glyph))
-            .stroke(if glyph < 12. { 2. } else { 1.6 })
-            .color(color)
-            .into_any_element(),
-    }
-}
-
 /// The brand glyph on a list row's tile at `glyph` (the open marks' size:
 /// 14 on the Puppy Two sidebar's 18px tile, 7 in a quarter of it): every
 /// brand at one optical size, the dense ChatGPT knot a step under the open

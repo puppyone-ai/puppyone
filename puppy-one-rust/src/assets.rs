@@ -251,7 +251,6 @@ embedded! {
     "agents" / "lobe-icons-license.txt",
     "agents" / "manus.svg",
     "agents" / "muse.png",
-    "agents" / "opencode-monochrome.svg",
     "agents" / "opencode.svg",
     "agents" / "pi-dark.svg",
     "agents" / "pi-monochrome.svg",
