@@ -151,13 +151,83 @@ Layer 3: Window Orchestration, Atomic Navigation & Intent Wake Router
          Shell + ActiveContext (generation-fenced) + Sessions + IntentWakeRouter
          + command/{route,events,pump}.rs
 ─────────────────────────────────────────────────────────────────────────────────────
-Layer 2: Symmetric Dual Cores × Unified Channels (zero teardown on switch)
-         ├── AgentCore (Channel 1 — AgentSessionPort)
-         │     AgentBench + MachinePool::ControlPlane + Unified Session Adapters
-         │     (desktop_agent/application, cloud/agent, hosts/agent_session)
+Layer 2: Unified Chat Presentation Layer + Symmetric Zero-UI Host Drivers
+         ├── Sole Chat UI & Pure Presentation Domain (features/chat_session/)
+         │     UnifiedChatItem + UnifiedChatConversation + ChatSessionShell
+         │     + Provider-scoped compute_dock.rs + domain/ (pure Rust) + ui/ (GPUI)
+         │     (shared by Local, Remote Host, Cloud Hosted, Cloud Personal BYO,
+         │      File Mode, and L1 New Thread Launcher)
+         ├── AgentCore — 3 Symmetric Zero-UI Host Drivers (Channel 1: AgentSessionPort)
+         │     · Local Host:  features/desktop_agent/  (ZERO ui/ — pure po-agent driver)
+         │     · Remote Host: workspace/hosts/agent_session/ + features/hosts/agent_executor.rs
+         │     · Cloud Host:  features/cloud/agent/    (ZERO desktop_agent imports!)
+         │     + AgentBench (contribution-neutral) + MachinePool::ControlPlane
          │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
          └── ContextCore (Channel 2 — Workspace / ResourcePort)
                Documents + MachinePool::ComputeState + WorkspacePool (LRU Arc<Workspace>)
+─────────────────────────────────────────────────────────────────────────────────────
+Layer 1: Unified Agent Runtime Engine & Canonical Contracts (po-agent / po-contracts)
+         · po-contracts::agent::contract::provider_catalog (canonical Provider IDs,
+           icons, display names, and ProviderBillingMode::{ManagedBilled, BringOwn})
+         · po-contracts::agent::contract::session_port (AgentSessionPort,
+           MachineCapabilities, ProviderCapability, ArtifactPolicy)
+         · Unified AgentRuntimeAdapter implementations across Local & Remote
+```
+
+---
+
+## 0.5. Orthogonal Host × Provider × Billing Architecture (End-State Blueprint)
+
+**Core Rule**: Billing is strictly **Provider-scoped**, never Host-scoped (`Local` vs. `Cloud`).
+Every Agent Provider is registered once in `po-contracts::agent::contract::provider_catalog`:
+
+- **Execution Host Axis (Where)**: `Local` (`This Mac`) / `RemoteHost` (`russh`) / `Cloud` (`Sandbox / VM`)
+- **Agent Provider & Billing Axis (Who)**:
+  - **PuppyOne Built-in Agent (`puppyone-agent` / `cloud-pi`)** → `ProviderBillingMode::ManagedBilled`
+    - Billed through PuppyOne Wallet / `ManagedCompute` on **ALL** hosts (Local, Remote, and Cloud).
+    - Declares `Capability::ModelConnections`, which drives `features/chat_session/compute_dock.rs`.
+  - **3rd-Party CLI / ACP Providers (`codex`, `claude`, `opencode`, `pi`, `cursor`, `hermes`, `workbuddy`)** → `ProviderBillingMode::BringOwn`
+    - Unbilled by PuppyOne on **ALL** hosts (Local, Remote, and Cloud Personal BYO); uses the user's own CLI login / API key.
+
+```text
+                  ┌──────────────────────────────────────────┐
+                  │  Layer 1-2: Shell & AgentBench Launcher  │
+                  │  src/app/ · src/features/agent_bench/    │
+                  └────────────────────┬─────────────────────┘
+                                       ▼
+                  ┌──────────────────────────────────────────┐
+                  │  Layer 3: Sole Chat Presentation Layer   │
+                  │  src/features/chat_session/              │
+                  │  · UnifiedChatItem & Conversation        │
+                  │  · compute_dock.rs (Provider-driven!)    │
+                  │  · domain/ (100% pure Rust, zero gpui)   │
+                  │  · ui/     (GPUI primitives, zero cloud) │
+                  └──────┬─────────────┬──────────────┬──────┘
+                         │             │              │
+             ┌───────────▼───┐  ┌──────▼───────┐  ┌──▼───────────────┐
+             │ Local Driver  │  │Remote Driver │  │ Cloud Driver     │
+             │ desktop_agent │  │workspace/    │  │ cloud/agent/     │
+             │ (ZERO ui/)    │  │ hosts/       │  │ (ZERO desktop_   │
+             │               │  │ agent_session│  │  agent imports!) │
+             └───────┬───────┘  └──────┬───────┘  └────────┬─────────┘
+                     └────────┬────────┘                   │
+                              ▼                            ▼
+             ┌──────────────────────────────┐  ┌───────────────────────┐
+             │ po-agent AgentRuntimeAdapter │  │ Cloud Control Plane + │
+             │ · puppyone_agent (Billed)    │  │ Sandbox (`cloud-pi`,  │
+             │ · CLI/ACP runtimes (BringOwn)│  │ Billed) / BYO VM      │
+             └──────────────┬───────────────┘  │ (BringOwn)            │
+                            └────────┬─────────┘
+                                     ▼
+             ┌──────────────────────────────────────────────┐
+             │ po-contracts::agent::contract                │
+             │ · provider_catalog (ProviderBillingMode)     │
+             │ · session_port (AgentSessionPort + Caps)     │
+             └──────────────────────────────────────────────┘
+```
+
+For the complete directory hierarchy and high-FPS transcript caching design, see
+`src/features/chat_session/README.md`.
                + ExplorerSession (retained SWR trees) + EditorArea + ContextTools
 ─────────────────────────────────────────────────────────────────────────────────────
 Layer 1: Foundation Crates & Ports (compiler-enforced downward dependencies)
@@ -565,10 +635,18 @@ All changes under `src/app/`, `src/documents/`, and `src/features/` must satisfy
   `features::cloud` or `features::desktop_agent`; pending-card UI is rendered
   through the `AgentBenchHost` trait, and compute-intent signals pass only a
   neutral `root: PathBuf`).
-- `tools/check-ui-boundaries.py` enforces that retired chat UI modules
-  (`features/cloud/agent/{conversation.rs, item.rs, attachments.rs}`,
-  `features/desktop_agent/ui/panel/`, `features/desktop_agent/workbench/item.rs`)
-  cannot be reintroduced.
+- `tools/check-ui-boundaries.py` enforces the unidirectional Chat & Host architecture:
+  - Retired chat UI modules (`features/cloud/agent/{conversation.rs, item.rs, attachments.rs}`,
+    `features/desktop_agent/ui/` entire directory, `features/desktop_agent/infrastructure/compute.rs`,
+    `features/desktop_agent/workbench/item.rs`) and retired duplicate types
+    (`CloudAgentConversation`, `CloudAgentItem`, `AgentChatTabPanel`, `AgentChatItem`)
+    cannot be reintroduced.
+  - `src/features/cloud/` must never import `features::desktop_agent` (shared UI,
+    history source, view-model, and pickers come exclusively from `features::chat_session`).
+  - `src/features/chat_session/ui/` and `src/features/desktop_agent/` must never
+    import `features::cloud` or `workspace::cloud::agent`.
+  - `src/features/chat_session/domain/` stays 100% pure Rust (zero `gpui::`, zero OS I/O),
+    and `src/features/chat_session/ui/` sees `agent::contract` only.
 - `src/documents/` and `src/app/explorer/` never touch `std::fs` or
   `workspace::local` directly — all storage flows through `Workspace` ports.
 - No colour literals outside `theme.rs`; all chrome and status surfaces derive

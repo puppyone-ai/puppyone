@@ -157,14 +157,18 @@ for path in (root / 'src/features/agent_bench').rglob('*.rs'):
 for path in (root / 'src/agent').rglob('*.rs'):
     if re.search(r'\b(?:gpui|wry)\s*::|crate::features', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: Agent host depends on presentation')
-for folder in ['src/features/desktop_agent/domain', 'src/features/desktop_agent/application']:
+for folder in [
+    'src/features/desktop_agent/domain',
+    'src/features/desktop_agent/application',
+    'src/features/chat_session/domain',
+]:
     for path in (root / folder).rglob('*.rs'):
         if re.search(r'\bgpui\s*::|\bstd\s*::\s*(?:fs|process)|runtimes::|transports::|infrastructure::', path.read_text(encoding="utf-8")):
             errors.append(f'{path.relative_to(root)}: Agent application/domain depends on a platform adapter')
 def fixture(path):
     """Tests and the pixel lab's recorded fixtures may spell out JSON."""
     return 'tests' in path.parts or path.name in ('tests.rs', 'fixture.rs', 'fixtures.rs', 'lab.rs')
-for path in (root / 'src/features/desktop_agent/ui').rglob('*.rs'):
+for path in (root / 'src/features/chat_session/ui').rglob('*.rs'):
     if fixture(path):
         continue
     source = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
@@ -173,12 +177,13 @@ for path in (root / 'src/features/desktop_agent/ui').rglob('*.rs'):
 # The Agent window works on the contract's types (`agent::contract::dto`,
 # `agent::contract::protocol`); JSON stays in the contract, and in the Cloud
 # Agent's API client.
-for path in (root / 'src/features/desktop_agent').rglob('*.rs'):
-    if fixture(path):
-        continue
-    source = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
-    if re.search(r'serde_json|\bValue\b|json!|contract::js', source):
-        errors.append(f'{path.relative_to(root)}: Agent window code handles JSON instead of the contract types')
+for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+    for path in (root / folder).rglob('*.rs'):
+        if fixture(path):
+            continue
+        source = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
+        if re.search(r'serde_json|\bValue\b|json!|contract::js', source):
+            errors.append(f'{path.relative_to(root)}: Agent window code handles JSON instead of the contract types')
 # The right workbench (`AuxiliaryWorkbenchPanel` over `ProjectWorkbenchStore`)
 # hosts contributions' items and never names one: the shell's launcher creates
 # Agent chats, terminals and hosted chats (`renderLauncher`, contributions).
@@ -206,19 +211,27 @@ for path in (root / 'src/agent').rglob('*.rs'):
         continue
     if provider_name.search(code(path)):
         errors.append(f'{path.relative_to(root)}: names a concrete runtime outside a runtime implementation, composition root or migration edge')
-for path in (root / 'src/features/desktop_agent').rglob('*.rs'):
-    if fixture(path) or root / 'src/features/desktop_agent/ui' in path.parents:
-        continue
-    if provider_name.search(code(path)):
-        errors.append(f'{path.relative_to(root)}: names a concrete runtime; the Agent window outside its views is provider-neutral')
-# The Agent window's chat views are shared: the hosted Agent's conversation
-# (`features/cloud/agent`) composes them; they never name the hosted Agent.
+for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+    for path in (root / folder).rglob('*.rs'):
+        if fixture(path):
+            continue
+        if provider_name.search(code(path)):
+            errors.append(f'{path.relative_to(root)}: names a concrete runtime; chat_session and desktop_agent are provider-neutral')
+# Shared chat presentation (`features/chat_session`) and Local Host driver
+# (`features/desktop_agent`) are host-neutral: Cloud composes `chat_session`
+# and NEVER reaches into `desktop_agent`; neither `chat_session` nor
+# `desktop_agent` imports `features::cloud` (outside tests).
 hosted_agent = re.compile(r'features\s*::\s*cloud\b|workspace\s*::\s*cloud\s*::\s*agent\b')
-for path in (root / 'src/features/desktop_agent').rglob('*.rs'):
-    if fixture(path):
-        continue
-    if hosted_agent.search(code(path)):
-        errors.append(f'{path.relative_to(root)}: the Agent window names the hosted Agent; it composes the shared views')
+for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+    for path in (root / folder).rglob('*.rs'):
+        if fixture(path):
+            continue
+        if hosted_agent.search(code(path)):
+            errors.append(f'{path.relative_to(root)}: shared chat/local-host code imports features::cloud; depend on AgentSessionPort instead')
+local_driver = re.compile(r'features\s*::\s*desktop_agent\b')
+for path in (root / 'src/features/cloud').rglob('*.rs'):
+    if local_driver.search(code(path)):
+        errors.append(f'{path.relative_to(root)}: features/cloud must not import features::desktop_agent; import shared chat types from features::chat_session')
 # The window reaches the Agent host through its public surface: the
 # contract and its error, the host handle, product identities and the local
 # inventory (`connections`), model connections and tasks. An infrastructure
@@ -232,12 +245,12 @@ for path in [*(root / 'src/features').rglob('*.rs'), *(root / 'src/app').rglob('
     for found in agent_module.finditer(code(path)):
         if found.group(1) not in agent_surface:
             errors.append(f'{path.relative_to(root)}: reaches the Agent host\'s {found.group(1)}; use its public surface')
-for path in (root / 'src/features/desktop_agent/ui').rglob('*.rs'):
+for path in (root / 'src/features/chat_session/ui').rglob('*.rs'):
     if fixture(path):
         continue
     for found in agent_module.finditer(code(path)):
         if found.group(1) != 'contract':
-            errors.append(f'{path.relative_to(root)}: an Agent view reads agent::{found.group(1)}; views see the contract')
+            errors.append(f'{path.relative_to(root)}: a chat_session UI view reads agent::{found.group(1)}; views see the contract only')
 # Features are reached through their facades (`features/<name>/mod.rs`):
 # their modules are private, but for the few public API modules below, and
 # nothing names another feature's internals.
@@ -462,19 +475,21 @@ for name, crates in sorted(mounted.items()):
     if parent and re.search(rf'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+{child}\s*;',
                             (root / 'src' / parent / 'mod.rs').read_text(encoding="utf-8"), re.M):
         errors.append(f'src/{name}: declared again by src/{parent}/mod.rs')
-# Unified Chat Session anti-regression guard: retired duplicate Chat UI and
-# legacy in-panel launcher stacks must never be reintroduced.
+# Unified Chat Session anti-regression guard: retired duplicate Chat UI,
+# legacy desktop_agent/ui/, and local-coupled compute.rs must never return.
 retired_chat_files = [
     'src/features/cloud/agent/conversation.rs',
     'src/features/cloud/agent/item.rs',
     'src/features/cloud/agent/attachments.rs',
+    'src/features/desktop_agent/ui',
     'src/features/desktop_agent/ui/panel/mod.rs',
     'src/features/desktop_agent/ui/panel/launcher.rs',
+    'src/features/desktop_agent/infrastructure/compute.rs',
     'src/features/desktop_agent/workbench/item.rs',
 ]
 for rel in retired_chat_files:
     if (root / rel).exists():
-        errors.append(f'{rel}: retired duplicate chat UI; use features/chat_session (UnifiedChatConversation / UnifiedChatItem)')
+        errors.append(f'{rel}: retired duplicate chat UI or local-coupled compute module; use features/chat_session')
 retired_chat_symbols = re.compile(r'\b(?:CloudAgentConversation|CloudAgentItem|AgentChatTabPanel|AgentChatItem)\b')
 for path in (root / 'src').rglob('*.rs'):
     if retired_chat_symbols.search(code(path)):
@@ -485,7 +500,7 @@ for path in (root / 'src').rglob('*.rs'):
 large_views = []
 view_roots = [*(root / 'src/features').glob('*/ui'), root / 'src/features/agent_bench',
               root / 'src/features/chat_session', root / 'src/app/right_sidebar']
-view_files = [path for base in view_roots for path in base.rglob('*.rs')]
+view_files = sorted({path for base in view_roots for path in base.rglob('*.rs')})
 for path in view_files:
     if fixture(path):
         continue
