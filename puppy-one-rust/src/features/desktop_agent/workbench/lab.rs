@@ -1,11 +1,11 @@
 //! The pixel lab's History (`FixtureHistory` in
 //! `tools/reference-workbench-entry.tsx`): four runtimes, five sessions;
 //! Codex has another page, so "Load more" shows.
+use crate::features::chat_session::HistoryBrowser;
 use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
 use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
 use crate::features::desktop_agent::fixtures::{JsonAgent, JsonAnswer, JsonPort};
 use crate::features::desktop_agent::infrastructure::host::window_runtime::WindowUiRuntime;
-use crate::features::desktop_agent::ui::agent_conversation_history::HistoryBrowser;
 use gpui::{App, AppContext as _, Entity, Window};
 use std::rc::Rc;
 

@@ -41,10 +41,8 @@ use crate::features::agent_bench::{
     PendingCard, RetainedItem,
 };
 use crate::features::cloud::{CloudCatalog, hosted_installation};
-use crate::features::desktop_agent::{
-    AgentChats, AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent,
-    SeededSubmission, SessionPickers, filter_launcher_inspection,
-};
+use crate::features::chat_session::{AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent, SeededSubmission, SessionPickers, filter_launcher_inspection};
+use crate::features::desktop_agent::AgentChats;
 use crate::features::local_agents::agent_chat_runtime_id;
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 use crate::features::terminal::TerminalItem;
@@ -1718,7 +1716,7 @@ impl AgentBenchLauncher {
         let initial_placeholder = launcher_placeholder(self.active_installation().as_ref());
         let input = cx.new(|cx| {
             let mut input = TextInput::new(initial_placeholder, true, 64_000, window, cx);
-            crate::features::desktop_agent::session_menu::configure_prompt(&mut input, cx);
+            crate::features::chat_session::session_menu::configure_prompt(&mut input, cx);
             input.token_renderer = Some(attachments::launcher_token_renderer());
             input
         });

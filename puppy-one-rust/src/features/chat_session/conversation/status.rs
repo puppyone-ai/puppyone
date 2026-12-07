@@ -6,9 +6,7 @@ use super::{
     UnifiedChatEvent, reconnecting_notice,
 };
 use crate::agent::contract::session_port::{ComputeWakeState, QuestionAnswerEntry};
-use crate::features::desktop_agent::{
-    AgentChatViewModel, AgentTheme, ButtonTone, ComposerEvent, DockEvent, agent_button,
-};
+use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, ComposerEvent, DockEvent, agent_button};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;

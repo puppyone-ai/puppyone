@@ -3,13 +3,15 @@
 //! `Capability::ModelConnections` (i.e. PuppyOne's Built-in billed Provider,
 //! orthogonal to Local / Remote / Cloud host).
 use super::conversation::{UnifiedChatConversation, UnifiedChatEvent};
-use crate::agent::contract::dto::Model;
+use super::domain::chat_policy::{ComputeView, derive_compute};
+use super::domain::session_controls::{
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
+};
+use super::ui::elements::{ButtonTone, agent_button};
+use super::ui::theme::AgentTheme;
+use crate::agent::contract::dto::{Capability, Model, RuntimeInspection};
 use crate::agent::model_connections::{
     ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
-};
-use crate::features::desktop_agent::{
-    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption, AgentTheme, ButtonTone,
-    ComputeView, agent_button, derive_compute,
 };
 use crate::localization::t;
 use crate::theme;
@@ -94,6 +96,31 @@ pub(crate) fn project_compute_snapshot(
 pub(crate) fn current_compute_snapshot(cx: &App, sign_in_failed: bool) -> Option<ComputeSnapshot> {
     crate::features::model_connections::snapshot(cx)
         .map(|snap| project_compute_snapshot(&snap, sign_in_failed))
+}
+
+/// Projects a [`RuntimeInspection`] for the L1 launcher's parameter controls:
+/// for runtimes backed by `Capability::ModelConnections`, filters `models` to
+/// the user's ready/allowed connections using the unified [`ComputeSnapshot`].
+pub fn filter_launcher_inspection(
+    inspection: &RuntimeInspection,
+    payments: bool,
+    selected_model: Option<&str>,
+    cx: &App,
+) -> RuntimeInspection {
+    if !inspection.capability(Capability::ModelConnections) {
+        return inspection.clone();
+    }
+    let snapshot = current_compute_snapshot(cx, false);
+    let view = derive_compute(
+        snapshot.as_ref(),
+        &inspection.models,
+        payments,
+        selected_model,
+        false,
+    );
+    let mut filtered = inspection.clone();
+    filtered.models = view.offered;
+    filtered
 }
 
 impl UnifiedChatConversation {

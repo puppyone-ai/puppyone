@@ -81,7 +81,7 @@ impl ContextDrawer {
     ) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty();
-        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let a = crate::features::chat_session::AgentTheme::new(&t);
         let current_shape = computer.identity.shape;
         let current_color = computer.identity.color;
         let resolved_banner = computer

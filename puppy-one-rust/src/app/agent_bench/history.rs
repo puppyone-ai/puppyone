@@ -2,7 +2,8 @@
 //! chat contribution's `history.renderBrowser`): a launcher tab becomes
 //! "Chat history" and hosts the cross-runtime browser until Back or Open.
 use super::*;
-use crate::features::desktop_agent::{HistoryBrowserEvent, HistoryTarget, OpenFailure};
+use crate::features::chat_session::{HistoryBrowserEvent, HistoryTarget};
+use crate::features::desktop_agent::OpenFailure;
 
 impl AgentBenchLauncher {
     /// `onOpenHistory`: the launcher tab itself, or a new launcher tab.

@@ -149,7 +149,7 @@ fn main() {
         file_bench::viewers::csv::bind_keys(cx);
         file_bench::viewers::pdf::bind_keys(cx);
         file_bench::host::bind_keys(cx);
-        features::desktop_agent::bind_keys(cx);
+        features::chat_session::bind_keys(cx);
         cx.set_menus(app::app_menus());
         let dimension = |key, default| {
             std::env::var(key)

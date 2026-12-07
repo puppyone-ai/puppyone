@@ -8,7 +8,11 @@ use crate::agent::contract::dto::{
     CatalogCoverage, RuntimeCatalogEntry, SessionDiscovery, SessionMetadata, SessionsPage,
 };
 use crate::agent::contract::protocol::{ListSessions, RuntimeQuery};
-use crate::features::desktop_agent::domain::agent_backend_routing::list_enabled_agent_runtimes;
+use crate::features::chat_session::{
+    ConversationHistorySource, ConversationHistoryState, NativeScanContinuation,
+    list_enabled_agent_runtimes,
+};
+use crate::wake::Wake;
 use futures_util::future::{LocalBoxFuture, join, join_all};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,47 +21,6 @@ pub const HISTORY_PAGE_SIZE: u64 = 20;
 pub const AGENT_HISTORY_CATALOG_TIMEOUT_MS: u64 = 8_000;
 pub const AGENT_HISTORY_RUNTIME_TIMEOUT_MS: u64 = 8_000;
 pub const AGENT_HISTORY_SOURCE_TIMEOUT_MS: u64 = 20_000;
-
-/// `NativeScanContinuation`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NativeScanContinuation {
-    pub cursor: String,
-    pub scan_id: String,
-}
-
-/// `ConversationHistoryState`. Records keep their insertion order.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ConversationHistoryState {
-    pub sessions: Vec<SessionMetadata>,
-    pub runtimes: Vec<RuntimeCatalogEntry>,
-    pub loading: bool,
-    pub loaded: bool,
-    pub refreshing: bool,
-    pub loading_more: bool,
-    pub next_cursors: Vec<(String, NativeScanContinuation)>,
-    pub catalog_next_cursor: Option<String>,
-    pub sources: Vec<(String, SessionDiscovery)>,
-    pub catalog_coverage: Option<CatalogCoverage>,
-    pub error: Option<String>,
-}
-
-impl ConversationHistoryState {
-    /// `state.nextCursors[runtimeId]`.
-    #[cfg(test)]
-    pub fn next_cursor(&self, runtime_id: &str) -> Option<&NativeScanContinuation> {
-        self.next_cursors
-            .iter()
-            .find(|(id, _)| id == runtime_id)
-            .map(|(_, c)| c)
-    }
-    /// `state.sources[runtimeId]`.
-    pub fn source(&self, runtime_id: &str) -> Option<&SessionDiscovery> {
-        self.sources
-            .iter()
-            .find(|(id, _)| id == runtime_id)
-            .map(|(_, s)| s)
-    }
-}
 
 /// `Partial<ConversationHistoryState>`.
 #[derive(Default)]
@@ -810,5 +773,23 @@ impl Inner {
                 ..Default::default()
             });
         }
+    }
+}
+
+impl ConversationHistorySource for ConversationHistoryController {
+    fn snapshot(&self) -> ConversationHistoryState {
+        self.get_snapshot()
+    }
+    fn activate(&self) {
+        ConversationHistoryController::activate(self)
+    }
+    fn refresh(&self) {
+        drop(ConversationHistoryController::refresh(self))
+    }
+    fn load_more(&self) {
+        drop(ConversationHistoryController::load_more(self))
+    }
+    fn watch(&self, wake: Wake) -> Box<dyn FnOnce()> {
+        Box::new(self.subscribe(Rc::new(move || wake.notify())))
     }
 }

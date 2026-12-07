@@ -4,10 +4,9 @@ use super::session_feed::{settle, wait_for};
 use super::support::{Deferred, assert_match};
 use crate::agent::agent_error::AgentError;
 use crate::agent::application::tests::harness::run;
+use crate::features::chat_session::NativeScanContinuation;
 use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-use crate::features::desktop_agent::application::conversation_history_controller::{
-    ConversationHistoryController, NativeScanContinuation,
-};
+use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
 use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
 use crate::features::desktop_agent::fixtures::JsonAnswer as ClientFuture;
 use serde_json::{Value, json};

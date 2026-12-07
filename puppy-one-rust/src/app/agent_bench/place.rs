@@ -874,7 +874,7 @@ impl AgentBenchLauncher {
             )
         };
 
-        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let a = crate::features::chat_session::AgentTheme::new(&t);
         let computer_key = active_cloud_id.as_deref().unwrap_or("local");
         let active_identity = if hosted {
             &active_cloud_identity

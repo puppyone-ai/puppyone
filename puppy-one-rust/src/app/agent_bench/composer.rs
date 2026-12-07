@@ -4,11 +4,11 @@ use super::*;
 use crate::features::chat_session::{
     PrimaryActionState, VisibilityToggle, composer_primary_button,
 };
-use crate::features::desktop_agent::AgentTheme;
-use crate::features::desktop_agent::session_menu::{
+use crate::features::chat_session::AgentTheme;
+use crate::features::chat_session::{session_menu::{
     COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, loading_session_trigger,
     session_trigger,
-};
+}};
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;

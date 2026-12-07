@@ -1420,7 +1420,7 @@ impl Shell {
             }
             AgentBenchEvent::OpenAccount => self.open_settings(Page::Account, window, cx),
             AgentBenchEvent::OpenAgentFile { root, path } => {
-                let clean = crate::features::desktop_agent::strip_file_line_anchor(path);
+                let clean = crate::features::chat_session::strip_file_line_anchor(path);
                 if let Some(project_id) =
                     crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                 {

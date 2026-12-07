@@ -1,6 +1,6 @@
 //! Unified status, readiness, error, and diagnostics cards rendered by
 //! [`super::UnifiedChatConversation`] across Local, Remote, and Cloud sessions.
-use crate::features::desktop_agent::AgentTheme;
+use crate::features::chat_session::AgentTheme;
 use crate::localization::t;
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;

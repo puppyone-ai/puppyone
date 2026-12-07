@@ -13,13 +13,8 @@ use super::presentation::AgentChatTabPresentation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::dto::Model;
 use crate::agent::contract::protocol::ApprovalDecision;
-use crate::features::desktop_agent::{
-    AgentChatRuntime, AgentChatViewModel, AgentControllerPhase, AgentControllerState, AgentRouting,
-    AgentSessionControlId, AgentSessionController, AgentSessionPreparation, ChatPolicy,
-    ComposerEvent, ComposerInput, DockEvent, DocksInput, ReplicaStatus, SeededSubmission,
-    TranscriptInput, WorkspaceMediaSource, can_submit, chat_view_model, derive_agent_chat_runtime,
-    pending_preferences,
-};
+use crate::features::chat_session::{AgentChatRuntime, AgentChatViewModel, AgentRouting, AgentSessionControlId, ChatPolicy, ComposerEvent, ComposerInput, DockEvent, DocksInput, SeededSubmission, TranscriptInput, WorkspaceMediaSource, can_submit, chat_view_model, derive_agent_chat_runtime, pending_preferences};
+use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentSessionController, AgentSessionPreparation, ReplicaStatus};
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference};
 use gpui::{Context, SharedString, Task, Window};
 use std::path::PathBuf;

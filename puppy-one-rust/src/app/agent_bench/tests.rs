@@ -1,5 +1,5 @@
 use super::*;
-use crate::features::desktop_agent::{AgentChatHistoryPayload, HistoryBrowserEvent, HistoryTarget};
+use crate::features::chat_session::{AgentChatHistoryPayload, HistoryBrowserEvent, HistoryTarget};
 use core::prelude::v1::test;
 use gpui::{TestAppContext, VisualTestContext};
 use std::path::Path;
@@ -129,7 +129,7 @@ fn a_hosted_location_offers_its_agent_only(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn allowing_history_records_permission_and_enables_its_browser_once(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{ConversationHistorySource, ConversationHistoryState};
+    use crate::features::chat_session::{ConversationHistorySource, ConversationHistoryState};
     use std::cell::Cell;
     struct Source(Rc<Cell<usize>>);
     impl ConversationHistorySource for Source {
@@ -1613,7 +1613,7 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
     cx: &mut TestAppContext,
 ) {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
-    use crate::features::desktop_agent::{SeededAttachment, SeededPromptSegment};
+    use crate::features::chat_session::{SeededAttachment, SeededPromptSegment};
     use crate::ui::resource_drag::ResourceDrag;
 
     crate::localization::set_current("en");
@@ -1811,7 +1811,7 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
 #[gpui::test]
 fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut TestAppContext) {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
-    use crate::features::desktop_agent::SeededAttachment;
+    use crate::features::chat_session::SeededAttachment;
     use crate::ui::form_input::PastedFiles;
     use gpui::{ExternalPaths, FileDropEvent, Image, ImageFormat};
 

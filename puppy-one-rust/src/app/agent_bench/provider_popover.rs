@@ -4,7 +4,7 @@
 //! menu. Opening the Agent in a terminal is the first screen's own switch.
 use super::*;
 use crate::features::cloud::{cloud_session_menu, cloud_trigger_summary, global_personal_agent};
-use crate::features::desktop_agent::session_menu::{self, AgentChoice, SessionMenu};
+use crate::features::chat_session::{session_menu::{self, AgentChoice, SessionMenu}};
 use crate::localization::t as tr;
 use std::rc::Rc;
 

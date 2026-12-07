@@ -3,11 +3,8 @@
 //! [`SeededSubmission`] auto-submit) for [`UnifiedChatConversation`].
 use super::super::conversation::UnifiedChatConversation;
 use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceStatus};
-use crate::features::desktop_agent::{
-    AgentControllerPhase, AgentFile, AgentFileSource, SeededAttachment, SeededPromptSegment,
-    SeededSubmission, agent_prompt_mention_text, can_submit, create_agent_file_visual_preview,
-    is_agent_media_reference, mime_for,
-};
+use crate::features::chat_session::{SeededAttachment, SeededPromptSegment, SeededSubmission, agent_prompt_mention_text, can_submit, is_agent_media_reference, mime_for};
+use crate::features::desktop_agent::{AgentControllerPhase, AgentFile, AgentFileSource, create_agent_file_visual_preview};
 use crate::localization::{t, tf};
 use crate::ui::form_input::PastedFiles;
 use crate::ui::resource_drag::ResourceDrag;

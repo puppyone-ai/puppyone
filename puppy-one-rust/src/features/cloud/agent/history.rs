@@ -4,7 +4,7 @@ use super::byo_store;
 use super::{Hub, LABEL};
 use crate::agent::contract::dto::{RuntimeDescriptor, SessionDiscovery, SessionMetadata};
 use crate::features::cloud::personal_agent::{cli_icon_key, cli_label};
-use crate::features::desktop_agent::{ConversationHistorySource, ConversationHistoryState};
+use crate::features::chat_session::{ConversationHistorySource, ConversationHistoryState};
 use crate::localization::t as tr;
 use crate::wake::Wake;
 use std::sync::Arc;

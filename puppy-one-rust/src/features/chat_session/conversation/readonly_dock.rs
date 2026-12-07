@@ -2,7 +2,7 @@
 //! [`super::ChatSessionShell`] when viewing a teammate's task on a shared Team
 //! Cloud Computer, offering two explicit actions: fork into a new task or take
 //! over ownership.
-use crate::features::desktop_agent::{AgentTheme, ButtonTone, agent_button};
+use crate::features::chat_session::{AgentTheme, ButtonTone, agent_button};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;

@@ -1,0 +1,26 @@
+//! Pure, GPUI-free presentation domain for unified chat sessions.
+//!
+//! All modules here are pure Rust over `po-contracts` DTOs and state snapshots —
+//! zero GPUI dependencies, zero OS I/O, zero concrete provider branching.
+pub mod activity_presentation;
+pub mod backend_routing;
+pub mod chat_policy;
+pub mod command_summary;
+pub mod degraded_recovery;
+pub mod error_presentation;
+pub mod history_presentation;
+pub mod history_source;
+pub mod history_target;
+pub mod markdown_policy;
+pub mod panel_presentation;
+pub mod prompt_mentions;
+pub mod seeded;
+pub mod session_controls;
+pub mod stream_presentation;
+pub mod tool_evidence;
+pub mod turn_timeline;
+pub mod ui_state;
+pub mod view_model;
+
+#[cfg(test)]
+mod tests;

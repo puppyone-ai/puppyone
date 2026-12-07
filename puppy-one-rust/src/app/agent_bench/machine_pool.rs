@@ -15,7 +15,7 @@
 //!    `Hub` in place via `attach_workbench` with zero tab teardown.
 use crate::agent::contract::dto::SessionMetadata;
 use crate::features::cloud::{HostedChats, Hub};
-use crate::features::desktop_agent::HistoryBrowser;
+use crate::features::chat_session::HistoryBrowser;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
 use gpui::{App, Entity, Window};

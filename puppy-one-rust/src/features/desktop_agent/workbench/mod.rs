@@ -4,6 +4,8 @@
 mod chats;
 #[cfg(feature = "dev-capture")]
 mod lab;
+#[cfg(test)]
+mod tests;
 
 pub use chats::{AgentChats, OpenFailure};
 #[cfg(feature = "dev-capture")]

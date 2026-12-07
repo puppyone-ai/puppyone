@@ -23,10 +23,7 @@ use crate::agent::host::remote_byo::{
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::features::cloud::agent::hosted_installation;
 use crate::features::cloud::clients::personal_agent_client;
-use crate::features::desktop_agent::{
-    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
-    session_menu::{self, AgentChoice, SessionMenu, SessionMenuNotice},
-};
+use crate::features::chat_session::{AgentSessionControl, AgentSessionControlId, AgentSessionControlOption, session_menu::{self, AgentChoice, SessionMenu, SessionMenuNotice}};
 use crate::localization::{Arg, t, tf};
 use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::personal_agent::{
@@ -2115,7 +2112,7 @@ pub fn cloud_pinned_byo_trigger_summary(
             Some(t("cloud.personalAgent.signInChip").to_owned())
         } else {
             saved_effort.map(|e| {
-                crate::features::desktop_agent::effort_label(reasoning_effort_as_str(e))
+                crate::features::chat_session::effort_label(reasoning_effort_as_str(e))
             })
         };
         let label = saved_model
@@ -2131,7 +2128,7 @@ pub fn cloud_pinned_byo_trigger_summary(
         .map(session_menu::clean_model_label)
         .unwrap_or_else(|| fallback.to_owned());
     let effort = saved_effort
-        .map(|e| crate::features::desktop_agent::effort_label(reasoning_effort_as_str(e)));
+        .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)));
     (icon, label, effort)
 }
 

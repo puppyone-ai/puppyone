@@ -12,7 +12,7 @@ use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
 use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
-use crate::features::desktop_agent::{HistoryBrowser, WorkspaceMediaSource};
+use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
 use crate::wake::Wake;
 use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{

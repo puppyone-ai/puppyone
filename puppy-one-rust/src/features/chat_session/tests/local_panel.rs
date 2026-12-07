@@ -116,10 +116,7 @@ fn a_seeded_prompt_sends_once_when_ready_and_otherwise_stays_a_draft(cx: &mut Te
 /// reconnecting status before escalation`.
 #[gpui::test]
 fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{
-        AgentDisplayRecovery, AgentDisplayRecoveryCause as Cause,
-        AgentDisplayRecoveryPolicy as Policy, AgentDisplayRecoveryStage as Stage, StatePatch,
-    };
+    use crate::features::desktop_agent::{AgentDisplayRecovery, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy, AgentDisplayRecoveryStage as Stage, StatePatch};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -198,9 +195,7 @@ fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestA
 /// Reconnect.
 #[gpui::test]
 fn a_failed_preparation_needs_attention_and_an_exit_offers_reconnect(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{
-        AgentControllerPhase, StatePatch,
-    };
+    use crate::features::desktop_agent::{AgentControllerPhase, StatePatch};
     use crate::features::desktop_agent::create_agent_error;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
@@ -342,7 +337,7 @@ fn a_discovery_failure_stays_visible_and_prepares_nothing(cx: &mut TestAppContex
 /// runs it once.
 #[gpui::test]
 fn first_use_compute_keeps_the_draft_until_the_next_send(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{ComputeSnapshot, ManagedCompute};
+    use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
     use std::{cell::Cell, collections::HashMap, rc::Rc};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
@@ -466,9 +461,7 @@ fn an_unsent_draft_keeps_the_empty_chat(cx: &mut TestAppContext) {
 /// goes.
 #[gpui::test]
 fn startup_is_one_centered_loader_until_the_runtime_is_ready(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{
-        AgentControllerPhase, StatePatch,
-    };
+    use crate::features::desktop_agent::{AgentControllerPhase, StatePatch};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -498,7 +491,7 @@ fn startup_is_one_centered_loader_until_the_runtime_is_ready(cx: &mut TestAppCon
 #[gpui::test]
 fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppContext) {
     use UnifiedChatEvent;
-    use crate::features::desktop_agent::{ComputeSnapshot, ManagedCompute};
+    use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
     use std::{cell::Cell, cell::RefCell, rc::Rc};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
@@ -601,7 +594,7 @@ fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppCo
 /// first send attempt`, with the app's wallet behind the prompt.
 #[gpui::test]
 fn the_access_prompt_signs_in_retries_with_progress_and_offers_the_trial(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::ComputeSnapshot;
+    use crate::features::chat_session::ComputeSnapshot;
     use crate::features::model_connections::compute_support::{hold, world};
     use gpui_kit::test::TestQueryExt as _;
     use std::{cell::Cell, rc::Rc};
@@ -1199,25 +1192,25 @@ fn seeded_launcher_submission_stages_references_and_preserves_mentions(cx: &mut 
     let asked = slot.borrow().clone().unwrap();
     draw(cx);
 
-    let submission = crate::features::desktop_agent::SeededSubmission {
+    let submission = crate::features::chat_session::SeededSubmission {
         text: "Review @notes.md and @spec.txt".into(),
         segments: vec![
-            crate::features::desktop_agent::SeededPromptSegment::Text("Review ".into()),
-            crate::features::desktop_agent::SeededPromptSegment::Mention(0),
-            crate::features::desktop_agent::SeededPromptSegment::Text(" and ".into()),
-            crate::features::desktop_agent::SeededPromptSegment::Mention(1),
+            crate::features::chat_session::SeededPromptSegment::Text("Review ".into()),
+            crate::features::chat_session::SeededPromptSegment::Mention(0),
+            crate::features::chat_session::SeededPromptSegment::Text(" and ".into()),
+            crate::features::chat_session::SeededPromptSegment::Mention(1),
         ],
         attachments: vec![
-            crate::features::desktop_agent::SeededAttachment::WorkspacePath {
+            crate::features::chat_session::SeededAttachment::WorkspacePath {
                 path: ws_file,
                 relative_path: "notes.md".into(),
             },
-            crate::features::desktop_agent::SeededAttachment::ExternalFile {
+            crate::features::chat_session::SeededAttachment::ExternalFile {
                 path: ext_file,
                 display_name: "spec.txt".into(),
                 mime: "text/plain".into(),
             },
-            crate::features::desktop_agent::SeededAttachment::PastedImage {
+            crate::features::chat_session::SeededAttachment::PastedImage {
                 name: "pasted-image-1.png".into(),
                 mime: "image/png".into(),
                 bytes: std::sync::Arc::new(vec![1, 2, 3, 4]),

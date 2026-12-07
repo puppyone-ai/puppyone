@@ -30,7 +30,7 @@ impl ContextDrawer {
 
         let t = cx.palette();
         let ty = theme::ty();
-        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let a = crate::features::chat_session::AgentTheme::new(&t);
         let zebra = theme::alpha(t.hover, if t.dark { 0.42 } else { 0.58 });
         let screen = self.context.cloud_screen.read(cx);
         let screen_plan_required = computer.hosted && screen.screen_plan_required();

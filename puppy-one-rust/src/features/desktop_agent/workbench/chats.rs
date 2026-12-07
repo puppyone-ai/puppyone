@@ -5,7 +5,11 @@
 use crate::agent::contract::dto::RuntimeInspection;
 use crate::agent::contract::protocol::RuntimeQuery;
 use crate::agent::host::agent_host::AgentHostHandle;
-use crate::features::chat_session::{CommitCloseFn, UnifiedChatConversation, UnifiedChatItem};
+use crate::features::chat_session::{
+    AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
+    HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
+    UnifiedChatItem, parse_agent_chat_history_target,
+};
 use crate::features::desktop_agent::application::agent_client_port::{
     AgentClient as _, AgentClientPort,
 };
@@ -13,18 +17,11 @@ use crate::features::desktop_agent::application::agent_controller_registry::Agen
 use crate::features::desktop_agent::application::agent_controller_state::AgentControllerPhase;
 use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
 use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
-use crate::features::desktop_agent::application::conversation_history_source::ConversationHistorySource;
 use crate::features::desktop_agent::application::ui_runtime::UiRuntime;
-use crate::features::desktop_agent::domain::agent_chat_history_target::{
-    AuxiliaryWorkbenchHistoryTarget, parse_agent_chat_history_target,
-};
 use crate::features::desktop_agent::infrastructure::host::{
     agent_host_client::AgentHostClient, agent_host_global::agent_host,
     project_agent_client::create_project_agent_client_provider, window_runtime::WindowUiRuntime,
 };
-use crate::features::desktop_agent::ui::agent_conversation_history::HistoryBrowser;
-use crate::features::desktop_agent::ui::chat_policy::AgentRouting;
-use crate::features::desktop_agent::ui::seeded::SeededSubmission;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::settings::AgentRoutingPreferences;
 use crate::features::settings::PreferencesStore;

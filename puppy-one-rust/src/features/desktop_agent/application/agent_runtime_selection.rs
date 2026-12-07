@@ -3,7 +3,7 @@ use super::agent_controller_state::{
     AgentControllerPhase, AgentControllerState, AgentSessionPreparation, StatePatch,
 };
 use crate::agent::contract::dto::AgentProjection;
-use crate::features::desktop_agent::domain::agent_backend_routing::list_agent_runtimes;
+use crate::features::chat_session::list_agent_runtimes;
 
 /// `AgentRuntimeSwitchPlan`.
 #[derive(Debug)]

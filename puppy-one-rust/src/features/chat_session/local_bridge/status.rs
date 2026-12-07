@@ -6,11 +6,8 @@ use super::super::conversation::{
     DiagnosticsBlock, StatusCard, StatusTone, UnifiedChatConversation, reconnecting_notice,
 };
 use crate::agent::contract::dto::TurnRecovery;
-use crate::features::desktop_agent::{
-    AgentChatViewModel, AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy,
-    AgentDisplayRecoveryStage, AgentTheme, ButtonTone, agent_button, present_agent_error,
-    present_runtime_readiness,
-};
+use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness};
+use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;

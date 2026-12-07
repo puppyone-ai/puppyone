@@ -11,9 +11,8 @@ use crate::agent::contract::dto::{
     RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::{ComputeWakeState, DurableRunState};
-use crate::features::desktop_agent::{
-    AgentChatViewModel, AgentControllerPhase, AgentControllerState, ReplicaStatus,
-};
+use crate::features::chat_session::AgentChatViewModel;
+use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, ReplicaStatus};
 use crate::localization::t;
 use gpui::{AnyElement, IntoElement as _};
 

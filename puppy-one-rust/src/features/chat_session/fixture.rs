@@ -13,10 +13,8 @@ use crate::agent::domain::transcript::display_projection::ProjectionOptions;
 use crate::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
-use crate::features::desktop_agent::{
-    AgentClientPort, AgentSessionControlId, AgentSessionController, Cleanup, DisplayDraft,
-    JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime,
-};
+use crate::features::chat_session::AgentSessionControlId;
+use crate::features::desktop_agent::{AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;

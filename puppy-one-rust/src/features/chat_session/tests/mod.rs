@@ -13,9 +13,8 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::cloud::CloudAgentSessionPort;
-use crate::features::desktop_agent::{
-    LocalAgentSessionPort, LocalSessionBackend, LocalTurnPayload, WorkspaceMediaSource,
-};
+use crate::features::chat_session::WorkspaceMediaSource;
+use crate::features::desktop_agent::{LocalAgentSessionPort, LocalSessionBackend, LocalTurnPayload};
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{

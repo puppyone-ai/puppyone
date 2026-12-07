@@ -32,12 +32,8 @@ use crate::agent::contract::session_port::{
     AgentSessionPort, InlineAttachment, InputPart, SessionClosePolicy,
 };
 use crate::features::agent_bench::CloseDecision;
-use crate::features::desktop_agent::{
-    AgentChatViewModel, AgentControllerState, AgentSessionControlId, ComposerInput, ComposerView,
-    CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView,
-    SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource,
-    can_submit, default_chat_view_model,
-};
+use crate::features::chat_session::{AgentChatViewModel, AgentSessionControlId, ComposerInput, ComposerView, CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView, SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, can_submit, default_chat_view_model};
+use crate::features::desktop_agent::AgentControllerState;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;

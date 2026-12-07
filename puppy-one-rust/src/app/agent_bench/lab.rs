@@ -6,7 +6,8 @@ use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::agent_bench::LabTabs;
 use crate::features::chat_session::UnifiedChatItem;
-use crate::features::desktop_agent::{HistoryBrowserEvent, lab_history_browser};
+use crate::features::chat_session::HistoryBrowserEvent;
+use crate::features::desktop_agent::lab_history_browser;
 use crate::features::terminal::TerminalView;
 
 impl AgentBenchLauncher {

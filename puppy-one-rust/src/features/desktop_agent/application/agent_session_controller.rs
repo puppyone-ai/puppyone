@@ -39,13 +39,14 @@ use crate::agent::contract::protocol::{
     AgentOperation, ApprovalDecision, CloseSession, CommandPreconditions, CreateSession,
     InterruptTurn, OpenSession, ResolveApproval, ResolveQuestion, ResumeSession, RuntimeQuery,
 };
+use crate::features::chat_session::QuestionResolution;
+#[cfg(test)]
+use crate::features::chat_session::AgentViewportGeometry;
 use crate::features::desktop_agent::domain::agent_provider_routing::{
     agent_provider_id_for_model, agent_provider_id_for_selection, choose_agent_model,
     choose_agent_provider,
 };
 use crate::features::desktop_agent::domain::agent_session_open_error::agent_session_open_error;
-#[cfg(test)]
-use crate::features::desktop_agent::domain::agent_ui_state::AgentViewportGeometry;
 use crate::features::session_transport::{ManagedOperationScope, wait_for_scoped_operation};
 use futures_util::FutureExt;
 use futures_util::future::LocalBoxFuture;
@@ -2102,11 +2103,4 @@ pub fn command_preconditions(state: &AgentControllerState) -> CommandPreconditio
 enum Interaction {
     Approval(ApprovalDecision),
     Question(QuestionResolution),
-}
-
-/// `resolveQuestion(resolution)`'s resolution.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct QuestionResolution {
-    pub answers: Option<Vec<Vec<String>>>,
-    pub rejected: Option<bool>,
 }

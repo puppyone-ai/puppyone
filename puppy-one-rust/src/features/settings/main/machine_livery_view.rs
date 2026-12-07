@@ -62,7 +62,7 @@ impl SettingsWorkspaceSurface {
     ) -> AnyElement {
         let ui = &theme::ty().ui;
         let meta = ui.meta;
-        let a = crate::features::desktop_agent::AgentTheme::new(&t);
+        let a = crate::features::chat_session::AgentTheme::new(&t);
         let expanded = self.computer_page.banner_expanded;
         let resolved_banner = identity.resolved_banner(project_key, true);
         let default_seed = resolve_machine_livery(project_key, None, None).seed;

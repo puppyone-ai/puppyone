@@ -5,9 +5,7 @@ use super::state::{StagedAttachment, StagedAttachmentKind, same_root, workspace_
 use super::*;
 use crate::agent::contract::reference_input::classify_agent_attachment;
 use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
-use crate::features::desktop_agent::{
-    AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, mention_chip, mime_for,
-};
+use crate::features::chat_session::{AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, mention_chip, mime_for};
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;

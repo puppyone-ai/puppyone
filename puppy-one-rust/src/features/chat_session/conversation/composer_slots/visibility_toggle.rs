@@ -2,8 +2,8 @@
 //! composer toolbar leading slot across BOTH the New Chat Launcher
 //! (`app/agent_bench/composer.rs`) and empty Team Cloud conversations
 //! (`ComposerView`).
-use crate::features::desktop_agent::AgentTheme;
-use crate::features::desktop_agent::session_menu::COMPOSER_ACTION;
+use crate::features::chat_session::AgentTheme;
+use crate::features::chat_session::session_menu::COMPOSER_ACTION;
 use crate::localization::t;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;

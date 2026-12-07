@@ -14,7 +14,7 @@ use crate::features::cloud::personal_agent::{
     cloud_session_menu, cloud_trigger_summary, global_personal_agent, reasoning_effort_from_str,
     try_selected_agent,
 };
-use crate::features::desktop_agent::{AgentSessionControlId, session_menu::session_trigger};
+use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
 use crate::localization::t;
 use crate::ui::{
     components::{Menu, PopoverMenu},

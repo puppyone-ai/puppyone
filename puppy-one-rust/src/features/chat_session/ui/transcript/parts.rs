@@ -1,0 +1,388 @@
+//! `TranscriptRow` and `AgentPartRenderer`: row wrapper, entrance motion, and
+//! part-kind dispatch (user & assistant messages live in sibling modules).
+use super::super::theme::AgentTheme;
+use super::super::elements::{
+    DisclosureFrame, MeasuredHeight, TIMELINE_LIVE_LANE_KEY_PREFIX, TurnTimelineProps,
+    live_lane_key, turn_timeline_row,
+};
+use super::turn_header::TURN_LIVE_KIND;
+use super::view::{
+    CONTENT_INSET, CONTENT_MAX, INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView,
+};
+use crate::agent::contract::dto::Part;
+use crate::features::chat_session::domain::activity_presentation::format_agent_duration;
+use crate::features::chat_session::domain::turn_timeline::{
+    TimelineLane, TurnTimelineInput, build_turn_timeline, format_timeline_duration,
+};
+use crate::localization::{Arg, t, tf};
+use crate::theme;
+use crate::ui::appearance::ActiveAppearance;
+use gpui::{prelude::*, *};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// `desktop-agent-part-in`'s duration.
+const ENTRANCE: std::time::Duration = std::time::Duration::from_millis(140);
+
+impl TranscriptModel {
+    pub(super) fn render_row(
+        &mut self,
+        index: usize,
+        weak: &WeakEntity<TranscriptView>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        #[cfg(test)]
+        self.render_row_calls
+            .set(self.render_row_calls.get().saturating_add(1));
+        let palette = cx.palette();
+        let a = AgentTheme::new(&palette);
+        let last = index + 1 == self.row_signatures.len();
+        let content_width =
+            (self.scroll.width() - 2. * INSET).clamp(0., CONTENT_MAX + 2. * CONTENT_INSET);
+        let row_id = self
+            .rows
+            .get(index)
+            .map_or_else(|| "live-tail".to_owned(), |row| row.row.id.clone());
+        let (body, entrance, gap) = match self.rows.get(index).cloned() {
+            Some(row) => {
+                let parts: Vec<Arc<Part>> = row
+                    .part_ids
+                    .iter()
+                    .filter_map(|id| self.parts.get(id).cloned())
+                    .collect();
+                let entrance = self.entrance(&row.row.id, &parts, window);
+                let body = if row.row.kind == TURN_LIVE_KIND {
+                    self.render_turn_timeline(
+                        &row.row.id,
+                        row.row.turn_id.as_deref(),
+                        None,
+                        false,
+                        true,
+                        weak,
+                        window,
+                        cx,
+                    )
+                } else {
+                    match parts.first() {
+                        None => div().into_any_element(),
+                        Some(_) if row.tool_group => {
+                            self.render_tool_group(index, &row.row.id, &parts, weak, window, cx)
+                        }
+                        Some(part) => self.render_part(
+                            index,
+                            &row.row.id,
+                            part,
+                            content_width,
+                            weak,
+                            window,
+                            cx,
+                        ),
+                    }
+                };
+                let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
+                let gap = if matches!(row.row.kind.as_str(), "user" | "assistant") {
+                    (raw_gap - 14.).max(4.)
+                } else {
+                    raw_gap
+                };
+                (body, entrance, gap)
+            }
+            None => (self.render_live_tail(weak, cx), None, 0.),
+        };
+        let tail_padding = if self.rows.get(index).is_none() {
+            8.
+        } else {
+            0.
+        };
+        let notice = (index == 0)
+            .then(|| self.render_history_notice(&self.input.projection, &a, weak))
+            .flatten();
+        let entering = format!("agent-row-entering:{row_id}");
+        let row_element = div()
+            .debug_selector(move || format!("agent-row:{row_id}"))
+            .w_full()
+            .min_w_0()
+            .pl(px(INSET))
+            .pr(px(INSET))
+            .when(index == 0, |d| d.pt(px(PAD_TOP)))
+            .children(notice)
+            .pb(px(gap + tail_padding + if last { PAD_BOTTOM } else { 0. }))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(px(CONTENT_MAX + 2. * CONTENT_INSET))
+                    .mx_auto()
+                    .when_some(entrance, |d, opacity| {
+                        d.opacity(opacity).debug_selector(move || entering)
+                    })
+                    .child(body),
+            )
+            .into_any_element();
+        self.selection.wrap_row(index, row_element)
+    }
+
+    /// `TranscriptRow`'s entrance: a row whose first part was never shown
+    /// (and is not the user's prompt or a turn summary) fades in once,
+    /// 140ms on `cubic-bezier(0.2, 0.75, 0.25, 1)`; its opacity while it does.
+    fn entrance(&mut self, row_id: &str, parts: &[Arc<Part>], window: &mut Window) -> Option<f32> {
+        let first = parts.first()?;
+        if !self.seen_parts.contains(&first.id)
+            && !matches!(first.kind.as_str(), "user" | "turn-summary")
+            && !self.reduce_motion
+        {
+            self.entering.insert(
+                row_id.to_owned(),
+                crate::ui::motion::Timeline::start(ENTRANCE),
+            );
+        }
+        self.seen_parts
+            .extend(parts.iter().map(|part| part.id.clone()));
+        let timeline = self.entering.get(row_id)?;
+        if timeline.finished() {
+            self.entering.remove(row_id);
+            return None;
+        }
+        window.request_animation_frame();
+        Some(crate::ui::motion::cubic_bezier(
+            0.2,
+            0.75,
+            0.25,
+            1.,
+            timeline.time(),
+        ))
+    }
+
+    /// `AgentPartRenderer`.
+    #[allow(clippy::too_many_arguments)]
+    fn render_part(
+        &mut self,
+        row_index: usize,
+        row_id: &str,
+        part: &Part,
+        content_width: f32,
+        weak: &WeakEntity<TranscriptView>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let palette = cx.palette();
+        let a = AgentTheme::new(&palette);
+        match part.kind.as_str() {
+            "user" => self.render_user_message(row_index, row_id, part, &a, palette, weak),
+            "assistant" => self.render_assistant_message(
+                row_index,
+                row_id,
+                part,
+                content_width,
+                weak,
+                window,
+                cx,
+            ),
+            "turn-summary" => self.render_turn_timeline(
+                row_id,
+                part.turn_id.as_deref(),
+                part.duration_ms,
+                part.completion_quality.as_deref() == Some("degraded"),
+                false,
+                weak,
+                window,
+                cx,
+            ),
+            "notification" | "usage" | "permission" | "question" => div().into_any_element(),
+            "unknown" => self.render_unregistered(part, &a),
+            kind if [
+                "reasoning",
+                "plan",
+                "tool",
+                "command",
+                "file-change",
+                "warning",
+                "error",
+                "system",
+            ]
+            .contains(&kind) =>
+            {
+                self.render_activity(row_index, row_id, part, false, false, weak, window, cx)
+            }
+            _ => self.render_unregistered(part, &a),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_turn_timeline(
+        &mut self,
+        row_id: &str,
+        turn_id: Option<&str>,
+        summary_duration_ms: Option<f64>,
+        degraded: bool,
+        live: bool,
+        weak: &WeakEntity<TranscriptView>,
+        window: &mut Window,
+        cx: &App,
+    ) -> AnyElement {
+        if live && !self.reduce_motion {
+            window.request_animation_frame();
+        }
+        let palette = cx.palette();
+        let a = AgentTheme::new(&palette);
+        let tid = turn_id.unwrap_or("");
+        let turn = self
+            .input
+            .projection
+            .turns
+            .iter()
+            .find(|t| t.id == tid)
+            .map(|t| &**t);
+        let turn_parts: Vec<Arc<Part>> = if tid.is_empty() {
+            Vec::new()
+        } else {
+            self.parts
+                .values()
+                .filter(|p| p.turn_id.as_deref() == Some(tid))
+                .cloned()
+                .collect()
+        };
+        let now_ms = live.then(|| crate::clock::now_ms() as f64);
+        let model = build_turn_timeline(TurnTimelineInput {
+            turn_id: tid,
+            turn,
+            summary_duration_ms,
+            degraded,
+            live,
+            now_ms,
+            parts: &turn_parts,
+        });
+        let header_duration = if live {
+            format_timeline_duration(model.total_ms)
+        } else {
+            format_agent_duration(summary_duration_ms.unwrap_or(model.total_ms))
+        };
+        let header_label = if live {
+            tf(
+                "agent.turn.workingFor",
+                &[("duration", Arg::Text(header_duration))],
+            )
+        } else if degraded {
+            tf(
+                "agent.recovery.degraded.turnSummary",
+                &[("duration", Arg::Text(header_duration))],
+            )
+        } else {
+            tf(
+                "agent.turn.workedFor",
+                &[("duration", Arg::Text(header_duration))],
+            )
+        };
+        let selector = format!("agent-turn-summary:{header_label}");
+        let expanded = self.open_turn_timelines.contains(row_id);
+        let table_mode = self.turn_timeline_table.contains(row_id);
+        let disclosure_key = format!("turn-timeline:{row_id}");
+        let disclosure = self.disclosures.frame(&disclosure_key, expanded);
+        let card_height = self.disclosures.height_slot(&disclosure_key);
+
+        let mut lane_disclosures: HashMap<TimelineLane, (DisclosureFrame, MeasuredHeight)> =
+            HashMap::new();
+        if live && expanded {
+            let tags: Vec<u8> = model.lanes.iter().map(|l| l.lane.tag()).collect();
+            if self.disclosures.observe_live_items(
+                row_id,
+                TIMELINE_LIVE_LANE_KEY_PREFIX,
+                &tags,
+                !self.reduce_motion,
+            ) {
+                window.request_animation_frame();
+            }
+            for lane in &model.lanes {
+                let key = live_lane_key(row_id, lane.lane.tag());
+                let frame = self.disclosures.frame(&key, true);
+                if frame.animating {
+                    let height = self.disclosures.height_slot(&key);
+                    lane_disclosures.insert(lane.lane, (frame, height));
+                }
+            }
+        }
+
+        let weak_expand = weak.clone();
+        let row_expand = row_id.to_owned();
+        let on_toggle_expand = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = weak_expand.update(cx, |s, cx| {
+                {
+                    let mut m = s.model.borrow_mut();
+                    let now_open = if m.open_turn_timelines.remove(&row_expand) {
+                        m.disclosures
+                            .reset_live_items(&row_expand, TIMELINE_LIVE_LANE_KEY_PREFIX);
+                        false
+                    } else {
+                        m.open_turn_timelines.insert(row_expand.clone());
+                        true
+                    };
+                    let animate = !m.reduce_motion;
+                    m.disclosures.set_target(
+                        format!("turn-timeline:{row_expand}"),
+                        &row_expand,
+                        now_open,
+                        animate,
+                    );
+                }
+                s.splice_row(&row_expand, cx);
+                cx.notify();
+            });
+        });
+
+        let weak_table = weak.clone();
+        let row_table = row_id.to_owned();
+        let on_toggle_table = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = weak_table.update(cx, |s, cx| {
+                {
+                    let mut m = s.model.borrow_mut();
+                    if !m.turn_timeline_table.remove(&row_table) {
+                        m.turn_timeline_table.insert(row_table.clone());
+                    }
+                }
+                s.splice_row(&row_table, cx);
+                cx.notify();
+            });
+        });
+
+        turn_timeline_row(
+            TurnTimelineProps {
+                row_id,
+                header_label,
+                selector,
+                model: &model,
+                expanded,
+                disclosure,
+                card_height,
+                lane_disclosures: &lane_disclosures,
+                table_mode,
+                on_toggle_expand,
+                on_toggle_table,
+            },
+            &a,
+        )
+    }
+
+    fn render_unregistered(&self, part: &Part, a: &AgentTheme) -> AnyElement {
+        let label = if part.event_type.is_some() {
+            Some(part.label.clone())
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| {
+                    t(&format!(
+                        "agent.part.{}",
+                        part.label_code.as_deref().unwrap_or("unsupported-event")
+                    ))
+                    .into()
+                })
+        } else {
+            t("agent.part.update").into()
+        };
+        div()
+            .px(px(CONTENT_INSET))
+            .text_size(px(theme::ty().left.meta))
+            .text_color(a.text_subtle)
+            .child(label)
+            .into_any_element()
+    }
+}

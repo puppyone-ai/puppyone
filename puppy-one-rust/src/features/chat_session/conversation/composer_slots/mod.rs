@@ -4,8 +4,8 @@ mod visibility_toggle;
 
 pub use visibility_toggle::VisibilityToggle;
 
-use crate::features::desktop_agent::AgentTheme;
-use crate::features::desktop_agent::session_menu::{COMPOSER_ACTION, composer_action_well};
+use crate::features::chat_session::AgentTheme;
+use crate::features::chat_session::{session_menu::{COMPOSER_ACTION, composer_action_well}};
 use crate::theme::{self, metric};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;

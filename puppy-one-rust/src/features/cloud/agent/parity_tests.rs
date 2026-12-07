@@ -19,7 +19,7 @@ use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedSessionController, UnifiedSessionState,
     apply_capabilities_to_view_model, controller_state_from_snapshot,
 };
-use crate::features::desktop_agent::{ConversationHistorySource, default_chat_view_model};
+use crate::features::chat_session::{ConversationHistorySource, default_chat_view_model};
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{Client, Error, Event, Run, RunSnapshot, Session, Transport};
 use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};

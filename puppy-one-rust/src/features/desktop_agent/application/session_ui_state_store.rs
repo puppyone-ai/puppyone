@@ -1,7 +1,7 @@
 //! `application/SessionUiStateStore.ts`: Renderer-only ephemeral state
 //! keyed by application session id.
 use crate::agent::contract::dto::PromptMention;
-use crate::features::desktop_agent::domain::agent_ui_state::AgentViewportGeometry;
+use crate::features::chat_session::AgentViewportGeometry;
 
 /// `SessionUiState`.
 #[derive(Clone, Debug, PartialEq)]

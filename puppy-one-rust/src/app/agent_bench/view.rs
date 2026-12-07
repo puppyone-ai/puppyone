@@ -3,9 +3,7 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::desktop_agent::{
-    AgentTheme, create_agent_chat_history_target, format_history_date,
-};
+use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
 use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -16,12 +14,12 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 /// Horizontal gutter around the centered L1 launcher stage: the chat's.
-const STAGE_GUTTER: f32 = crate::features::desktop_agent::CHAT_GUTTER;
+const STAGE_GUTTER: f32 = crate::features::chat_session::CHAT_GUTTER;
 
 /// The first screen's prompt column: the conversation column
-/// ([`crate::features::desktop_agent::CHAT_COLUMN_MAX`]), so the composer
+/// ([`crate::features::chat_session::CHAT_COLUMN_MAX`]), so the composer
 /// keeps its width once the conversation starts.
-pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::desktop_agent::CHAT_COLUMN_MAX;
+pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::chat_session::CHAT_COLUMN_MAX;
 
 /// Discovery feedback appears only after 200ms (`useDelayedDiscoveryFeedback`).
 const FEEDBACK_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
@@ -369,7 +367,7 @@ impl AgentBenchLauncher {
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(crate::features::desktop_agent::CHAT_COLUMN_MAX))
+                        .max_w(px(crate::features::chat_session::CHAT_COLUMN_MAX))
                         .items_center()
                         .justify_between()
                         .pt(px(8.))
