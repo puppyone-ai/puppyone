@@ -21,9 +21,9 @@ use crate::workspace::hosts::{
         StatusTransport, report_session_snapshot, report_session_status,
     },
 };
-use gpui::{App, Global};
+use gpui::{App, AppContext, Context, Entity, Global};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
     time::Duration,
@@ -38,33 +38,92 @@ enum ReporterTrigger {
     ForceSnapshot,
 }
 
-/// Thread-safe record of local session IDs initiated by another computer via
-/// the Window Channel 1 bridge (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`).
+/// Summary of a local session initiated by another computer via Channel 1
+/// (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`), surfaced in Machine A's
+/// sidebar without stealing focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalRemoteSessionInfo {
+    pub session_id: String,
+    pub workspace_root: PathBuf,
+    pub state: RemoteSessionState,
+    pub occurred_at: String,
+}
+
+/// Thread-safe record of local sessions initiated by another computer via the
+/// Window Channel 1 bridge (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`).
 #[derive(Clone, Default)]
 pub struct RemoteSessionTracker {
-    ids: Arc<RwLock<HashSet<String>>>,
+    sessions: Arc<RwLock<HashMap<String, LocalRemoteSessionInfo>>>,
 }
 
 impl RemoteSessionTracker {
-    pub fn record(&self, session_id: &str) {
-        if let Ok(mut set) = self.ids.write() {
-            set.insert(session_id.to_owned());
+    pub fn record_observation(&self, obs: &SessionStatusObservation) {
+        if let Ok(mut map) = self.sessions.write() {
+            map.insert(
+                obs.session_id.clone(),
+                LocalRemoteSessionInfo {
+                    session_id: obs.session_id.clone(),
+                    workspace_root: PathBuf::from(&obs.workspace_root),
+                    state: to_remote_state(obs.state),
+                    occurred_at: obs.occurred_at.clone(),
+                },
+            );
         }
     }
 
     pub fn contains(&self, session_id: &str) -> bool {
-        self.ids
+        self.sessions
             .read()
-            .map(|set| set.contains(session_id))
+            .map(|map| map.contains_key(session_id))
             .unwrap_or(false)
     }
 
     pub fn snapshot(&self) -> HashSet<String> {
-        self.ids
+        self.sessions
             .read()
-            .map(|set| set.clone())
+            .map(|map| map.keys().cloned().collect())
             .unwrap_or_default()
     }
+
+    pub fn list(&self) -> Vec<LocalRemoteSessionInfo> {
+        self.sessions
+            .read()
+            .map(|map| map.values().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Observable GPUI entity notifying Machine A's sidebar whenever another
+/// computer initiates or updates a local session on this machine.
+pub struct LocalRemoteSessions {
+    sessions: Vec<LocalRemoteSessionInfo>,
+}
+
+impl LocalRemoteSessions {
+    pub fn sessions(&self) -> &[LocalRemoteSessionInfo] {
+        &self.sessions
+    }
+
+    fn replace(&mut self, next: Vec<LocalRemoteSessionInfo>, cx: &mut Context<Self>) {
+        if self.sessions != next {
+            self.sessions = next;
+            cx.notify();
+        }
+    }
+}
+
+struct LocalRemoteSessionsGlobal(Entity<LocalRemoteSessions>);
+impl Global for LocalRemoteSessionsGlobal {}
+
+pub fn local_remote_sessions(cx: &mut App) -> Entity<LocalRemoteSessions> {
+    if let Some(existing) = cx.try_global::<LocalRemoteSessionsGlobal>() {
+        return existing.0.clone();
+    }
+    let entity = cx.new(|_| LocalRemoteSessions {
+        sessions: Vec::new(),
+    });
+    cx.set_global(LocalRemoteSessionsGlobal(entity.clone()));
+    entity
 }
 
 struct BrokerStatusTransport {
@@ -151,6 +210,14 @@ pub fn start_window_status_reporter(
     let remote_sessions = RemoteSessionTracker::default();
     let (trigger_tx, mut trigger_rx) = mpsc::unbounded_channel::<ReporterTrigger>();
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let (remote_ui_tx, remote_ui_rx) = async_channel::unbounded::<Vec<LocalRemoteSessionInfo>>();
+    let remote_ui_entity = local_remote_sessions(cx);
+    cx.spawn(async move |cx| {
+        while let Ok(list) = remote_ui_rx.recv().await {
+            let _ = remote_ui_entity.update(cx, |s, cx| s.replace(list, cx));
+        }
+    })
+    .detach();
 
     let mut obs_rx = handle.subscribe_session_statuses();
     let mut scope_rx = scope.subscribe();
@@ -170,35 +237,46 @@ pub fn start_window_status_reporter(
         let mut retry_tick = tokio::time::interval(Duration::from_secs(5));
         retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        let run_full_snapshot = |handle: AgentHostHandle,
-                                 scope: SharedAgentScope,
-                                 core: Arc<Mutex<StatusReporterCore>>,
-                                 transport: Arc<BrokerStatusTransport>,
-                                 remote: RemoteSessionTracker| async move {
-            let Some(device_id) = scope.device_id() else {
-                return;
-            };
-            if transport.account.lock().unwrap().is_none() {
-                return;
-            }
-            let raw = handle.snapshot_session_statuses().await;
-            for obs in &raw {
-                if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
-                    remote.record(&obs.session_id);
+        let run_full_snapshot = {
+            let remote_ui_tx_snap = remote_ui_tx.clone();
+            move |handle: AgentHostHandle,
+                  scope: SharedAgentScope,
+                  core: Arc<Mutex<StatusReporterCore>>,
+                  transport: Arc<BrokerStatusTransport>,
+                  remote: RemoteSessionTracker| {
+                let remote_ui_tx_snap = remote_ui_tx_snap.clone();
+                async move {
+                    let Some(device_id) = scope.device_id() else {
+                        return;
+                    };
+                    if transport.account.lock().unwrap().is_none() {
+                        return;
+                    }
+                    let raw = handle.snapshot_session_statuses().await;
+                    let mut remote_changed = false;
+                    for obs in &raw {
+                        if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
+                            remote.record_observation(obs);
+                            remote_changed = true;
+                        }
+                    }
+                    if remote_changed {
+                        let _ = remote_ui_tx_snap.try_send(remote.list());
+                    }
+                    let local_obs: Vec<LocalSessionObservation> =
+                        raw.iter().map(to_local_observation).collect();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let mut guard = core.lock().unwrap();
+                        guard.send_full_snapshot(
+                            &device_id,
+                            &local_obs,
+                            |root| scope.resolve_shared_folder(root),
+                            transport.as_ref(),
+                        );
+                    })
+                    .await;
                 }
             }
-            let local_obs: Vec<LocalSessionObservation> =
-                raw.iter().map(to_local_observation).collect();
-            let _ = tokio::task::spawn_blocking(move || {
-                let mut guard = core.lock().unwrap();
-                guard.send_full_snapshot(
-                    &device_id,
-                    &local_obs,
-                    |root| scope.resolve_shared_folder(root),
-                    transport.as_ref(),
-                );
-            })
-            .await;
         };
 
         // Initial startup snapshot (succeeds once HostLink hydrates scope & account is ready).
@@ -223,7 +301,8 @@ pub fn start_window_status_reporter(
                         break;
                     };
                     if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
-                        worker_remote.record(&obs.session_id);
+                        worker_remote.record_observation(&obs);
+                        let _ = remote_ui_tx.try_send(worker_remote.list());
                     }
                     let needs_snap = core.lock().unwrap().needs_snapshot();
                     if needs_snap && worker_scope.device_id().is_some()

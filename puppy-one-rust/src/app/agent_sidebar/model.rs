@@ -23,11 +23,21 @@ pub(super) struct MachineDescriptor {
     pub creating: bool,
     pub summary: Summary,
     pub entry: Option<CloudEntry>,
+    /// Present for `Machine::Remote`: whether the physical computer is online.
+    pub remote_online: Option<bool>,
+    /// Present for `Machine::Remote`: whether OS notifications are muted for this computer.
+    pub remote_muted: bool,
+    /// Present for `Machine::Remote`: whether this computer currently exposes an online `folder.agent` folder.
+    pub remote_can_chat: bool,
 }
 
 impl MachineDescriptor {
     pub(super) fn is_local(&self) -> bool {
         matches!(self.machine, Machine::Local)
+    }
+
+    pub(super) fn is_remote(&self) -> bool {
+        matches!(self.machine, Machine::Remote(_))
     }
 }
 
@@ -48,6 +58,8 @@ pub(super) struct CardPresentation {
     pub is_locked_own: bool,
     pub is_shared_team: bool,
     pub updated_at_ms: Option<i64>,
+    /// Optional compact cross-machine status/origin label (`"来自其他电脑"`, `"未知"`, `"等你批准"`, `"等你回答"`).
+    pub remote_badge: Option<SharedString>,
 }
 
 /// Formats an optional Unix-millisecond timestamp as a compact localized
@@ -132,6 +144,9 @@ impl AgentSidebar {
             creating: false,
             summary: Self::machine_summary(s, &Machine::Local),
             entry: None,
+            remote_online: None,
+            remote_muted: false,
+            remote_can_chat: false,
         });
 
         let creating_machine = self.catalog.read(cx).creating.clone();
@@ -162,6 +177,9 @@ impl AgentSidebar {
                 connecting,
                 creating: is_creating,
                 entry: Some(entry.clone()),
+                remote_online: None,
+                remote_muted: false,
+                remote_can_chat: false,
             });
         }
         if let Some(cm) = creating_machine
@@ -193,8 +211,84 @@ impl AgentSidebar {
                     creating: true,
                     summary: Summary::default(),
                     entry: None,
+                    remote_online: None,
+                    remote_muted: false,
+                    remote_can_chat: false,
                 },
             );
+        }
+        if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
+            let mut seen_remote: HashSet<String> = HashSet::new();
+            let feed = crate::features::hosts::read_status_feed(cx);
+            if let Some(catalog) = crate::features::hosts::read(cx) {
+                for dev in catalog.others() {
+                    let dev_id = dev.id.to_lowercase();
+                    seen_remote.insert(dev_id.clone());
+                    let feed_dev = feed.and_then(|f| f.device(&dev_id));
+                    let online = feed_dev.map(|d| d.online).unwrap_or(dev.online);
+                    let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
+                    let can_chat = online
+                        && !dev.paused()
+                        && dev
+                            .folders
+                            .iter()
+                            .any(|f| f.state == "active" && !f.paused() && f.agent());
+                    let machine = Machine::Remote(dev_id.clone());
+                    let name = if dev.name.trim().is_empty() {
+                        tr("hosts.settings.others").to_owned()
+                    } else {
+                        dev.name.clone()
+                    };
+                    let mut identity = ComputerIdentity::local_default();
+                    identity.name = Some(name.clone());
+                    out.push(MachineDescriptor {
+                        summary: Self::machine_summary(s, &machine),
+                        machine,
+                        key: dev_id,
+                        display_name: name.into(),
+                        identity,
+                        connecting: false,
+                        creating: false,
+                        entry: None,
+                        remote_online: Some(online),
+                        remote_muted: muted,
+                        remote_can_chat: can_chat,
+                    });
+                }
+            }
+            if let Some(feed) = feed {
+                let mut extra: Vec<_> = feed
+                    .devices()
+                    .values()
+                    .filter(|d| !seen_remote.contains(&d.device_id.to_lowercase()))
+                    .collect();
+                extra.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                for dev in extra {
+                    let dev_id = dev.device_id.to_lowercase();
+                    let muted = feed.is_device_muted(&dev_id);
+                    let machine = Machine::Remote(dev_id.clone());
+                    let name = if dev.name.trim().is_empty() {
+                        tr("hosts.settings.others").to_owned()
+                    } else {
+                        dev.name.clone()
+                    };
+                    let mut identity = ComputerIdentity::local_default();
+                    identity.name = Some(name.clone());
+                    out.push(MachineDescriptor {
+                        summary: Self::machine_summary(s, &machine),
+                        machine,
+                        key: dev_id,
+                        display_name: name.into(),
+                        identity,
+                        connecting: false,
+                        creating: false,
+                        entry: None,
+                        remote_online: Some(dev.online),
+                        remote_muted: muted,
+                        remote_can_chat: false,
+                    });
+                }
+            }
         }
         out
     }
@@ -211,9 +305,14 @@ impl AgentSidebar {
         // before their server `thread` id lands in `session.saved`; checking
         // `card.is_draft()` alone wrongly painted those active titles in `t.subtle`.
         let draft = !s.listed(card);
+        let fallback_title = if card.machine.is_remote() {
+            tr("hosts.agent.remoteSessionFallback")
+        } else {
+            tr("puppytwo.sidebar.newChat")
+        };
         let title: SharedString = card
             .title()
-            .map_or_else(|| tr("puppytwo.sidebar.newChat").to_owned(), str::to_owned)
+            .map_or_else(|| fallback_title.to_owned(), str::to_owned)
             .into();
         let shown = s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);
@@ -271,6 +370,24 @@ impl AgentSidebar {
             (None, None)
         };
 
+        let remote_badge = if s.is_card_remote_initiated(card) {
+            Some(SharedString::from(tr("hosts.agent.fromOtherComputer")))
+        } else {
+            use crate::workspace::hosts::status_client::RemoteSessionState;
+            match s.remote_session_state(card) {
+                Some(RemoteSessionState::Unknown) => {
+                    Some(SharedString::from(tr("hosts.agent.state.unknown")))
+                }
+                Some(RemoteSessionState::NeedsApproval) => {
+                    Some(SharedString::from(tr("hosts.agent.state.needsApproval")))
+                }
+                Some(RemoteSessionState::NeedsAnswer) => {
+                    Some(SharedString::from(tr("hosts.agent.state.needsAnswer")))
+                }
+                _ => None,
+            }
+        };
+
         CardPresentation {
             title,
             draft,
@@ -285,6 +402,7 @@ impl AgentSidebar {
             is_locked_own,
             is_shared_team,
             updated_at_ms: card.updated_at_ms(),
+            remote_badge,
         }
     }
 }

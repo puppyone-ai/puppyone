@@ -9,6 +9,7 @@ mod agent_executor;
 mod computer_access;
 mod link;
 mod recents;
+mod status_feed;
 mod status_reporter;
 mod tools;
 mod window_bridge;
@@ -18,8 +19,13 @@ pub use agent_executor::{
     build_runtime_host_agent_executor, build_window_host_agent_executor,
 };
 #[allow(unused_imports)]
+pub use status_feed::{
+    HostStatusFeed, global as host_status_feed, read as read_status_feed,
+};
+#[allow(unused_imports)]
 pub use status_reporter::{
-    is_remote_initiated_session, remote_initiated_sessions, request_status_snapshot,
+    LocalRemoteSessionInfo, LocalRemoteSessions, is_remote_initiated_session,
+    local_remote_sessions, remote_initiated_sessions, request_status_snapshot,
     sync_status_reporter_account,
 };
 #[allow(unused_imports)]
@@ -310,6 +316,50 @@ impl HostCatalog {
             capabilities,
         })
     }
+    /// Resolves `(RemoteFolder, display_name)` for `device_id` (picking
+    /// `folder_id` if provided, otherwise the first active `folder.agent`-enabled
+    /// folder, otherwise the first active folder).
+    pub fn remote_folder_for(
+        &self,
+        device_id: &str,
+        folder_id: Option<&str>,
+    ) -> Option<(RemoteFolder, String)> {
+        let device = self
+            .devices
+            .iter()
+            .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
+        let folder = folder_id
+            .and_then(|fid| {
+                device
+                    .folders
+                    .iter()
+                    .find(|f| f.id.eq_ignore_ascii_case(fid))
+            })
+            .or_else(|| {
+                device
+                    .folders
+                    .iter()
+                    .find(|f| f.state == "active" && f.agent())
+            })
+            .or_else(|| device.folders.iter().find(|f| f.state == "active"))
+            .or_else(|| device.folders.first())?;
+        let remote = RemoteFolder {
+            device: device.id.clone(),
+            host: device.name.clone(),
+            folder: folder.id.clone(),
+            writable: folder.writable(),
+            capabilities: folder
+                .capabilities
+                .iter()
+                .filter_map(|c| serde_json::to_value(c).ok())
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            online: device.online,
+            paused: device.paused() || folder.paused(),
+        };
+        Some((remote, folder.name.clone()))
+    }
+
     /// What `folder` allows now, if the catalog lists it.
     pub fn folder(
         &self,

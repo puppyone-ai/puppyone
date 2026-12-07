@@ -99,7 +99,9 @@ impl AgentSidebar {
         query: Option<&str>,
         cx: &App,
     ) -> Option<bool> {
-        let has_cloud = machines.iter().any(|m| !m.is_local());
+        let has_cloud = machines
+            .iter()
+            .any(|m| matches!(m.machine, Machine::Cloud(_)));
         if has_cloud || query.is_some() {
             return None;
         }
@@ -131,6 +133,18 @@ impl AgentSidebar {
                 key: desc.key.clone(),
                 display_name: desc.display_name.clone(),
                 identity: desc.identity.clone(),
+            };
+        }
+        if let Machine::Remote(device_id) = &desc.machine {
+            return MachineMeta::Remote {
+                device_id: device_id.clone(),
+                display_name: desc.display_name.clone(),
+                online: desc.remote_online.unwrap_or(false),
+                muted: desc.remote_muted,
+                can_chat: desc.remote_can_chat,
+                identity: desc.identity.clone(),
+                folded,
+                frame,
             };
         }
         match &desc.entry {
@@ -172,6 +186,8 @@ impl AgentSidebar {
                 false
             } else if desc.is_local() {
                 query.is_some() || !self.local_folded
+            } else if desc.is_remote() {
+                query.is_some() || self.is_remote_expanded(s, &desc.key)
             } else {
                 query.is_some() || self.is_cloud_expanded(s, &desc.key, active_hosted)
             };
@@ -349,6 +365,8 @@ impl AgentSidebar {
                 true
             } else if desc.is_local() {
                 !self.local_folded
+            } else if desc.is_remote() {
+                self.is_remote_expanded(s, &desc.key)
             } else {
                 self.is_cloud_expanded(s, &desc.key, active_hosted)
             };
@@ -489,7 +507,7 @@ impl AgentSidebar {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
             };
-            let all = s.listed_rows(&place);
+            let all = self.visible_rows(s, &place);
             let cards: Vec<&Card> = all
                 .iter()
                 .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
@@ -550,8 +568,8 @@ impl AgentSidebar {
         }
 
         let loose = Place::loose(machine.clone());
-        let cards: Vec<Card> = s
-            .listed_rows(&loose)
+        let cards: Vec<Card> = self
+            .visible_rows(s, &loose)
             .into_iter()
             .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
             .collect();

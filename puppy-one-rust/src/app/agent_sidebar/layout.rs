@@ -101,6 +101,16 @@ pub(super) enum MachineMeta {
         folded: Option<Summary>,
         frame: motion::DisclosureFrame,
     },
+    Remote {
+        device_id: String,
+        display_name: SharedString,
+        online: bool,
+        muted: bool,
+        can_chat: bool,
+        identity: ComputerIdentity,
+        folded: Option<Summary>,
+        frame: motion::DisclosureFrame,
+    },
     /// A brand-new Cloud Computer still being created & provisioned: shown in
     /// loading/"Creating…" state and non-interactive until it reaches `Live`.
     Creating {

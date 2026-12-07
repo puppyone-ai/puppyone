@@ -510,6 +510,406 @@ impl StatusReporterCore {
     }
 }
 
+/// Stored per-session state on Machine B (combined from P3 Cloud statuses +
+/// lazily fetched Channel 1 session titles).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteSessionEntry {
+    pub device_id: String,
+    pub folder_id: String,
+    pub session_id: String,
+    pub state: RemoteSessionState,
+    pub revision: u64,
+    pub occurred_at: String,
+    /// Lazily fetched over Channel 1 when expanding a remote computer; NEVER
+    /// sent to or read from the Cloud backend.
+    pub title: Option<String>,
+}
+
+/// Stored per-device status snapshot on Machine B.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDeviceEntry {
+    pub device_id: String,
+    pub name: String,
+    pub platform: String,
+    pub online: bool,
+    pub last_seen_at: Option<String>,
+    pub sessions: std::collections::HashMap<String, RemoteSessionEntry>,
+}
+
+/// System notification emitted by [`RemoteStatusStore`] strictly for
+/// `needs_approval` / `needs_answer` transitions on unmuted remote computers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusNotification {
+    pub device_id: String,
+    pub device_name: String,
+    pub folder_id: String,
+    pub session_id: String,
+    pub state: RemoteSessionState,
+    pub title: Option<String>,
+}
+
+/// Pure, testable Machine B state store for P3/P5 remote session statuses:
+/// - Reconciles `GET /hosts/statuses` and live SSE `status` / `device` frames
+///   strictly by monotonic `revision`;
+/// - Preserves offline devices' sessions as `Unknown` without deleting them;
+/// - Emits OS notifications ONLY for `NeedsApproval` / `NeedsAnswer` (respecting
+///   per-computer mute toggles);
+/// - Marks unread ONLY on normal `active -> Finished` transitions when the
+///   session is not currently shown.
+#[derive(Default, Clone, Debug)]
+pub struct RemoteStatusStore {
+    devices: std::collections::HashMap<String, RemoteDeviceEntry>,
+    muted_devices: std::collections::HashSet<String>,
+    unread: std::collections::HashSet<(String, String)>,
+    active_session: Option<(String, String)>,
+}
+
+impl RemoteStatusStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn devices(&self) -> &std::collections::HashMap<String, RemoteDeviceEntry> {
+        &self.devices
+    }
+
+    pub fn device(&self, device_id: &str) -> Option<&RemoteDeviceEntry> {
+        self.devices.get(&device_id.to_lowercase())
+    }
+
+    pub fn session(&self, device_id: &str, session_id: &str) -> Option<&RemoteSessionEntry> {
+        self.device(device_id)?.sessions.get(session_id)
+    }
+
+    pub fn is_unread(&self, device_id: &str, session_id: &str) -> bool {
+        self.unread
+            .contains(&(device_id.to_lowercase(), session_id.to_owned()))
+    }
+
+    pub fn is_device_muted(&self, device_id: &str) -> bool {
+        self.muted_devices.contains(&device_id.to_lowercase())
+    }
+
+    pub fn toggle_device_muted(&mut self, device_id: &str) -> bool {
+        let key = device_id.to_lowercase();
+        if self.muted_devices.remove(&key) {
+            false
+        } else {
+            self.muted_devices.insert(key);
+            true
+        }
+    }
+
+    pub fn set_device_muted(&mut self, device_id: &str, muted: bool) {
+        let key = device_id.to_lowercase();
+        if muted {
+            self.muted_devices.insert(key);
+        } else {
+            self.muted_devices.remove(&key);
+        }
+    }
+
+    pub fn set_active_session(&mut self, active: Option<(String, String)>) {
+        self.active_session = active.map(|(d, s)| (d.to_lowercase(), s));
+        if let Some(ref key) = self.active_session {
+            self.unread.remove(key);
+        }
+    }
+
+    pub fn mark_seen(&mut self, device_id: &str, session_id: &str) {
+        self.unread
+            .remove(&(device_id.to_lowercase(), session_id.to_owned()));
+    }
+
+    pub fn clear(&mut self) {
+        self.devices.clear();
+        self.unread.clear();
+        self.active_session = None;
+    }
+
+    /// Merges lazily fetched Channel 1 session titles for `(device_id, folder_id)`.
+    pub fn merge_titles(&mut self, device_id: &str, titles: &[(String, String)]) -> bool {
+        let key = device_id.to_lowercase();
+        let Some(dev) = self.devices.get_mut(&key) else {
+            return false;
+        };
+        let mut changed = false;
+        for (session_id, title) in titles {
+            let trimmed = title.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(entry) = dev.sessions.get_mut(session_id)
+                && entry.title.as_deref() != Some(trimmed)
+            {
+                entry.title = Some(trimmed.to_owned());
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Reconciles a full `GET /hosts/statuses` snapshot (initial load, SSE
+    /// reconnect, or window foreground activation).
+    pub fn apply_reconcile(
+        &mut self,
+        own_device_id: Option<&str>,
+        devices: Vec<RemoteDeviceStatuses>,
+    ) -> Vec<StatusNotification> {
+        let own = own_device_id.map(str::to_lowercase);
+        let mut notifications = Vec::new();
+        let mut seen_devices = std::collections::HashSet::new();
+
+        for dev in devices {
+            let dev_id = dev.id.to_lowercase();
+            if own.as_deref() == Some(dev_id.as_str()) {
+                continue;
+            }
+            seen_devices.insert(dev_id.clone());
+            let prev_sessions = self
+                .devices
+                .get(&dev_id)
+                .map(|d| d.sessions.clone())
+                .unwrap_or_default();
+
+            let mut next_sessions = std::collections::HashMap::new();
+            for s in dev.sessions {
+                let prev = prev_sessions.get(&s.session_id);
+                let title = prev.and_then(|p| p.title.clone());
+                let (state, revision, occurred_at) = match prev {
+                    Some(existing) if s.state == RemoteSessionState::Unknown => {
+                        // Offline device: show Unknown while keeping the highest revision.
+                        (
+                            RemoteSessionState::Unknown,
+                            existing.revision.max(s.revision),
+                            if s.occurred_at.is_empty() {
+                                existing.occurred_at.clone()
+                            } else {
+                                s.occurred_at
+                            },
+                        )
+                    }
+                    Some(existing) if s.revision < existing.revision => (
+                        existing.state,
+                        existing.revision,
+                        existing.occurred_at.clone(),
+                    ),
+                    _ => (s.state, s.revision, s.occurred_at),
+                };
+
+                let prev_state = prev.map(|p| p.state);
+                self.record_transition(
+                    &dev_id,
+                    &dev.name,
+                    &s.folder_id,
+                    &s.session_id,
+                    prev_state,
+                    state,
+                    title.clone(),
+                    &mut notifications,
+                );
+
+                next_sessions.insert(
+                    s.session_id.clone(),
+                    RemoteSessionEntry {
+                        device_id: dev_id.clone(),
+                        folder_id: s.folder_id,
+                        session_id: s.session_id,
+                        state,
+                        revision,
+                        occurred_at,
+                        title,
+                    },
+                );
+            }
+
+            // Drop unread entries for sessions removed by the server (closed or
+            // absent from a complete=true snapshot).
+            for removed_sid in prev_sessions.keys() {
+                if !next_sessions.contains_key(removed_sid) {
+                    self.unread.remove(&(dev_id.clone(), removed_sid.clone()));
+                }
+            }
+
+            self.devices.insert(
+                dev_id.clone(),
+                RemoteDeviceEntry {
+                    device_id: dev_id,
+                    name: dev.name,
+                    platform: dev.platform,
+                    online: dev.online,
+                    last_seen_at: dev.last_seen_at,
+                    sessions: next_sessions,
+                },
+            );
+        }
+
+        // Remove revoked devices no longer in the catalog/statuses response.
+        self.devices.retain(|id, _| seen_devices.contains(id));
+        self.unread.retain(|(d, _)| seen_devices.contains(d));
+        notifications
+    }
+
+    /// Applies one incremental SSE frame from `GET /hosts/statuses/stream`.
+    pub fn apply_stream_event(
+        &mut self,
+        own_device_id: Option<&str>,
+        event: HostStatusStreamEvent,
+    ) -> Vec<StatusNotification> {
+        let own = own_device_id.map(str::to_lowercase);
+        let mut notifications = Vec::new();
+        match event {
+            HostStatusStreamEvent::Device {
+                device_id,
+                online,
+                occurred_at,
+            } => {
+                let dev_id = device_id.to_lowercase();
+                if own.as_deref() == Some(dev_id.as_str()) {
+                    return notifications;
+                }
+                let entry = self
+                    .devices
+                    .entry(dev_id.clone())
+                    .or_insert_with(|| RemoteDeviceEntry {
+                        device_id: dev_id.clone(),
+                        name: String::new(),
+                        platform: String::new(),
+                        online,
+                        last_seen_at: None,
+                        sessions: std::collections::HashMap::new(),
+                    });
+                entry.online = online;
+                if !occurred_at.is_empty() {
+                    entry.last_seen_at = Some(occurred_at);
+                }
+                if !online {
+                    // "Unknown != gone": keep all sessions visible as Unknown.
+                    for session in entry.sessions.values_mut() {
+                        session.state = RemoteSessionState::Unknown;
+                    }
+                }
+            }
+            HostStatusStreamEvent::Status {
+                device_id,
+                folder_id,
+                session_id,
+                state,
+                revision,
+                occurred_at,
+            } => {
+                let dev_id = device_id.to_lowercase();
+                if own.as_deref() == Some(dev_id.as_str()) {
+                    return notifications;
+                }
+                let dev_name = self
+                    .devices
+                    .get(&dev_id)
+                    .map(|d| d.name.clone())
+                    .unwrap_or_default();
+                let entry = self
+                    .devices
+                    .entry(dev_id.clone())
+                    .or_insert_with(|| RemoteDeviceEntry {
+                        device_id: dev_id.clone(),
+                        name: dev_name.clone(),
+                        platform: String::new(),
+                        online: true,
+                        last_seen_at: None,
+                        sessions: std::collections::HashMap::new(),
+                    });
+
+                if let Some(existing) = entry.sessions.get(&session_id)
+                    && revision < existing.revision
+                {
+                    return notifications;
+                }
+
+                if state == RemoteSessionState::Closed {
+                    entry.sessions.remove(&session_id);
+                    self.unread.remove(&(dev_id, session_id));
+                    return notifications;
+                }
+
+                let prev = entry.sessions.get(&session_id);
+                let prev_state = prev.map(|p| p.state);
+                let title = prev.and_then(|p| p.title.clone());
+                entry.online = true;
+                entry.sessions.insert(
+                    session_id.clone(),
+                    RemoteSessionEntry {
+                        device_id: dev_id.clone(),
+                        folder_id: folder_id.clone(),
+                        session_id: session_id.clone(),
+                        state,
+                        revision,
+                        occurred_at,
+                        title: title.clone(),
+                    },
+                );
+                let name = self
+                    .devices
+                    .get(&dev_id)
+                    .map(|d| d.name.clone())
+                    .unwrap_or(dev_name);
+                self.record_transition(
+                    &dev_id,
+                    &name,
+                    &folder_id,
+                    &session_id,
+                    prev_state,
+                    state,
+                    title,
+                    &mut notifications,
+                );
+            }
+        }
+        notifications
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_transition(
+        &mut self,
+        device_id: &str,
+        device_name: &str,
+        folder_id: &str,
+        session_id: &str,
+        prev_state: Option<RemoteSessionState>,
+        next_state: RemoteSessionState,
+        title: Option<String>,
+        notifications: &mut Vec<StatusNotification>,
+    ) {
+        if prev_state == Some(next_state) {
+            return;
+        }
+        let key = (device_id.to_owned(), session_id.to_owned());
+        let is_active = self.active_session.as_ref() == Some(&key);
+        if next_state.needs_attention() && !self.muted_devices.contains(device_id) {
+            notifications.push(StatusNotification {
+                device_id: device_id.to_owned(),
+                device_name: device_name.to_owned(),
+                folder_id: folder_id.to_owned(),
+                session_id: session_id.to_owned(),
+                state: next_state,
+                title,
+            });
+        } else if next_state == RemoteSessionState::Finished
+            && matches!(
+                prev_state,
+                Some(
+                    RemoteSessionState::Running
+                        | RemoteSessionState::NeedsApproval
+                        | RemoteSessionState::NeedsAnswer
+                )
+            )
+            && !is_active
+        {
+            // Structured chat finished normally: mark unread only, NO OS notification.
+            self.unread.insert(key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,5 +1140,169 @@ mod tests {
         let sent = transport.statuses.lock().unwrap();
         assert_eq!(sent.last().unwrap().1.state, RemoteSessionState::Closed);
         assert_eq!(sent.last().unwrap().1.revision, 10);
+    }
+
+    #[test]
+    fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects_mute() {
+        let mut store = RemoteStatusStore::new();
+        // 1. Initial reconcile ignores own device and adds remote device A.
+        let notes = store.apply_reconcile(
+            Some("dev-self"),
+            vec![
+                RemoteDeviceStatuses {
+                    id: "dev-self".into(),
+                    name: "This Mac".into(),
+                    platform: "darwin".into(),
+                    state: "active".into(),
+                    online: true,
+                    last_seen_at: None,
+                    sessions: vec![RemoteSessionStatus {
+                        folder_id: "f0".into(),
+                        session_id: "own-s".into(),
+                        state: RemoteSessionState::NeedsApproval,
+                        revision: 1,
+                        occurred_at: "2026-12-08T01:00:00Z".into(),
+                        updated_at: String::new(),
+                    }],
+                },
+                RemoteDeviceStatuses {
+                    id: "dev-a".into(),
+                    name: "Mac Studio".into(),
+                    platform: "darwin".into(),
+                    state: "active".into(),
+                    online: true,
+                    last_seen_at: None,
+                    sessions: vec![RemoteSessionStatus {
+                        folder_id: "f-a".into(),
+                        session_id: "s1".into(),
+                        state: RemoteSessionState::Running,
+                        revision: 5,
+                        occurred_at: "2026-12-08T01:00:00Z".into(),
+                        updated_at: String::new(),
+                    }],
+                },
+            ],
+        );
+        assert!(notes.is_empty());
+        assert!(store.device("dev-self").is_none());
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::Running
+        );
+
+        // Merge Channel 1 title without touching state/revision.
+        assert!(store.merge_titles("dev-a", &[("s1".into(), "Fix auth bug".into())]));
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().title.as_deref(),
+            Some("Fix auth bug")
+        );
+
+        // 2. Stale SSE frame (revision 4 < 5) is ignored.
+        let stale = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Status {
+                device_id: "dev-a".into(),
+                folder_id: "f-a".into(),
+                session_id: "s1".into(),
+                state: RemoteSessionState::Finished,
+                revision: 4,
+                occurred_at: "2026-12-08T00:59:00Z".into(),
+            },
+        );
+        assert!(stale.is_empty());
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::Running
+        );
+
+        // 3. NeedsApproval emits OS notification (with title preserved).
+        let apr = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Status {
+                device_id: "dev-a".into(),
+                folder_id: "f-a".into(),
+                session_id: "s1".into(),
+                state: RemoteSessionState::NeedsApproval,
+                revision: 6,
+                occurred_at: "2026-12-08T01:01:00Z".into(),
+            },
+        );
+        assert_eq!(apr.len(), 1);
+        assert_eq!(apr[0].state, RemoteSessionState::NeedsApproval);
+        assert_eq!(apr[0].title.as_deref(), Some("Fix auth bug"));
+
+        // 4. Finished marks unread ONLY (no OS notification).
+        let done = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Status {
+                device_id: "dev-a".into(),
+                folder_id: "f-a".into(),
+                session_id: "s1".into(),
+                state: RemoteSessionState::Finished,
+                revision: 7,
+                occurred_at: "2026-12-08T01:02:00Z".into(),
+            },
+        );
+        assert!(done.is_empty());
+        assert!(store.is_unread("dev-a", "s1"));
+
+        // 5. Device offline flips session to Unknown WITHOUT deleting it.
+        let offline = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Device {
+                device_id: "dev-a".into(),
+                online: false,
+                occurred_at: "2026-12-08T01:03:00Z".into(),
+            },
+        );
+        assert!(offline.is_empty());
+        assert!(!store.device("dev-a").unwrap().online);
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::Unknown
+        );
+        assert_eq!(store.session("dev-a", "s1").unwrap().revision, 7);
+
+        // 6. Muting dev-a suppresses NeedsAnswer notifications on reconnect.
+        assert!(store.toggle_device_muted("dev-a"));
+        let recon = store.apply_reconcile(
+            Some("dev-self"),
+            vec![RemoteDeviceStatuses {
+                id: "dev-a".into(),
+                name: "Mac Studio".into(),
+                platform: "darwin".into(),
+                state: "active".into(),
+                online: true,
+                last_seen_at: None,
+                sessions: vec![RemoteSessionStatus {
+                    folder_id: "f-a".into(),
+                    session_id: "s1".into(),
+                    state: RemoteSessionState::NeedsAnswer,
+                    revision: 8,
+                    occurred_at: "2026-12-08T01:05:00Z".into(),
+                    updated_at: String::new(),
+                }],
+            }],
+        );
+        assert!(recon.is_empty(), "muted device must not fire OS notifications");
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::NeedsAnswer
+        );
+
+        // 7. Closed removes the session and clears unread.
+        store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Status {
+                device_id: "dev-a".into(),
+                folder_id: "f-a".into(),
+                session_id: "s1".into(),
+                state: RemoteSessionState::Closed,
+                revision: 9,
+                occurred_at: "2026-12-08T01:06:00Z".into(),
+            },
+        );
+        assert!(store.session("dev-a", "s1").is_none());
+        assert!(!store.is_unread("dev-a", "s1"));
     }
 }

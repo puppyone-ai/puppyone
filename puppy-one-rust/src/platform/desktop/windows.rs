@@ -124,3 +124,6 @@ pub(super) fn show_about_panel() {
             });
     }
 }
+
+#[allow(dead_code)]
+pub(super) fn send_notification(_title: &str, _body: &str) {}

@@ -95,6 +95,9 @@ impl Folder {
     pub fn writable(&self) -> bool {
         self.capabilities.contains(&Capability::Write)
     }
+    pub fn agent(&self) -> bool {
+        self.capabilities.contains(&Capability::Agent)
+    }
 }
 /// The catalog's computers with valid identities; names are display text.
 pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {

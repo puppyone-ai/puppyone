@@ -15,7 +15,9 @@ mod tests;
 
 pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
 pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_window_bridge};
-pub use client::{RemoteAgentSessionClient, RemoteAgentSessionPort};
+pub use client::{
+    LazyRemoteAgentSessionPort, RemoteAgentSessionClient, RemoteAgentSessionPort,
+};
 pub use protocol::AGENT_SESSION_SUBSYSTEM;
 pub use server::{
     DefaultHostAgentExecutor, HostAgentExecutor, HostAgentSessionService, HostExecutionContext,

@@ -843,7 +843,7 @@ impl AgentSidebar {
             machine: machine.clone(),
             space: Some(space_id.to_owned()),
         };
-        let all = s.listed_rows(&place);
+        let all = self.visible_rows(s, &place);
         let row_stride = theme::sidebar_stride();
         let mut children = Vec::new();
         let mut children_h = 0.;
@@ -891,7 +891,7 @@ impl AgentSidebar {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
             };
-            let all = s.listed_rows(&place);
+            let all = self.visible_rows(s, &place);
             let folded = space.folded;
             let frame = self.motion.frame(&format!("space:{}", space.id), !folded);
             let heading = self.space_heading_element(
@@ -935,7 +935,7 @@ impl AgentSidebar {
         }
         let shown_spaces = !body.is_empty();
         let loose = Place::loose(machine.clone());
-        let cards = s.listed_rows(&loose);
+        let cards = self.visible_rows(s, &loose);
         if !spaces.is_empty() {
             body.push(self.render_heading(
                 chats_key,
@@ -1001,9 +1001,41 @@ impl AgentSidebar {
                 t,
             )
         });
-        let trailing: Vec<AnyElement> = folded
+        let mut trailing: Vec<AnyElement> = folded
             .map(|sum| Self::folded_status_marks(sum, &format!("machine-{key}"), t))
             .unwrap_or_default();
+        let has_remote_initiated = s
+            .library()
+            .cards
+            .iter()
+            .any(|c| s.is_card_remote_initiated(c));
+        if self.local_only_filter || has_remote_initiated {
+            let active_filter = self.local_only_filter;
+            let label = tr("hosts.agent.onlyThisComputer");
+            trailing.push(
+                div()
+                    .id(SharedString::from(format!("agent-sidebar-local-filter-{key}")))
+                    .flex_shrink_0()
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .text_size(px(theme::ty().left.meta))
+                    .cursor(theme::clickable_cursor())
+                    .bg(if active_filter {
+                        theme::alpha(t.accent, 0.16)
+                    } else {
+                        theme::alpha(t.muted, 0.12)
+                    })
+                    .text_color(if active_filter { t.accent } else { t.subtle })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        cx.stop_propagation();
+                        s.toggle_local_only_filter(cx);
+                    }))
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
         let new_chat = div()
             .when(!pinned, |d| {
                 d.debug_selector(|| "agent-sidebar-new-chat-local".into())
@@ -1298,6 +1330,130 @@ impl AgentSidebar {
             )
     }
 
+    /// Heading for another physical computer (`Machine::Remote(device_id)`).
+    #[allow(clippy::too_many_arguments)]
+    fn remote_heading(
+        &self,
+        s: &Sessions,
+        device_id: &str,
+        display_name: SharedString,
+        online: bool,
+        muted: bool,
+        can_chat: bool,
+        identity: &ComputerIdentity,
+        folded: Option<Summary>,
+        frame: motion::DisclosureFrame,
+        pinned: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let machine = Machine::Remote(device_id.to_owned());
+        let is_folded = folded.is_some();
+        let summary = Self::machine_summary(s, &machine);
+        let is_working = summary.running > 0;
+        let key = if pinned {
+            format!("pinned-remote-{device_id}")
+        } else {
+            format!("remote-{device_id}")
+        };
+        let count = folded.and_then(|sum| {
+            Self::count(
+                sum.count,
+                (!pinned).then(|| format!("agent-sidebar-machine-count-{key}")),
+                t,
+            )
+        });
+        let mut trailing: Vec<AnyElement> = Vec::new();
+        if muted {
+            trailing.push(
+                Icon::new("bell-off")
+                    .with_size(px(12.))
+                    .stroke(1.7)
+                    .color(t.subtle)
+                    .into_any_element(),
+            );
+        }
+        if !online {
+            trailing.push(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(t.subtle)
+                    .child(tr("hosts.catalog.offline"))
+                    .into_any_element(),
+            );
+        } else if let Some(sum) = folded {
+            trailing.extend(Self::folded_status_marks(
+                sum,
+                &format!("machine-{key}"),
+                t,
+            ));
+        }
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if can_chat {
+            let new_id = device_id.to_owned();
+            actions.push(
+                RowActionButton::new(
+                    SharedString::from(format!("agent-sidebar-remote-new-{key}")),
+                    Icon::new("plus").small().stroke(1.8),
+                )
+                .label(tr("puppytwo.sidebar.newChat"))
+                .no_tooltip()
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    cx.stop_propagation();
+                    s.new_remote_chat(new_id.clone(), window, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        let mark = ComputerMark::from_identity(identity)
+            .size(MACHINE_MARK)
+            .busy(is_working, format!("computer-busy-{key}"))
+            .into_any_element();
+        let toggle_id = device_id.to_owned();
+        let inspect_id = device_id.to_owned();
+        let right_id = device_id.to_owned();
+        let selector = format!("agent-sidebar-remote-machine-{device_id}");
+        let on_toggle = cx.listener(move |s, _, _, cx| {
+            s.toggle_remote_device_folded(toggle_id.clone(), !is_folded, cx);
+        });
+        Self::machine_heading(
+            &key,
+            Some(mark),
+            display_name,
+            if online {
+                theme::sidebar_machine_name(identity.color, t.dark)
+            } else {
+                t.subtle
+            },
+            count,
+            Some((is_folded, frame)),
+            on_toggle,
+            trailing,
+            actions,
+            t,
+        )
+        .when(!pinned, |d| d.debug_selector(move || selector.clone()))
+        .cursor(theme::clickable_cursor())
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                s.open_menu(MenuTarget::RemoteMachine(right_id.clone()), e.position, cx);
+            }),
+        )
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.menu = None;
+            s.customizing = None;
+            s.sync_remote_sessions(&inspect_id, cx);
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine: Machine::Remote(inspect_id.clone()),
+                surface: InspectComputerSurface::Files,
+                new_chat: false,
+            });
+        }))
+    }
+
     fn render_machine_heading_from_meta(
         &self,
         s: &Sessions,
@@ -1318,6 +1474,29 @@ impl AgentSidebar {
                 folded,
                 frame,
             } => self.cloud_heading(s, entry, identity, *folded, *frame, pinned, t, cx),
+            MachineMeta::Remote {
+                device_id,
+                display_name,
+                online,
+                muted,
+                can_chat,
+                identity,
+                folded,
+                frame,
+            } => self.remote_heading(
+                s,
+                device_id,
+                display_name.clone(),
+                *online,
+                *muted,
+                *can_chat,
+                identity,
+                *folded,
+                *frame,
+                pinned,
+                t,
+                cx,
+            ),
             MachineMeta::Creating {
                 key,
                 display_name,
@@ -1396,6 +1575,21 @@ impl AgentSidebar {
                     *frame,
                 )
             }
+            MachineMeta::Remote {
+                device_id,
+                display_name,
+                identity,
+                folded,
+                frame,
+                ..
+            } => (
+                device_id.clone(),
+                Machine::Remote(device_id.clone()),
+                identity,
+                display_name.clone(),
+                *folded,
+                *frame,
+            ),
             MachineMeta::Creating { .. } => unreachable!("handled above"),
         };
         let key = if pinned {
@@ -1435,7 +1629,8 @@ impl AgentSidebar {
         let new_machine = machine.clone();
         let menu_target = match &machine {
             Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-            _ => MenuTarget::LocalMachine,
+            Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
+            Machine::Local => MenuTarget::LocalMachine,
         };
         let more_target = menu_target.clone();
         let more_action = RowActionButton::more(SharedString::from(format!(
@@ -1458,7 +1653,8 @@ impl AgentSidebar {
             cx.stop_propagation();
             match &new_machine {
                 Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
-                _ => s.new_local_chat(window, cx),
+                Machine::Remote(did) => s.new_remote_chat(did.clone(), window, cx),
+                Machine::Local => s.new_local_chat(window, cx),
             }
         }))
         .into_any_element();
@@ -1472,7 +1668,8 @@ impl AgentSidebar {
         let toggle_machine = machine.clone();
         let on_toggle = cx.listener(move |s, _, _, cx| match &toggle_machine {
             Machine::Cloud(pid) => s.toggle_cloud_project_folded(pid.clone(), !is_folded, cx),
-            _ => {
+            Machine::Remote(did) => s.toggle_remote_device_folded(did.clone(), !is_folded, cx),
+            Machine::Local => {
                 s.local_folded = !s.local_folded;
                 s.mark_dirty(cx);
             }
@@ -1512,10 +1709,14 @@ impl AgentSidebar {
         .on_click(cx.listener(move |s, _, _, cx| {
             s.menu = None;
             s.customizing = None;
+            let new_chat = !inspect_machine.is_remote();
+            if let Machine::Remote(ref dev_id) = inspect_machine {
+                s.sync_remote_sessions(dev_id, cx);
+            }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
+                new_chat,
             });
         }))
     }
@@ -1771,7 +1972,8 @@ impl AgentSidebar {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
             };
-            if s.listed_rows(&place)
+            if self
+                .visible_rows(s, &place)
                 .iter()
                 .any(|c| Self::card_matches(s, c, q))
             {
@@ -1779,7 +1981,7 @@ impl AgentSidebar {
             }
         }
         let loose = Place::loose(machine.clone());
-        s.listed_rows(&loose)
+        self.visible_rows(s, &loose)
             .iter()
             .any(|c| Self::card_matches(s, c, q))
     }
@@ -1793,7 +1995,7 @@ impl AgentSidebar {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
             };
-            let all = s.listed_rows(&place);
+            let all = self.visible_rows(s, &place);
             let folded = space.folded;
             let frame = self.motion.frame(&format!("space:{}", space.id), !folded);
             h += SUBHEADING_HEIGHT;
@@ -1814,7 +2016,7 @@ impl AgentSidebar {
             }
         }
         let loose = Place::loose(machine.clone());
-        let cards = s.listed_rows(&loose);
+        let cards = self.visible_rows(s, &loose);
         if !spaces.is_empty() {
             h += SUBHEADING_HEIGHT;
         }
@@ -1880,7 +2082,7 @@ impl AgentSidebar {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
             };
-            let all = s.listed_rows(&place);
+            let all = self.visible_rows(s, &place);
             let cards: Vec<&Card> = all
                 .iter()
                 .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
@@ -1967,8 +2169,8 @@ impl AgentSidebar {
         }
 
         let loose = Place::loose(machine.clone());
-        let cards: Vec<Card> = s
-            .listed_rows(&loose)
+        let cards: Vec<Card> = self
+            .visible_rows(s, &loose)
             .into_iter()
             .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
             .collect();
@@ -2103,6 +2305,7 @@ impl AgentSidebar {
                 let divider_key = match meta {
                     MachineMeta::Local { .. } => "local".to_owned(),
                     MachineMeta::Cloud { entry, .. } => entry.id.clone(),
+                    MachineMeta::Remote { device_id, .. } => device_id.clone(),
                     MachineMeta::Creating { key, .. } => key.clone(),
                 };
                 if *show_divider {
@@ -2383,7 +2586,9 @@ impl AgentSidebar {
         let heading = match self.layout.mode {
             LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
                 let connecting = match meta {
-                    MachineMeta::Local { .. } | MachineMeta::Creating { .. } => false,
+                    MachineMeta::Local { .. }
+                    | MachineMeta::Remote { .. }
+                    | MachineMeta::Creating { .. } => false,
                     MachineMeta::Cloud { entry, .. } => {
                         self.is_cloud_connecting(s, &entry.id, cx)
                     }

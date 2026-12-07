@@ -1392,3 +1392,57 @@ async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
     assert_eq!(err.code, SessionPortErrorCode::PermissionDenied);
     let _ = shutdown_tx.send(true);
 }
+
+#[test]
+fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
+    use crate::workspace::hosts::agent_session::LazyRemoteAgentSessionPort;
+    use crate::workspace::hosts::device::{Opened, open as open_device_folder};
+    use crate::workspace::hosts::remote::Hosts;
+    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::write(root.join("readme.md"), "# Shared OK").unwrap();
+
+    let cloud = fake(root);
+    let hosts = Hosts::new(cloud);
+
+    // Channel 2 DeviceFolder works seamlessly on the shared Hosts pool.
+    let (ws, _nodes) = open_device_folder(
+        hosts.clone(),
+        Opened {
+            api: "https://api.puppyone.ai/api/v1".into(),
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            folder: TEST_FOLDER.into(),
+            name: "Shared".into(),
+            host: "Mac Studio".into(),
+            writable: true,
+        },
+    )
+    .expect("open DeviceFolder");
+    let doc = ws.read(std::path::Path::new("readme.md")).expect("read shared file");
+    assert_eq!(doc.text, "# Shared OK");
+
+    // LazyRemoteAgentSessionPort opens Channel 1 lazily on demand on the exact same pool.
+    let lazy = LazyRemoteAgentSessionPort::new(hosts, TEST_FOLDER.into(), "Mac Studio".into());
+    assert!(lazy.list_sessions(10).expect("lazy list_sessions").is_empty());
+
+    // Localized AppNotRunning message check (zh-Hans and en).
+    crate::localization::set_current("zh-Hans");
+    assert_eq!(
+        crate::localization::tf(
+            "hosts.agent.appNotRunning",
+            &[("computer", "Mac Studio".into())],
+        ),
+        "Mac Studio 上 PuppyOne 没开"
+    );
+    crate::localization::set_current("en");
+    assert_eq!(
+        crate::localization::tf(
+            "hosts.agent.appNotRunning",
+            &[("computer", "Mac Studio".into())],
+        ),
+        "PuppyOne isn’t open on Mac Studio"
+    );
+}

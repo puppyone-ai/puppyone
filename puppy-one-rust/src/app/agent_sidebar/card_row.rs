@@ -186,6 +186,19 @@ impl AgentSidebar {
         if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
             row = row.child(owner_el);
         }
+        if let Some(badge) = &info.remote_badge {
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(theme::alpha(t.muted, 0.14))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(t.subtle)
+                    .child(badge.clone()),
+            );
+        }
         if let Some(mark) = info.mark {
             let status_id = if ghost {
                 format!("ghost-{id}")
@@ -542,6 +555,11 @@ impl AgentSidebar {
                     .stroke(1.7)
                     .color(t.subtle),
             );
+        } else if let Some(badge) = &info.remote_badge {
+            if has_prev {
+                line = line.child(sep(t));
+            }
+            line = line.child(div().min_w_0().truncate().child(badge.clone()));
         } else if let Some(sub) = subtitle {
             if has_prev {
                 line = line.child(sep(t));
