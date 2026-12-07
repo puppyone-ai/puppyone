@@ -12,7 +12,9 @@ struct ChatServer {
     /// This person may invite Agents too (else the Agents' links answer 403).
     invites: bool,
     chats: Vec<Value>,
+    connections: Vec<Value>,
     link_state: String,
+    link_connection: Option<Value>,
     writes: Vec<(String, String, Value)>,
 }
 type Shared = Arc<Mutex<ChatServer>>;
@@ -40,11 +42,12 @@ fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> O
         json!({"id": "l1", "purpose": "knock", "platform": "telegram",
             "expires_at": crate::clock::iso_string(crate::clock::now_ms() + 600_000),
             "state": s.link_state,
+            "connection": s.link_connection,
             "conversation": s.chats.iter().find(|c| c["state"] == "asking").cloned()})
     };
     Some(match (method.as_str(), rest) {
         ("GET", "") => json!({"can_manage": s.manage, "conversations": s.chats,
-            "connections": [], "platforms": ["telegram", "slack", "wecom"]}),
+            "connections": s.connections, "platforms": ["telegram", "slack", "wecom"]}),
         ("POST", "/links") => {
             s.link_state = "waiting".into();
             if request.body.as_ref().and_then(|b| b["platform"].as_str()) == Some("slack") {
@@ -806,22 +809,55 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
     );
 }
 
-/// Phase 2: managing an active Slack chat offers a Reconnect Slack button that starts
-/// a fresh OAuth install flow (without connection_id) so existing workspaces pick up
-/// file scopes. Telegram chats do not show this prompt.
+/// Phase 2: managing an active Slack chat offers a Reconnect Slack button ONLY when
+/// `files:read` is missing from the workspace connection's granted scopes; once the
+/// OAuth reconnect completes with `files:read`, the view returns to chat settings and
+/// the prompt disappears. Telegram chats and already-upgraded Slack chats never show it.
 #[gpui::test]
 fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
-    let mut slack_chat = chat("c-slack", "#launch", "active");
-    slack_chat["platform"] = "slack".into();
+    let mut slack_old = chat("c-slack-old", "#launch", "active");
+    slack_old["platform"] = "slack".into();
+    slack_old["connection_id"] = "conn-old".into();
+    slack_old["granted_scopes"] = json!(["app_mentions:read", "chat:write"]);
+
+    let mut slack_new = chat("c-slack-new", "#design", "active");
+    slack_new["platform"] = "slack".into();
+    slack_new["connection_id"] = "conn-new".into();
+    slack_new["granted_scopes"] = json!([
+        "app_mentions:read",
+        "chat:write",
+        "files:read",
+        "files:write"
+    ]);
+
     let tg_chat = chat("c-tg", "Design team", "active");
+
+    let conn_old = json!({
+        "id": "conn-old",
+        "platform": "slack",
+        "display_name": "Acme Old",
+        "status": "active",
+        "linked_me": true,
+        "granted_scopes": ["app_mentions:read", "chat:write"]
+    });
+    let conn_new = json!({
+        "id": "conn-new",
+        "platform": "slack",
+        "display_name": "Acme New",
+        "status": "active",
+        "linked_me": true,
+        "granted_scopes": ["app_mentions:read", "chat:write", "files:read", "files:write"]
+    });
+
     let server: Shared = Arc::new(Mutex::new(ChatServer {
         manage: true,
-        chats: vec![slack_chat, tg_chat],
+        chats: vec![slack_old, slack_new, tg_chat],
+        connections: vec![conn_old, conn_new],
         ..Default::default()
     }));
     let (view, cx) = open(cx, server.clone());
 
-    // Telegram manage view must NOT render the Slack reconnect prompt.
+    // 1. Telegram manage view must NOT render the Slack reconnect prompt.
     view.update_in(cx, |s, window, cx| {
         s.cloud
             .update(cx, |c, cx| c.open_chat(Some("c-tg".into()), window, cx))
@@ -829,33 +865,85 @@ fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("cloud-chat-slack-reconnect").is_none());
 
-    // Slack manage view shows the reconnect prompt and clicking it starts a fresh Slack OAuth flow.
+    // 2. Slack chat whose connection already has `files:read` must NOT render the prompt.
     view.update_in(cx, |s, window, cx| {
-        s.cloud
-            .update(cx, |c, cx| c.open_chat(Some("c-slack".into()), window, cx))
+        s.cloud.update(cx, |c, cx| {
+            c.open_chat(Some("c-slack-new".into()), window, cx)
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-slack-reconnect").is_none());
+
+    // 3. Slack chat missing `files:read` shows the prompt; clicking it starts OAuth.
+    view.update_in(cx, |s, window, cx| {
+        s.cloud.update(cx, |c, cx| {
+            c.open_chat(Some("c-slack-old".into()), window, cx)
+        })
     });
     draw(cx);
     assert!(cx.debug_bounds("cloud-chat-slack-reconnect").is_some());
     let btn = cx
         .debug_bounds("cloud-chat-slack-reinstall")
-        .expect("Slack manage view should show Reconnect Slack button");
+        .expect("Slack chat missing files:read should show Reconnect Slack button");
     cx.simulate_click(btn.center(), Modifiers::none());
     settle_cloud(&view, cx, "slack reinstall flow started", &|s, cx| {
         matches!(
-            s.cloud
-                .read(cx)
-                .chats
-                .read(cx)
-                .flow
-                .as_ref()
-                .map(|f| (f.platform, &f.stage)),
+            s.cloud.read(cx).chats.read(cx).flow.as_ref().map(|f| (
+                f.platform,
+                &f.stage,
+                f.reconnecting_chat.as_deref()
+            )),
             Some((
                 crate::workspace::cloud::chat_apps::Platform::Slack,
-                crate::features::cloud::ChatStage::Installing
+                crate::features::cloud::ChatStage::Installing,
+                Some("c-slack-old")
             ))
         )
     });
     assert_eq!(writes(&server)[0].0, "POST");
     assert_eq!(writes(&server)[0].1, "/links");
     assert_eq!(writes(&server)[0].2, json!({"platform": "slack"}));
+
+    // 4. After OAuth completes with `files:read`, the dialog returns to `#launch` and the prompt disappears.
+    let updated_conn = json!({
+        "id": "conn-old",
+        "platform": "slack",
+        "display_name": "Acme Old",
+        "status": "active",
+        "linked_me": true,
+        "granted_scopes": ["app_mentions:read", "chat:write", "files:read", "files:write"]
+    });
+    {
+        let mut s = server.lock().unwrap();
+        s.link_state = "done".into();
+        s.link_connection = Some(updated_conn.clone());
+        s.connections[0] = updated_conn;
+        s.chats[0]["granted_scopes"] = json!([
+            "app_mentions:read",
+            "chat:write",
+            "files:read",
+            "files:write"
+        ]);
+    }
+    view.update(cx, |s, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.chats.update(cx, |c, cx| c.refresh(cx)))
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "reconnect finished and returned to manage view",
+        &|s, cx| {
+            let chats = s.cloud.read(cx).chats.read(cx);
+            chats.flow.is_none()
+                && chats.managed().map(|c| c.id.as_str()) == Some("c-slack-old")
+                && !chats.needs_slack_media_reconnect(chats.managed().unwrap())
+        },
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-manage").is_some());
+    assert!(
+        cx.debug_bounds("cloud-chat-slack-reconnect").is_none(),
+        "Reconnect Slack prompt must disappear once files:read is granted"
+    );
 }

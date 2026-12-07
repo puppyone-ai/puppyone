@@ -74,6 +74,8 @@ pub struct AddFlow {
     pub error: Option<FlowError>,
     /// The chat a manager just turned away.
     pub turned_away: Option<String>,
+    /// Chat id being reconnected (e.g. refreshing Slack OAuth scopes from chat settings).
+    pub reconnecting_chat: Option<String>,
     deadline_ms: i64,
 }
 impl AddFlow {
@@ -88,6 +90,7 @@ impl AddFlow {
             busy: false,
             error: None,
             turned_away: None,
+            reconnecting_chat: None,
             deadline_ms: 0,
         }
     }
@@ -446,6 +449,31 @@ impl CloudChats {
                 }
             }
             ("done", Stage::Installing) => {
+                if let Some(chat_id) = flow.reconnecting_chat.take() {
+                    if let Some(conn) = link.connection {
+                        let conn_id = conn.id.clone();
+                        let scopes = conn.granted_scopes.clone();
+                        if let Some(existing) =
+                            self.connections.iter_mut().find(|c| c.id == conn_id)
+                        {
+                            *existing = conn;
+                        } else {
+                            self.connections.push(conn);
+                        }
+                        for chat in &mut self.chats {
+                            if chat.connection_id.as_deref() == Some(conn_id.as_str())
+                                || chat.id == chat_id
+                            {
+                                chat.granted_scopes = scopes.clone();
+                            }
+                        }
+                    }
+                    self.flow = None;
+                    self.managing = Some(chat_id);
+                    self.end_wait(cx);
+                    self.refresh(cx);
+                    return;
+                }
                 // Slack is in this workspace now: wait in it for the channel.
                 flow.connection = link.connection;
                 let connection = flow.connection.as_ref().map(|c| c.id.clone());
@@ -529,6 +557,20 @@ impl CloudChats {
             .iter()
             .find(|c| c.platform == Platform::Wecom && c.status == "active")
     }
+    /// True when an active Slack chat's workspace connection lacks `files:read`.
+    pub fn needs_slack_media_reconnect(&self, chat: &Chat) -> bool {
+        if chat.platform != Platform::Slack || chat.stopped_reason.is_some() {
+            return false;
+        }
+        if let Some(conn) = chat
+            .connection_id
+            .as_deref()
+            .and_then(|cid| self.connections.iter().find(|c| c.id == cid))
+        {
+            return !conn.has_scope("files:read");
+        }
+        !chat.has_scope("files:read")
+    }
 
     // --- adding -----------------------------------------------------------
     pub fn open_add(&mut self, cx: &mut Context<Self>) {
@@ -558,12 +600,15 @@ impl CloudChats {
         cx.notify();
     }
     /// Starts a fresh Slack OAuth install flow (without an existing connection_id)
-    /// so an already-connected workspace refreshes its bot token with updated file scopes.
-    pub fn reinstall_slack(&mut self, cx: &mut Context<Self>) {
+    /// so an already-connected workspace refreshes its bot token with updated file scopes,
+    /// then returns to `chat_id`'s management view once OAuth completes.
+    pub fn reinstall_slack(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         self.managing = None;
         self.confirming_remove = false;
         self.end_wait(cx);
-        self.flow = Some(AddFlow::new(Platform::Slack));
+        let mut flow = AddFlow::new(Platform::Slack);
+        flow.reconnecting_chat = Some(chat_id.to_owned());
+        self.flow = Some(flow);
         self.begin(None, cx);
     }
     /// Starts (or restarts) the wait: a new link or code, ten minutes.

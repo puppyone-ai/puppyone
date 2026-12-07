@@ -1297,8 +1297,8 @@ impl WindowCloud {
             } else {
                 tf("native.chatApps.worksAs", &[("name", owner.into())])
             });
-        let slack_reconnect = (chat.platform == Platform::Slack && !frozen).then(|| {
-            let entity = entity.clone();
+        let slack_reconnect = chats.needs_slack_media_reconnect(chat).then(|| {
+            let (entity, chat_id) = (entity.clone(), id.clone());
             h_flex()
                 .id("cloud-chat-slack-reconnect")
                 .debug_selector(|| "cloud-chat-slack-reconnect".into())
@@ -1326,7 +1326,9 @@ impl WindowCloud {
                         tr("native.chatApps.reconnectSlack"),
                         ButtonVariant::Outline,
                     )
-                    .on_click(move |_, _, cx| entity.update(cx, |c, cx| c.reinstall_slack(cx))),
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |c, cx| c.reinstall_slack(&chat_id, cx))
+                    }),
                 ))
         });
         let remove = {

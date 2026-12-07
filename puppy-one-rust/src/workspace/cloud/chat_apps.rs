@@ -138,6 +138,9 @@ pub struct Chat {
     /// Slack workspace / WeCom bot name.
     #[serde(default)]
     pub workspace_name: Option<String>,
+    /// Actual OAuth scopes granted to this chat's workspace connection (e.g. Slack `files:read`).
+    #[serde(default)]
+    pub granted_scopes: Vec<String>,
 }
 impl Chat {
     pub fn asking(&self) -> bool {
@@ -149,6 +152,9 @@ impl Chat {
     pub fn limit_reached(&self) -> bool {
         self.daily_limit_units
             .is_some_and(|limit| self.used_today_units >= limit)
+    }
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.granted_scopes.iter().any(|s| s == scope)
     }
 }
 
@@ -163,6 +169,14 @@ pub struct Connection {
     /// This person is known in it (Slack: installed it themselves).
     #[serde(default)]
     pub linked_me: bool,
+    /// Actual OAuth scopes recorded when this connection was installed/refreshed.
+    #[serde(default)]
+    pub granted_scopes: Vec<String>,
+}
+impl Connection {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.granted_scopes.iter().any(|s| s == scope)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
