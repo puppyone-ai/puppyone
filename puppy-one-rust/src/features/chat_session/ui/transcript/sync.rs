@@ -113,6 +113,7 @@ impl TranscriptView {
                 self.selection.invalidate_cached_rows();
                 m.language_latch.clear();
                 m.stream_text.clear();
+                m.stream_gates.clear();
                 m.reveal_states.clear();
                 m.unread_parts.clear();
                 self.scroll.clear_unread();

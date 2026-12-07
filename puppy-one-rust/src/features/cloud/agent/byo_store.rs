@@ -18,9 +18,11 @@ use crate::features::cloud::agent_compute::{
     cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
 };
 use crate::workspace::cloud::agent::Run;
-use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
+use crate::workspace::cloud::agent_compute_api::{
+    CliAgentId, PersonalAgentSessionRecordWire, PersonalAgentSessionSummaryWire, ReasoningEffort,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -181,6 +183,91 @@ impl ByoSessionRecord {
             terminal_state,
         }
     }
+
+    /// Serializes this record into the extensible cloud sync wire contract
+    /// (`PUT /projects/{project_id}/agent-compute/sessions/{session_id}`).
+    pub fn to_wire(&self) -> PersonalAgentSessionRecordWire {
+        let summary = self.summary();
+        PersonalAgentSessionRecordWire {
+            version: self.version.max(1),
+            session_id: self.session_id.clone(),
+            project_id: self.project_id.clone(),
+            cli: self.cli.as_str().to_owned(),
+            runtime_id: summary.runtime_id,
+            model: self.model.clone(),
+            reasoning_effort: self.reasoning_effort.map(|e| e.as_str().to_owned()),
+            title: self.title.clone(),
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+            updated_at_ms: self.updated_at_ms,
+            next_seq: self.next_seq.max(1),
+            provider_sessions: self
+                .provider_sessions
+                .iter()
+                .map(|(cli, sid)| (cli.as_str().to_owned(), sid.clone()))
+                .collect(),
+            runs: self.runs.clone(),
+            terminal_state: Some(summary.terminal_state),
+            metadata: serde_json::Map::new(),
+        }
+    }
+
+    /// Hydrates a local [`ByoSessionRecord`] from a cloud-synced wire payload.
+    /// Returns `None` if the session uses an unknown future CLI slug or empty ID.
+    pub fn from_wire(wire: PersonalAgentSessionRecordWire) -> Option<Self> {
+        if wire.session_id.trim().is_empty() {
+            return None;
+        }
+        let cli = CliAgentId::parse(&wire.cli)
+            .or_else(|| cloud_byo_agent_from_installation_id(&wire.runtime_id))?;
+        let runtime_id = if wire.runtime_id.trim().is_empty() {
+            cloud_byo_installation_id(cli).to_owned()
+        } else {
+            wire.runtime_id
+        };
+        let provider_sessions: HashMap<CliAgentId, String> = wire
+            .provider_sessions
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let id = CliAgentId::parse(&k)?;
+                let trimmed = v.trim();
+                (!trimmed.is_empty()).then(|| (id, trimmed.to_owned()))
+            })
+            .collect();
+        let now_iso = crate::clock::now_iso();
+        let updated_at = if wire.updated_at.trim().is_empty() {
+            now_iso.clone()
+        } else {
+            wire.updated_at
+        };
+        let created_at = if wire.created_at.trim().is_empty() {
+            updated_at.clone()
+        } else {
+            wire.created_at
+        };
+        Some(
+            Self {
+                version: wire.version.max(1),
+                session_id: wire.session_id,
+                project_id: wire.project_id,
+                cli,
+                runtime_id,
+                model: wire.model.filter(|m| !m.trim().is_empty()),
+                reasoning_effort: wire
+                    .reasoning_effort
+                    .as_deref()
+                    .and_then(ReasoningEffort::parse),
+                title: wire.title,
+                created_at,
+                updated_at,
+                updated_at_ms: wire.updated_at_ms,
+                next_seq: wire.next_seq.max(1),
+                provider_sessions,
+                runs: wire.runs,
+            }
+            .into_restored(),
+        )
+    }
 }
 
 /// Lightweight metadata-only catalog entry stored in the per-storage index.
@@ -203,6 +290,42 @@ pub struct ByoSessionSummary {
     pub provider_session_id: Option<String>,
     #[serde(default)]
     pub terminal_state: String,
+}
+
+impl ByoSessionSummary {
+    /// Converts a cloud-synced summary row into a local [`ByoSessionSummary`].
+    /// Unknown future provider slugs return `None` cleanly.
+    pub fn from_wire(wire: PersonalAgentSessionSummaryWire) -> Option<Self> {
+        if wire.session_id.trim().is_empty() {
+            return None;
+        }
+        let cli = CliAgentId::parse(&wire.cli)
+            .or_else(|| cloud_byo_agent_from_installation_id(&wire.runtime_id))?;
+        let runtime_id = if wire.runtime_id.trim().is_empty() {
+            cloud_byo_installation_id(cli).to_owned()
+        } else {
+            wire.runtime_id
+        };
+        let title = if wire.title.trim().is_empty() {
+            cli_label(cli).to_owned()
+        } else {
+            wire.title
+        };
+        Some(Self {
+            session_id: wire.session_id,
+            project_id: wire.project_id,
+            cli,
+            runtime_id,
+            title,
+            created_at: wire.created_at,
+            updated_at: wire.updated_at,
+            updated_at_ms: wire.updated_at_ms,
+            provider_session_id: wire
+                .provider_session_id
+                .filter(|s| !s.trim().is_empty()),
+            terminal_state: wire.terminal_state.unwrap_or_else(|| "idle".into()),
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -426,6 +549,105 @@ pub fn list(dir: &Path, storage: &str) -> Vec<ByoSessionSummary> {
         .sessions
         .sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
     index.sessions
+}
+
+/// Looks up one catalog summary by `session_id` without loading transcripts.
+pub fn summary_for(dir: &Path, storage: &str, session_id: &str) -> Option<ByoSessionSummary> {
+    if session_id.trim().is_empty() || storage.trim().is_empty() {
+        return None;
+    }
+    let _guard = index_lock().lock();
+    read_index(dir, storage)
+        .sessions
+        .into_iter()
+        .find(|s| s.session_id == session_id)
+}
+
+/// Reconciles cloud-synced Personal BYO session summaries and soft-delete
+/// tombstones into the local per-storage index without waking any VM:
+/// - Evicts sessions named in `deleted_ids` from memory, disk, and index.
+/// - Inserts sessions discovered on another device into the index (leaving
+///   their local transcript file absent so opening them lazily hydrates runs).
+/// - When cloud has a strictly newer `updated_at_ms` than the local copy,
+///   updates index metadata and invalidates the stale local snapshot so the
+///   next open hydrates the newest turns from cloud.
+/// Returns `true` when the local index changed.
+pub fn merge_remote_summaries(
+    dir: &Path,
+    storage: &str,
+    remote_summaries: &[ByoSessionSummary],
+    deleted_ids: &[String],
+) -> bool {
+    if storage.trim().is_empty() {
+        return false;
+    }
+    let deleted: HashSet<&str> = deleted_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .collect();
+    let mut stale_snapshots: Vec<String> = Vec::new();
+    let mut changed = false;
+
+    {
+        let _guard = index_lock().lock();
+        let mut index = read_index(dir, storage);
+        index.version = INDEX_VERSION;
+
+        if !deleted.is_empty() {
+            let before = index.sessions.len();
+            index.sessions.retain(|s| !deleted.contains(s.session_id.as_str()));
+            if index.sessions.len() != before {
+                changed = true;
+            }
+            for sid in &deleted {
+                stale_snapshots.push((*sid).to_owned());
+            }
+        }
+
+        for remote in remote_summaries {
+            if remote.session_id.trim().is_empty()
+                || deleted.contains(remote.session_id.as_str())
+            {
+                continue;
+            }
+            if let Some(local) = index
+                .sessions
+                .iter_mut()
+                .find(|s| s.session_id == remote.session_id)
+            {
+                if remote.updated_at_ms > local.updated_at_ms {
+                    *local = remote.clone();
+                    stale_snapshots.push(remote.session_id.clone());
+                    changed = true;
+                }
+            } else {
+                index.sessions.push(remote.clone());
+                changed = true;
+            }
+        }
+
+        if changed {
+            index
+                .sessions
+                .sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+            if index.sessions.len() > MAX_CATALOG_SESSIONS {
+                for evicted in index.sessions.drain(MAX_CATALOG_SESSIONS..) {
+                    stale_snapshots.push(evicted.session_id);
+                }
+            }
+            write_atomic_private(&index_path(dir, storage), &index);
+        }
+    }
+
+    for sid in stale_snapshots {
+        if let Ok(mut guard) = cache().lock() {
+            guard.remove(&memory_key(dir, storage, &sid));
+        }
+        let _ = std::fs::remove_file(record_path(dir, storage, &sid));
+    }
+
+    changed
 }
 
 /// Removes one persisted Personal BYO session snapshot and its index entry.
@@ -654,5 +876,84 @@ mod integration_tests {
         assert!(is_byo_retained(Some("cloud-pi"), Some("byo-session-123")));
         assert!(!is_byo_retained(Some("cloud-pi"), Some("hosted-123")));
         assert!(!is_byo_retained(None, None));
+    }
+
+    #[test]
+    fn merge_remote_summaries_discovers_updates_and_respects_tombstones() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = "puppyone-cloud://api/u1/proj-sync/root/";
+        let mut local = sample_record("byo-session-local", 1_000, "succeeded");
+        local.title = "Old local title".into();
+        save(dir.path(), storage, &local);
+        save(
+            dir.path(),
+            storage,
+            &sample_record("byo-session-deleted", 2_000, "succeeded"),
+        );
+
+        let remote_discovered = ByoSessionSummary {
+            session_id: "byo-session-from-b".into(),
+            project_id: "proj-sync".into(),
+            cli: CliAgentId::Codex,
+            runtime_id: "cloud-byo-codex".into(),
+            title: "Created on Machine B".into(),
+            created_at: "2026-12-08T00:00:00Z".into(),
+            updated_at: "2026-12-08T00:01:00Z".into(),
+            updated_at_ms: 5_000,
+            provider_session_id: Some("thread-b".into()),
+            terminal_state: "completed".into(),
+        };
+        let remote_newer = ByoSessionSummary {
+            session_id: "byo-session-local".into(),
+            project_id: "proj-sync".into(),
+            cli: CliAgentId::Codex,
+            runtime_id: "cloud-byo-codex".into(),
+            title: "Updated on Machine B".into(),
+            created_at: "2026-12-08T00:00:00Z".into(),
+            updated_at: "2026-12-08T00:02:00Z".into(),
+            updated_at_ms: 6_000,
+            provider_session_id: Some("thread-a-v2".into()),
+            terminal_state: "completed".into(),
+        };
+
+        let changed = merge_remote_summaries(
+            dir.path(),
+            storage,
+            &[remote_discovered, remote_newer],
+            &["byo-session-deleted".into()],
+        );
+        assert!(changed);
+
+        let listed = list(dir.path(), storage);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].session_id, "byo-session-local");
+        assert_eq!(listed[0].title, "Updated on Machine B");
+        assert_eq!(listed[1].session_id, "byo-session-from-b");
+        // Tombstoned session is gone from both index and disk.
+        assert!(load(dir.path(), storage, "byo-session-deleted").is_none());
+        // Stale local snapshot was evicted so next open lazily hydrates the newer turns.
+        assert!(load(dir.path(), storage, "byo-session-local").is_none());
+        // Discovered session has summary in index and no local snapshot until opened.
+        assert!(load(dir.path(), storage, "byo-session-from-b").is_none());
+        assert_eq!(
+            summary_for(dir.path(), storage, "byo-session-from-b")
+                .unwrap()
+                .provider_session_id
+                .as_deref(),
+            Some("thread-b")
+        );
+
+        // Wire round-trip preserves full record and ignores unknown future CLI slugs safely.
+        let wire = local.to_wire();
+        let restored = ByoSessionRecord::from_wire(wire).expect("valid wire record");
+        assert_eq!(restored.session_id, local.session_id);
+        assert_eq!(restored.runs.len(), local.runs.len());
+        let future_summary = PersonalAgentSessionSummaryWire {
+            session_id: "byo-session-future".into(),
+            project_id: "proj-sync".into(),
+            cli: "future-cli-v9".into(),
+            ..Default::default()
+        };
+        assert!(ByoSessionSummary::from_wire(future_summary).is_none());
     }
 }

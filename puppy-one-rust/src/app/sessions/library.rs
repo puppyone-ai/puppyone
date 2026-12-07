@@ -5,7 +5,8 @@
 //! facts; it never decides where the session sits.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
-use crate::ui::components::{ComputerIdentity, ComputerShape};
+use crate::ui::components::ComputerIdentity;
+use crate::workspace::cloud::catalog::CloudEntry;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -320,9 +321,33 @@ impl Library {
         self.computer_identities.insert(key, identity);
     }
 
-    /// Resolves the identity for `"local"` and every visible Cloud Computer id
-    /// in order, assigning distinct unused `(shape, color)` pairs to computers
-    /// the user has not customized yet.
+    /// Hydrates cloud-persisted visual identities (`projects.appearance`) from
+    /// `CloudCatalog` into local `computer_identities` cache. Cloud is the
+    /// single source of truth whenever `entry.appearance` is present; existing
+    /// local display aliases (`name`) are preserved.
+    pub fn sync_cloud_appearances(&mut self, entries: &[CloudEntry]) -> bool {
+        let mut changed = false;
+        for entry in entries {
+            let Some(appearance) = entry.appearance.as_ref() else {
+                continue;
+            };
+            let existing = self.computer_identities.get(&entry.id);
+            let hydrated =
+                ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
+            if existing != Some(&hydrated) {
+                self.computer_identities.insert(entry.id.clone(), hydrated);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Resolves the identity for `"local"` and every visible Cloud Computer id.
+    ///
+    /// Priority for each Cloud Computer:
+    /// 1. Persisted / cloud-synced identity in `computer_identities`.
+    /// 2. Deterministic order-independent hash fallback (`cloud_deterministic(id)`)
+    ///    so legacy Cloud Machines never shift icons across devices or re-sorts.
     pub fn resolve_computer_identities(
         &self,
         cloud_ids: &[&str],
@@ -332,27 +357,14 @@ impl Library {
             .get("local")
             .cloned()
             .unwrap_or_else(ComputerIdentity::local_default);
-        let mut used_shapes: HashSet<ComputerShape> = HashSet::new();
-        let mut used_colors: HashSet<u32> = HashSet::new();
-        used_shapes.insert(local.shape);
-        used_colors.insert(local.color);
-        for id in cloud_ids {
-            if let Some(custom) = self.computer_identities.get(*id) {
-                used_shapes.insert(custom.shape);
-                used_colors.insert(custom.color);
-            }
-        }
         let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
         resolved.insert("local".to_owned(), local);
-        for (idx, id) in cloud_ids.iter().enumerate() {
-            let identity = if let Some(custom) = self.computer_identities.get(*id) {
-                custom.clone()
-            } else {
-                let assigned = ComputerIdentity::cloud_default(idx, &used_shapes, &used_colors);
-                used_shapes.insert(assigned.shape);
-                used_colors.insert(assigned.color);
-                assigned
-            };
+        for id in cloud_ids {
+            let identity = self
+                .computer_identities
+                .get(*id)
+                .cloned()
+                .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(id));
             resolved.insert((*id).to_owned(), identity);
         }
         resolved
@@ -1706,5 +1718,42 @@ mod unit_tests {
         assert_eq!(l.cards[0].sessions[0].id, id1);
         assert_eq!(l.cards[1].sessions[0].thread_id(), Some("dfe2f495"));
         assert!(!l.deduplicate_threads());
+    }
+
+    #[test]
+    fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
+        use crate::ui::components::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+        use crate::workspace::cloud::services::{ProjectAppearance, ProjectAppearanceBanner};
+
+        let mut lib = Library::default();
+        let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
+        let order_ba = lib.resolve_computer_identities(&["proj-beta", "proj-alpha"]);
+        assert_eq!(order_ab["proj-alpha"], order_ba["proj-alpha"]);
+        assert_eq!(order_ab["proj-beta"], order_ba["proj-beta"]);
+
+        let entries = vec![CloudEntry {
+            id: "proj-alpha".into(),
+            name: "Trash Can".into(),
+            appearance: Some(ProjectAppearance {
+                version: 1,
+                shape: Some("macpro13".into()),
+                color: Some(format!("#{:06X}", COMPUTER_COLORS[5])),
+                banner: Some(ProjectAppearanceBanner {
+                    kind: "neutral".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        assert!(lib.sync_cloud_appearances(&entries));
+        // Second sync with identical cloud data is a no-op.
+        assert!(!lib.sync_cloud_appearances(&entries));
+
+        let resolved = lib.resolve_computer_identities(&["proj-alpha"]);
+        let alpha = &resolved["proj-alpha"];
+        assert_eq!(alpha.shape, ComputerShape::MacPro13);
+        assert_eq!(alpha.color, COMPUTER_COLORS[5]);
+        assert_eq!(alpha.banner, Some(ComputerBanner::Neutral));
     }
 }

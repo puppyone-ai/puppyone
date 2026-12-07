@@ -621,6 +621,7 @@ impl AgentBenchLauncher {
                     updated: None,
                     can_rename: false,
                     can_delete: false,
+                    appearance: None,
                 },
             );
         }

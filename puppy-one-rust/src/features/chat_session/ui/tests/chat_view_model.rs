@@ -6,9 +6,7 @@ use crate::features::chat_session::domain::session_controls::{
     AgentSessionControlId, AgentSessionControlOption, AgentSessionControlSelection,
     derive_agent_session_controls,
 };
-use crate::features::chat_session::domain::stream_presentation::{
-    next_agent_stream_text, split_streaming_markdown,
-};
+use crate::features::chat_session::domain::stream_presentation::split_streaming_markdown;
 use crate::features::chat_session::domain::view_model::{
     AgentChatViewModel, AgentChatViewOptions, derive_agent_chat_runtime,
     derive_agent_chat_view_model,
@@ -638,26 +636,6 @@ fn derives_effort_only_from_the_selected_models_native_variants() {
         ..Default::default()
     };
     assert_eq!(controls[1].options, vec![option("low"), option("high")]);
-}
-
-#[test]
-fn advances_by_grapheme_safe_adaptive_frames_and_converges() {
-    let authoritative = "A👨‍👩‍👧‍👦BCDEFGHIJK";
-    let mut displayed = "A".to_string();
-    for _ in 0..12 {
-        if displayed == authoritative {
-            break;
-        }
-        let next = next_agent_stream_text(&displayed, authoritative);
-        assert!(authoritative.starts_with(&next));
-        assert!(next.len() > displayed.len());
-        displayed = next;
-    }
-    assert_eq!(displayed, authoritative);
-    assert_eq!(
-        next_agent_stream_text("stale", "replacement"),
-        "replacement"
-    );
 }
 
 fn split(text: &str) -> (String, String) {

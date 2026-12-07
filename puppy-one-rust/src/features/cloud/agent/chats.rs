@@ -86,7 +86,7 @@ impl HostedChats {
                     cancel: Default::default(),
                     wait: crate::workspace::cloud::agent::BATCH_WAIT,
                 });
-                Hub::new_with_user(
+                let hub = Hub::new_with_user(
                     Client::new_optional(
                         transport,
                         target.project.clone(),
@@ -96,7 +96,16 @@ impl HostedChats {
                     storage_dir(),
                     Some(target.binding.user.clone()),
                     published,
-                )
+                );
+                let pa_transport = Arc::new(crate::workspace::cloud::services::BrokerTransport {
+                    broker: target.broker.clone(),
+                    binding: target.binding.clone(),
+                    cancel: Default::default(),
+                });
+                hub.set_personal_agent_client(
+                    crate::workspace::cloud::agent_compute_api::Client::new(pa_transport),
+                );
+                hub
             })
             .clone();
         if let Some(wb) = target.workbench {
@@ -211,11 +220,19 @@ impl HostedChats {
     }
 
     /// Removes one deleted Personal BYO session snapshot & catalog entry on
-    /// `project_id` and notifies History watchers.
+    /// `project_id`, notifies History watchers, and writes a cloud soft-delete
+    /// tombstone so other devices remove it and never resurrect it.
     pub fn remove_byo_session(&self, project_id: &str, session_id: &str) {
         if let Some(hub) = self.hub_for(project_id) {
             byo_store::remove(hub.dir(), hub.storage(), session_id);
             hub.notify_history_changed();
+            if let Some(pa) = hub.personal_agent_client() {
+                let project_id = project_id.to_owned();
+                let session_id = session_id.to_owned();
+                std::thread::spawn(move || {
+                    let _ = pa.delete_session(&project_id, &session_id);
+                });
+            }
         }
     }
 
@@ -376,18 +393,46 @@ impl HostedChats {
         let exec_ctx = capture_byo_exec_context(project_id, cx);
         let byo_port = match restore_session_id {
             Some(sid) => {
-                let record = byo_store::load(hub.dir(), hub.storage(), sid).unwrap_or_else(|| {
-                    ByoSessionRecord::fallback(
-                        sid.to_owned(),
-                        project_id.to_owned(),
-                        fallback_cli.unwrap_or(CliAgentId::Codex),
-                        fallback_title,
-                    )
-                });
+                let (record, needs_cloud_hydrate) =
+                    if let Some(local) = byo_store::load(hub.dir(), hub.storage(), sid) {
+                        (local, false)
+                    } else if let Some(summary) =
+                        byo_store::summary_for(hub.dir(), hub.storage(), sid)
+                    {
+                        let mut rec = ByoSessionRecord::fallback(
+                            summary.session_id,
+                            project_id.to_owned(),
+                            summary.cli,
+                            Some(&summary.title),
+                        );
+                        rec.runtime_id = summary.runtime_id;
+                        if !summary.created_at.trim().is_empty() {
+                            rec.created_at = summary.created_at;
+                        }
+                        if !summary.updated_at.trim().is_empty() {
+                            rec.updated_at = summary.updated_at;
+                        }
+                        rec.updated_at_ms = summary.updated_at_ms;
+                        if let Some(psid) = summary.provider_session_id {
+                            rec.provider_sessions.insert(summary.cli, psid);
+                        }
+                        (rec, true)
+                    } else {
+                        (
+                            ByoSessionRecord::fallback(
+                                sid.to_owned(),
+                                project_id.to_owned(),
+                                fallback_cli.unwrap_or(CliAgentId::Codex),
+                                fallback_title,
+                            ),
+                            true,
+                        )
+                    };
                 Arc::new(CloudByoSessionPort::from_restored(
                     hub.clone(),
                     record,
                     exec_ctx,
+                    needs_cloud_hydrate,
                 )?)
             }
             None => Arc::new(CloudByoSessionPort::new_fresh(

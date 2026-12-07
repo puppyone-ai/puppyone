@@ -132,8 +132,11 @@ pub(super) struct TranscriptModel {
     pub(super) disclosures: super::super::elements::DisclosureTracker,
     pub(super) run_summary_open: bool,
     pub(super) history_notice_open: bool,
-    /// `useAgentStreamPresentation`: each streaming answer's displayed text.
+    /// Each streaming answer's displayed text: the paragraphs its gate let through.
     pub(super) stream_text: HashMap<String, String>,
+    /// Each streaming answer's [`ParagraphGate`](crate::features::chat_session::domain::stream_presentation::ParagraphGate).
+    pub(super) stream_gates:
+        HashMap<String, crate::features::chat_session::domain::stream_presentation::ParagraphGate>,
     /// Per-part ink fade-in timeline keyed by unified root block path so new
     /// streaming phrases bloom softly (`0 -> 1` over 220ms) across block
     /// promotions without popping.
@@ -299,6 +302,7 @@ impl TranscriptView {
                     run_summary_open: false,
                     history_notice_open: false,
                     stream_text: HashMap::new(),
+                    stream_gates: HashMap::new(),
                     reveal_states: HashMap::new(),
                     reveal_clock_ms: 0,
                     reveal_last_instant: None,

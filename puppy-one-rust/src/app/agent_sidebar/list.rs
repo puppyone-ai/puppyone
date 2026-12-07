@@ -1677,6 +1677,7 @@ impl AgentSidebar {
                     updated: None,
                     can_rename: false,
                     can_delete: false,
+                    appearance: None,
                 },
             );
         }
@@ -2436,6 +2437,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            appearance: None,
         };
         let entries = vec![
             entry("lab-puppy-issues", "puppy-issues"),

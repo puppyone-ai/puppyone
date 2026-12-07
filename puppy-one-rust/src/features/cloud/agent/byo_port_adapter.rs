@@ -46,6 +46,7 @@ struct ByoState {
     runs: Vec<Run>,
     active_run_id: Option<String>,
     active_stream: Option<PersonalByoStreamHandle>,
+    hydrating: bool,
     stopping: bool,
     error: Option<String>,
     next_seq: u64,
@@ -125,6 +126,35 @@ impl ByoCore {
         if notify_history {
             self.hub.notify_history_changed();
         }
+        if !record.runs.is_empty() {
+            let client = self
+                .exec_ctx
+                .lock()
+                .unwrap()
+                .client
+                .clone()
+                .or_else(|| self.hub.personal_agent_client());
+            if let Some(client) = client {
+                let project_id = record.project_id.clone();
+                let session_id = record.session_id.clone();
+                let wire = record.to_wire();
+                std::thread::spawn(move || {
+                    if let Err(err) = client.upsert_session(&project_id, &session_id, &wire)
+                        && !PersonalAgentClient::is_route_unsupported(&err)
+                        && err.status_code() != Some(410)
+                    {
+                        crate::platform::diagnostics::warn(
+                            "[cloud-agent] personal_agent session upsert failed",
+                            serde_json::json!({
+                                "project": project_id,
+                                "session_id": session_id,
+                                "status": err.status_code(),
+                            }),
+                        );
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -169,6 +199,7 @@ impl CloudByoSessionPort {
                     runs: Vec::new(),
                     active_run_id: None,
                     active_stream: None,
+                    hydrating: false,
                     stopping: false,
                     error: None,
                     next_seq: 1,
@@ -182,16 +213,29 @@ impl CloudByoSessionPort {
     }
 
     /// Reopens a persisted Personal BYO conversation at `0ms` with full
-    /// transcript history and native `provider_sessions` intact — issuing zero
-    /// Hosted Control Plane calls.
+    /// transcript history and native `provider_sessions` intact — optionally
+    /// lazily hydrating from the Cloud Control Plane when opened on another
+    /// device without a local snapshot yet.
     pub fn from_restored(
         hub: Arc<Hub>,
         record: ByoSessionRecord,
         exec_ctx: ByoExecContext,
+        hydrate_from_cloud: bool,
     ) -> Result<Self, String> {
         let record = record.into_restored();
         let actor = hub.register_open_actor(Some(&record.session_id))?;
-        Ok(Self {
+        let sync_client = if hydrate_from_cloud {
+            exec_ctx
+                .client
+                .clone()
+                .or_else(|| hub.personal_agent_client())
+        } else {
+            None
+        };
+        let should_hydrate = sync_client.is_some();
+        let session_id = record.session_id.clone();
+        let project_id = hub.project().to_owned();
+        let port = Self {
             core: Arc::new(ByoCore {
                 hub,
                 actor,
@@ -206,6 +250,7 @@ impl CloudByoSessionPort {
                     runs: record.runs,
                     active_run_id: None,
                     active_stream: None,
+                    hydrating: should_hydrate,
                     stopping: false,
                     error: None,
                     next_seq: record.next_seq,
@@ -215,7 +260,62 @@ impl CloudByoSessionPort {
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
             }),
-        })
+        };
+        if let Some(client) = sync_client {
+            let core = port.core.clone();
+            std::thread::spawn(move || {
+                let fetched = client
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()
+                    .and_then(ByoSessionRecord::from_wire);
+                let mut hydrated_any = false;
+                if let Some(remote) = fetched {
+                    byo_store::save(core.hub.dir(), core.hub.storage(), &remote);
+                    let mut s = core.state.lock().unwrap();
+                    s.cli = remote.cli;
+                    if s.model.is_none() {
+                        s.model = remote.model;
+                    }
+                    if s.effort.is_none() {
+                        s.effort = remote.reasoning_effort;
+                    }
+                    if !remote.created_at.trim().is_empty() {
+                        s.created_at = Some(remote.created_at);
+                    }
+                    if !remote.title.trim().is_empty() {
+                        s.seed_title = Some(remote.title);
+                    }
+                    for (cli, psid) in remote.provider_sessions {
+                        s.provider_sessions.entry(cli).or_insert(psid);
+                    }
+                    if s.runs.is_empty() && s.active_run_id.is_none() {
+                        s.runs = remote.runs;
+                        s.next_seq = s.next_seq.max(remote.next_seq);
+                    } else if !remote.runs.is_empty() {
+                        let mut existing_ids: std::collections::HashSet<String> =
+                            s.runs.iter().map(|r| r.id.clone()).collect();
+                        let mut merged: Vec<Run> = remote
+                            .runs
+                            .into_iter()
+                            .filter(|r| existing_ids.insert(r.id.clone()))
+                            .collect();
+                        merged.append(&mut s.runs);
+                        s.runs = merged;
+                        s.next_seq = s.next_seq.max(remote.next_seq);
+                    }
+                    s.hydrating = false;
+                    hydrated_any = true;
+                } else {
+                    core.state.lock().unwrap().hydrating = false;
+                }
+                if hydrated_any {
+                    core.hub.notify_history_changed();
+                }
+                core.notify();
+            });
+        }
+        Ok(port)
     }
 
     /// Refreshes captured credentials / VM-running status prior to dispatching a turn.
@@ -560,7 +660,7 @@ impl AgentSessionPort for CloudByoSessionPort {
             },
             projection,
             runs_empty: s.runs.is_empty(),
-            loading: false,
+            loading: s.hydrating,
             submitting: false,
             running,
             stopping: s.stopping,

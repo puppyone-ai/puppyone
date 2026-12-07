@@ -33,6 +33,8 @@ pub struct CloudEntry {
     pub can_rename: bool,
     /// `projectAllows(project, "project.delete")`.
     pub can_delete: bool,
+    /// Cloud-persisted visual identity (`projects.appearance`), when present.
+    pub appearance: Option<super::services::ProjectAppearance>,
 }
 impl CloudEntry {
     /// Unified top-level Cloud [`MachineId`](crate::workspace::machine::MachineId)
