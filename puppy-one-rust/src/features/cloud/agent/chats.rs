@@ -121,8 +121,8 @@ impl HostedChats {
         isolated_root
     }
 
-    /// The hosted location over `hub`.
-    #[cfg(test)]
+    /// The hosted location over `hub` (tests and dev captures).
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn open_hub(&mut self, hub: Arc<Hub>) {
         let root = PathBuf::from(format!("puppyone-cloud-agent-test-{}", hub.project()));
         self.by_project

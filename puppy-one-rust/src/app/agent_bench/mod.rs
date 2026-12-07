@@ -1077,7 +1077,7 @@ impl AgentBenchLauncher {
         }
         cx.notify();
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "dev-capture"))]
     fn show(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.show_with_mode(root, false, cx);
     }

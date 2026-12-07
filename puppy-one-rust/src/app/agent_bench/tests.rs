@@ -882,6 +882,150 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(
     assert!(cx.debug_bounds("cloud-status-row").is_none());
 }
 
+#[gpui::test]
+fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut TestAppContext) {
+    use crate::cloud::auth::{Cancellation, model::ApiRequest};
+    use crate::features::cloud::Hub;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    use crate::workspace::cloud::personal_agent::{
+        CliAgentId, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentWorkbench,
+    };
+    use serde_json::Value;
+
+    struct Offline;
+    impl Transport for Offline {
+        fn request(&self, _: ApiRequest) -> Result<Value, Error> {
+            Err(Error {
+                status: None,
+                code: None,
+                request_id: None,
+                unknown: false,
+                message: "offline".into(),
+            })
+        }
+        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
+            Ok(vec![])
+        }
+    }
+    const PROJECT: &str = "project-auto-send";
+    let (workbench, launcher, cx) = compose(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        Client::new(Arc::new(Offline), PROJECT.into(), "wb-1".into()),
+        "puppyone-cloud://test/auto-send".into(),
+        dir.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+    launcher.update(cx, |l, cx| {
+        l.open_hub_for_test(hub);
+        l.show(PathBuf::from("auto-send"), cx);
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    let slot = LauncherSlot::Tab(tab);
+    let seed = |cx: &mut VisualTestContext, auth: &str, models: Vec<CloudCliModel>| {
+        cx.update(|_, cx| {
+            crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+                store.seed_for_test(
+                    PROJECT,
+                    PersonalAgentWorkbench {
+                        id: "wb-p".into(),
+                        state: "running".into(),
+                        ..Default::default()
+                    },
+                    vec![
+                        DiscoveredCloudCliAgent {
+                            id: "codex".into(),
+                            name: "Codex".into(),
+                            tier: 1,
+                            installed: true,
+                            installable: true,
+                            auth_state: auth.into(),
+                            auth_methods: vec!["device_code".into()],
+                            models,
+                            ..Default::default()
+                        },
+                        DiscoveredCloudCliAgent {
+                            id: "claude".into(),
+                            name: "Claude Code".into(),
+                            tier: 1,
+                            installable: true,
+                            auth_state: "not_installed".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    cx,
+                );
+            });
+        });
+    };
+    let select = |cx: &mut VisualTestContext, cli: CliAgentId| {
+        cx.update(|_, cx| {
+            crate::features::cloud::global_personal_agent(cx)
+                .update(cx, |store, cx| store.select_agent(PROJECT, Some(cli), cx));
+        });
+    };
+    let send = |cx: &mut VisualTestContext, text: &str| {
+        launcher.update_in(cx, |l, w, cx| {
+            let input = l.ensure_page_input(slot, 0, Some(tab), w, cx);
+            input.update(cx, |i, cx| {
+                i.set_text("", cx);
+                i.insert_text(text, w, cx);
+            });
+            l.submit_hero(slot, 0, Some(tab), w, cx);
+        });
+    };
+    let text = |cx: &mut VisualTestContext| {
+        launcher.update_in(cx, |l, w, cx| {
+            let input = l.ensure_page_input(slot, 0, Some(tab), w, cx);
+            input.read(cx).current_text(cx)
+        })
+    };
+    let waiting = |cx: &mut VisualTestContext| {
+        launcher.read_with(cx, |l, _| l.has_pending_byo_send(slot, PROJECT))
+    };
+
+    seed(cx, "logged_out", vec![]);
+    select(cx, CliAgentId::Codex);
+
+    // Sent before Codex is signed in here: the text stays, the send waits,
+    // and the send itself asks for the sign-in.
+    send(cx, "Fix the flaky test");
+    assert_eq!(text(cx), "Fix the flaky test");
+    assert!(waiting(cx));
+    let requested = cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx)
+            .read(cx)
+            .project(PROJECT)
+            .and_then(|p| p.sign_in_requested)
+    });
+    assert_eq!(requested, Some(CliAgentId::Codex));
+
+    // Choosing another Agent drops the waiting send; the text stays.
+    select(cx, CliAgentId::Claude);
+    assert!(!waiting(cx));
+    assert_eq!(text(cx), "Fix the flaky test");
+
+    // Back on Codex, send again; once Codex is signed in it goes out alone.
+    select(cx, CliAgentId::Codex);
+    send(cx, "Fix the flaky test");
+    assert!(waiting(cx));
+    seed(
+        cx,
+        "logged_in",
+        vec![CloudCliModel {
+            id: "gpt-5.4".into(),
+            label: "GPT-5.4".into(),
+            is_default: true,
+            ..Default::default()
+        }],
+    );
+    cx.run_until_parked();
+    assert!(!waiting(cx), "the waiting send went out");
+    assert_eq!(text(cx), "", "the composer was emptied by the send");
+}
+
 /// `uses detected ... and keeps Terminal in the same launch group`,
 /// `switches the same frame to Chat recipes`, `renders only detected ids`,
 /// `keeps local feedback and setup above bundled Agents`: one group lists

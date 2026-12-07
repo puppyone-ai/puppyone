@@ -9,7 +9,7 @@ use super::cli_label;
 use super::readiness::{CloudCliReadiness, cli_account_name, cloud_cli_readiness};
 use super::store::{PersonalAgentStore, global_personal_agent};
 use crate::features::chat_session::AgentTheme;
-use crate::localization::{Arg, t, tf};
+use crate::localization::{Arg, cjk_spaced, t, tf};
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Spinner;
@@ -192,11 +192,13 @@ pub fn cloud_status_row_for(
     })
 }
 
-/// The cloud computer's name as the person knows it, or "this cloud computer".
+/// The cloud computer's name as the person knows it, or "this cloud computer",
+/// spaced for the current locale's sentences ([`cjk_spaced`]).
 pub fn cloud_computer_name(project_id: &str, cx: &App) -> String {
-    crate::features::cloud::catalog::name_of(project_id, cx)
+    let name = crate::features::cloud::catalog::name_of(project_id, cx)
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| t("cloud.agentCompute.thisComputer").to_owned())
+        .unwrap_or_else(|| t("cloud.agentCompute.thisComputer").to_owned());
+    cjk_spaced(&name)
 }
 
 fn row_button(
