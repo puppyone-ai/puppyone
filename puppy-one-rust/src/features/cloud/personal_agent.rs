@@ -413,13 +413,23 @@ enum WakeError {
 fn format_wake_error(err: WakeError) -> String {
     match err {
         WakeError::Api(api) => format_api_error(api),
-        WakeError::Operation(code) => format!("Personal Agent VM failed to start ({code})."),
-        WakeError::TimedOut { state, phase } => match phase {
-            Some(phase) => format!(
-                "Personal Agent VM timed out while starting ({state}/{phase}). Please retry."
-            ),
-            None => format!("Personal Agent VM timed out while starting ({state}). Please retry."),
-        },
+        WakeError::Operation(code) => {
+            crate::platform::diagnostics::note(
+                "[agent-compute] wake operation error",
+                &[("code", &code)],
+            );
+            t("cloud.agentCompute.error.startFailed").to_owned()
+        }
+        WakeError::TimedOut { state, phase } => {
+            crate::platform::diagnostics::note(
+                "[agent-compute] wake timed out",
+                &[
+                    ("state", &state),
+                    ("phase", phase.as_deref().unwrap_or("-")),
+                ],
+            );
+            t("cloud.agentCompute.error.startTimedOut").to_owned()
+        }
     }
 }
 
@@ -615,9 +625,13 @@ fn inspect_live_models_via_execd(
                 return LiveModelInspectOutcome::LegacyFallback;
             }
             Err(err) => {
-                return LiveModelInspectOutcome::Failed(format!(
-                    "Failed to open exec stream for model inspection: {err:?}"
-                ));
+                crate::platform::diagnostics::note(
+                    "[agent-compute] failed to open model inspection stream",
+                    &[("project", project_id), ("error", &format!("{err:?}"))],
+                );
+                return LiveModelInspectOutcome::Failed(
+                    t("cloud.agentCompute.error.streamConnectFailed").to_owned(),
+                );
             }
         };
 
@@ -627,9 +641,13 @@ fn inspect_live_models_via_execd(
     {
         Ok(rt) => rt,
         Err(err) => {
-            return LiveModelInspectOutcome::Failed(format!(
-                "Failed to build runtime for model inspection: {err}"
-            ));
+            crate::platform::diagnostics::note(
+                "[agent-compute] failed to build model inspection runtime",
+                &[("project", project_id), ("error", &err.to_string())],
+            );
+            return LiveModelInspectOutcome::Failed(
+                t("cloud.agentCompute.error.localRuntimeFailed").to_owned(),
+            );
         }
     };
 
@@ -660,13 +678,23 @@ fn inspect_live_models_via_execd(
                     broker
                         .agent_exec_stream(&binding, &project_id, (&proto, &ticket_proto), &cancel)
                         .map_err(|e| {
-                            AgentError::new(format!(
-                                "Failed to reconnect exec stream for model inspection: {e:?}"
-                            ))
+                            crate::platform::diagnostics::note(
+                                "[agent-compute] failed to reconnect model inspection stream",
+                                &[("project", &project_id), ("error", &format!("{e:?}"))],
+                            );
+                            AgentError::new(
+                                t("cloud.agentCompute.error.streamConnectFailed").to_owned(),
+                            )
                         })
                 })
                 .await
-                .map_err(|e| AgentError::new(format!("Model inspection reconnect join error: {e}")))??;
+                .map_err(|e| {
+                    crate::platform::diagnostics::note(
+                        "[agent-compute] model inspection reconnect join error",
+                        &[("error", &e.to_string())],
+                    );
+                    AgentError::new(t("cloud.agentCompute.error.localRuntimeFailed").to_owned())
+                })??;
                 Ok(Rc::new(ScreenSocketExecTransport::new(socket)) as Rc<dyn RemoteExecTransport>)
             })
         })
@@ -965,8 +993,12 @@ pub fn spawn_personal_byo_stream_turn(
                     return;
                 }
                 Err(err) => {
+                    crate::platform::diagnostics::note(
+                        "[agent-compute] failed to open remote turn stream",
+                        &[("project", &project_id), ("error", &format!("{err:?}"))],
+                    );
                     let _ = tx.send_blocking(RemoteByoUpdate::Failed {
-                        message: format!("Failed to open remote agent exec stream: {err:?}"),
+                        message: t("cloud.agentCompute.error.streamConnectFailed").to_owned(),
                         partial_text: String::new(),
                         provider_session_id,
                     });
@@ -980,8 +1012,12 @@ pub fn spawn_personal_byo_stream_turn(
             {
                 Ok(rt) => rt,
                 Err(err) => {
+                    crate::platform::diagnostics::note(
+                        "[agent-compute] failed to start local turn runtime",
+                        &[("project", &project_id), ("error", &err.to_string())],
+                    );
                     let _ = tx.send_blocking(RemoteByoUpdate::Failed {
-                        message: format!("Failed to start local agent runtime: {err}"),
+                        message: t("cloud.agentCompute.error.localRuntimeFailed").to_owned(),
                         partial_text: String::new(),
                         provider_session_id,
                     });
@@ -1021,14 +1057,25 @@ pub fn spawn_personal_byo_stream_turn(
                                     &cancel,
                                 )
                                 .map_err(|e| {
-                                    AgentError::new(format!(
-                                        "Failed to reconnect remote exec stream: {e:?}"
-                                    ))
+                                    crate::platform::diagnostics::note(
+                                        "[agent-compute] failed to reconnect remote turn stream",
+                                        &[("project", &project_id), ("error", &format!("{e:?}"))],
+                                    );
+                                    AgentError::new(
+                                        t("cloud.agentCompute.error.streamConnectFailed")
+                                            .to_owned(),
+                                    )
                                 })
                         })
                         .await
                         .map_err(|e| {
-                            AgentError::new(format!("Remote exec reconnect task failed: {e}"))
+                            crate::platform::diagnostics::note(
+                                "[agent-compute] remote turn reconnect join error",
+                                &[("error", &e.to_string())],
+                            );
+                            AgentError::new(
+                                t("cloud.agentCompute.error.localRuntimeFailed").to_owned(),
+                            )
                         })??;
                         Ok(Rc::new(ScreenSocketExecTransport::new(socket))
                             as Rc<dyn RemoteExecTransport>)
@@ -1069,110 +1116,93 @@ pub fn spawn_personal_byo_stream_turn(
     }
 }
 
-fn format_diagnostic_suffix(
-    status: u16,
-    code: Option<&str>,
-    stage: Option<&str>,
-    request_id: Option<&str>,
-) -> String {
-    let mut parts = vec![format!("HTTP {status}")];
-    if let Some(code) = code {
-        parts.push(code.to_owned());
-    }
-    if let Some(stage) = stage {
-        parts.push(format!("stage: {stage}"));
-    }
-    if let Some(rid) = request_id {
-        parts.push(format!("ref: {rid}"));
-    }
-    parts.join(" · ")
-}
-
 fn format_api_error(err: ServiceError) -> String {
-    match err {
-        ServiceError::Status(401)
-        | ServiceError::Detailed { status: 401, .. } => {
-            "Sign in to PuppyOne Cloud first.".to_owned()
+    let raw = format!("{err:?}");
+    let status_text = err
+        .status_code()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "-".to_owned());
+    crate::platform::diagnostics::note(
+        "[agent-compute] api error",
+        &[
+            ("status", &status_text),
+            ("code", err.code().unwrap_or("-")),
+            ("stage", err.stage().unwrap_or("-")),
+            ("request_id", err.request_id().unwrap_or("-")),
+            ("error", &raw),
+        ],
+    );
+    let key = match err {
+        ServiceError::Status(401) | ServiceError::Detailed { status: 401, .. } => {
+            "cloud.agentCompute.error.signInCloudFirst"
         }
-        ServiceError::Detailed {
-            status,
-            code,
-            stage,
-            request_id,
-            ..
-        } => {
-            let suffix = format_diagnostic_suffix(
-                status,
-                code,
-                stage,
-                request_id.as_ref().map(|r| r.as_str()),
-            );
-            let headline = match code {
-                Some("personal_agent_connection_unavailable") => {
-                    "Personal Agent VM is starting or reconnecting. Please retry in a moment."
-                }
-                Some("workbench_connection_unavailable" | "workbench_connection_timeout") => {
-                    "Cloud workspace connection was interrupted while preparing the VM. Please retry."
-                }
-                Some("workbench_preparing") => {
-                    "Personal Agent VM is rebuilding compute on your saved disk. Please retry shortly."
-                }
-                Some(
-                    "personal_agent_thin_executor_unsupported"
-                    | "personal_agent_host_unsupported"
-                    | "workbench_desktop_image_unavailable",
-                ) => "Personal Agent VM runtime is updating. Please retry shortly.",
-                Some("personal_agent_control_failed") => {
-                    "Personal Agent CLI command failed inside the VM."
-                }
-                Some("personal_agent_not_running" | "personal_agent_not_provisioned") => {
-                    "Personal Agent VM is paused or restarting. Click Retry to wake it."
-                }
-                Some("personal_agent_ownership_mismatch") => {
-                    "Access denied: this Personal Agent VM belongs to another member."
-                }
-                _ if status == 503 => {
-                    "Personal Agent service is temporarily unavailable. Please retry."
-                }
-                _ => "Personal Agent request failed.",
-            };
-            format!("{headline} ({suffix})")
+        ServiceError::Detailed { status, code, .. } => match code {
+            Some("personal_agent_connection_unavailable") => {
+                "cloud.agentCompute.error.startingOrReconnecting"
+            }
+            Some("workbench_connection_unavailable" | "workbench_connection_timeout") => {
+                "cloud.agentCompute.error.connectionInterrupted"
+            }
+            Some("workbench_preparing") => "cloud.agentCompute.error.restarting",
+            Some(
+                "personal_agent_thin_executor_unsupported"
+                | "personal_agent_host_unsupported"
+                | "workbench_desktop_image_unavailable",
+            ) => "cloud.agentCompute.error.runtimeUpdating",
+            Some("personal_agent_control_failed") => "cloud.agentCompute.error.commandFailed",
+            Some("personal_agent_not_running" | "personal_agent_not_provisioned") => {
+                "cloud.agentCompute.error.paused"
+            }
+            Some("personal_agent_ownership_mismatch") => "cloud.agentCompute.error.accessDenied",
+            _ if status == 503 => "cloud.agentCompute.error.temporarilyUnavailable",
+            _ => "cloud.agentCompute.error.requestFailed",
+        },
+        ServiceError::Status(503) | ServiceError::Unavailable => {
+            "cloud.agentCompute.error.temporarilyUnavailable"
         }
-        ServiceError::Status(code) => format!("Server returned HTTP {code}"),
-        ServiceError::Invalid(ctx) => format!("Unexpected server response ({ctx})"),
-        ServiceError::Unknown => "Request outcome was unknown. Please retry.".to_owned(),
-        ServiceError::Unavailable => "Personal Agent VM is temporarily unavailable.".to_owned(),
-        ServiceError::BillingDisabled => {
-            "Cloud billing is not enabled for this workspace.".to_owned()
-        }
-        ServiceError::ProjectLimitReached => "Project limit reached for this workspace.".to_owned(),
-    }
+        ServiceError::Status(_) => "cloud.agentCompute.error.requestFailed",
+        ServiceError::Invalid(_) => "cloud.agentCompute.error.unexpectedResponse",
+        ServiceError::Unknown => "cloud.agentCompute.error.unknownOutcome",
+        ServiceError::BillingDisabled => "cloud.agentCompute.error.billingDisabled",
+        ServiceError::ProjectLimitReached => "cloud.agentCompute.error.projectLimitReached",
+    };
+    t(key).to_owned()
 }
 
 fn format_oauth_error(err: OAuthFlowError) -> String {
     match err {
-        OAuthFlowError::MissingAuthUrl => {
-            "Could not obtain an authorization URL from the Personal Agent VM.".to_owned()
+        OAuthFlowError::Api(api) => format_api_error(api),
+        other => {
+            crate::platform::diagnostics::note(
+                "[agent-compute] oauth error",
+                &[("error", &format!("{other:?}"))],
+            );
+            let key = match other {
+                OAuthFlowError::MissingAuthUrl => "cloud.agentCompute.error.authUrlMissing",
+                OAuthFlowError::UnsupportedMode(_) => {
+                    "cloud.agentCompute.error.authModeUnsupported"
+                }
+                OAuthFlowError::Relay(LoopbackRelayError::TimedOut) => {
+                    "cloud.agentCompute.error.authTimedOut"
+                }
+                OAuthFlowError::Relay(LoopbackRelayError::BindFailed(_)) => {
+                    "cloud.agentCompute.error.authPortBusy"
+                }
+                OAuthFlowError::Relay(LoopbackRelayError::Cancelled) => {
+                    "cloud.agentCompute.error.authCancelled"
+                }
+                OAuthFlowError::Relay(LoopbackRelayError::MalformedRequest) => {
+                    "cloud.agentCompute.error.authMalformedRedirect"
+                }
+                OAuthFlowError::Relay(LoopbackRelayError::Io(_)) => {
+                    "cloud.agentCompute.error.authRelayFailed"
+                }
+                OAuthFlowError::BrowserOpen(_) => "cloud.agentCompute.error.browserOpenFailed",
+                OAuthFlowError::DeviceFailed(_) => "cloud.agentCompute.error.deviceAuthFailed",
+                OAuthFlowError::Api(_) => unreachable!(),
+            };
+            t(key).to_owned()
         }
-        OAuthFlowError::UnsupportedMode(mode) => {
-            format!("This CLI requires interactive sign-in mode ({mode}) in the browser.")
-        }
-        OAuthFlowError::Relay(LoopbackRelayError::TimedOut) => {
-            "Browser sign-in timed out. Please retry.".to_owned()
-        }
-        OAuthFlowError::Relay(LoopbackRelayError::BindFailed(msg)) => {
-            format!("Could not bind local OAuth callback port: {msg}")
-        }
-        OAuthFlowError::Relay(LoopbackRelayError::Cancelled) => "Sign-in cancelled.".to_owned(),
-        OAuthFlowError::Relay(LoopbackRelayError::MalformedRequest) => {
-            "Received malformed OAuth redirect.".to_owned()
-        }
-        OAuthFlowError::Relay(LoopbackRelayError::Io(msg)) => {
-            format!("Local OAuth relay error: {msg}")
-        }
-        OAuthFlowError::BrowserOpen(msg) => format!("Could not open browser: {msg}"),
-        OAuthFlowError::DeviceFailed(msg) => msg,
-        OAuthFlowError::Api(err) => format_api_error(err),
     }
 }
 
@@ -1857,7 +1887,7 @@ impl PersonalAgentStore {
                             return;
                         }
                         entry.last_error = Some(
-                            "Authorization completed, but CLI still reports logged out.".to_owned(),
+                            t("cloud.agentCompute.error.authStillLoggedOut").to_owned(),
                         );
                     }
                     Err(OAuthFlowError::Relay(LoopbackRelayError::Cancelled)) => {
@@ -1936,7 +1966,7 @@ impl PersonalAgentStore {
                     }
                     Ok(_) => {
                         entry.last_error =
-                            Some("Sign-out finished, but CLI still reports signed in.".to_owned());
+                            Some(t("cloud.agentCompute.error.logoutStillSignedIn").to_owned());
                     }
                     Err(err) => {
                         entry.last_error = Some(format_api_error(err));
@@ -2675,8 +2705,9 @@ fn build_cloud_menu_notice(
             let pid_out = project_id.to_owned();
             return Some(SessionMenuNotice {
                 badge,
-                message: format!(
-                    "No models loaded from {agent_name}. Click Retry to query the CLI again."
+                message: tf(
+                    "cloud.agentCompute.error.noModelsLoaded",
+                    &[("agent", Arg::Text(agent_name.to_owned()))],
                 )
                 .into(),
                 action_label: Some(t("cloud.personalAgent.retry").into()),
@@ -3772,7 +3803,7 @@ mod tests {
         let err = open_and_wait_until_running_detailed(&client, "proj-1", |_| {}).unwrap_err();
         assert_eq!(
             format_wake_error(err),
-            "Personal Agent VM failed to start (workbench_host_export_unsupported)."
+            t("cloud.agentCompute.error.startFailed")
         );
     }
 
@@ -4094,7 +4125,10 @@ mod tests {
         store.read_with(cx, |s, _| {
             let proj = s.project("proj-oauth-fail").unwrap();
             assert!(proj.auth_in_flight.is_none());
-            assert_eq!(proj.last_error.as_deref(), Some("Server returned HTTP 502"));
+            assert_eq!(
+                proj.last_error.as_deref(),
+                Some(t("cloud.agentCompute.error.requestFailed"))
+            );
             assert!(!proj.is_cli_logged_in(CliAgentId::Codex));
         });
     }
@@ -4209,13 +4243,15 @@ mod tests {
         assert!(is_transient_open_error(&detailed_503));
         assert!(!should_fallback_to_legacy_http(&detailed_503));
         let formatted = format_api_error(detailed_503);
-        assert!(formatted.contains("HTTP 503"), "formatted: {formatted}");
+        assert_eq!(
+            formatted,
+            t("cloud.agentCompute.error.startingOrReconnecting")
+        );
+        assert!(!formatted.contains("HTTP 503"), "formatted: {formatted}");
         assert!(
-            formatted.contains("personal_agent_connection_unavailable"),
+            !formatted.contains("personal_agent_connection_unavailable"),
             "formatted: {formatted}"
         );
-        assert!(formatted.contains("stage: connect"), "formatted: {formatted}");
-        assert!(formatted.contains("ref: req_diag_503"), "formatted: {formatted}");
 
         // Non-retryable 503 (`personal_agent_thin_executor_unsupported`) stops open retries
         // and triggers graceful legacy HTTP fallback instead.
@@ -4228,6 +4264,10 @@ mod tests {
         };
         assert!(!is_transient_open_error(&unsupported));
         assert!(should_fallback_to_legacy_http(&unsupported));
+        assert_eq!(
+            format_api_error(unsupported),
+            t("cloud.agentCompute.error.runtimeUpdating")
+        );
 
         // 409 Detailed error still triggers auto-wake conflict handling.
         let not_running = ServiceError::Detailed {
@@ -4239,8 +4279,22 @@ mod tests {
         };
         assert!(is_not_running_conflict(&not_running));
         let formatted_409 = format_api_error(not_running);
-        assert!(formatted_409.contains("stage: connect_worker_lost"));
-        assert!(formatted_409.contains("ref: req_diag_503"));
+        assert_eq!(formatted_409, t("cloud.agentCompute.error.paused"));
+        assert!(!formatted_409.contains("stage:"));
+        assert!(!formatted_409.contains("ref:"));
+
+        // Rebuilding compute maps to friendly restarting copy without VM/HTTP jargon.
+        let rebuilding = ServiceError::Detailed {
+            status: 503,
+            code: Some("workbench_preparing"),
+            stage: Some("recreate"),
+            retryable: Some(true),
+            request_id: None,
+        };
+        assert_eq!(
+            format_api_error(rebuilding),
+            t("cloud.agentCompute.error.restarting")
+        );
     }
 
     #[gpui::test]
