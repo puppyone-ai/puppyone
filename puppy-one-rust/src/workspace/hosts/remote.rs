@@ -19,8 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock, Weak},
+    time::{Duration, Instant},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
@@ -196,6 +196,14 @@ impl Cloud for BrokerCloud {
         if !uuid(device) {
             return Err(HostError::new("invalid_request"));
         }
+        let headers = super::status_client::caller_headers_for_account(
+            &self.broker,
+            &self.binding,
+            "ssh-certificate",
+            device,
+            &self.cancel,
+        )
+        .map_err(|e| auth_failure(&e))?;
         let request = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::POST,
@@ -203,9 +211,13 @@ impl Cloud for BrokerCloud {
             query: vec![],
             body: Some(json!({ "public_key": public_key })),
         };
-        self.broker
-            .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| auth_failure(&e))
+        let result = self
+            .broker
+            .request_scoped_with_headers(&self.binding, &request, &headers, &self.cancel);
+        if let Err(ref err) = result {
+            super::status_client::maybe_forget_revoked_caller(&self.binding, err);
+        }
+        result.map_err(|e| auth_failure(&e))
     }
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
         if !uuid(device) {
@@ -227,8 +239,26 @@ impl Cloud for BrokerCloud {
         url::Url::parse(&api.origin().ascii_serialization()).expect("origin")
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
-        self.broker
-            .host_tunnel(&self.binding, url, &self.cancel)
+        let folder = url
+            .path()
+            .strip_prefix("/api/v1/hosts/folders/")
+            .and_then(|rest| rest.strip_suffix("/tunnel"))
+            .unwrap_or("");
+        let headers = super::status_client::caller_headers_for_account(
+            &self.broker,
+            &self.binding,
+            "tunnel",
+            folder,
+            &self.cancel,
+        )
+        .map_err(|e| auth_failure(&e))?;
+        let result = self
+            .broker
+            .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
+        if let Err(ref err) = result {
+            super::status_client::maybe_forget_revoked_caller(&self.binding, err);
+        }
+        result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)
             .map_err(|e| auth_failure(&e))
     }
@@ -312,7 +342,15 @@ pub enum FolderEvent {
     Unavailable(HostError),
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<Arc<Access>>>>;
+/// Idle per-folder tunnels close automatically after 5 minutes without traffic
+/// so shared computers with many folders never exhaust `MAX_TUNNELS_PER_DEVICE` (16).
+pub const IDLE_TUNNEL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+struct SlotEntry {
+    access: Arc<Access>,
+    last_used: Instant,
+}
+type Slot = Arc<tokio::sync::Mutex<Option<SlotEntry>>>;
 /// The access side's connections, one per folder.
 pub struct Hosts {
     cloud: Arc<dyn Cloud>,
@@ -321,11 +359,56 @@ pub struct Hosts {
 }
 impl Hosts {
     pub fn new(cloud: Arc<dyn Cloud>) -> Arc<Self> {
-        Arc::new(Self {
+        let hosts = Arc::new(Self {
             cloud,
             slots: Mutex::default(),
             retry_delays: vec![Duration::from_millis(250), Duration::from_secs(1)],
-        })
+        });
+        Self::spawn_idle_reaper(Arc::downgrade(&hosts));
+        hosts
+    }
+    fn spawn_idle_reaper(weak: Weak<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        runtime().spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let Some(hosts) = weak.upgrade() else {
+                    break;
+                };
+                hosts.evict_idle_tunnels(IDLE_TUNNEL_TIMEOUT).await;
+            }
+        });
+    }
+    /// Closes and removes any cached folder tunnel that has been unused for at
+    /// least `max_idle` and has no active Channel 1 / Channel 2 borrows.
+    pub async fn evict_idle_tunnels(&self, max_idle: Duration) -> usize {
+        let entries: Vec<(String, Slot)> = self
+            .slots
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut evicted = 0;
+        let now = Instant::now();
+        for (_folder, slot) in entries {
+            let mut guard = slot.lock().await;
+            let should_evict = guard.as_ref().is_some_and(|entry| {
+                entry.access.is_closed()
+                    || (now.saturating_duration_since(entry.last_used) >= max_idle
+                        && Arc::strong_count(&entry.access) == 1)
+            });
+            if should_evict && let Some(entry) = guard.take() {
+                entry.access.close().await;
+                evicted += 1;
+            }
+        }
+        evicted
     }
     async fn blocking<T: Send + 'static>(
         &self,
@@ -396,11 +479,15 @@ impl Hosts {
             .or_default()
             .clone();
         let mut current = slot.lock().await;
-        if let Some(open) = current.as_ref().filter(|a| !a.is_closed()) {
-            return Ok(open.clone());
+        if let Some(open) = current.as_mut().filter(|e| !e.access.is_closed()) {
+            open.last_used = Instant::now();
+            return Ok(open.access.clone());
         }
         let access = Arc::new(self.connect(&folder).await?);
-        *current = Some(access.clone());
+        *current = Some(SlotEntry {
+            access: access.clone(),
+            last_used: Instant::now(),
+        });
         Ok(access)
     }
     pub async fn files(&self, folder: &str) -> Result<FilesClient, HostError> {
@@ -428,8 +515,8 @@ impl Hosts {
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());
         if let Some(slot) = slot {
             runtime().spawn(async move {
-                if let Some(access) = slot.lock().await.take() {
-                    access.close().await;
+                if let Some(entry) = slot.lock().await.take() {
+                    entry.access.close().await;
                 }
             });
         }
@@ -719,5 +806,26 @@ mod tests {
             matches!(seen.last(), Some(FolderEvent::Change { reset: true, .. })),
             "{seen:?}"
         );
+    }
+
+    #[test]
+    fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let cloud = fake(root.clone());
+        let hosts = Hosts::new(cloud.clone());
+        runtime().block_on(async {
+            // Open a tunnel on demand, then drop our borrowed handle.
+            let access = hosts.access(FOLDER).await.unwrap();
+            assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+            // While a caller still holds `access` (strong_count > 1), eviction keeps it open!
+            assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 0);
+            drop(access);
+            // Once idle with no active borrows, eviction closes and releases the slot.
+            assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 1);
+            // Subsequent access reopens cleanly on demand.
+            let _reopened = hosts.access(FOLDER).await.unwrap();
+            assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
+        });
     }
 }

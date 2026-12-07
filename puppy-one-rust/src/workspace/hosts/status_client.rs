@@ -3,15 +3,19 @@
 //! Talks strictly to `/hosts/devices/{device}/sessions/{status,snapshot}`,
 //! `/hosts/statuses`, and `/hosts/statuses/stream` (SSE) through `cloud::auth::Broker`.
 //! Never sends titles, filesystem paths, prompts, or conversation content.
+use super::identity::{DeviceIdentity, Keychain, Owner};
+use super::process::state_dir;
 use crate::cloud::auth::{
     Broker, Cancellation, Error as AuthError, StreamEvent,
     model::{ApiRequest, Binding},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Arc;
 
-/// Coarse cross-machine session status (including `unknown` when a device is offline).
+/// Coarse cross-machine session status (including `unknown` when Host is offline
+/// and `app_not_running` when Host is online but the desktop Window is closed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteSessionState {
@@ -22,6 +26,7 @@ pub enum RemoteSessionState {
     Failed,
     Closed,
     Unknown,
+    AppNotRunning,
 }
 
 impl RemoteSessionState {
@@ -34,6 +39,7 @@ impl RemoteSessionState {
             Self::Failed => "failed",
             Self::Closed => "closed",
             Self::Unknown => "unknown",
+            Self::AppNotRunning => "app_not_running",
         }
     }
 
@@ -49,6 +55,7 @@ pub struct SessionStatusPayload {
     pub folder_id: String,
     pub session_id: String,
     pub state: RemoteSessionState,
+    pub generation: u64,
     pub revision: u64,
     pub occurred_at: String,
 }
@@ -59,6 +66,8 @@ pub struct RemoteSessionStatus {
     pub folder_id: String,
     pub session_id: String,
     pub state: RemoteSessionState,
+    #[serde(default)]
+    pub generation: u64,
     pub revision: u64,
     #[serde(default)]
     pub occurred_at: String,
@@ -79,6 +88,8 @@ pub struct RemoteDeviceStatuses {
     #[serde(default)]
     pub online: bool,
     #[serde(default)]
+    pub window_online: bool,
+    #[serde(default)]
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub sessions: Vec<RemoteSessionStatus>,
@@ -92,14 +103,102 @@ pub enum HostStatusStreamEvent {
         folder_id: String,
         session_id: String,
         state: RemoteSessionState,
+        generation: u64,
         revision: u64,
         occurred_at: String,
     },
     Device {
         device_id: String,
         online: bool,
+        window_online: Option<bool>,
         occurred_at: String,
     },
+}
+
+fn host_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        _ => "linux",
+    }
+}
+
+fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
+    let dir = state_dir(&crate::platform::paths::data_dir());
+    DeviceIdentity::new(
+        dir.join("host-device-identity.json"),
+        Box::new(Keychain),
+        binding.environment.api(),
+    )
+}
+
+/// Ensures this computer has a registered device identity for `binding` (once
+/// per account/deployment, even if it has not shared any folder yet) and signs
+/// caller-identity headers for `scope` + `target`.
+pub fn caller_headers_for_account(
+    broker: &Arc<Broker>,
+    binding: &Binding,
+    scope: &str,
+    target: &str,
+    cancel: &Cancellation,
+) -> Result<Vec<(String, String)>, AuthError> {
+    let identity = identity_for_binding(binding);
+    let owner: Owner = identity
+        .register(&binding.user, |public_key| {
+            let name = crate::platform::environment::hostname();
+            let request = ApiRequest {
+                idempotency_key: None,
+                method: reqwest::Method::POST,
+                path: "/hosts/devices".into(),
+                query: vec![],
+                body: Some(json!({
+                    "public_key": public_key,
+                    "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
+                    "platform": host_platform(),
+                })),
+            };
+            let body = broker
+                .request_scoped(binding, &request, cancel)
+                .map_err(|e| format!("{e:?}"))?;
+            body["device_id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "missing device_id".to_owned())
+        })
+        .map_err(|_| AuthError::Unavailable)?;
+    identity
+        .caller_proof_headers(&owner, scope, target)
+        .map_err(|_| AuthError::Unavailable)
+}
+
+/// Forgets the local device key if the Cloud definitely reported `device_revoked`.
+pub fn maybe_forget_revoked_caller(binding: &Binding, error: &AuthError) {
+    let revoked = matches!(
+        error,
+        AuthError::Response(403, Some(code), _) if *code == "device_revoked"
+    );
+    if !revoked {
+        return;
+    }
+    let identity = identity_for_binding(binding);
+    if let Some(owner) = identity.existing_for(&binding.user) {
+        identity.forget(&owner);
+    }
+}
+
+/// Returns a strictly monotonic generation counter persisted under `dir`, so
+/// every PuppyOne Window restart increments `generation` even when in-memory
+/// session `revision` counters restart from 0.
+pub fn next_status_generation(dir: &Path) -> u64 {
+    let path = dir.join("status-generation.txt");
+    let current = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let next = current.saturating_add(1).max(1);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&path, format!("{next}\n"));
+    next
 }
 
 /// Reports a single opaque status transition for one of this user's active devices.
@@ -110,6 +209,7 @@ pub fn report_session_status(
     payload: &SessionStatusPayload,
     cancel: &Cancellation,
 ) -> Result<Value, AuthError> {
+    let headers = caller_headers_for_account(broker, binding, "session-status", device_id, cancel)?;
     let body = serde_json::to_value(payload).map_err(|_| AuthError::InvalidResponse)?;
     let request = ApiRequest {
         idempotency_key: None,
@@ -118,7 +218,11 @@ pub fn report_session_status(
         query: vec![],
         body: Some(body),
     };
-    broker.request_scoped(binding, &request, cancel)
+    let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
+    if let Err(ref err) = result {
+        maybe_forget_revoked_caller(binding, err);
+    }
+    result
 }
 
 /// Reports a full or partial snapshot of active shared-agent sessions on `device_id`.
@@ -130,6 +234,8 @@ pub fn report_session_snapshot(
     sessions: &[SessionStatusPayload],
     cancel: &Cancellation,
 ) -> Result<Value, AuthError> {
+    let headers =
+        caller_headers_for_account(broker, binding, "session-snapshot", device_id, cancel)?;
     let request = ApiRequest {
         idempotency_key: None,
         method: reqwest::Method::PUT,
@@ -140,15 +246,63 @@ pub fn report_session_snapshot(
             "sessions": sessions,
         })),
     };
-    broker.request_scoped(binding, &request, cancel)
+    let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
+    if let Err(ref err) = result {
+        maybe_forget_revoked_caller(binding, err);
+    }
+    result
 }
 
-/// Reads all non-revoked devices and their session statuses (`unknown` when offline).
+/// Renews this desktop Window's 30-second liveness lease (`PUT .../window/heartbeat`).
+pub fn renew_window_heartbeat(
+    broker: &Arc<Broker>,
+    binding: &Binding,
+    device_id: &str,
+    lease_seconds: u32,
+    cancel: &Cancellation,
+) -> Result<Value, AuthError> {
+    let headers =
+        caller_headers_for_account(broker, binding, "window-heartbeat", device_id, cancel)?;
+    let request = ApiRequest {
+        idempotency_key: None,
+        method: reqwest::Method::PUT,
+        path: format!("/hosts/devices/{device_id}/window/heartbeat"),
+        query: vec![],
+        body: Some(json!({ "lease_seconds": lease_seconds })),
+    };
+    let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
+    if let Err(ref err) = result {
+        maybe_forget_revoked_caller(binding, err);
+    }
+    result
+}
+
+/// Immediately marks this desktop Window offline on graceful exit (`DELETE .../window/heartbeat`).
+pub fn close_window_heartbeat(
+    broker: &Arc<Broker>,
+    binding: &Binding,
+    device_id: &str,
+    cancel: &Cancellation,
+) -> Result<Value, AuthError> {
+    let headers =
+        caller_headers_for_account(broker, binding, "window-offline", device_id, cancel)?;
+    let request = ApiRequest {
+        idempotency_key: None,
+        method: reqwest::Method::DELETE,
+        path: format!("/hosts/devices/{device_id}/window/heartbeat"),
+        query: vec![],
+        body: None,
+    };
+    broker.request_scoped_with_headers(binding, &request, &headers, cancel)
+}
+
+/// Reads all non-revoked devices and their session statuses (`unknown` / `app_not_running`).
 pub fn fetch_statuses(
     broker: &Arc<Broker>,
     binding: &Binding,
     cancel: &Cancellation,
 ) -> Result<Vec<RemoteDeviceStatuses>, AuthError> {
+    let headers = caller_headers_for_account(broker, binding, "statuses", "*", cancel)?;
     let request = ApiRequest {
         idempotency_key: None,
         method: reqwest::Method::GET,
@@ -156,7 +310,11 @@ pub fn fetch_statuses(
         query: vec![],
         body: None,
     };
-    let value = broker.request_scoped(binding, &request, cancel)?;
+    let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
+    if let Err(ref err) = result {
+        maybe_forget_revoked_caller(binding, err);
+    }
+    let value = result?;
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
 }
 
@@ -232,6 +390,8 @@ impl SseStatusParser {
                     folder_id: String,
                     session_id: String,
                     state: RemoteSessionState,
+                    #[serde(default)]
+                    generation: u64,
                     revision: u64,
                     #[serde(default)]
                     occurred_at: String,
@@ -242,6 +402,7 @@ impl SseStatusParser {
                     folder_id: raw.folder_id.to_lowercase(),
                     session_id: raw.session_id,
                     state: raw.state,
+                    generation: raw.generation,
                     revision: raw.revision,
                     occurred_at: raw.occurred_at,
                 })
@@ -252,12 +413,15 @@ impl SseStatusParser {
                     device_id: String,
                     online: bool,
                     #[serde(default)]
+                    window_online: Option<bool>,
+                    #[serde(default)]
                     occurred_at: String,
                 }
                 let raw: RawDevice = serde_json::from_value(value).ok()?;
                 Some(HostStatusStreamEvent::Device {
                     device_id: raw.device_id.to_lowercase(),
                     online: raw.online,
+                    window_online: raw.window_online,
                     occurred_at: raw.occurred_at,
                 })
             }
@@ -275,6 +439,7 @@ pub fn stream_status_events(
     mut on_connected: impl FnMut() + Send,
     mut on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
 ) -> Result<(), AuthError> {
+    let headers = caller_headers_for_account(broker, binding, "statuses-stream", "*", cancel)?;
     let request = ApiRequest {
         idempotency_key: None,
         method: reqwest::Method::GET,
@@ -283,21 +448,27 @@ pub fn stream_status_events(
         body: None,
     };
     let mut parser = SseStatusParser::default();
-    broker.stream(binding, &request, cancel, &mut |event| match event {
-        StreamEvent::Connected => {
-            on_connected();
-            Ok(())
-        }
-        StreamEvent::Data(bytes) => {
-            for parsed in parser.push(bytes) {
-                if !on_event(parsed) {
-                    return Err(AuthError::Cancelled);
-                }
+    let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut |event| {
+        match event {
+            StreamEvent::Connected => {
+                on_connected();
+                Ok(())
             }
-            Ok(())
+            StreamEvent::Data(bytes) => {
+                for parsed in parser.push(bytes) {
+                    if !on_event(parsed) {
+                        return Err(AuthError::Cancelled);
+                    }
+                }
+                Ok(())
+            }
+            StreamEvent::Reservation(_) => Ok(()),
         }
-        StreamEvent::Reservation(_) => Ok(()),
-    })
+    });
+    if let Err(ref err) = result {
+        maybe_forget_revoked_caller(binding, err);
+    }
+    result
 }
 
 /// Validates opaque session IDs before reporting to the Cloud status plane
@@ -337,6 +508,7 @@ pub trait StatusTransport: Send + Sync {
 /// - Keeps reported revisions strictly monotonic;
 /// - Tracks reconnect/failure recovery so a full `complete: true` snapshot reconciles state.
 pub struct StatusReporterCore {
+    generation: u64,
     last_sent: std::collections::HashMap<String, (String, String, RemoteSessionState, u64)>,
     needs_snapshot: bool,
 }
@@ -349,7 +521,12 @@ impl Default for StatusReporterCore {
 
 impl StatusReporterCore {
     pub fn new() -> Self {
+        Self::with_generation(1)
+    }
+
+    pub fn with_generation(generation: u64) -> Self {
         Self {
+            generation,
             last_sent: std::collections::HashMap::new(),
             needs_snapshot: true,
         }
@@ -387,6 +564,7 @@ impl StatusReporterCore {
                 folder_id,
                 session_id: obs.session_id.clone(),
                 state: RemoteSessionState::Closed,
+                generation: self.generation,
                 revision: obs.revision.max(prev_rev.saturating_add(1)),
                 occurred_at: obs.occurred_at.clone(),
             };
@@ -397,7 +575,10 @@ impl StatusReporterCore {
             return true;
         }
 
-        if obs.state == RemoteSessionState::Unknown {
+        if matches!(
+            obs.state,
+            RemoteSessionState::Unknown | RemoteSessionState::AppNotRunning
+        ) {
             return false;
         }
 
@@ -411,6 +592,7 @@ impl StatusReporterCore {
                     folder_id: prev_folder,
                     session_id: obs.session_id.clone(),
                     state: RemoteSessionState::Closed,
+                    generation: self.generation,
                     revision: obs.revision.max(prev_rev.saturating_add(1)),
                     occurred_at: obs.occurred_at.clone(),
                 };
@@ -438,6 +620,7 @@ impl StatusReporterCore {
             folder_id: folder_id.clone(),
             session_id: obs.session_id.clone(),
             state: obs.state,
+            generation: self.generation,
             revision: next_rev,
             occurred_at: obs.occurred_at.clone(),
         };
@@ -470,7 +653,9 @@ impl StatusReporterCore {
             if !is_safe_opaque_session_id(&obs.session_id)
                 || matches!(
                     obs.state,
-                    RemoteSessionState::Closed | RemoteSessionState::Unknown
+                    RemoteSessionState::Closed
+                        | RemoteSessionState::Unknown
+                        | RemoteSessionState::AppNotRunning
                 )
             {
                 continue;
@@ -492,6 +677,7 @@ impl StatusReporterCore {
                 folder_id: folder_id.clone(),
                 session_id: obs.session_id.clone(),
                 state: obs.state,
+                generation: self.generation,
                 revision: rev,
                 occurred_at: obs.occurred_at.clone(),
             });
@@ -518,9 +704,10 @@ pub struct RemoteSessionEntry {
     pub folder_id: String,
     pub session_id: String,
     pub state: RemoteSessionState,
+    pub generation: u64,
     pub revision: u64,
     pub occurred_at: String,
-    /// Lazily fetched over Channel 1 when expanding a remote computer; NEVER
+    /// Loaded lazily over Channel 1 only when the user opens this session; NEVER
     /// sent to or read from the Cloud backend.
     pub title: Option<String>,
 }
@@ -532,6 +719,7 @@ pub struct RemoteDeviceEntry {
     pub name: String,
     pub platform: String,
     pub online: bool,
+    pub window_online: bool,
     pub last_seen_at: Option<String>,
     pub sessions: std::collections::HashMap<String, RemoteSessionEntry>,
 }
@@ -676,12 +864,21 @@ impl RemoteStatusStore {
             for s in dev.sessions {
                 let prev = prev_sessions.get(&s.session_id);
                 let title = prev.and_then(|p| p.title.clone());
-                let (state, revision, occurred_at) = match prev {
-                    Some(existing) if s.state == RemoteSessionState::Unknown => {
-                        // Offline device: show Unknown while keeping the highest revision.
+                let (state, generation, revision, occurred_at) = match prev {
+                    Some(existing)
+                        if matches!(
+                            s.state,
+                            RemoteSessionState::Unknown | RemoteSessionState::AppNotRunning
+                        ) =>
+                    {
+                        // Offline Host (Unknown) or closed Window (AppNotRunning):
+                        // project the liveness state while keeping the highest (gen, rev).
+                        let (generation, rev) =
+                            (existing.generation, existing.revision).max((s.generation, s.revision));
                         (
-                            RemoteSessionState::Unknown,
-                            existing.revision.max(s.revision),
+                            s.state,
+                            generation,
+                            rev,
                             if s.occurred_at.is_empty() {
                                 existing.occurred_at.clone()
                             } else {
@@ -689,12 +886,17 @@ impl RemoteStatusStore {
                             },
                         )
                     }
-                    Some(existing) if s.revision < existing.revision => (
-                        existing.state,
-                        existing.revision,
-                        existing.occurred_at.clone(),
-                    ),
-                    _ => (s.state, s.revision, s.occurred_at),
+                    Some(existing)
+                        if (s.generation, s.revision) < (existing.generation, existing.revision) =>
+                    {
+                        (
+                            existing.state,
+                            existing.generation,
+                            existing.revision,
+                            existing.occurred_at.clone(),
+                        )
+                    }
+                    _ => (s.state, s.generation, s.revision, s.occurred_at),
                 };
 
                 let prev_state = prev.map(|p| p.state);
@@ -716,6 +918,7 @@ impl RemoteStatusStore {
                         folder_id: s.folder_id,
                         session_id: s.session_id,
                         state,
+                        generation,
                         revision,
                         occurred_at,
                         title,
@@ -738,6 +941,7 @@ impl RemoteStatusStore {
                     name: dev.name,
                     platform: dev.platform,
                     online: dev.online,
+                    window_online: dev.window_online,
                     last_seen_at: dev.last_seen_at,
                     sessions: next_sessions,
                 },
@@ -762,6 +966,7 @@ impl RemoteStatusStore {
             HostStatusStreamEvent::Device {
                 device_id,
                 online,
+                window_online,
                 occurred_at,
             } => {
                 let dev_id = device_id.to_lowercase();
@@ -776,10 +981,16 @@ impl RemoteStatusStore {
                         name: String::new(),
                         platform: String::new(),
                         online,
+                        window_online: window_online.unwrap_or(online),
                         last_seen_at: None,
                         sessions: std::collections::HashMap::new(),
                     });
                 entry.online = online;
+                if let Some(win_on) = window_online {
+                    entry.window_online = win_on;
+                } else if !online {
+                    entry.window_online = false;
+                }
                 if !occurred_at.is_empty() {
                     entry.last_seen_at = Some(occurred_at);
                 }
@@ -788,6 +999,11 @@ impl RemoteStatusStore {
                     for session in entry.sessions.values_mut() {
                         session.state = RemoteSessionState::Unknown;
                     }
+                } else if window_online == Some(false) {
+                    // Host online (files still accessible), Window closed: project AppNotRunning.
+                    for session in entry.sessions.values_mut() {
+                        session.state = RemoteSessionState::AppNotRunning;
+                    }
                 }
             }
             HostStatusStreamEvent::Status {
@@ -795,6 +1011,7 @@ impl RemoteStatusStore {
                 folder_id,
                 session_id,
                 state,
+                generation,
                 revision,
                 occurred_at,
             } => {
@@ -815,12 +1032,13 @@ impl RemoteStatusStore {
                         name: dev_name.clone(),
                         platform: String::new(),
                         online: true,
+                        window_online: true,
                         last_seen_at: None,
                         sessions: std::collections::HashMap::new(),
                     });
 
                 if let Some(existing) = entry.sessions.get(&session_id)
-                    && revision < existing.revision
+                    && (generation, revision) < (existing.generation, existing.revision)
                 {
                     return notifications;
                 }
@@ -835,6 +1053,7 @@ impl RemoteStatusStore {
                 let prev_state = prev.map(|p| p.state);
                 let title = prev.and_then(|p| p.title.clone());
                 entry.online = true;
+                entry.window_online = true;
                 entry.sessions.insert(
                     session_id.clone(),
                     RemoteSessionEntry {
@@ -842,6 +1061,7 @@ impl RemoteStatusStore {
                         folder_id: folder_id.clone(),
                         session_id: session_id.clone(),
                         state,
+                        generation,
                         revision,
                         occurred_at,
                         title: title.clone(),
@@ -922,6 +1142,7 @@ mod tests {
             folder_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".into(),
             session_id: "11111111-1111-4111-8111-111111111111".into(),
             state: RemoteSessionState::NeedsApproval,
+            generation: 2,
             revision: 7,
             occurred_at: "2026-12-08T01:00:00Z".into(),
         };
@@ -934,7 +1155,14 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            vec!["folder_id", "session_id", "state", "revision", "occurred_at"]
+            vec![
+                "folder_id",
+                "session_id",
+                "state",
+                "generation",
+                "revision",
+                "occurred_at"
+            ]
         );
         assert_eq!(obj["state"], "needs_approval");
     }
@@ -945,7 +1173,7 @@ mod tests {
         assert!(parser.push(b": connected\n\n").is_empty());
         assert!(parser.push(b"event: status\ndata: {\"device_id\":\"AA\",").is_empty());
         let batch = parser.push(
-            b"\"folder_id\":\"BB\",\"session_id\":\"s1\",\"state\":\"needs_answer\",\"revision\":9,\"occurred_at\":\"2026-12-08T01:00:00Z\"}\n\n: keepalive\n\nevent: device\ndata: {\"device_id\":\"AA\",\"online\":false,\"occurred_at\":\"2026-12-08T01:01:00Z\"}\n\n",
+            b"\"folder_id\":\"BB\",\"session_id\":\"s1\",\"state\":\"needs_answer\",\"generation\":3,\"revision\":9,\"occurred_at\":\"2026-12-08T01:00:00Z\"}\n\n: keepalive\n\nevent: device\ndata: {\"device_id\":\"AA\",\"online\":true,\"window_online\":false,\"occurred_at\":\"2026-12-08T01:01:00Z\"}\n\n",
         );
         assert_eq!(
             batch,
@@ -955,16 +1183,26 @@ mod tests {
                     folder_id: "bb".into(),
                     session_id: "s1".into(),
                     state: RemoteSessionState::NeedsAnswer,
+                    generation: 3,
                     revision: 9,
                     occurred_at: "2026-12-08T01:00:00Z".into(),
                 },
                 HostStatusStreamEvent::Device {
                     device_id: "aa".into(),
-                    online: false,
+                    online: true,
+                    window_online: Some(false),
                     occurred_at: "2026-12-08T01:01:00Z".into(),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn next_status_generation_increments_monotonically_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(next_status_generation(dir.path()), 1);
+        assert_eq!(next_status_generation(dir.path()), 2);
+        assert_eq!(next_status_generation(dir.path()), 3);
     }
 
     #[derive(Default)]
@@ -1155,11 +1393,13 @@ mod tests {
                     platform: "darwin".into(),
                     state: "active".into(),
                     online: true,
+                    window_online: true,
                     last_seen_at: None,
                     sessions: vec![RemoteSessionStatus {
                         folder_id: "f0".into(),
                         session_id: "own-s".into(),
                         state: RemoteSessionState::NeedsApproval,
+                        generation: 1,
                         revision: 1,
                         occurred_at: "2026-12-08T01:00:00Z".into(),
                         updated_at: String::new(),
@@ -1171,12 +1411,14 @@ mod tests {
                     platform: "darwin".into(),
                     state: "active".into(),
                     online: true,
+                    window_online: true,
                     last_seen_at: None,
                     sessions: vec![RemoteSessionStatus {
                         folder_id: "f-a".into(),
                         session_id: "s1".into(),
                         state: RemoteSessionState::Running,
-                        revision: 5,
+                        generation: 1,
+                        revision: 120,
                         occurred_at: "2026-12-08T01:00:00Z".into(),
                         updated_at: String::new(),
                     }],
@@ -1197,7 +1439,7 @@ mod tests {
             Some("Fix auth bug")
         );
 
-        // 2. Stale SSE frame (revision 4 < 5) is ignored.
+        // 2. Stale SSE frame (same generation 1, revision 119 < 120) is ignored.
         let stale = store.apply_stream_event(
             Some("dev-self"),
             HostStatusStreamEvent::Status {
@@ -1205,7 +1447,8 @@ mod tests {
                 folder_id: "f-a".into(),
                 session_id: "s1".into(),
                 state: RemoteSessionState::Finished,
-                revision: 4,
+                generation: 1,
+                revision: 119,
                 occurred_at: "2026-12-08T00:59:00Z".into(),
             },
         );
@@ -1215,7 +1458,8 @@ mod tests {
             RemoteSessionState::Running
         );
 
-        // 3. NeedsApproval emits OS notification (with title preserved).
+        // 3. Machine A restarts -> generation 1 -> 2 while revision resets 120 -> 2!
+        // Lexicographic (2, 2) > (1, 120) MUST apply and emit NeedsApproval notification.
         let apr = store.apply_stream_event(
             Some("dev-self"),
             HostStatusStreamEvent::Status {
@@ -1223,13 +1467,33 @@ mod tests {
                 folder_id: "f-a".into(),
                 session_id: "s1".into(),
                 state: RemoteSessionState::NeedsApproval,
-                revision: 6,
+                generation: 2,
+                revision: 2,
                 occurred_at: "2026-12-08T01:01:00Z".into(),
             },
         );
         assert_eq!(apr.len(), 1);
         assert_eq!(apr[0].state, RemoteSessionState::NeedsApproval);
         assert_eq!(apr[0].title.as_deref(), Some("Fix auth bug"));
+
+        // Delayed old-generation frame (gen=1, rev=999) MUST be ignored!
+        let old_gen = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Status {
+                device_id: "dev-a".into(),
+                folder_id: "f-a".into(),
+                session_id: "s1".into(),
+                state: RemoteSessionState::Running,
+                generation: 1,
+                revision: 999,
+                occurred_at: "2026-12-08T01:01:30Z".into(),
+            },
+        );
+        assert!(old_gen.is_empty());
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::NeedsApproval
+        );
 
         // 4. Finished marks unread ONLY (no OS notification).
         let done = store.apply_stream_event(
@@ -1239,19 +1503,39 @@ mod tests {
                 folder_id: "f-a".into(),
                 session_id: "s1".into(),
                 state: RemoteSessionState::Finished,
-                revision: 7,
+                generation: 2,
+                revision: 3,
                 occurred_at: "2026-12-08T01:02:00Z".into(),
             },
         );
         assert!(done.is_empty());
         assert!(store.is_unread("dev-a", "s1"));
 
-        // 5. Device offline flips session to Unknown WITHOUT deleting it.
+        // 5a. Window closed while Host remains online -> AppNotRunning WITHOUT deleting session!
+        let win_closed = store.apply_stream_event(
+            Some("dev-self"),
+            HostStatusStreamEvent::Device {
+                device_id: "dev-a".into(),
+                online: true,
+                window_online: Some(false),
+                occurred_at: "2026-12-08T01:02:30Z".into(),
+            },
+        );
+        assert!(win_closed.is_empty());
+        assert!(store.device("dev-a").unwrap().online);
+        assert!(!store.device("dev-a").unwrap().window_online);
+        assert_eq!(
+            store.session("dev-a", "s1").unwrap().state,
+            RemoteSessionState::AppNotRunning
+        );
+
+        // 5b. Host offline flips session to Unknown WITHOUT deleting it.
         let offline = store.apply_stream_event(
             Some("dev-self"),
             HostStatusStreamEvent::Device {
                 device_id: "dev-a".into(),
                 online: false,
+                window_online: None,
                 occurred_at: "2026-12-08T01:03:00Z".into(),
             },
         );
@@ -1261,7 +1545,7 @@ mod tests {
             store.session("dev-a", "s1").unwrap().state,
             RemoteSessionState::Unknown
         );
-        assert_eq!(store.session("dev-a", "s1").unwrap().revision, 7);
+        assert_eq!(store.session("dev-a", "s1").unwrap().revision, 3);
 
         // 6. Muting dev-a suppresses NeedsAnswer notifications on reconnect.
         assert!(store.toggle_device_muted("dev-a"));
@@ -1273,12 +1557,14 @@ mod tests {
                 platform: "darwin".into(),
                 state: "active".into(),
                 online: true,
+                window_online: true,
                 last_seen_at: None,
                 sessions: vec![RemoteSessionStatus {
                     folder_id: "f-a".into(),
                     session_id: "s1".into(),
                     state: RemoteSessionState::NeedsAnswer,
-                    revision: 8,
+                    generation: 2,
+                    revision: 4,
                     occurred_at: "2026-12-08T01:05:00Z".into(),
                     updated_at: String::new(),
                 }],
@@ -1298,7 +1584,8 @@ mod tests {
                 folder_id: "f-a".into(),
                 session_id: "s1".into(),
                 state: RemoteSessionState::Closed,
-                revision: 9,
+                generation: 2,
+                revision: 5,
                 occurred_at: "2026-12-08T01:06:00Z".into(),
             },
         );

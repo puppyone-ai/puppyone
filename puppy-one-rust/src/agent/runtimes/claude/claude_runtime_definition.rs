@@ -1,12 +1,17 @@
 //! `runtimes/claude/claude-runtime-definition.mjs`.
+use super::claude_agent_sdk::SpawnClaudeCodeProcess;
 use super::claude_agent_sdk_adapter::{ClaudeAdapterOptions, ClaudeAgentSdkAdapter, Logger};
 use super::claude_discovery::{
     ClaudeDiscoveryOptions, SdkLoader, create_claude_discovery, default_sdk_loader,
 };
 use super::claude_identity::CLAUDE_RUNTIME_MANIFEST;
+use super::claude_spawn::{ClaudeSpawnOptions, create_claude_spawn};
 use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
+use crate::agent::transports::jsonl_rpc_connection::sandboxed_agent_spawner;
+use crate::text;
 use std::rc::Rc;
 
 /// `adapterFactory(options)`.
@@ -56,6 +61,27 @@ pub fn create_claude_runtime_definition(
             claude.app_version = app_version.clone();
             claude.sdk_loader = Some(sdk_loader.clone());
             claude.logger = logger.clone();
+            if let Some(root) = options.sandbox_folder_root.clone() {
+                let spawner = sandboxed_agent_spawner("claude", root)?;
+                let logger_for_stderr = logger.clone();
+                claude.spawn_claude_code_process = Some(Rc::new(create_claude_spawn(
+                    ClaudeSpawnOptions {
+                        spawn: Some(spawner),
+                        on_stderr: Some(Rc::new(move |data: &str| {
+                            let diagnostic = redact_secret_text(data);
+                            let diagnostic = text::trim(&diagnostic);
+                            let start = text::len16(diagnostic).saturating_sub(4_000);
+                            let diagnostic = text::tail16(diagnostic, start);
+                            if !diagnostic.is_empty()
+                                && let Some(logger) = logger_for_stderr.as_ref()
+                            {
+                                logger(&format!("Claude Code runtime (sandboxed): {diagnostic}"));
+                            }
+                        })),
+                        ..Default::default()
+                    },
+                )) as Rc<dyn SpawnClaudeCodeProcess>);
+            }
             factory(claude)
         }),
         dispose: None,

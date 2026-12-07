@@ -378,6 +378,9 @@ impl AgentSidebar {
                 Some(RemoteSessionState::Unknown) => {
                     Some(SharedString::from(tr("hosts.agent.state.unknown")))
                 }
+                Some(RemoteSessionState::AppNotRunning) => {
+                    Some(SharedString::from(tr("hosts.agent.state.appNotRunning")))
+                }
                 Some(RemoteSessionState::NeedsApproval) => {
                     Some(SharedString::from(tr("hosts.agent.state.needsApproval")))
                 }

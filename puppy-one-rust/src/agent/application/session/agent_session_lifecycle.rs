@@ -78,6 +78,9 @@ impl AgentSessionLifecycle {
             terminal_state: None,
         })?;
         session.set_lease_owner(lease_owner);
+        if store.is_remote_guest(owner_id) {
+            session.state_mut().sandboxed = true;
+        }
         store.add(&session)?;
         let result = async {
             let adapter = self

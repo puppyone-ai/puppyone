@@ -7,7 +7,24 @@ use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, Logge
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
+use crate::agent::transports::jsonl_rpc_connection::sandboxed_agent_spawner;
+use crate::agent::transports::rpc_connection::jsonl_rpc_connection_factory_with_spawner;
 use std::rc::Rc;
+
+/// Confines an ACP adapter inside `exec::FolderSandbox` when the session was
+/// initiated remotely (and prevents claiming an unsandboxed standby process).
+pub fn apply_acp_sandbox(
+    acp: &mut AcpAdapterOptions,
+    options: &AdapterOptions,
+    launcher: &str,
+) -> AgentResult<()> {
+    if let Some(root) = options.sandbox_folder_root.clone() {
+        let spawner = sandboxed_agent_spawner(launcher, root)?;
+        acp.connection_factory = Some(jsonl_rpc_connection_factory_with_spawner(spawner));
+        acp.standby = None;
+    }
+    Ok(())
+}
 
 /// The shared ACP options a runtime definition creates its adapter with.
 pub fn acp_adapter_options(
@@ -77,6 +94,7 @@ pub fn create_cursor_runtime_definition_with_standby(
                 logger.clone(),
             );
             acp.standby = standby_for_adapter.clone();
+            apply_acp_sandbox(&mut acp, &options, "cursor")?;
             Ok(Rc::new(cursor_acp_adapter(acp)?) as Rc<dyn AgentRuntimeAdapter>)
         }),
         dispose: acp_standby_dispose(standby),

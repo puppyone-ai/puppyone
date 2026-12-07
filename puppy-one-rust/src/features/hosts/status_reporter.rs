@@ -15,10 +15,12 @@ use crate::agent::host::{
 };
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
+    process::state_dir,
     remote::runtime,
     status_client::{
         LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
-        StatusTransport, report_session_snapshot, report_session_status,
+        StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat,
+        report_session_snapshot, report_session_status,
     },
 };
 use gpui::{App, AppContext, Context, Entity, Global};
@@ -228,14 +230,17 @@ pub fn start_window_status_reporter(
     let worker_handle = handle.clone();
     let worker_scope = scope.clone();
 
+    let generation = next_status_generation(&state_dir(&crate::platform::paths::data_dir()));
     runtime().spawn(async move {
         let transport = Arc::new(BrokerStatusTransport {
             account: worker_account.clone(),
-            cancel: worker_cancel,
+            cancel: worker_cancel.clone(),
         });
-        let core = Arc::new(Mutex::new(StatusReporterCore::new()));
+        let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(generation)));
         let mut retry_tick = tokio::time::interval(Duration::from_secs(5));
         retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(10));
+        heartbeat_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         let run_full_snapshot = {
             let remote_ui_tx_snap = remote_ui_tx.clone();
@@ -378,16 +383,44 @@ pub fn start_window_status_reporter(
                         .await;
                     }
                 }
+                _ = heartbeat_tick.tick() => {
+                    let maybe_device = worker_scope.device_id();
+                    let maybe_account = worker_account.lock().unwrap().clone();
+                    if let (Some(device_id), Some((broker, binding))) = (maybe_device, maybe_account) {
+                        let cancel = worker_cancel.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = renew_window_heartbeat(&broker, &binding, &device_id, 30, &cancel);
+                        })
+                        .await;
+                    }
+                }
             }
         }
     });
 
     let quit_tx = shutdown_tx.clone();
     let quit_cancel = cancel.clone();
+    let quit_account = account.clone();
+    let quit_scope = scope.clone();
     cx.on_app_quit(move |_| {
         quit_cancel.cancel();
         let _ = quit_tx.send(true);
-        async {}
+        let maybe_account = quit_account.lock().unwrap().clone();
+        let maybe_device = quit_scope.device_id();
+        async move {
+            if let (Some((broker, binding)), Some(device_id)) = (maybe_account, maybe_device) {
+                let exit_cancel = Cancellation::default();
+                let _ = runtime().spawn(async move {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(1500),
+                        tokio::task::spawn_blocking(move || {
+                            let _ = close_window_heartbeat(&broker, &binding, &device_id, &exit_cancel);
+                        }),
+                    )
+                    .await;
+                });
+            }
+        }
     })
     .detach();
 

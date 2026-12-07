@@ -8,7 +8,7 @@ use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
 use crate::agent::runtimes::cursor::cursor_runtime_definition::{
-    acp_adapter_options, acp_standby_dispose,
+    acp_adapter_options, acp_standby_dispose, apply_acp_sandbox,
 };
 use std::rc::Rc;
 
@@ -46,6 +46,7 @@ pub fn create_work_buddy_runtime_definition_with_standby(
         create_adapter: Rc::new(move |options| {
             let mut acp = acp_adapter_options(&options, &descriptor, &app_version, logger.clone());
             acp.standby = standby_for_adapter.clone();
+            apply_acp_sandbox(&mut acp, &options, "workbuddy")?;
             Ok(Rc::new(work_buddy_acp_adapter(channel, acp)?) as Rc<dyn AgentRuntimeAdapter>)
         }),
         dispose: acp_standby_dispose(standby),

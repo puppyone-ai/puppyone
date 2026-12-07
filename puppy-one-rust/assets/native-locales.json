@@ -360,7 +360,9 @@
       "hosts.agent.notify.answerTitle": "{computer} is waiting for your answer",
       "hosts.agent.notify.bodyFallback": "Open PuppyOne to respond.",
       "hosts.agent.remoteSessionFallback": "Agent chat",
-      "hosts.agent.noAgentFolder": "No shared folder on {computer} allows Agent chats yet."
+      "hosts.agent.noAgentFolder": "No shared folder on {computer} allows Agent chats yet.",
+      "hosts.agent.state.appNotRunning": "PuppyOne not open",
+      "hosts.agent.remoteRunningHint": "Running on the other computer — you can stop, approve, or answer"
     },
     "zh-Hans": {
       "native.agent.fork": "分叉对话",
@@ -721,7 +723,9 @@
       "hosts.agent.notify.answerTitle": "{computer} 等待你的回答",
       "hosts.agent.notify.bodyFallback": "打开 PuppyOne 查看并回复。",
       "hosts.agent.remoteSessionFallback": "Agent 对话",
-      "hosts.agent.noAgentFolder": "{computer} 上还没有开启 Agent 的共享文件夹。"
+      "hosts.agent.noAgentFolder": "{computer} 上还没有开启 Agent 的共享文件夹。",
+      "hosts.agent.state.appNotRunning": "PuppyOne 没开",
+      "hosts.agent.remoteRunningHint": "另一台电脑上正在运行，你可以停止、批准或回答"
     },
     "ja": {
       "native.agent.fork": "会話をフォーク",
@@ -1082,7 +1086,9 @@
       "hosts.agent.notify.answerTitle": "{computer} が回答を待っています",
       "hosts.agent.notify.bodyFallback": "PuppyOne を開いて応答してください。",
       "hosts.agent.remoteSessionFallback": "Agent チャット",
-      "hosts.agent.noAgentFolder": "{computer} には Agent を有効にした共有フォルダーがありません。"
+      "hosts.agent.noAgentFolder": "{computer} には Agent を有効にした共有フォルダーがありません。",
+      "hosts.agent.state.appNotRunning": "PuppyOne 未起動",
+      "hosts.agent.remoteRunningHint": "別のコンピュータで実行中です。停止・承認・回答ができます"
     },
     "ko": {
       "native.agent.fork": "대화 포크",
@@ -1443,7 +1449,9 @@
       "hosts.agent.notify.answerTitle": "{computer}에서 답변을 기다리고 있습니다",
       "hosts.agent.notify.bodyFallback": "PuppyOne을 열어 응답하세요.",
       "hosts.agent.remoteSessionFallback": "Agent 대화",
-      "hosts.agent.noAgentFolder": "{computer}에 Agent가 켜진 공유 폴더가 아직 없습니다."
+      "hosts.agent.noAgentFolder": "{computer}에 Agent가 켜진 공유 폴더가 아직 없습니다.",
+      "hosts.agent.state.appNotRunning": "PuppyOne 미실행",
+      "hosts.agent.remoteRunningHint": "다른 컴퓨터에서 실행 중입니다 — 중지, 승인 또는 응답할 수 있습니다"
     },
     "es": {
       "native.agent.fork": "Bifurcar conversación",
@@ -1804,7 +1812,9 @@
       "hosts.agent.notify.answerTitle": "{computer} espera tu respuesta",
       "hosts.agent.notify.bodyFallback": "Abre PuppyOne para responder.",
       "hosts.agent.remoteSessionFallback": "Chat del Agent",
-      "hosts.agent.noAgentFolder": "Ninguna carpeta compartida en {computer} permite Agent aún."
+      "hosts.agent.noAgentFolder": "Ninguna carpeta compartida en {computer} permite Agent aún.",
+      "hosts.agent.state.appNotRunning": "PuppyOne no abierto",
+      "hosts.agent.remoteRunningHint": "Ejecutándose en la otra computadora: puedes detener, aprobar o responder"
     },
     "pt-BR": {
       "native.agent.fork": "Bifurcar conversa",
@@ -2165,7 +2175,9 @@
       "hosts.agent.notify.answerTitle": "{computer} está aguardando sua resposta",
       "hosts.agent.notify.bodyFallback": "Abra o PuppyOne para responder.",
       "hosts.agent.remoteSessionFallback": "Chat do Agent",
-      "hosts.agent.noAgentFolder": "Nenhuma pasta compartilhada em {computer} permite Agent ainda."
+      "hosts.agent.noAgentFolder": "Nenhuma pasta compartilhada em {computer} permite Agent ainda.",
+      "hosts.agent.state.appNotRunning": "PuppyOne fechado",
+      "hosts.agent.remoteRunningHint": "Em execução no outro computador — você pode parar, aprovar ou responder"
     },
     "fr": {
       "native.agent.fork": "Dupliquer la conversation",
@@ -2526,7 +2538,9 @@
       "hosts.agent.notify.answerTitle": "{computer} attend votre réponse",
       "hosts.agent.notify.bodyFallback": "Ouvrez PuppyOne pour répondre.",
       "hosts.agent.remoteSessionFallback": "Discussion Agent",
-      "hosts.agent.noAgentFolder": "Aucun dossier partagé sur {computer} n’autorise Agent pour l’instant."
+      "hosts.agent.noAgentFolder": "Aucun dossier partagé sur {computer} n’autorise Agent pour l’instant.",
+      "hosts.agent.state.appNotRunning": "PuppyOne fermé",
+      "hosts.agent.remoteRunningHint": "En cours sur l'autre ordinateur — vous pouvez arrêter, approuver ou répondre"
     },
     "de": {
       "native.agent.fork": "Unterhaltung abzweigen",
@@ -2887,7 +2901,9 @@
       "hosts.agent.notify.answerTitle": "{computer} wartet auf deine Antwort",
       "hosts.agent.notify.bodyFallback": "Öffne PuppyOne zum Antworten.",
       "hosts.agent.remoteSessionFallback": "Agent-Chat",
-      "hosts.agent.noAgentFolder": "Kein geteilter Ordner auf {computer} erlaubt derzeit Agent-Chats."
+      "hosts.agent.noAgentFolder": "Kein geteilter Ordner auf {computer} erlaubt derzeit Agent-Chats.",
+      "hosts.agent.state.appNotRunning": "PuppyOne nicht geöffnet",
+      "hosts.agent.remoteRunningHint": "Läuft auf dem anderen Computer — du kannst stoppen, genehmigen oder antworten"
     }
   }
 }

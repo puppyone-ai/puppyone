@@ -6,6 +6,7 @@ use super::codex_standby::CodexStandbyPool;
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::agent_runtime_port::{AdapterOptions, AgentRuntimeAdapter};
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
+use crate::agent::transports::jsonl_rpc_connection::sandboxed_agent_spawner;
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -56,24 +57,45 @@ pub fn create_codex_runtime_definition_with_standby(
         discovery,
         create_adapter: Rc::new(move |options: AdapterOptions| {
             let readiness = &options.readiness;
+            let mut environment = readiness
+                .get("environment")
+                .filter(|e| !e.is_null())
+                .cloned();
+            let (spawner, standby) = if let Some(root) = options.sandbox_folder_root.clone() {
+                let mut env_obj = environment
+                    .take()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                let outer_kind = match crate::platform::process::detect_sandbox() {
+                    Some(crate::platform::process::SandboxTool::Seatbelt(_)) => "seatbelt",
+                    Some(crate::platform::process::SandboxTool::Bubblewrap(_)) => "bubblewrap",
+                    None => "none",
+                };
+                env_obj.insert(
+                    "PUPPYONE_OUTER_SANDBOX".into(),
+                    Value::String(outer_kind.into()),
+                );
+                environment = Some(Value::Object(env_obj));
+                // Sandboxed remote sessions NEVER claim an unsandboxed standby process.
+                (Some(sandboxed_agent_spawner("codex", root)?), None)
+            } else {
+                (None, standby_for_adapter.clone())
+            };
             adapter_factory(CodexAdapterOptions {
                 executable_path: readiness
                     .get("executablePath")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-                environment: readiness
-                    .get("environment")
-                    .filter(|e| !e.is_null())
-                    .cloned(),
+                environment,
                 workspace_root: options.workspace_root.clone(),
                 app_version: app_version.clone(),
-                spawner: None,
+                spawner,
                 connection_factory: None,
                 on_event: options.on_event.clone(),
                 on_exit: options.on_exit.clone(),
                 on_session_persisted: options.on_session_persisted.clone(),
-                standby: standby_for_adapter.clone(),
+                standby,
                 fast_model_list_timeout_ms: None,
             })
         }),

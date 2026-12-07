@@ -98,6 +98,68 @@ pub struct ProcessIo {
 /// Launches the native process for a connection.
 pub type Spawner = Rc<dyn Fn(&ConnectionOptions) -> AgentResult<ProcessIo>>;
 
+/// Builds a [`Spawner`] that launches every native Agent process inside
+/// `po_workspace::workspace::hosts::exec::FolderSandbox` (macOS Seatbelt /
+/// Linux bubblewrap) confined to `folder_root`.
+///
+/// Fails closed immediately if no operating-system sandbox mechanism is
+/// available ("there is no unsandboxed tier").
+pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentResult<Spawner> {
+    use po_workspace::workspace::hosts::exec::FolderSandbox;
+
+    let home = crate::platform::paths::home_dir();
+    let app_data = vec![
+        crate::platform::paths::data_dir(),
+        crate::platform::paths::config_dir(),
+    ];
+    let search_path = std::env::var("PATH").unwrap_or_default();
+    let sandbox = FolderSandbox::detect(home, app_data, search_path);
+    if sandbox.mechanism.is_none() {
+        return Err(AgentError::coded(
+            "sandbox_unavailable",
+            "Remote Agent sandbox is unavailable on this computer.",
+        ));
+    }
+    let root = crate::platform::paths::canonical_user_path_or_self(&folder_root);
+    let launcher_name = launcher.to_string();
+    let sandbox = std::sync::Arc::new(sandbox);
+    Ok(Rc::new(move |options: &ConnectionOptions| {
+        let prepared = sandbox
+            .wrap_agent_executable(
+                &launcher_name,
+                &options.executable_path,
+                options.args.clone(),
+                &root,
+            )
+            .map_err(|code| {
+                AgentError::coded(
+                    code,
+                    format!("Remote Agent sandbox refused to launch `{launcher_name}` ({code})."),
+                )
+            })?;
+        // Preserve the caller's environment (so CLI auth/runtime settings work),
+        // adding macOS `SSL_CERT_FILE` from `prepared.env` when not already set.
+        let mut merged_env: Vec<(String, String)> = options
+            .env
+            .clone()
+            .unwrap_or_else(|| std::env::vars().collect());
+        for (key, value) in &prepared.env {
+            if key == "SSL_CERT_FILE"
+                && !merged_env.iter().any(|(existing, _)| existing == key)
+            {
+                merged_env.push((key.clone(), value.clone()));
+            }
+        }
+        let mut wrapped = options.clone();
+        wrapped.executable_path = prepared.program;
+        wrapped.args = prepared.args;
+        wrapped.cwd = root.clone();
+        wrapped.env = Some(merged_env);
+        wrapped.spawner = None;
+        spawn_managed_process(&wrapped)
+    }))
+}
+
 /// `new JsonlRpcConnection({ executablePath, args, cwd, env, spawn, … })`.
 #[derive(Clone, Default)]
 pub struct ConnectionOptions {

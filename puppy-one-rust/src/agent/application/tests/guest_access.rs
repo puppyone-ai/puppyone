@@ -95,7 +95,24 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
                 .is_ok()
         );
 
-        // Guest starts a turn -> BOTH owner and guest receive frames on their own senders!
+        // Local unsandboxed session: adapter has NO sandbox_folder_root, and
+        // remote guest MUST be refused from submitting a new turn (`remote_unsandboxed_session_read_only`).
+        assert!(h.adapter(0).options.sandbox_folder_root.is_none());
+        let submit_denied = h
+            .service
+            .start_turn(
+                &guest,
+                &json!({"sessionId": sid, "commandId": "op-deny", "prompt": "from machine B"}),
+                Some(root),
+            )
+            .await
+            .expect_err("remote guest must not submit new turns to unsandboxed local session");
+        assert_eq!(
+            submit_denied.code.as_deref(),
+            Some("remote_unsandboxed_session_read_only")
+        );
+
+        // Owner starts a turn -> BOTH owner and guest receive frames on their own senders!
         owner_frames.borrow_mut().clear();
         guest_frames.borrow_mut().clear();
         let emit = h.adapter(0).emitter();
@@ -105,8 +122,8 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
         });
         h.service
             .start_turn(
-                &guest,
-                &json!({"sessionId": sid, "commandId": "op-1", "prompt": "from machine B"}),
+                &owner,
+                &json!({"sessionId": sid, "commandId": "op-1", "prompt": "from machine A"}),
                 Some(root),
             )
             .await
@@ -498,13 +515,35 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
         h.service
             .register_remote_guest(999, vec![root.to_owned()]);
 
-        // Remote proxy creates (or resumes) a session -> owner_id == 999.
+        // Remote proxy creates a session -> owner_id == 999, marked sandboxed,
+        // and adapter receives `sandbox_folder_root == Some(root)`.
         let created = h
             .service
             .create_session(&remote_proxy, &json!({"runtimeId": "codex"}), root)
             .await
             .unwrap();
         let sid = created["session"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            h.adapter(0).options.sandbox_folder_root,
+            Some(std::path::PathBuf::from(root)),
+            "remote-initiated sessions MUST pass sandbox_folder_root to the runtime adapter"
+        );
+        // Remote guest CAN submit turns on a sandboxed remote-initiated session!
+        let emit_remote = h.adapter(0).emitter();
+        h.adapter(0).once("startTurn", move |_| {
+            emit_remote(native("turn.started", "turn-r0", json!({})));
+            emit_remote(native("turn.completed", "turn-r0", json!({})));
+            Box::pin(async { Ok(json!({"turnId": "turn-r0"})) })
+        });
+        h.service
+            .start_turn(
+                &remote_proxy,
+                &json!({"sessionId": sid, "commandId": "op-r0", "prompt": "from machine B sandboxed"}),
+                Some(root),
+            )
+            .await
+            .unwrap();
+        settle().await;
         let proxy_sub = h
             .service
             .attach_session(&remote_proxy, &json!({"sessionId": sid}), root)
@@ -744,5 +783,53 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
             );
         }
         assert!(list.last().unwrap().revision > list[list.len() - 2].revision);
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sandboxed_agent_spawner_confines_child_process_to_shared_folder() {
+    use crate::agent::transports::jsonl_rpc_connection::{
+        ConnectionOptions, sandboxed_agent_spawner,
+    };
+    use tokio::io::AsyncReadExt;
+
+    run(async {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().unwrap_or_else(|_| dir.path().to_path_buf());
+        let spawner = sandboxed_agent_spawner("codex", root.clone())
+            .expect("macOS seatbelt sandbox must be available");
+
+        // 1. Inside shared folder write succeeds AND SSL_CERT_FILE is injected for TLS CLIs.
+        let mut ok_proc = spawner(&ConnectionOptions {
+            executable_path: std::path::PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "echo ok > inside.txt && printf '%s' \"$SSL_CERT_FILE\"".into(),
+            ],
+            cwd: root.clone(),
+            ..ConnectionOptions::default()
+        })
+        .expect("sandboxed shell spawn");
+        let mut stdout = String::new();
+        ok_proc.stdout.read_to_string(&mut stdout).await.unwrap();
+        let (code, _, _) = ok_proc.exit.await;
+        assert_eq!(code, Some(0));
+        assert_eq!(std::fs::read_to_string(root.join("inside.txt")).unwrap().trim(), "ok");
+        assert!(!stdout.trim().is_empty(), "SSL_CERT_FILE should be set on macOS");
+
+        // 2. Reading ~/.ssh and writing outside shared folder MUST be denied by Seatbelt!
+        let denied_proc = spawner(&ConnectionOptions {
+            executable_path: std::path::PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "ls \"$HOME/.ssh\" >/dev/null 2>&1 || touch \"$HOME/.po-sandbox-escape-test\" >/dev/null 2>&1".into(),
+            ],
+            cwd: root.clone(),
+            ..ConnectionOptions::default()
+        })
+        .expect("sandboxed escape test spawn");
+        let (code, _, _) = denied_proc.exit.await;
+        assert_ne!(code, Some(0), "sandboxed child must NOT read ~/.ssh or write to $HOME");
     });
 }

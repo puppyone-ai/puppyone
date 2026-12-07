@@ -1,22 +1,16 @@
 //! Machine B status feed: SSE stream + `GET /hosts/statuses` reconciliation +
-//! lazy Channel 1 title hydration + per-computer OS notification dispatch (P5).
-use crate::agent::contract::session_port::AgentSessionPort;
+//! per-computer OS notification dispatch (P5). Sidebar reads ONLY the Cloud
+//! status table (zero SSH tunnels on expand).
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
-    remote::{Hosts, runtime},
+    remote::runtime,
     status_client::{
         HostStatusStreamEvent, RemoteDeviceEntry, RemoteDeviceStatuses, RemoteSessionState,
         RemoteStatusStore, StatusNotification, fetch_statuses, stream_status_events,
     },
 };
 use gpui::*;
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-
-const TITLE_SYNC_COOLDOWN: Duration = Duration::from_secs(15);
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 enum FeedMessage {
     Reconciled {
@@ -38,7 +32,6 @@ pub struct HostStatusFeed {
     epoch: u64,
     stream_cancel: Option<Cancellation>,
     store: RemoteStatusStore,
-    title_synced_at: HashMap<(String, String), Instant>,
     reconciling: bool,
 }
 
@@ -56,7 +49,6 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
         epoch: 0,
         stream_cancel: None,
         store: RemoteStatusStore::new(),
-        title_synced_at: HashMap::new(),
         reconciling: false,
     });
     cx.set_global(FeedService(entity.clone()));
@@ -121,7 +113,6 @@ impl HostStatusFeed {
                 self.stop_stream();
                 self.account = None;
                 self.store.clear();
-                self.title_synced_at.clear();
                 cx.notify();
             }
             return;
@@ -137,7 +128,6 @@ impl HostStatusFeed {
         }
         self.stop_stream();
         self.store.clear();
-        self.title_synced_at.clear();
         self.authority = Some(authority);
         self.account = Some((broker.clone(), binding.clone()));
         self.epoch = self.epoch.wrapping_add(1).max(1);
@@ -259,70 +249,22 @@ impl HostStatusFeed {
         .detach();
     }
 
-    /// Lazily fetches real session titles over Channel 1 (`list_sessions`) when
-    /// the user expands a remote computer in the sidebar. Never touches the
-    /// Cloud backend with titles.
-    pub fn sync_device_titles(
+    /// Records a real session title learned over Channel 1 after the user clicks
+    /// into a specific session (never opens tunnels for unopened folders).
+    #[allow(dead_code)]
+    pub fn record_session_title(
         &mut self,
-        device_id: String,
-        folder_ids: Vec<String>,
-        hosts: Arc<Hosts>,
+        device_id: &str,
+        session_id: &str,
+        title: &str,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(test) || folder_ids.is_empty() {
-            return;
+        if self
+            .store
+            .merge_titles(device_id, &[(session_id.to_owned(), title.to_owned())])
+        {
+            cx.notify();
         }
-        let now = Instant::now();
-        let dev_key = device_id.to_lowercase();
-        let pending: Vec<String> = folder_ids
-            .into_iter()
-            .filter(|fid| {
-                let key = (dev_key.clone(), fid.to_lowercase());
-                self.title_synced_at
-                    .get(&key)
-                    .is_none_or(|at| now.saturating_duration_since(*at) >= TITLE_SYNC_COOLDOWN)
-            })
-            .collect();
-        if pending.is_empty() {
-            return;
-        }
-        for fid in &pending {
-            self.title_synced_at
-                .insert((dev_key.clone(), fid.to_lowercase()), now);
-        }
-        let epoch = self.epoch;
-        let task = cx.background_executor().spawn(async move {
-            runtime().block_on(async move {
-                let mut pairs: Vec<(String, String)> = Vec::new();
-                for fid in pending {
-                    let Ok(port) = hosts.agent_session_port(&fid).await else {
-                        continue;
-                    };
-                    let listed = tokio::task::spawn_blocking(move || port.list_sessions(50))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default();
-                    for item in listed {
-                        if let Some(title) = item.title
-                            && !title.trim().is_empty()
-                        {
-                            pairs.push((item.id, title));
-                        }
-                    }
-                }
-                pairs
-            })
-        });
-        cx.spawn(async move |this, cx| {
-            let pairs = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if s.epoch == epoch && s.store.merge_titles(&device_id, &pairs) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn handle_message(&mut self, msg: FeedMessage, cx: &mut Context<Self>) {

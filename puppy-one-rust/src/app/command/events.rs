@@ -1002,44 +1002,17 @@ impl Shell {
         self.receive(window, cx);
     }
 
-    /// Lazily fetches real session titles over Channel 1 (`list_sessions`) for
-    /// all `folder.agent`-enabled shared folders on `device_id`.
-    fn sync_remote_sessions(&mut self, device_id: String, cx: &mut Context<Self>) {
+    /// Reconciles remote computer session statuses from the Cloud status table
+    /// when the user expands a remote computer in the sidebar. Opens ZERO SSH
+    /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
+    /// Tunnels open strictly on demand when clicking into a specific session.
+    fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
         if self.file_mode() || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
         {
             return;
         }
-        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
-            return;
-        };
-        let mut folders: Vec<String> = crate::features::hosts::read(cx)
-            .and_then(|c| {
-                c.devices()
-                    .iter()
-                    .find(|d| d.id.eq_ignore_ascii_case(&device_id))
-                    .map(|d| {
-                        d.folders
-                            .iter()
-                            .filter(|f| f.state == "active" && f.agent())
-                            .map(|f| f.id.clone())
-                            .collect()
-                    })
-            })
-            .unwrap_or_default();
-        if let Some(feed_dev) =
-            crate::features::hosts::read_status_feed(cx).and_then(|f| f.device(&device_id))
-        {
-            for entry in feed_dev.sessions.values() {
-                if !folders
-                    .iter()
-                    .any(|fid| fid.eq_ignore_ascii_case(&entry.folder_id))
-                {
-                    folders.push(entry.folder_id.clone());
-                }
-            }
-        }
         crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| {
-            f.sync_device_titles(device_id, folders, hosts, cx);
+            f.reconcile_now(cx);
         });
     }
 
