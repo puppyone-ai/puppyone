@@ -3,13 +3,29 @@
 //! over `russh`), Cloud Hosted (`cloud-pi`), and Cloud Personal BYO identically
 //! through [`ChatSessionShell`] — with zero legacy in-panel launcher.
 #![allow(dead_code)]
+mod composer_slots;
+mod ingestion;
+mod readonly_dock;
+mod shell;
+mod status;
+mod status_card;
+mod task_bar;
+
+pub use composer_slots::{
+    PrimaryActionState, VisibilityToggle, composer_primary_button, composer_runtime_badge,
+};
+pub use readonly_dock::ReadOnlyTaskDock;
+pub use shell::ChatSessionShell;
+pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};
+pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
+
+use super::SubmitPrompt;
 use super::controller::{UnifiedSessionController, UnifiedSessionState};
-use super::local_host::LocalHostState;
+use super::local_bridge::LocalHostState;
 use super::presentation::{
     AgentChatTabPresentation, apply_capabilities_to_view_model, build_presentation, build_task_bar,
     controller_state_from_snapshot,
 };
-use super::{ChatSessionShell, SubmitPrompt};
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceKind};
 use crate::agent::contract::session_port::{
@@ -67,7 +83,7 @@ pub enum UnifiedChatEvent {
 impl EventEmitter<UnifiedChatEvent> for UnifiedChatConversation {}
 
 /// Active session backend driving [`UnifiedChatConversation`].
-pub(super) enum ConversationBackend {
+pub(in crate::features::chat_session) enum ConversationBackend {
     /// Channel 1 `AgentSessionPort` drivers: Cloud Hosted, Cloud Personal BYO,
     /// Remote Host (`russh`), and generic tests.
     Port(UnifiedSessionController),
@@ -77,29 +93,29 @@ pub(super) enum ConversationBackend {
 
 /// Single GPUI chat conversation view for every PuppyOne machine and runtime.
 pub struct UnifiedChatConversation {
-    pub(super) backend: ConversationBackend,
-    pub(super) presented: bool,
-    pub(super) media_source: Option<WorkspaceMediaSource>,
-    pub(super) transcript: Entity<TranscriptView>,
-    pub(super) composer: Entity<ComposerView>,
-    pub(super) pickers: Entity<SessionPickers>,
-    pub(super) docks: Entity<DocksView>,
-    pub(super) empty_state: Entity<EmptyStateView>,
-    pub(super) notices: Entity<ProviderNoticesView>,
-    pub(super) diagnostics_open: bool,
-    pub(super) draft_references: Vec<DraftReference>,
-    pub(super) draft_mentions: Vec<PromptMention>,
-    pub(super) draft_images: HashMap<String, InlineAttachment>,
-    pub(super) draft_previews: HashMap<String, String>,
-    pub(super) next_ref_id: u64,
-    pub(super) drop_notice: Option<SharedString>,
-    pub(super) last_presentation: Option<AgentChatTabPresentation>,
-    pub(super) typing_wake_task: Option<Task<()>>,
-    pub(super) typing_wake_emitted: bool,
+    pub(in crate::features::chat_session) backend: ConversationBackend,
+    pub(in crate::features::chat_session) presented: bool,
+    pub(in crate::features::chat_session) media_source: Option<WorkspaceMediaSource>,
+    pub(in crate::features::chat_session) transcript: Entity<TranscriptView>,
+    pub(in crate::features::chat_session) composer: Entity<ComposerView>,
+    pub(in crate::features::chat_session) pickers: Entity<SessionPickers>,
+    pub(in crate::features::chat_session) docks: Entity<DocksView>,
+    pub(in crate::features::chat_session) empty_state: Entity<EmptyStateView>,
+    pub(in crate::features::chat_session) notices: Entity<ProviderNoticesView>,
+    pub(in crate::features::chat_session) diagnostics_open: bool,
+    pub(in crate::features::chat_session) draft_references: Vec<DraftReference>,
+    pub(in crate::features::chat_session) draft_mentions: Vec<PromptMention>,
+    pub(in crate::features::chat_session) draft_images: HashMap<String, InlineAttachment>,
+    pub(in crate::features::chat_session) draft_previews: HashMap<String, String>,
+    pub(in crate::features::chat_session) next_ref_id: u64,
+    pub(in crate::features::chat_session) drop_notice: Option<SharedString>,
+    pub(in crate::features::chat_session) last_presentation: Option<AgentChatTabPresentation>,
+    pub(in crate::features::chat_session) typing_wake_task: Option<Task<()>>,
+    pub(in crate::features::chat_session) typing_wake_emitted: bool,
     loading_reveal_task: Option<Task<()>>,
     loading_reveal_ready: bool,
     before_submit: Option<BeforeSubmitHook>,
-    pub(super) draft_runtime_override: Option<DraftRuntimeOverride>,
+    pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
 }
 
 impl UnifiedChatConversation {
@@ -134,7 +150,7 @@ impl UnifiedChatConversation {
         view
     }
 
-    pub(super) fn with_backend(
+    pub(in crate::features::chat_session) fn with_backend(
         backend: ConversationBackend,
         media_source: Option<WorkspaceMediaSource>,
         window: &mut Window,
@@ -369,7 +385,7 @@ impl UnifiedChatConversation {
         self.composer.update(cx, |c, cx| c.focus(window, cx));
     }
 
-    pub(super) fn read_state(&self) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
+    pub(in crate::features::chat_session) fn read_state(&self) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
         self.read_state_inner(None)
     }
 
@@ -433,7 +449,7 @@ impl UnifiedChatConversation {
         self.loading_reveal_task = Some(task);
     }
 
-    pub(super) fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(initial) = self.port_controller().map(UnifiedSessionController::snapshot) else {
             return;
         };

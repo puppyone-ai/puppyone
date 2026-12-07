@@ -1,12 +1,15 @@
-//! Local model-connections & managed-compute wallet dock rendered inside
-//! [`UnifiedChatConversation`] when the active runtime advertises
-//! `Capability::ModelConnections`.
+//! Provider-scoped `ModelConnections` & `ManagedCompute` wallet dock rendered
+//! inside [`UnifiedChatConversation`] whenever the active Provider declares
+//! `Capability::ModelConnections` (i.e. PuppyOne's Built-in billed Provider,
+//! orthogonal to Local / Remote / Cloud host).
 use super::conversation::{UnifiedChatConversation, UnifiedChatEvent};
 use crate::agent::contract::dto::Model;
+use crate::agent::model_connections::{
+    ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
+};
 use crate::features::desktop_agent::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption, AgentTheme, ButtonTone,
-    ComputeSnapshot, ComputeView, ManagedCompute, agent_button, current_compute_snapshot,
-    derive_compute,
+    ComputeView, agent_button, derive_compute,
 };
 use crate::localization::t;
 use crate::theme;
@@ -15,6 +18,83 @@ use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
+use std::collections::HashMap;
+
+/// `snapshot.managed`: PuppyOne compute wallet state for the signed-in account.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ManagedCompute {
+    pub signed_in: bool,
+    pub available: bool,
+    /// `"ready"`, `"loading"`, `"gateway-unavailable"`,
+    /// `"sign-in-required"` or `"insufficient-credit"`.
+    pub reason: &'static str,
+    /// `errorCode`: why the last refresh failed.
+    pub error_code: Option<&'static str>,
+    /// `trialCreditMicroUsd`: the server's one-time credit per account.
+    pub trial_credit_micro_usd: i64,
+    /// A refresh is in flight (`state.pending.managed`).
+    pub pending: bool,
+    /// The last browser sign-in could not start (`AUTHENTICATION_FAILED`).
+    pub sign_in_failed: bool,
+}
+
+impl ManagedCompute {
+    /// Projects the app's live `ComputeWallet` entity into a chat snapshot.
+    pub(crate) fn of(wallet: &crate::features::model_connections::ComputeWallet) -> Self {
+        let reason = wallet.reason();
+        Self {
+            signed_in: wallet.signed_in(),
+            available: reason == crate::features::model_connections::ComputeReason::Ready,
+            reason: reason.key(),
+            error_code: wallet.error_code().map(|c| c.key()),
+            trial_credit_micro_usd: wallet.trial_credit_micro_usd(),
+            pending: wallet.pending,
+            sign_in_failed: wallet.sign_in_failed,
+        }
+    }
+
+    /// Direct projection from the `po-agent` authority snapshot.
+    pub(crate) fn of_snapshot(snap: &ManagedComputeSnapshot, sign_in_failed: bool) -> Self {
+        Self {
+            signed_in: snap.signed_in,
+            available: snap.available,
+            reason: snap.reason.key(),
+            error_code: snap.error_code.map(|c| c.key()),
+            trial_credit_micro_usd: snap.trial_credit_micro_usd,
+            pending: snap.pending,
+            sign_in_failed,
+        }
+    }
+}
+
+/// Model-connections snapshot read by Chat (`useModelConnections`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ComputeSnapshot {
+    pub revision: String,
+    /// Each ready connection's source kind (`managed`, `api` or `local`).
+    pub sources: HashMap<String, &'static str>,
+    pub managed: Option<ManagedCompute>,
+}
+
+/// Projects the unified `po-agent` snapshot into the Chat panel's display model
+/// without blocking disk or network I/O.
+pub(crate) fn project_compute_snapshot(
+    snap: &ModelConnectionSnapshot,
+    sign_in_failed: bool,
+) -> ComputeSnapshot {
+    let connections = snap.agent_connections();
+    ComputeSnapshot {
+        revision: catalog_revision(&connections),
+        sources: snap.ready_sources(),
+        managed: Some(ManagedCompute::of_snapshot(&snap.managed, sign_in_failed)),
+    }
+}
+
+/// Reads the current snapshot from the app's unified store without blocking.
+pub(crate) fn current_compute_snapshot(cx: &App, sign_in_failed: bool) -> Option<ComputeSnapshot> {
+    crate::features::model_connections::snapshot(cx)
+        .map(|snap| project_compute_snapshot(&snap, sign_in_failed))
+}
 
 impl UnifiedChatConversation {
     /// Rereads saved custom connections in the unified authority; any resulting
@@ -25,7 +105,7 @@ impl UnifiedChatConversation {
         }
     }
 
-    pub(super) fn watch_local_model_connections(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn watch_local_model_connections(&mut self, cx: &mut Context<Self>) {
         let store = crate::features::model_connections::global_store(cx);
         cx.observe(&store, |s, _, cx| {
             let sign_in_failed = s
@@ -70,7 +150,7 @@ impl UnifiedChatConversation {
         }
     }
 
-    pub(super) fn watch_local_wallet(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn watch_local_wallet(&mut self, cx: &mut Context<Self>) {
         let wallet = crate::features::model_connections::global_compute(cx);
         cx.observe(&wallet, |s, wallet, cx| {
             let managed = ManagedCompute::of(wallet.read(cx));
@@ -91,7 +171,7 @@ impl UnifiedChatConversation {
         wallet.update(cx, |w, cx| w.refresh(false, cx));
     }
 
-    pub(super) fn apply_local_compute(
+    pub(in crate::features::chat_session) fn apply_local_compute(
         &mut self,
         mut snapshot: ComputeSnapshot,
         cx: &mut Context<Self>,
@@ -125,7 +205,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn local_compute_view(
+    pub(in crate::features::chat_session) fn local_compute_view(
         &self,
         models: &[Model],
         selected: Option<&str>,
@@ -137,7 +217,7 @@ impl UnifiedChatConversation {
         derive_compute(compute, models, payments, selected, access_prompt)
     }
 
-    pub(super) fn render_local_compute(
+    pub(in crate::features::chat_session) fn render_local_compute(
         &self,
         compute: &ComputeView,
         selected: Option<&str>,

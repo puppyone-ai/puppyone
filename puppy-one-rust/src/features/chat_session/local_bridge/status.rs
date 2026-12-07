@@ -2,8 +2,9 @@
 //! banners (compute, model-connection switch confirmation, blocking docks,
 //! degraded-completion recovery surface, and provider notices) rendered inside
 //! [`UnifiedChatConversation`] via the shared [`StatusCard`] / [`ChatSessionShell`].
-use super::conversation::UnifiedChatConversation;
-use super::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};
+use super::super::conversation::{
+    DiagnosticsBlock, StatusCard, StatusTone, UnifiedChatConversation, reconnecting_notice,
+};
 use crate::agent::contract::dto::TurnRecovery;
 use crate::features::desktop_agent::{
     AgentChatViewModel, AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy,
@@ -20,7 +21,7 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 impl UnifiedChatConversation {
-    pub(super) fn build_local_status_items(
+    pub(in crate::features::chat_session) fn build_local_status_items(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
@@ -248,7 +249,7 @@ impl UnifiedChatConversation {
         items
     }
 
-    pub(super) fn build_local_dock_banners(
+    pub(in crate::features::chat_session) fn build_local_dock_banners(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,

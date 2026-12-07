@@ -5,7 +5,7 @@
 //! (`CHAT_GUTTER`), one dock bottom padding (`DOCK_BOTTOM_PADDING`), and one
 //! vertical rhythm (`header → status → transcript(+empty) → dock`), making
 //! cross-surface layout drift structurally impossible.
-use super::{
+use super::super::{
     CHAT_COLUMN_MAX, CHAT_GUTTER, DOCK_BOTTOM_PADDING, DOCK_TOP_PADDING, STATUS_TOP_PADDING,
 };
 use crate::theme;

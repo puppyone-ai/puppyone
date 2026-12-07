@@ -1,7 +1,7 @@
 //! Local reference ingestion (drag-and-drop workspace paths, external files,
 //! pasted clipboard images, HTML File Mode context staging, and L1
 //! [`SeededSubmission`] auto-submit) for [`UnifiedChatConversation`].
-use super::conversation::UnifiedChatConversation;
+use super::super::conversation::UnifiedChatConversation;
 use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceStatus};
 use crate::features::desktop_agent::{
     AgentControllerPhase, AgentFile, AgentFileSource, SeededAttachment, SeededPromptSegment,
@@ -75,7 +75,7 @@ impl UnifiedChatConversation {
         .detach();
     }
 
-    pub(super) fn drop_local_resources(
+    pub(in crate::features::chat_session) fn drop_local_resources(
         &mut self,
         drag: &ResourceDrag,
         cx: &mut Context<Self>,
@@ -103,7 +103,7 @@ impl UnifiedChatConversation {
         true
     }
 
-    pub(super) fn add_local_external_paths(
+    pub(in crate::features::chat_session) fn add_local_external_paths(
         &mut self,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
@@ -139,7 +139,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn paste_local_files(&mut self, pasted: &PastedFiles, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn paste_local_files(&mut self, pasted: &PastedFiles, cx: &mut Context<Self>) {
         let Some(controller) = self.local().map(|l| l.controller.clone()) else {
             return;
         };
@@ -176,7 +176,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn add_local_workspace_paths(
+    pub(in crate::features::chat_session) fn add_local_workspace_paths(
         &mut self,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
@@ -207,7 +207,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn pick_local_external_files(
+    pub(in crate::features::chat_session) fn pick_local_external_files(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -226,7 +226,7 @@ impl UnifiedChatConversation {
         .detach();
     }
 
-    pub(super) fn stage_local_html_context(
+    pub(in crate::features::chat_session) fn stage_local_html_context(
         &mut self,
         workspace_rel_path: &str,
         png: Option<(String, Vec<u8>)>,
@@ -293,7 +293,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn stage_and_submit_seeded(
+    pub(in crate::features::chat_session) fn stage_and_submit_seeded(
         &mut self,
         submission: SeededSubmission,
         window: &mut Window,

@@ -1,7 +1,7 @@
 //! Started collaborative task header bar (`TaskBar`): renders task execution
 //! status on the left and optional teammate owner + visibility badge on the
 //! right, aligned strictly to [`super::CHAT_COLUMN_MAX`] and [`super::CHAT_GUTTER`].
-use super::{CHAT_COLUMN_MAX, CHAT_GUTTER};
+use super::super::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 use crate::features::desktop_agent::AgentTheme;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;

@@ -8,7 +8,7 @@ use super::agent_chat_view_model::{
 };
 use crate::agent::contract::dto::{Capability, Model, RuntimeInspection};
 use crate::features::desktop_agent::application::agent_controller_state::AgentControllerState;
-pub(crate) use crate::features::desktop_agent::infrastructure::compute::{
+pub(crate) use crate::features::chat_session::{
     ComputeSnapshot, ManagedCompute, current_compute_snapshot,
 };
 use crate::features::settings::AgentRoutePreference;

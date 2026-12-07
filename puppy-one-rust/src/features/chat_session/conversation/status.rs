@@ -1,6 +1,6 @@
 //! Status cards, expandable diagnostics, reconnecting notice, and dock banners
 //! rendered inside [`super::UnifiedChatConversation`].
-use super::controller::UnifiedSessionState;
+use super::super::controller::UnifiedSessionState;
 use super::{
     DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, UnifiedChatConversation,
     UnifiedChatEvent, reconnecting_notice,

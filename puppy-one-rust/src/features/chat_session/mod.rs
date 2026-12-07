@@ -1,27 +1,19 @@
-//! Shared Chat Session UI architecture (`features/chat_session`):
+//! Unified Chat Session UI architecture (`features/chat_session`):
 //! the single presentation shell, controller, conversation view, workbench tab,
-//! status/diagnostic cards, collaboration header, read-only takeover dock, and
-//! composer primitives consumed across Local (`po-agent`), Remote Host (`russh`),
-//! Cloud Hosted (`cloud-pi`), and Cloud Personal BYO.
+//! Provider-scoped billing/compute dock, status/diagnostic cards, collaboration
+//! header, read-only takeover dock, and composer primitives consumed across
+//! Local (`po-agent`), Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and
+//! Cloud Personal BYO.
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
-mod composer;
+mod compute_dock;
 mod controller;
 mod conversation;
-mod conversation_ingestion;
-mod conversation_status;
 #[cfg(feature = "dev-capture")]
 mod fixture;
 mod item;
-mod local_compute;
-mod local_host;
-mod local_ingestion;
-mod local_status;
+mod local_bridge;
 mod presentation;
-mod readonly_dock;
-mod shell;
-mod status_card;
-mod task_bar;
 #[cfg(test)]
 mod tests;
 
@@ -56,15 +48,15 @@ pub const DOCK_TOP_PADDING: f32 = 8.;
 /// Bottom breathing room beneath the composer or read-only dock.
 pub const DOCK_BOTTOM_PADDING: f32 = 20.;
 
-pub use composer::{
-    PrimaryActionState, VisibilityToggle, composer_primary_button, composer_runtime_badge,
-};
+pub(crate) use compute_dock::{ComputeSnapshot, ManagedCompute, current_compute_snapshot};
 #[allow(unused_imports)]
 pub use controller::{UnifiedSessionController, UnifiedSessionState};
 #[allow(unused_imports)]
 pub use conversation::{
-    BeforeSubmitHook, BeforeSubmitOutcome, DraftRuntimeOverride, UnifiedChatConversation,
-    UnifiedChatEvent,
+    BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, DiagnosticsBlock,
+    DraftRuntimeOverride, PrimaryActionState, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
+    TaskBarStatus, TaskOwner, TaskVisibility, UnifiedChatConversation, UnifiedChatEvent,
+    VisibilityToggle, composer_primary_button, composer_runtime_badge, reconnecting_notice,
 };
 #[allow(unused_imports)]
 pub use item::{
@@ -73,7 +65,3 @@ pub use item::{
 pub use presentation::AgentChatTabPresentation;
 #[cfg(test)]
 pub(crate) use presentation::{apply_capabilities_to_view_model, controller_state_from_snapshot};
-pub use readonly_dock::ReadOnlyTaskDock;
-pub use shell::ChatSessionShell;
-pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};
-pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};

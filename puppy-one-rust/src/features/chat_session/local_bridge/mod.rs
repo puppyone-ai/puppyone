@@ -4,6 +4,10 @@
 //! Keeps Local routing preferences, pre-warmed session preparation, and
 //! `AgentSessionController` lifecycle strictly separated from the shared
 //! [`ChatSessionShell`] rendering in `conversation.rs`.
+mod ingestion;
+mod status;
+
+use super::compute_dock::{ComputeSnapshot, ManagedCompute};
 use super::conversation::{ConversationBackend, UnifiedChatConversation, UnifiedChatEvent};
 use super::presentation::AgentChatTabPresentation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
@@ -12,9 +16,9 @@ use crate::agent::contract::protocol::ApprovalDecision;
 use crate::features::desktop_agent::{
     AgentChatRuntime, AgentChatViewModel, AgentControllerPhase, AgentControllerState, AgentRouting,
     AgentSessionControlId, AgentSessionController, AgentSessionPreparation, ChatPolicy,
-    ComposerEvent, ComposerInput, ComputeSnapshot, DockEvent, DocksInput, ManagedCompute,
-    ReplicaStatus, SeededSubmission, TranscriptInput, WorkspaceMediaSource, can_submit,
-    chat_view_model, derive_agent_chat_runtime, pending_preferences,
+    ComposerEvent, ComposerInput, DockEvent, DocksInput, ReplicaStatus, SeededSubmission,
+    TranscriptInput, WorkspaceMediaSource, can_submit, chat_view_model, derive_agent_chat_runtime,
+    pending_preferences,
 };
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference};
 use gpui::{Context, SharedString, Task, Window};
@@ -23,27 +27,27 @@ use std::rc::Rc;
 
 /// Per-tab Local host controller & policy state owned by
 /// [`ConversationBackend::Local`].
-pub(super) struct LocalHostState {
-    pub(super) controller: AgentSessionController,
-    pub(super) command_target: bool,
-    pub(super) hidden_runtime_ids: Vec<String>,
-    pub(super) refresh: tokio::sync::mpsc::UnboundedSender<()>,
-    pub(super) recovery_details_open: bool,
-    pub(super) pending_connection_model: Option<String>,
-    pub(super) compute: Option<ComputeSnapshot>,
-    pub(super) compute_revision: Option<String>,
-    pub(super) compute_access_prompt: bool,
-    pub(super) wallet: Option<ManagedCompute>,
-    pub(super) compute_poll: Option<Task<()>>,
-    pub(super) announcement: Option<SharedString>,
-    pub(super) payments: bool,
-    pub(super) routing: AgentRouting,
-    pub(super) pending_seeded_submission: Option<SeededSubmission>,
-    pub(super) staging_seeded_submission: bool,
-    pub(super) media_source_root: Option<PathBuf>,
+pub(in crate::features::chat_session) struct LocalHostState {
+    pub(in crate::features::chat_session) controller: AgentSessionController,
+    pub(in crate::features::chat_session) command_target: bool,
+    pub(in crate::features::chat_session) hidden_runtime_ids: Vec<String>,
+    pub(in crate::features::chat_session) refresh: tokio::sync::mpsc::UnboundedSender<()>,
+    pub(in crate::features::chat_session) recovery_details_open: bool,
+    pub(in crate::features::chat_session) pending_connection_model: Option<String>,
+    pub(in crate::features::chat_session) compute: Option<ComputeSnapshot>,
+    pub(in crate::features::chat_session) compute_revision: Option<String>,
+    pub(in crate::features::chat_session) compute_access_prompt: bool,
+    pub(in crate::features::chat_session) wallet: Option<ManagedCompute>,
+    pub(in crate::features::chat_session) compute_poll: Option<Task<()>>,
+    pub(in crate::features::chat_session) announcement: Option<SharedString>,
+    pub(in crate::features::chat_session) payments: bool,
+    pub(in crate::features::chat_session) routing: AgentRouting,
+    pub(in crate::features::chat_session) pending_seeded_submission: Option<SeededSubmission>,
+    pub(in crate::features::chat_session) staging_seeded_submission: bool,
+    pub(in crate::features::chat_session) media_source_root: Option<PathBuf>,
     #[cfg(feature = "dev-capture")]
-    pub(super) lab: Option<super::fixture::LabState>,
-    pub(super) _store: Box<dyn FnOnce()>,
+    pub(in crate::features::chat_session) lab: Option<super::fixture::LabState>,
+    pub(in crate::features::chat_session) _store: Box<dyn FnOnce()>,
 }
 
 impl UnifiedChatConversation {
@@ -84,7 +88,7 @@ impl UnifiedChatConversation {
         view
     }
 
-    pub(super) fn build_local(
+    pub(in crate::features::chat_session) fn build_local(
         controller: AgentSessionController,
         hidden_runtime_ids: Vec<String>,
         store: Box<dyn FnOnce()>,
@@ -139,14 +143,14 @@ impl UnifiedChatConversation {
         }
     }
 
-    pub(super) fn local(&self) -> Option<&LocalHostState> {
+    pub(in crate::features::chat_session) fn local(&self) -> Option<&LocalHostState> {
         match &self.backend {
             ConversationBackend::Local(local) => Some(local),
             ConversationBackend::Port(_) => None,
         }
     }
 
-    pub(super) fn local_mut(&mut self) -> Option<&mut LocalHostState> {
+    pub(in crate::features::chat_session) fn local_mut(&mut self) -> Option<&mut LocalHostState> {
         match &mut self.backend {
             ConversationBackend::Local(local) => Some(local),
             ConversationBackend::Port(_) => None,
@@ -208,13 +212,13 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn refresh_local_views(&self) {
+    pub(in crate::features::chat_session) fn refresh_local_views(&self) {
         if let Some(local) = self.local() {
             let _ = local.refresh.send(());
         }
     }
 
-    pub(super) fn local_runtime_view(&self, state: &AgentControllerState) -> AgentChatRuntime {
+    pub(in crate::features::chat_session) fn local_runtime_view(&self, state: &AgentControllerState) -> AgentChatRuntime {
         let hidden = self
             .local()
             .map(|l| l.hidden_runtime_ids.as_slice())
@@ -222,14 +226,14 @@ impl UnifiedChatConversation {
         derive_agent_chat_runtime(state, hidden)
     }
 
-    pub(super) fn read_local_state(&self) -> Option<(AgentControllerState, AgentChatViewModel)> {
+    pub(in crate::features::chat_session) fn read_local_state(&self) -> Option<(AgentControllerState, AgentChatViewModel)> {
         let local = self.local()?;
         let state = local.controller.get_snapshot();
         let view = self.local_view_model_from(local, &state);
         Some((state, view))
     }
 
-    pub(super) fn local_view_model_from(
+    pub(in crate::features::chat_session) fn local_view_model_from(
         &self,
         local: &LocalHostState,
         state: &AgentControllerState,
@@ -249,7 +253,7 @@ impl UnifiedChatConversation {
         )
     }
 
-    pub(super) fn local_retained_info(&self) -> Option<(Option<String>, Runtime, Option<String>, String)> {
+    pub(in crate::features::chat_session) fn local_retained_info(&self) -> Option<(Option<String>, Runtime, Option<String>, String)> {
         let local = self.local()?;
         let presentation = self.presentation().cloned();
         let state = local.controller.get_snapshot();
@@ -268,7 +272,7 @@ impl UnifiedChatConversation {
         Some((runtime_id, runtime, thread, title))
     }
 
-    pub(super) fn on_local_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn on_local_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((state, view)) = self.read_local_state() else {
             return;
         };
@@ -366,7 +370,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn sync_local_composer(
+    pub(in crate::features::chat_session) fn sync_local_composer(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
@@ -381,7 +385,7 @@ impl UnifiedChatConversation {
             .update(cx, |c, cx| c.set_input(input, window, cx));
     }
 
-    pub(super) fn sync_local_views(
+    pub(in crate::features::chat_session) fn sync_local_views(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
@@ -428,7 +432,7 @@ impl UnifiedChatConversation {
             .update(cx, |n, cx| n.set_projection(&state.projection, cx));
     }
 
-    pub(super) fn local_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn local_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .composer
             .update(cx, |input, cx| input.composing(window, cx))
@@ -458,7 +462,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn local_composer_event(
+    pub(in crate::features::chat_session) fn local_composer_event(
         &mut self,
         event: &ComposerEvent,
         window: &mut Window,
@@ -492,7 +496,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn local_dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn local_dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
         let Some(controller) = self.local().map(|l| l.controller.clone()) else {
             return;
         };
@@ -507,7 +511,7 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    pub(super) fn select_local_session_control(
+    pub(in crate::features::chat_session) fn select_local_session_control(
         &mut self,
         id: AgentSessionControlId,
         value: String,
@@ -530,7 +534,7 @@ impl UnifiedChatConversation {
         self.select_local_routed_control(id, value, cx);
     }
 
-    pub(super) fn apply_local_routing_preferences(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn apply_local_routing_preferences(&mut self, cx: &mut Context<Self>) {
         let Some((command_target, controller, routing)) = self
             .local()
             .map(|l| (l.command_target, l.controller.clone(), l.routing.clone()))
