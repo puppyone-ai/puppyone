@@ -1254,6 +1254,16 @@ impl PersonalAgentStore {
                     &[("agent", Arg::Text(agent_name))],
                 )
             }
+            Some(project)
+                if project
+                    .discovered_cli(cli)
+                    .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown) =>
+            {
+                tf(
+                    "cloud.personalAgent.authUnknownNotice",
+                    &[("agent", Arg::Text(agent_name))],
+                )
+            }
             _ => tf(
                 "cloud.personalAgent.signInRequiredNotice",
                 &[("agent", Arg::Text(agent_name))],
@@ -2070,6 +2080,11 @@ pub fn cloud_trigger_summary(
         Some(t("cloud.personalAgent.notInstalledChip").to_owned())
     } else if project
         .discovered_cli(cli)
+        .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown)
+    {
+        Some(t("cloud.personalAgent.checkingChip").to_owned())
+    } else if project
+        .discovered_cli(cli)
         .is_some_and(|a| a.installed && !a.is_logged_in())
     {
         Some(t("cloud.personalAgent.signInChip").to_owned())
@@ -2105,6 +2120,11 @@ pub fn cloud_pinned_byo_trigger_summary(
             Some(t("cloud.personalAgent.checkingChip").to_owned())
         } else if project.discovered_cli(cli).is_some_and(|a| !a.installed) {
             Some(t("cloud.personalAgent.notInstalledChip").to_owned())
+        } else if project
+            .discovered_cli(cli)
+            .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown)
+        {
+            Some(t("cloud.personalAgent.checkingChip").to_owned())
         } else if project
             .discovered_cli(cli)
             .is_some_and(|a| a.installed && !a.is_logged_in())
@@ -2421,7 +2441,7 @@ fn build_cloud_menu_notice(
         let pid = project_id.to_owned();
         let retry_sign_in = project
             .discovered_cli(cli)
-            .is_some_and(|a| a.installed && !a.is_logged_in());
+            .is_some_and(DiscoveredCloudCliAgent::needs_auth);
         let (secondary_label, on_secondary) = if retry_sign_in && prefers_device_code {
             let store_fb = store_entity.clone();
             let pid_fb = project_id.to_owned();
@@ -2505,6 +2525,26 @@ fn build_cloud_menu_notice(
                         })
                     }),
                 selector: "cloud-byo-not-installed",
+                ..Default::default()
+            });
+        }
+
+        if discovered.is_auth_unknown() {
+            let store = store_entity.clone();
+            let pid = project_id.to_owned();
+            return Some(SessionMenuNotice {
+                badge,
+                message: tf(
+                    "cloud.personalAgent.authUnknownHint",
+                    &[("agent", Arg::Text(agent_name.to_owned()))],
+                )
+                .into(),
+                action_label: Some(t("cloud.personalAgent.retry").into()),
+                on_action: Some(Rc::new(move |_, cx| {
+                    store.update(cx, |s, cx| s.refresh_agents(&pid, cx));
+                })),
+                loading: true,
+                selector: "cloud-byo-auth-unknown",
                 ..Default::default()
             });
         }
@@ -3614,6 +3654,76 @@ mod tests {
             assert_eq!(notice.selector, "cloud-byo-sign-in");
             assert!(notice.action_label.is_some());
             assert!(notice.secondary_action_label.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn t10_unknown_auth_state_shows_checking_with_retry_and_never_prompts_login(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = cx.new(|_| PersonalAgentStore::default());
+        let unknown_claude = DiscoveredCloudCliAgent {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            tier: 1,
+            installed: true,
+            installable: true,
+            binary_path: Some("/home/node/.local/bin/claude".into()),
+            version: Some("2.1.337".into()),
+            auth_state: "unknown".into(),
+            auth_methods: vec!["loopback".into(), "code_paste".into()],
+            account: None,
+            models: Vec::new(),
+            modes: vec!["agent".into(), "plan".into()],
+        };
+        assert!(unknown_claude.is_auth_unknown());
+        assert!(!unknown_claude.is_logged_in());
+        assert!(!unknown_claude.needs_auth());
+
+        store.update(cx, |s, cx| {
+            s.seed_for_test(
+                "proj-unknown",
+                sample_running_wb(),
+                vec![unknown_claude.clone()],
+                cx,
+            );
+            s.select_agent("proj-unknown", Some(CliAgentId::Claude), cx);
+        });
+
+        store.read_with(cx, |s, _| {
+            let proj = s.project("proj-unknown").unwrap();
+            let (_icon, _label, chip) = cloud_trigger_summary(s, "proj-unknown");
+            assert_eq!(chip.as_deref(), Some(t("cloud.personalAgent.checkingChip")));
+            let (_icon, _label, pinned_chip) = cloud_pinned_byo_trigger_summary(
+                s,
+                "proj-unknown",
+                CliAgentId::Claude,
+                None,
+                None,
+            );
+            assert_eq!(
+                pinned_chip.as_deref(),
+                Some(t("cloud.personalAgent.checkingChip"))
+            );
+            assert_eq!(
+                s.readiness_notice("proj-unknown", CliAgentId::Claude),
+                tf(
+                    "cloud.personalAgent.authUnknownNotice",
+                    &[("agent", Arg::Text("Claude Code".into()))],
+                )
+            );
+            let notice =
+                build_cloud_menu_notice("proj-unknown", Some(CliAgentId::Claude), proj, &store)
+                    .unwrap();
+            assert_eq!(notice.selector, "cloud-byo-auth-unknown");
+            assert!(notice.loading);
+            assert!(!notice.is_error);
+            assert_eq!(
+                notice.action_label.as_deref(),
+                Some(t("cloud.personalAgent.retry"))
+            );
+            assert!(notice.secondary_action_label.is_none());
+            assert!(proj.auth_in_flight.is_none());
         });
     }
 }

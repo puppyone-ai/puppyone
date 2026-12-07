@@ -224,7 +224,7 @@ pub struct DiscoveredCloudCliAgent {
     pub binary_path: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
-    /// `logged_in | needs_auth | expired | not_installed`.
+    /// `logged_in | needs_auth | expired | not_installed | unknown`.
     #[serde(default)]
     pub auth_state: String,
     #[serde(default)]
@@ -244,6 +244,14 @@ impl DiscoveredCloudCliAgent {
 
     pub fn is_expired(&self) -> bool {
         self.installed && self.auth_state == "expired"
+    }
+
+    pub fn is_auth_unknown(&self) -> bool {
+        self.installed && self.auth_state == "unknown"
+    }
+
+    pub fn needs_auth(&self) -> bool {
+        self.installed && matches!(self.auth_state.as_str(), "needs_auth" | "expired")
     }
 
     pub fn supports_device_code(&self) -> bool {
