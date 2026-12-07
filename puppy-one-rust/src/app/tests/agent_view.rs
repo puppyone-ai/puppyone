@@ -5409,7 +5409,15 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     assert!(
         cx.debug_bounds("agent-sidebar-grid-creating-project-a")
             .is_some(),
-        "creating spinner disc renders on bound Cloud Machine in ComputerGrid"
+        "creating LED renders on bound Cloud Machine in ComputerGrid"
+    );
+    let led_bounds = cx
+        .debug_bounds("agent-sidebar-tile-led-creating-grid-project-a")
+        .expect("creating machine uses compact colored LED dot (not a corner spinner)");
+    assert!(
+        (led_bounds.size.width - px(10.)).abs() < px(0.5)
+            && (led_bounds.size.height - px(10.)).abs() < px(0.5),
+        "tile corner status LED must be a crisp 10×10 indicator dot: {led_bounds:?}"
     );
     let grid_creating_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-project-a")

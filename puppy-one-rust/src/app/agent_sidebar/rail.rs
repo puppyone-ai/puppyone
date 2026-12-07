@@ -14,8 +14,53 @@ const RAIL_MARK_SIZE: f32 = 18.;
 /// directly on the shared `x = 30px` sidebar icon axis (`6` tiles per row at 256px).
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
-/// A status mark in a tile's or rail tile's corner, on a sidebar-coloured disc.
-const TILE_STATUS: f32 = 10.;
+
+/// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
+/// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
+/// corner spinners with a quiet, color-coded dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TileLed {
+    /// New Cloud Machine is being created & provisioned (breathing blue LED).
+    Creating,
+    /// Existing Cloud Machine is waking / connecting (breathing blue LED).
+    Connecting,
+    /// A conversation on this machine awaits user attention (steady amber LED).
+    Waiting,
+    /// A conversation on this machine failed (steady red LED).
+    Failed,
+    /// An agent on this machine is actively working (breathing green LED).
+    Running,
+}
+
+impl TileLed {
+    fn color(self, t: &Theme) -> Rgba {
+        match self {
+            Self::Creating | Self::Connecting => t.accent,
+            Self::Running => t.success,
+            Self::Waiting => theme::sidebar_status_waiting(t.dark),
+            Self::Failed => theme::sidebar_status_failed(t.dark),
+        }
+    }
+
+    const fn pulses(self) -> bool {
+        matches!(self, Self::Creating | Self::Connecting | Self::Running)
+    }
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Connecting => "connecting",
+            Self::Waiting => "waiting",
+            Self::Failed => "failed",
+            Self::Running => "running",
+        }
+    }
+}
+
+/// Outer sidebar cutout diameter for a computer tile's corner status LED.
+const TILE_LED_OUTER: f32 = 10.;
+/// Inner lit LED bulb diameter.
+const TILE_LED_CORE: f32 = 6.;
 
 impl AgentSidebar {
     /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
@@ -119,15 +164,20 @@ impl AgentSidebar {
                         div()
                             .debug_selector(move || creating_sel.clone())
                             .absolute()
-                            .right(px(0.))
-                            .bottom(px(0.))
-                            .child(Self::tile_creating_disc(&format!("rail-{}", m.key), t)),
+                            .right(px(1.))
+                            .bottom(px(1.))
+                            .child(Self::tile_led_disc(
+                                TileLed::Creating,
+                                &format!("rail-{}", m.key),
+                                t,
+                                cx.reduce_motion(),
+                            )),
                     )
                     .into_any_element();
             }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status = Self::tile_status(m);
+            let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(RAIL_MARK_SIZE)
@@ -144,7 +194,9 @@ impl AgentSidebar {
                 selected,
                 tip,
                 mark,
-                status.map(|mark| Self::tile_status_disc(mark, &format!("rail-{}", m.key), t)),
+                led.map(|led| {
+                    Self::tile_led_disc(led, &format!("rail-{}", m.key), t, cx.reduce_motion())
+                }),
                 t,
             )
             .on_click(cx.listener(move |s, _, window, cx| {
@@ -268,53 +320,83 @@ impl AgentSidebar {
             .child(content);
 
         if let Some(status) = status {
-            tile = tile.child(div().absolute().right(px(0.)).bottom(px(0.)).child(status));
+            tile = tile.child(div().absolute().right(px(1.)).bottom(px(1.)).child(status));
         }
         tile
     }
 
-    /// The most pressing state among a computer's cards, for its tile's corner:
-    /// waiting before failed before running; finished work stays quiet.
-    fn tile_status(m: &MachineDescriptor) -> Option<Mark> {
-        if m.summary.waiting > 0 {
-            Some(Mark::Waiting)
+    /// The most pressing state for a computer tile's corner indicator LED:
+    /// creating before waiting before failed before running before connecting;
+    /// idle machines stay quiet.
+    fn tile_led(m: &MachineDescriptor) -> Option<TileLed> {
+        if m.creating {
+            Some(TileLed::Creating)
+        } else if m.summary.waiting > 0 {
+            Some(TileLed::Waiting)
         } else if m.summary.failed > 0 {
-            Some(Mark::Failed)
+            Some(TileLed::Failed)
         } else if m.summary.running > 0 {
-            Some(Mark::Running)
+            Some(TileLed::Running)
+        } else if m.connecting {
+            Some(TileLed::Connecting)
         } else {
             None
         }
     }
 
-    /// The same status mark rows use, small on a sidebar-coloured disc.
-    fn tile_status_disc(mark: Mark, id: &str, t: &Theme) -> AnyElement {
+    /// A crisp colored status LED dot on a sidebar-colored cutout disc (never a
+    /// cramped corner spinner). Active states (`Creating`, `Connecting`,
+    /// `Running`) breathe gently unless reduced motion is enabled.
+    fn tile_led_disc(led: TileLed, id: &str, t: &Theme, reduce_motion: bool) -> AnyElement {
+        let color = led.color(t);
+        let led_sel = format!("agent-sidebar-tile-led-{}-{id}", led.slug());
+        let core = div()
+            .size(px(TILE_LED_CORE))
+            .rounded_full()
+            .bg(color);
+        let lamp: AnyElement = if led.pulses() && !reduce_motion {
+            div()
+                .size(px(TILE_LED_OUTER - 1.))
+                .rounded_full()
+                .bg(theme::alpha(color, 0.24))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(core)
+                .with_animation(
+                    ElementId::Name(SharedString::from(format!(
+                        "agent-sidebar-tile-led-pulse-{}-{id}",
+                        led.slug()
+                    ))),
+                    Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                    |el, delta| {
+                        let wave = 0.5 - 0.5 * (delta * std::f32::consts::TAU).cos();
+                        el.opacity(0.42 + 0.58 * wave)
+                    },
+                )
+                .into_any_element()
+        } else if led == TileLed::Waiting || led.pulses() {
+            div()
+                .size(px(TILE_LED_OUTER - 1.))
+                .rounded_full()
+                .bg(theme::alpha(color, 0.22))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(core)
+                .into_any_element()
+        } else {
+            core.into_any_element()
+        };
         div()
-            .size(px(TILE_STATUS + 2.))
+            .debug_selector(move || led_sel.clone())
+            .size(px(TILE_LED_OUTER))
             .rounded_full()
             .bg(t.sidebar)
             .flex()
             .items_center()
             .justify_center()
-            .child(Self::status_mark(mark, id, TILE_STATUS))
-            .into_any_element()
-    }
-
-    /// Corner spinner disc shown on a rail tile while a new Cloud Machine is
-    /// being created & provisioned.
-    fn tile_creating_disc(id: &str, t: &Theme) -> AnyElement {
-        div()
-            .size(px(TILE_STATUS + 3.))
-            .rounded_full()
-            .bg(t.sidebar)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Spinner::new(
-                SharedString::from(format!("agent-sidebar-creating-spinner-{id}")),
-                theme::alpha(t.muted, 0.35),
-                t.text,
-            ))
+            .child(lamp)
             .into_any_element()
     }
 
@@ -408,16 +490,22 @@ impl AgentSidebar {
                         div()
                             .debug_selector(move || creating_sel.clone())
                             .absolute()
-                            .top(px(-1.))
-                            .right(px(-1.))
-                            .child(Self::tile_creating_disc(&format!("grid-{}", m.key), t)),
+                            .top(px(1.))
+                            .right(px(1.))
+                            .child(Self::tile_led_disc(
+                                TileLed::Creating,
+                                &format!("grid-{}", m.key),
+                                t,
+                                cx.reduce_motion(),
+                            )),
                     )
                     .into_any_element();
             }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status = Self::tile_status(m)
-                .map(|mark| Self::tile_status_disc(mark, &format!("grid-{}", m.key), t));
+            let led = Self::tile_led(m).map(|led| {
+                Self::tile_led_disc(led, &format!("grid-{}", m.key), t, cx.reduce_motion())
+            });
             let hover_bg = if selected { t.selected } else { t.hover };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
@@ -470,8 +558,8 @@ impl AgentSidebar {
                         })
                         .child(mark),
                 )
-                .when_some(status, |d, status| {
-                    d.child(div().absolute().top(px(-1.)).right(px(-1.)).child(status))
+                .when_some(led, |d, led| {
+                    d.child(div().absolute().top(px(1.)).right(px(1.)).child(led))
                 })
                 .into_any_element()
         };
