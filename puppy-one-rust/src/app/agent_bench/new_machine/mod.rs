@@ -907,11 +907,24 @@ impl NewCloudMachine {
         cx.notify();
         self.start_boot_ticker(attempt, window, cx);
 
+        let initial_appearance = ComputerIdentity {
+            name: None,
+            shape,
+            color,
+            banner_color: None,
+            banner: None,
+        }
+        .to_cloud_appearance();
         let client_create = client.clone();
         let create_name = name.clone();
         let create_space = space_id.clone();
         let create_task = cx.background_executor().spawn(async move {
-            client_create.create_project(&create_name, &create_space, &op_id)
+            client_create.create_project_with_appearance(
+                &create_name,
+                &create_space,
+                &op_id,
+                Some(&initial_appearance),
+            )
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -951,7 +964,7 @@ impl NewCloudMachine {
             let still_active = this
                 .update(cx, |s, cx| {
                     s.sessions.update(cx, |sess, cx| {
-                        sess.set_computer_identity(project_id.clone(), identity, cx);
+                        sess.set_computer_identity_local(project_id.clone(), identity, cx);
                     });
                     s.catalog.update(cx, |c, cx| {
                         c.set_creating_project_id(attempt, project_id.clone(), cx);

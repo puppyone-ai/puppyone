@@ -137,6 +137,10 @@ pub(crate) struct AgentBenchLauncher {
     /// Shared Cloud account catalog for the ADE place picker's Cloud computer
     /// group.
     cloud_catalog: Option<Entity<CloudCatalog>>,
+    /// `(user_id, binding_epoch, project_id)` triples whose zero-VM-wake Chat
+    /// Control Plane has already been auto-mounted from `CloudCatalog` so
+    /// fresh devices discover Hosted + Personal BYO chats automatically.
+    auto_synced_cloud_projects: HashSet<(String, u64, String)>,
     /// Live human collaborator presence for the active Cloud Computer project.
     cloud_presence: Option<Entity<crate::features::cloud::CloudPresence>>,
     /// Weak handle to the ADE `Sessions` store so the place picker shares the
@@ -195,7 +199,11 @@ impl AgentBenchLauncher {
         let discovery = crate::features::local_agents::installation_store(cx);
         cx.observe(&discovery, |s, _, cx| s.sync_inventory(cx))
             .detach();
-        crate::features::cloud::account::observe(window, cx, |_, _, cx| cx.notify()).detach();
+        crate::features::cloud::account::observe(window, cx, |s, _, cx| {
+            s.sync_catalog_chat_planes(cx);
+            cx.notify();
+        })
+        .detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |s, _, cx| {
             s.sync_cloud_hub_kinds(cx);
@@ -236,6 +244,7 @@ impl AgentBenchLauncher {
             history: HashMap::new(),
             preferences: None,
             cloud_catalog: None,
+            auto_synced_cloud_projects: HashSet::new(),
             cloud_presence: None,
             sessions: None,
             place_dirs: HashMap::new(),
@@ -314,12 +323,59 @@ impl AgentBenchLauncher {
     pub fn set_cloud_catalog(&mut self, catalog: Entity<CloudCatalog>, cx: &mut Context<Self>) {
         cx.observe(&catalog, |s, _, cx| {
             s.sync_cloud_hub_kinds(cx);
+            s.sync_catalog_chat_planes(cx);
             cx.notify();
         })
         .detach();
         self.cloud_catalog = Some(catalog);
         self.sync_cloud_hub_kinds(cx);
+        self.sync_catalog_chat_planes(cx);
         cx.notify();
+    }
+
+    /// Auto-mounts lightweight Chat Control Plane Hubs (zero VM wake) once per
+    /// signed-in session for Cloud Machines listed in `CloudCatalog` while in
+    /// ADE / Agent View, so fresh devices automatically discover both Hosted
+    /// Built-in chats and cloud-synced Personal BYO Agent chats.
+    pub(crate) fn sync_catalog_chat_planes(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .workbench
+            .upgrade()
+            .is_some_and(|w| w.read(cx).is_global_tabs())
+        {
+            return;
+        }
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return;
+        };
+        let Some(catalog_entity) = self.cloud_catalog.clone() else {
+            return;
+        };
+        let to_sync: Vec<String> = {
+            let catalog = catalog_entity.read(cx);
+            catalog
+                .projects()
+                .iter()
+                .filter(|entry| !catalog.is_creating(&entry.id))
+                .map(|entry| entry.id.clone())
+                .filter(|project_id| {
+                    !self.auto_synced_cloud_projects.contains(&(
+                        binding.user.clone(),
+                        binding.epoch,
+                        project_id.clone(),
+                    ))
+                })
+                .take(12)
+                .collect()
+        };
+        for project_id in to_sync {
+            self.auto_synced_cloud_projects.insert((
+                binding.user.clone(),
+                binding.epoch,
+                project_id.clone(),
+            ));
+            self.ensure_cloud_chat_plane(&project_id, cx);
+        }
     }
 
     /// Connects the window's `CloudPresence` so the ADE Cloud Computer place
@@ -770,6 +826,7 @@ impl AgentBenchLauncher {
     pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
         self.pool.clear_all();
+        self.auto_synced_cloud_projects.clear();
         crate::features::cloud::global_personal_agent(cx).update(cx, |s, cx| s.clear_all(cx));
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;

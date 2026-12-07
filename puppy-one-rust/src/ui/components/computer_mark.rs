@@ -187,6 +187,26 @@ impl ComputerShape {
         }
     }
 
+    /// Parses a persisted shape identifier (case-insensitive, including legacy
+    /// aliases) back into a [`ComputerShape`].
+    pub fn parse_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "macbook" | "laptop" => Some(Self::MacBook),
+            "apple2" | "crt" => Some(Self::AppleII),
+            "lisa" => Some(Self::Lisa),
+            "mac1984" | "classic" => Some(Self::Mac1984),
+            "nextcube" => Some(Self::NextCube),
+            "imacg3" | "imac" => Some(Self::IMacG3),
+            "imacg4" => Some(Self::IMacG4),
+            "macpro13" | "tower" => Some(Self::MacPro13),
+            "thinkpad" => Some(Self::ThinkPad),
+            "spectrum" | "mini" => Some(Self::Spectrum),
+            "cray1" | "handheld" => Some(Self::Cray1),
+            "alto" | "tablet" => Some(Self::Alto),
+            _ => None,
+        }
+    }
+
     /// Screen rect `(x, y, w, h)` in 24×24 coordinates for screen-bearing shapes.
     const fn screen(self) -> Option<(f32, f32, f32, f32)> {
         match self {
@@ -404,6 +424,119 @@ impl ComputerIdentity {
         } else {
             ComputerBanner::Neutral
         }
+    }
+
+    /// Deterministic, order-independent fallback `(shape, color)` derived purely
+    /// from `project_id` so legacy Cloud Machines without a cloud-persisted
+    /// `appearance` render identically on every device and regardless of list order.
+    pub fn cloud_deterministic(project_id: &str) -> Self {
+        let seed = crate::workspace::cloud::services::deterministic_appearance_seed(project_id);
+        let shape_hash = u32::from_le_bytes([seed[0], seed[1], seed[2], seed[3]]) as usize;
+        let color_hash = u32::from_le_bytes([seed[4], seed[5], seed[6], seed[7]]) as usize;
+        let shape = ComputerShape::CLOUD_PICKER_ORDER[shape_hash % ComputerShape::CLOUD_PICKER_ORDER.len()];
+        let vibrant = &COMPUTER_COLORS[1..];
+        let color = vibrant[color_hash % vibrant.len()];
+        Self {
+            name: None,
+            shape,
+            color,
+            banner_color: None,
+            banner: None,
+        }
+    }
+
+    /// Converts this local [`ComputerIdentity`] into the cloud-persisted
+    /// [`ProjectAppearance`](crate::workspace::cloud::services::ProjectAppearance)
+    /// wire contract.
+    pub fn to_cloud_appearance(&self) -> crate::workspace::cloud::services::ProjectAppearance {
+        use crate::workspace::cloud::services::{
+            ProjectAppearance, ProjectAppearanceBanner, format_hex_color,
+        };
+        let explicit_banner = self.banner.or_else(|| {
+            self.banner_color.map(|c| {
+                if c == BANNER_COLOR_NONE {
+                    ComputerBanner::Neutral
+                } else {
+                    ComputerBanner::Color { color: c }
+                }
+            })
+        });
+        let banner = explicit_banner.map(|b| match b {
+            ComputerBanner::Neutral => ProjectAppearanceBanner {
+                kind: "neutral".into(),
+                ..Default::default()
+            },
+            ComputerBanner::Color { color } => ProjectAppearanceBanner {
+                kind: "color".into(),
+                color: Some(format_hex_color(color)),
+                ..Default::default()
+            },
+            ComputerBanner::Livery { family, seed } => ProjectAppearanceBanner {
+                kind: "livery".into(),
+                family: Some(family.key().to_owned()),
+                seed: Some(seed),
+                ..Default::default()
+            },
+        });
+        ProjectAppearance {
+            version: 1,
+            shape: Some(self.shape.id().to_owned()),
+            color: Some(format_hex_color(self.color)),
+            banner,
+            ..Default::default()
+        }
+    }
+
+    /// Hydrates a [`ComputerIdentity`] from cloud-persisted `projects.appearance`,
+    /// preserving any local nickname alias and falling back deterministically for
+    /// omitted or unrecognized fields.
+    pub fn from_cloud_appearance(
+        project_id: &str,
+        appearance: &crate::workspace::cloud::services::ProjectAppearance,
+        existing_local: Option<&Self>,
+    ) -> Self {
+        let mut resolved = existing_local
+            .cloned()
+            .unwrap_or_else(|| Self::cloud_deterministic(project_id));
+        if let Some(shape) = appearance.shape.as_deref().and_then(ComputerShape::parse_id) {
+            resolved.shape = shape;
+        }
+        if let Some(color) = appearance
+            .color
+            .as_deref()
+            .and_then(crate::workspace::cloud::services::parse_hex_color)
+        {
+            resolved.color = color;
+        }
+        if let Some(banner) = appearance.banner.as_ref() {
+            match banner.kind.trim().to_ascii_lowercase().as_str() {
+                "neutral" => {
+                    resolved.banner = Some(ComputerBanner::Neutral);
+                    resolved.banner_color = None;
+                }
+                "color" => {
+                    if let Some(color) = banner
+                        .color
+                        .as_deref()
+                        .and_then(crate::workspace::cloud::services::parse_hex_color)
+                    {
+                        resolved.banner = Some(ComputerBanner::Color { color });
+                        resolved.banner_color = None;
+                    }
+                }
+                "livery" => {
+                    if let Some(family) = banner.family.as_deref().and_then(LiveryFamily::parse) {
+                        let seed = banner
+                            .seed
+                            .unwrap_or_else(|| resolve_machine_livery(project_id, None, None).seed);
+                        resolved.banner = Some(ComputerBanner::Livery { family, seed });
+                        resolved.banner_color = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        resolved
     }
 
     /// Sets an explicit per-computer banner and clears legacy `banner_color`.
@@ -1236,5 +1369,40 @@ mod tests {
                 "expected dark lift for #{hex:06X}: light={light:?} dark={dark:?}"
             );
         }
+    }
+
+    #[test]
+    fn cloud_deterministic_and_cloud_appearance_round_trip() {
+        let a1 = ComputerIdentity::cloud_deterministic("01a25197-7860-7818-b275-5e4aead59cf1");
+        let a2 = ComputerIdentity::cloud_deterministic("01a25197-7860-7818-b275-5e4aead59cf1");
+        assert_eq!(a1, a2);
+        assert_ne!(a1.color, COMPUTER_COLORS[0]);
+
+        let mut custom = ComputerIdentity {
+            name: Some("My Trash Can".into()),
+            shape: ComputerShape::MacPro13,
+            color: COMPUTER_COLORS[4],
+            banner_color: None,
+            banner: Some(ComputerBanner::Livery {
+                family: LiveryFamily::Tartan,
+                seed: 777,
+            }),
+        };
+        let wire = custom.to_cloud_appearance();
+        assert_eq!(wire.shape.as_deref(), Some("macpro13"));
+        assert_eq!(wire.color.as_deref(), Some("#9C7C57"));
+
+        // Hydrating on a fresh device (no local cache) restores exact logo, color & banner.
+        let fresh = ComputerIdentity::from_cloud_appearance("proj-trash", &wire, None);
+        assert_eq!(fresh.shape, ComputerShape::MacPro13);
+        assert_eq!(fresh.color, COMPUTER_COLORS[4]);
+        assert_eq!(fresh.banner, custom.banner);
+        assert_eq!(fresh.name, None);
+
+        // Hydrating when a local alias exists preserves the local alias while taking cloud visuals.
+        custom.shape = ComputerShape::AppleII;
+        let merged = ComputerIdentity::from_cloud_appearance("proj-trash", &wire, Some(&custom));
+        assert_eq!(merged.shape, ComputerShape::MacPro13);
+        assert_eq!(merged.name.as_deref(), Some("My Trash Can"));
     }
 }

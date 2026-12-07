@@ -11,7 +11,10 @@
 use crate::{
     cloud::auth::model::ApiRequest,
     ui::components::ComputerShape,
-    workspace::cloud::catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
+    workspace::cloud::{
+        catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
+        services::ProjectAppearance,
+    },
 };
 use gpui::*;
 use reqwest::Method;
@@ -93,6 +96,10 @@ mod cache {
                         updated: p["updated"].as_i64(),
                         can_rename: p["can_rename"].as_bool().unwrap_or(false),
                         can_delete: p["can_delete"].as_bool().unwrap_or(false),
+                        appearance: p
+                            .get("appearance")
+                            .filter(|v| v.is_object())
+                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
                     })
                 })
                 .collect(),
@@ -113,7 +120,8 @@ mod cache {
             .iter()
             .map(|e| {
                 json!({"id": e.id, "name": e.name, "org_id": e.org, "updated": e.updated,
-                    "can_rename": e.can_rename, "can_delete": e.can_delete})
+                    "can_rename": e.can_rename, "can_delete": e.can_delete,
+                    "appearance": e.appearance})
             })
             .collect();
         write(dir, CATALOG, &json!({"scope": scope, "projects": projects}));
@@ -192,6 +200,10 @@ pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
                         updated: parse_time(&p["updated_at"]),
                         can_rename: allows("project.settings.manage"),
                         can_delete: allows("project.delete"),
+                        appearance: p
+                            .get("appearance")
+                            .filter(|v| v.is_object())
+                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
                     })
                 })
                 .collect()
@@ -276,6 +288,24 @@ impl CloudCatalog {
             cache::write_catalog(dir, &scope, entries);
         }
     }
+    /// Optimistically updates a Cloud Machine's persisted `appearance` inside
+    /// the in-memory catalog and on-disk cache without triggering a full reload.
+    pub fn apply_appearance(
+        &mut self,
+        id: &str,
+        appearance: ProjectAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        if let State::Ready(entries) = &mut self.state
+            && let Some(entry) = entries.iter_mut().find(|e| e.id == id)
+            && entry.appearance.as_ref() != Some(&appearance)
+        {
+            entry.appearance = Some(appearance);
+            self.cache_change(cx);
+            cx.notify();
+        }
+    }
+
     /// `renameProject`'s effect on the list: the entry takes its new name,
     /// then the catalog reloads (dropping a listing still in flight).
     pub fn apply_rename(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {

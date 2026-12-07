@@ -8,7 +8,7 @@ use crate::cloud::auth::{
     model::{ApiRequest, Binding},
 };
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -128,6 +128,78 @@ impl Transport for BrokerTransport {
     }
 }
 
+/// Extensible composer banner descriptor persisted inside
+/// `projects.appearance.banner`. Preserves unknown keys round-trip so newer
+/// clients can introduce new banner styles without breaking older builds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectAppearanceBanner {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+fn default_appearance_version() -> u32 {
+    1
+}
+
+/// Extensible visual identity persisted on a Cloud Machine (`projects.appearance`).
+/// Preserves unknown future keys in `extra` across read-modify-write cycles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectAppearance {
+    #[serde(default = "default_appearance_version")]
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<ProjectAppearanceBanner>,
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Default for ProjectAppearance {
+    fn default() -> Self {
+        Self {
+            version: default_appearance_version(),
+            shape: None,
+            color: None,
+            banner: None,
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+/// Formats a 24-bit RGB integer as canonical `#RRGGBB` uppercase hex.
+pub fn format_hex_color(rgb: u32) -> String {
+    format!("#{:06X}", rgb & 0x00FF_FFFF)
+}
+
+/// Parses a `#RRGGBB` hex color string into a 24-bit RGB integer.
+pub fn parse_hex_color(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// Stable cross-device deterministic 64-bit seed derived from `project_id`,
+/// used as a fallback appearance for legacy projects without `projects.appearance`.
+pub fn deterministic_appearance_seed(project_id: &str) -> [u8; 8] {
+    let digest = blake3::hash(project_id.as_bytes());
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&digest.as_bytes()[..8]);
+    out
+}
+
 /// `UpdateCloudProjectInput`: only the settings being changed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectUpdate {
@@ -137,6 +209,7 @@ pub struct ProjectUpdate {
     /// `org` or `private`.
     pub visibility: Option<&'static str>,
     pub bound_git_branch: Option<String>,
+    pub appearance: Option<ProjectAppearance>,
 }
 impl ProjectUpdate {
     fn payload(self) -> Result<Value> {
@@ -161,6 +234,11 @@ impl ProjectUpdate {
         if let Some(visibility) = self.visibility {
             payload.insert("visibility".into(), visibility.into());
         }
+        if let Some(appearance) = self.appearance {
+            let encoded = serde_json::to_value(appearance)
+                .map_err(|_| Error::Invalid("appearance"))?;
+            payload.insert("appearance".into(), encoded);
+        }
         if payload.is_empty() {
             return Err(Error::Invalid("update"));
         }
@@ -182,6 +260,8 @@ pub struct Project {
     pub visibility: Option<String>,
     #[serde(default)]
     pub bound_git_branch: Option<String>,
+    #[serde(default)]
+    pub appearance: Option<ProjectAppearance>,
 }
 impl Project {
     pub fn can(&self, capability: &str) -> bool {
@@ -340,20 +420,51 @@ impl Client {
     /// space `org`. `operation` is the creation's idempotency key, the same
     /// for every retry of one intent.
     pub fn create_project(&self, name: &str, org: &str, operation: &str) -> Result<Project> {
+        self.create_project_with_appearance(name, org, operation, None)
+    }
+
+    /// Creates a Cloud project with an optional persisted `appearance`.
+    /// Gracefully retries without `appearance` if an older server rejects the
+    /// field with HTTP 422.
+    pub fn create_project_with_appearance(
+        &self,
+        name: &str,
+        org: &str,
+        operation: &str,
+        appearance: Option<&ProjectAppearance>,
+    ) -> Result<Project> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::Invalid("name"));
         }
-        let body = json!({ "name": name, "org_id": segment(org)? });
-        decode(
-            self.send(
-                Method::POST,
-                "/projects/".into(),
-                Some(body),
-                Some(operation.to_owned()),
-            )?,
-            "project",
-        )
+        let org_id = segment(org)?;
+        let mut payload = serde_json::Map::new();
+        payload.insert("name".into(), name.into());
+        payload.insert("org_id".into(), org_id.into());
+        if let Some(app) = appearance {
+            let encoded =
+                serde_json::to_value(app).map_err(|_| Error::Invalid("appearance"))?;
+            payload.insert("appearance".into(), encoded);
+        }
+        let first = self.send(
+            Method::POST,
+            "/projects/".into(),
+            Some(Value::Object(payload)),
+            Some(operation.to_owned()),
+        );
+        let response = match first {
+            Err(Error::Status(422)) if appearance.is_some() => {
+                let fallback = json!({ "name": name, "org_id": org_id });
+                self.send(
+                    Method::POST,
+                    "/projects/".into(),
+                    Some(fallback),
+                    Some(operation.to_owned()),
+                )?
+            }
+            other => other?,
+        };
+        decode(response, "project")
     }
     /// `PUT /projects/{id}/workbench/sandbox`: the signed-in person's
     /// choices for their Cloud Computer in this project. `desktop` picks the
@@ -615,6 +726,7 @@ mod tests {
             description: Some(None),
             bound_git_branch: Some("  main  ".into()),
             visibility: Some("private"),
+            ..Default::default()
         };
         assert_eq!(client.update_project("p", update).unwrap().name, "Atlas");
         assert!(
@@ -811,5 +923,55 @@ mod tests {
         // Arbitrary prose in stage is rejected.
         let bad = json!({"data": {"stage": "not valid prose!!"}});
         assert_eq!(auth::model::Diagnostic::read(&bad, None).stage, None);
+    }
+
+    #[test]
+    fn project_appearance_round_trips_extensible_keys_and_falls_back_on_legacy_422() {
+        let raw = json!({
+            "version": 1,
+            "shape": "macpro13",
+            "color": "#5D7D9C",
+            "banner": { "kind": "livery", "family": "camo", "seed": 445, "v2_glow": true },
+            "sticker": "retro-84"
+        });
+        let parsed: ProjectAppearance = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(parsed.shape.as_deref(), Some("macpro13"));
+        assert_eq!(parsed.color.as_deref(), Some("#5D7D9C"));
+        assert_eq!(parsed.extra.get("sticker"), Some(&json!("retro-84")));
+        assert_eq!(
+            parsed
+                .banner
+                .as_ref()
+                .and_then(|b| b.extra.get("v2_glow")),
+            Some(&json!(true))
+        );
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), raw);
+
+        // `create_project_with_appearance` retries cleanly without `appearance` on legacy HTTP 422.
+        struct FallbackTransport {
+            seen_bodies: std::sync::Mutex<Vec<Option<Value>>>,
+        }
+        impl Transport for FallbackTransport {
+            fn request(&self, request: ApiRequest) -> Result<Value> {
+                let mut seen = self.seen_bodies.lock().unwrap();
+                seen.push(request.body);
+                if seen.len() == 1 {
+                    return Err(Error::Status(422));
+                }
+                Ok(json!({"code": 0, "data": {"id": "p-1", "name": "Trash Can"}}))
+            }
+        }
+        let transport = Arc::new(FallbackTransport {
+            seen_bodies: std::sync::Mutex::new(Vec::new()),
+        });
+        let client = Client::new(transport.clone());
+        let project = client
+            .create_project_with_appearance("Trash Can", "org-1", "op-1", Some(&parsed))
+            .unwrap();
+        assert_eq!(project.id, "p-1");
+        let calls = transport.seen_bodies.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].as_ref().unwrap().get("appearance").is_some());
+        assert!(calls[1].as_ref().unwrap().get("appearance").is_none());
     }
 }

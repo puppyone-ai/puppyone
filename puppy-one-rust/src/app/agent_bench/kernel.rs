@@ -116,8 +116,10 @@ impl AgentCore {
                 .and_then(|ws| ws.local_root())
                 .map(PathBuf::from)
                 .unwrap_or_else(crate::platform::paths::home_dir);
-            self.launcher
-                .update(cx, |l, cx| l.ensure_local_root(local_root, cx));
+            self.launcher.update(cx, |l, cx| {
+                l.ensure_local_root(local_root, cx);
+                l.sync_catalog_chat_planes(cx);
+            });
             self.bench.update(cx, |b, cx| b.ensure_open_tab(cx));
             if let Some(ws) = workspace
                 && let Some(target) = ws.agent_target()

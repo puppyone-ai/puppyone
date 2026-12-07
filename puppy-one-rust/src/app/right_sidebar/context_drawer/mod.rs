@@ -354,11 +354,7 @@ impl ContextDrawer {
             return ResolvedComputer {
                 key: "cloud".into(),
                 label: tr("cloud.home.location.cloud").to_owned(),
-                identity: ComputerIdentity::cloud_default(
-                    0,
-                    &std::collections::HashSet::new(),
-                    &std::collections::HashSet::new(),
-                ),
+                identity: ComputerIdentity::cloud_deterministic("cloud"),
                 busy: false,
                 running: screen_working,
                 hosted: true,
