@@ -44,6 +44,11 @@ pub fn decode(
         return Ok(decoded);
     }
 
+    #[cfg(target_os = "windows")]
+    if let Ok(decoded) = super::wic_win::decode_wic(input, target_max_px) {
+        return Ok(decoded);
+    }
+
     if let Ok(decoded) = decode_with_image_crate(input, max_source_bytes, target_max_px) {
         return Ok(decoded);
     }
@@ -121,6 +126,11 @@ pub fn to_png(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
 
     #[cfg(target_os = "macos")]
     if let Ok(png) = super::imageio_mac::transcode_to_png_in_process(path, 4096) {
+        return Ok(png);
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(png) = super::wic_win::transcode_to_png_in_process(path, 4096) {
         return Ok(png);
     }
 

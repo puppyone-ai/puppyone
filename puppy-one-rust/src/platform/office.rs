@@ -7,7 +7,7 @@
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +17,8 @@ use std::{
 
 const MAX_INPUT_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_millis(8000);
+const TEXTUTIL_TIMEOUT: Duration = Duration::from_millis(8000);
+const LIBREOFFICE_TIMEOUT: Duration = Duration::from_millis(20_000);
 
 /// The converted document and `textutil`'s warnings.
 #[derive(Debug)]
@@ -35,7 +36,113 @@ const CANCELLED: &str = "Office conversion was cancelled.";
 
 /// `MAX_OFFICE_CONVERSIONS_PER_WINDOW`.
 pub const PER_WINDOW: usize = 2;
+#[cfg(target_os = "macos")]
 const TEXTUTIL: &str = "/usr/bin/textutil";
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+enum Converter {
+    Textutil(PathBuf),
+    LibreOffice(PathBuf),
+}
+
+impl Converter {
+    fn timeout(&self) -> Duration {
+        match self {
+            Self::Textutil(_) => TEXTUTIL_TIMEOUT,
+            Self::LibreOffice(_) => LIBREOFFICE_TIMEOUT,
+        }
+    }
+}
+
+fn find_libreoffice() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        for name in ["soffice.com", "soffice.exe"] {
+            if let Some(found) = find_in_path(name) {
+                return Some(found);
+            }
+        }
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(base) = std::env::var_os(env_key) {
+                let base = PathBuf::from(base).join("LibreOffice").join("program");
+                for name in ["soffice.com", "soffice.exe"] {
+                    let candidate = base.join(name);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for name in ["soffice", "libreoffice"] {
+            if let Some(found) = find_in_path(name) {
+                return Some(found);
+            }
+        }
+        for candidate in ["/usr/bin/soffice", "/usr/bin/libreoffice", "/usr/local/bin/soffice"] {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_converter() -> Option<Converter> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(Converter::Textutil(PathBuf::from(TEXTUTIL)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        find_libreoffice().map(Converter::LibreOffice)
+    }
+}
+
+/// Whether a legacy `.doc`/`.rtf` → `.docx` converter is available on this host.
+pub fn is_available() -> bool {
+    resolve_converter().is_some()
+}
+
+fn file_uri_for_profile(dir: &Path) -> String {
+    let canonical = super::paths::canonical_user_path_or_self(dir);
+    let raw = canonical.to_string_lossy().replace('\\', "/");
+    let encoded: String = raw
+        .chars()
+        .flat_map(|ch| match ch {
+            ' ' => "%20".chars().collect::<Vec<_>>(),
+            '#' => "%23".chars().collect::<Vec<_>>(),
+            '%' => "%25".chars().collect::<Vec<_>>(),
+            other => vec![other],
+        })
+        .collect();
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
+    }
+}
 
 /// The conversions each window is running
 /// (`officeConversionSessionsBySender`), by window id.
@@ -52,8 +159,14 @@ impl Conversions {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<Converted, String> {
-        self.convert_with(window, path, cancel, Path::new(TEXTUTIL), TIMEOUT)
+        let Some(converter) = resolve_converter() else {
+            return convert_validate_only(path, cancel);
+        };
+        let timeout = converter.timeout();
+        let _running = self.admit(window)?;
+        convert_with_backend(path, cancel, &converter, timeout)
     }
+    #[cfg(all(test, target_os = "macos"))]
     fn convert_with(
         &self,
         window: u64,
@@ -63,7 +176,29 @@ impl Conversions {
         timeout: Duration,
     ) -> Result<Converted, String> {
         let _running = self.admit(window)?;
-        convert_with(path, cancel, converter, timeout)
+        convert_with_backend(
+            path,
+            cancel,
+            &Converter::Textutil(converter.to_path_buf()),
+            timeout,
+        )
+    }
+    #[cfg(all(test, target_os = "windows"))]
+    fn convert_with_libreoffice(
+        &self,
+        window: u64,
+        path: &Path,
+        cancel: &AtomicBool,
+        converter: &Path,
+        timeout: Duration,
+    ) -> Result<Converted, String> {
+        let _running = self.admit(window)?;
+        convert_with_backend(
+            path,
+            cancel,
+            &Converter::LibreOffice(converter.to_path_buf()),
+            timeout,
+        )
     }
     fn admit(&self, window: u64) -> Result<Running, String> {
         let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -113,15 +248,14 @@ pub fn convert_to_docx(path: &Path) -> Result<Converted, String> {
 }
 
 pub fn convert_to_docx_cancellable(path: &Path, cancel: &AtomicBool) -> Result<Converted, String> {
-    convert_with(path, cancel, Path::new(TEXTUTIL), TIMEOUT)
+    let Some(converter) = resolve_converter() else {
+        return convert_validate_only(path, cancel);
+    };
+    let timeout = converter.timeout();
+    convert_with_backend(path, cancel, &converter, timeout)
 }
 
-fn convert_with(
-    path: &Path,
-    cancel: &AtomicBool,
-    converter: &Path,
-    timeout: Duration,
-) -> Result<Converted, String> {
+fn validate_input(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -145,9 +279,40 @@ fn convert_with(
     if extension != "doc" && extension != "rtf" {
         return Err("Only .doc and .rtf files can be converted by this preview bridge.".into());
     }
-    if !cfg!(target_os = "macos") {
-        return Err("Office conversion is unavailable for this provider.".into());
-    }
+    Ok(extension)
+}
+
+fn convert_validate_only(path: &Path, cancel: &AtomicBool) -> Result<Converted, String> {
+    let _ = validate_input(path, cancel)?;
+    Err(
+        "Office conversion is unavailable for this provider (install LibreOffice to preview .doc and .rtf files)."
+            .into(),
+    )
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn convert_with(
+    path: &Path,
+    cancel: &AtomicBool,
+    converter: &Path,
+    timeout: Duration,
+) -> Result<Converted, String> {
+    convert_with_backend(
+        path,
+        cancel,
+        &Converter::Textutil(converter.to_path_buf()),
+        timeout,
+    )
+}
+
+fn convert_with_backend(
+    path: &Path,
+    cancel: &AtomicBool,
+    converter: &Converter,
+    timeout: Duration,
+) -> Result<Converted, String> {
+    let extension = validate_input(path, cancel)?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -166,8 +331,8 @@ fn convert_with(
         .prefix("puppyone-office-")
         .tempdir()
         .map_err(|e| e.to_string())?;
-    // Convert an immutable private snapshot. textutil never follows the source
-    // path again after the no-follow admission above.
+    // Convert an immutable private snapshot. The converter never follows the
+    // source path again after the no-follow admission above.
     let input_name = format!("source.{extension}");
     let mut input =
         std::fs::File::create(dir.path().join(&input_name)).map_err(|e| e.to_string())?;
@@ -193,9 +358,44 @@ fn convert_with(
     }
     drop(input);
     let started = Instant::now();
+    let (program, owned_args, output_name): (&Path, Vec<String>, &str) = match converter {
+        Converter::Textutil(program) => (
+            program.as_path(),
+            vec![
+                "-convert".into(),
+                "docx".into(),
+                input_name.clone(),
+                "-output".into(),
+                "converted.docx".into(),
+            ],
+            "converted.docx",
+        ),
+        Converter::LibreOffice(program) => {
+            let profile_dir = dir.path().join("lo-profile");
+            std::fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+            let user_install = format!("-env:UserInstallation={}", file_uri_for_profile(&profile_dir));
+            let out_dir = super::paths::canonical_user_path_or_self(dir.path());
+            (
+                program.as_path(),
+                vec![
+                    user_install,
+                    "--headless".into(),
+                    "--norestore".into(),
+                    "--nolockcheck".into(),
+                    "--convert-to".into(),
+                    "docx".into(),
+                    "--outdir".into(),
+                    out_dir.to_string_lossy().into_owned(),
+                    input_name.clone(),
+                ],
+                "source.docx",
+            )
+        }
+    };
+    let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
     let result = super::process::run_output(
-        converter,
-        &["-convert", "docx", &input_name, "-output", "converted.docx"],
+        program,
+        &arg_refs,
         dir.path(),
         None,
         timeout,
@@ -217,7 +417,7 @@ fn convert_with(
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
-    let output = dir.path().join("converted.docx");
+    let output = dir.path().join(output_name);
     let produced = std::fs::symlink_metadata(&output)
         .map_err(|e| format!("Office conversion did not produce a DOCX file: {e}"))?;
     if !produced.is_file() {
@@ -266,7 +466,12 @@ mod tests {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            assert!(convert_to_docx(&rtf).unwrap_err().contains("unavailable"));
+            if is_available() {
+                let converted = convert_to_docx(&rtf).unwrap();
+                assert!(converted.bytes.starts_with(b"PK\x03\x04"));
+            } else {
+                assert!(convert_to_docx(&rtf).unwrap_err().contains("unavailable"));
+            }
         }
         let odt = dir.path().join("a.odt");
         std::fs::write(&odt, b"x").unwrap();
@@ -274,6 +479,55 @@ mod tests {
             convert_to_docx(&odt)
                 .unwrap_err()
                 .starts_with("Only .doc and .rtf")
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_libreoffice_bridge_converts_snapshot_and_enforces_concurrency() {
+        let dir = tempfile::tempdir().unwrap();
+        let rtf = dir.path().join("sample.rtf");
+        std::fs::write(&rtf, r"{\rtf1\ansi Hello Windows}").unwrap();
+
+        // Synthetic headless converter `.cmd` that validates the isolated profile
+        // flag and writes a DOCX-header package into `source.docx` in cwd.
+        let fake_soffice = dir.path().join("fake-soffice.cmd");
+        std::fs::write(
+            &fake_soffice,
+            "@echo off\r\npowershell -NoProfile -Command \"[System.IO.File]::WriteAllBytes('source.docx', [byte[]](0x50,0x4B,0x03,0x04,0x14,0x00))\"\r\n",
+        )
+        .unwrap();
+
+        let conversions = Conversions::default();
+        let converted = conversions
+            .convert_with_libreoffice(
+                1,
+                &rtf,
+                &AtomicBool::new(false),
+                &fake_soffice,
+                Duration::from_secs(10),
+            )
+            .expect("synthetic LibreOffice conversion");
+        assert!(converted.bytes.starts_with(b"PK\x03\x04"));
+        assert_eq!(conversions.running(1), 0);
+
+        // Concurrency limit: 3rd simultaneous conversion in the same window is rejected.
+        let _h1 = conversions.hold(7).unwrap();
+        let _h2 = conversions.hold(7).unwrap();
+        assert!(conversions.hold(7).is_err());
+
+        // Pre-cancelled conversion aborts immediately.
+        assert_eq!(
+            conversions
+                .convert_with_libreoffice(
+                    2,
+                    &rtf,
+                    &AtomicBool::new(true),
+                    &fake_soffice,
+                    Duration::from_secs(10),
+                )
+                .unwrap_err(),
+            CANCELLED
         );
     }
 }

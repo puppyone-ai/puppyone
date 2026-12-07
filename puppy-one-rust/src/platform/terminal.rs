@@ -359,12 +359,25 @@ impl Terminal {
                     writer.write_all(&bytes)?;
                     writer.flush()?;
                 }
+                #[cfg(windows)]
+                let mut fg_poll_tick = 0u8;
                 loop {
                     #[cfg(unix)]
                     foreground_pid.store(
                         master.process_group_leader().unwrap_or(0),
                         Ordering::Release,
                     );
+                    #[cfg(windows)]
+                    {
+                        if fg_poll_tick == 0 {
+                            let shell = child_pid.load(Ordering::Acquire) as u32;
+                            foreground_pid.store(
+                                super::process::foreground_child_pid(shell),
+                                Ordering::Release,
+                            );
+                        }
+                        fg_poll_tick = fg_poll_tick.wrapping_add(1) % 4;
+                    }
                     if stopping.load(Ordering::Relaxed) {
                         #[cfg(unix)]
                         unsafe {
@@ -376,6 +389,10 @@ impl Terminal {
                             if let Some(pid) = child.process_id() {
                                 libc::kill(-(pid as i32), libc::SIGHUP);
                             }
+                        }
+                        #[cfg(windows)]
+                        if let Some(pid) = child.process_id() {
+                            super::process::terminate_descendants(pid);
                         }
                         drop((writer, master));
                         let _ = child.kill();
@@ -444,7 +461,7 @@ impl Terminal {
     /// A job other than the shell holds the PTY's foreground: a command is
     /// running (what terminals ask about before they close).
     pub fn foreground_job(&self) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let (foreground, shell) = (
                 self.foreground.load(Ordering::Acquire),
@@ -452,7 +469,7 @@ impl Terminal {
             );
             foreground > 0 && shell > 0 && foreground != shell
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         false
     }
     pub fn resize(&self, rows: u16, cols: u16) {

@@ -11,6 +11,8 @@
 pub mod animated_stream;
 #[cfg(target_os = "macos")]
 pub(crate) mod imageio_mac;
+#[cfg(target_os = "windows")]
+pub(crate) mod wic_win;
 pub mod quicklook;
 pub mod sniff;
 pub mod static_decode;

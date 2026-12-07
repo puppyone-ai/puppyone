@@ -1,6 +1,6 @@
 //! Bounded, timeout-protected Quick Look and system file icon previews (`VW-30`).
 use super::FilePreviewInfo;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::{FileThumbnail, ThumbnailKind};
 use std::{path::Path, time::Duration};
 
@@ -30,7 +30,15 @@ pub fn quick_look_preview(path: &Path, max_px: u32, timeout: Duration) -> FilePr
             thumbnail,
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let thumbnail = win::quick_look_or_icon(path, max_px, budget);
+        FilePreviewInfo {
+            byte_size,
+            thumbnail,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (max_px, budget);
         FilePreviewInfo {
@@ -175,6 +183,242 @@ mod mac {
                 hints: ptr::null::<AnyObject>()
             ];
             rasterize_cgimage(cg, 100)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win {
+    use super::*;
+    use crate::platform::media::{DecodedFrame, ImageInput, unpremultiply_bgra, wic_win};
+    use std::{
+        os::windows::ffi::OsStrExt,
+        sync::mpsc,
+        time::Instant,
+    };
+    use windows::{
+        Win32::{
+            Foundation::SIZE,
+            Graphics::Gdi::{
+                BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
+                GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
+            },
+            System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+            UI::Shell::{
+                IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+                SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+            },
+        },
+        core::PCWSTR,
+    };
+
+    struct ComGuard(bool);
+    impl ComGuard {
+        fn init_sta() -> Self {
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            Self(hr.is_ok())
+        }
+    }
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    pub(super) fn quick_look_or_icon(
+        path: &Path,
+        max_px: u32,
+        timeout: Duration,
+    ) -> Option<FileThumbnail> {
+        let started = Instant::now();
+
+        // 1. In-process WIC check first (< 5 ms for images without spinning up Shell handlers).
+        if let Ok(decoded) = wic_win::decode_wic(ImageInput::File(path), max_px)
+            && let Some(frame) = decoded.frames.into_iter().next()
+        {
+            return Some(FileThumbnail {
+                frame,
+                kind: ThumbnailKind::QuickLook,
+            });
+        }
+
+        // 2. Shell thumbnail / system icon via `IShellItemImageFactory` under strict timeout.
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining < Duration::from_millis(20) {
+            return None;
+        }
+        let path_buf = crate::platform::paths::canonical_user_path_or_self(path);
+        let (tx, rx) = mpsc::sync_channel::<Option<FileThumbnail>>(1);
+        std::thread::spawn(move || {
+            let result = shell_image_factory(&path_buf, max_px);
+            let _ = tx.send(result);
+        });
+        rx.recv_timeout(remaining).ok().flatten()
+    }
+
+    fn shell_image_factory(path: &Path, max_px: u32) -> Option<FileThumbnail> {
+        let _com = ComGuard::init_sta();
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is NUL-terminated UTF-16; COM apartment is initialized above.
+        let factory: IShellItemImageFactory =
+            unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()? };
+        let requested = SIZE {
+            cx: max_px as i32,
+            cy: max_px as i32,
+        };
+        if let Ok(hbmp) =
+            unsafe { factory.GetImage(requested, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
+            && let Some(frame) = hbitmap_to_straight_bgra(hbmp)
+        {
+            return Some(FileThumbnail {
+                frame,
+                kind: ThumbnailKind::QuickLook,
+            });
+        }
+        let icon_px = max_px.min(256) as i32;
+        let icon_size = SIZE {
+            cx: icon_px,
+            cy: icon_px,
+        };
+        let hbmp = unsafe {
+            factory
+                .GetImage(icon_size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+                .ok()?
+        };
+        hbitmap_to_straight_bgra(hbmp).map(|frame| FileThumbnail {
+            frame,
+            kind: ThumbnailKind::SystemIcon,
+        })
+    }
+
+    fn hbitmap_to_straight_bgra(hbmp: HBITMAP) -> Option<DecodedFrame> {
+        struct HbitmapGuard(HBITMAP);
+        impl Drop for HbitmapGuard {
+            fn drop(&mut self) {
+                // SAFETY: `self.0` is an owned GDI HBITMAP returned by `GetImage`.
+                unsafe {
+                    let _ = DeleteObject(self.0.into());
+                }
+            }
+        }
+        let _guard = HbitmapGuard(hbmp);
+
+        let mut bm = BITMAP::default();
+        // SAFETY: queries dimensions of the live HBITMAP into a zeroed `BITMAP`.
+        let copied = unsafe {
+            GetObjectW(
+                hbmp.into(),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut bm).cast()),
+            )
+        };
+        if copied == 0 || bm.bmWidth <= 0 || bm.bmHeight == 0 {
+            return None;
+        }
+        let width = bm.bmWidth as u32;
+        let height = bm.bmHeight.unsigned_abs();
+        let total = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if total == 0 || total > crate::platform::media::MAX_DECODE_BYTES {
+            return None;
+        }
+
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            // Negative height requests top-down scanline order matching GPUI.
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+
+        let mut bgra = vec![0u8; total];
+        // SAFETY: acquires screen DC, reads top-down 32bpp BGRA into `bgra`, and releases DC.
+        let scanlines = unsafe {
+            let hdc = GetDC(None);
+            if hdc.is_invalid() {
+                return None;
+            }
+            let lines = GetDIBits(
+                hdc,
+                hbmp,
+                0,
+                height,
+                Some(bgra.as_mut_ptr().cast()),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            let _ = ReleaseDC(None, hdc);
+            lines
+        };
+        if scanlines == 0 {
+            return None;
+        }
+
+        // Legacy opaque GDI bitmaps leave alpha = 0 on every pixel; 32-bit ARGB
+        // Shell thumbnails/icons provide premultiplied alpha.
+        let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+        if has_alpha {
+            unpremultiply_bgra(&mut bgra);
+        } else {
+            for px in bgra.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+        }
+
+        Some(DecodedFrame {
+            width,
+            height,
+            bgra,
+            delay_ms: 100,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn windows_quick_look_preview_returns_thumbnail_for_image_and_icon_for_text() {
+            let dir = tempfile::tempdir().unwrap();
+
+            // 1. Image file -> QuickLook thumbnail via WIC fast path.
+            let img_path = dir.path().join("sample.png");
+            let mut img = image::RgbaImage::new(64, 32);
+            for p in img.pixels_mut() {
+                *p = image::Rgba([20, 120, 220, 255]);
+            }
+            img.save(&img_path).unwrap();
+            let img_info = quick_look_preview(&img_path, 128, Duration::from_millis(400));
+            assert!(img_info.byte_size.unwrap_or(0) > 0);
+            let img_thumb = img_info.thumbnail.expect("image thumbnail");
+            assert_eq!(img_thumb.kind, ThumbnailKind::QuickLook);
+            assert_eq!((img_thumb.frame.width, img_thumb.frame.height), (64, 32));
+            assert_eq!(img_thumb.frame.bgra.len(), 64 * 32 * 4);
+
+            // 2. Plain text file -> Shell thumbnail or system icon via IShellItemImageFactory.
+            let txt_path = dir.path().join("notes.txt");
+            std::fs::write(&txt_path, "hello windows shell preview").unwrap();
+            let txt_info = quick_look_preview(&txt_path, 128, Duration::from_millis(400));
+            assert_eq!(txt_info.byte_size, Some(27));
+            let txt_thumb = txt_info.thumbnail.expect("shell preview for .txt");
+            assert!(txt_thumb.frame.width > 0 && txt_thumb.frame.height > 0);
+            assert_eq!(
+                txt_thumb.frame.bgra.len(),
+                (txt_thumb.frame.width * txt_thumb.frame.height * 4) as usize
+            );
+            assert!(
+                txt_thumb.frame.bgra.chunks_exact(4).any(|px| px[3] > 0),
+                "shell thumbnail/icon must have visible non-transparent pixels"
+            );
         }
     }
 }
