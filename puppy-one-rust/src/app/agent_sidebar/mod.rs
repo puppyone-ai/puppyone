@@ -1364,7 +1364,7 @@ impl AgentSidebar {
                     menu = menu.item(
                         MenuItem::new(label)
                             .selector("agent-sidebar-toggle-local-only")
-                            .icon("filter")
+                            .icon("list-filter")
                             .on_click(move |_, cx| {
                                 let _ = weak_filter.update(cx, |s, cx| {
                                     s.menu = None;

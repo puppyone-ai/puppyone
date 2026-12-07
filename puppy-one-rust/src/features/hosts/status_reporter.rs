@@ -10,9 +10,7 @@
 //! changes, Cloud sign-in/account refresh, and after any transient upload
 //! failure.
 use super::{agent_executor::HOST_VIRTUAL_WINDOW_ID, window_bridge::SharedAgentScope};
-use crate::agent::host::{
-    HostSessionState, SessionStatusObservation, agent_host::AgentHostHandle,
-};
+use crate::agent::host::{HostSessionState, SessionStatusObservation, agent_host::AgentHostHandle};
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
     process::state_dir,
@@ -152,9 +150,16 @@ impl StatusTransport for BrokerStatusTransport {
         let Some((broker, binding)) = self.account.lock().unwrap().clone() else {
             return Err("signed_out".into());
         };
-        report_session_snapshot(&broker, &binding, device_id, complete, sessions, &self.cancel)
-            .map(|_| ())
-            .map_err(|e| format!("{e:?}"))
+        report_session_snapshot(
+            &broker,
+            &binding,
+            device_id,
+            complete,
+            sessions,
+            &self.cancel,
+        )
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
     }
 }
 
@@ -216,7 +221,7 @@ pub fn start_window_status_reporter(
     let remote_ui_entity = local_remote_sessions(cx);
     cx.spawn(async move |cx| {
         while let Ok(list) = remote_ui_rx.recv().await {
-            let _ = remote_ui_entity.update(cx, |s, cx| s.replace(list, cx));
+            remote_ui_entity.update(cx, |s, cx| s.replace(list, cx));
         }
     })
     .detach();
@@ -410,15 +415,13 @@ pub fn start_window_status_reporter(
         async move {
             if let (Some((broker, binding)), Some(device_id)) = (maybe_account, maybe_device) {
                 let exit_cancel = Cancellation::default();
-                let _ = runtime().spawn(async move {
-                    let _ = tokio::time::timeout(
-                        Duration::from_millis(1500),
-                        tokio::task::spawn_blocking(move || {
-                            let _ = close_window_heartbeat(&broker, &binding, &device_id, &exit_cancel);
-                        }),
-                    )
-                    .await;
+                // Awaited so the app's quit waits for it (GPUI allows quit
+                // handlers up to SHUTDOWN_TIMEOUT); the 30 s window lease is
+                // the fallback when the request does not finish in time.
+                let closing = runtime().spawn_blocking(move || {
+                    let _ = close_window_heartbeat(&broker, &binding, &device_id, &exit_cancel);
                 });
+                let _ = closing.await;
             }
         }
     })

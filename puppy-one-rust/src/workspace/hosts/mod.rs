@@ -42,7 +42,7 @@ pub mod status_client;
 pub mod testing;
 
 #[cfg(test)]
-mod build_flag_tests {
+mod unit_tests {
     #[test]
     fn only_one_turns_the_build_flag_on() {
         assert!(super::build_flag_on(Some("1")));

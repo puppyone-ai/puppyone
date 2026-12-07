@@ -440,10 +440,10 @@ impl server::Handler for Connection {
                 session.channel_success(id)?;
                 let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-                host.channel_stops.lock().unwrap().insert(
-                    key,
-                    (folder.clone(), Capability::Agent, stop_tx),
-                );
+                host.channel_stops
+                    .lock()
+                    .unwrap()
+                    .insert(key, (folder.clone(), Capability::Agent, stop_tx));
                 let stops = host.channel_stops.clone();
                 tokio::spawn(async move {
                     super::agent_session::forward_ssh_channel(

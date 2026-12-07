@@ -558,7 +558,10 @@ fn a_sandboxed_agent_keeps_what_it_needs_and_none_of_the_owners_other_secrets() 
             "KUBECONFIG",
             "DATABASE_URL",
         ] {
-            assert!(!kept.contains(&secret.to_owned()), "{launcher} kept {secret}");
+            assert!(
+                !kept.contains(&secret.to_owned()),
+                "{launcher} kept {secret}"
+            );
         }
     }
 }

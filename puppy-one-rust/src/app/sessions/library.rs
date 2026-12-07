@@ -659,8 +659,7 @@ impl Library {
                 title,
                 runtime_id: Some("cloud-pi".into()),
             });
-            self.cards
-                .push(Card::of(machine.clone(), None, session));
+            self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
         changed
@@ -739,8 +738,7 @@ impl Library {
                 title,
                 runtime_id: Some("remote-host".into()),
             });
-            self.cards
-                .push(Card::of(machine.clone(), None, session));
+            self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
 
@@ -814,8 +812,7 @@ impl Library {
                 title: String::new(),
                 runtime_id: Some("puppyone-agent".into()),
             });
-            self.cards
-                .push(Card::of(Machine::Local, None, session));
+            self.cards.push(Card::of(Machine::Local, None, session));
             changed = true;
         }
         changed
@@ -889,8 +886,7 @@ impl Library {
                 title: title.to_owned(),
                 runtime_id: Some(summary.runtime_id.clone()),
             });
-            self.cards
-                .push(Card::of(machine.clone(), None, session));
+            self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
         changed

@@ -224,7 +224,10 @@ fn removal_key(binding: &Binding) -> (String, String, u64) {
 
 fn is_removed(binding: &Binding) -> bool {
     let key = removal_key(binding);
-    REMOVED.lock().map(|removed| removed.contains(&key)).unwrap_or(false)
+    REMOVED
+        .lock()
+        .map(|removed| removed.contains(&key))
+        .unwrap_or(false)
 }
 
 /// Records a Cloud refusal of this computer. `device_revoked` also drops the
@@ -350,8 +353,7 @@ pub fn close_window_heartbeat(
     device_id: &str,
     cancel: &Cancellation,
 ) -> Result<Value, AuthError> {
-    let headers =
-        caller_headers_for_account(broker, binding, "window-offline", device_id, cancel)?;
+    let headers = caller_headers_for_account(broker, binding, "window-offline", device_id, cancel)?;
     let request = ApiRequest {
         idempotency_key: None,
         method: reqwest::Method::DELETE,
@@ -514,23 +516,28 @@ pub fn stream_status_events(
         body: None,
     };
     let mut parser = SseStatusParser::default();
-    let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut |event| {
-        match event {
-            StreamEvent::Connected => {
-                on_connected();
-                Ok(())
-            }
-            StreamEvent::Data(bytes) => {
-                for parsed in parser.push(bytes) {
-                    if !on_event(parsed) {
-                        return Err(AuthError::Cancelled);
-                    }
+    let result =
+        broker.stream_with_headers(
+            binding,
+            &request,
+            &headers,
+            cancel,
+            &mut |event| match event {
+                StreamEvent::Connected => {
+                    on_connected();
+                    Ok(())
                 }
-                Ok(())
-            }
-            StreamEvent::Reservation(_) => Ok(()),
-        }
-    });
+                StreamEvent::Data(bytes) => {
+                    for parsed in parser.push(bytes) {
+                        if !on_event(parsed) {
+                            return Err(AuthError::Cancelled);
+                        }
+                    }
+                    Ok(())
+                }
+                StreamEvent::Reservation(_) => Ok(()),
+            },
+        );
     if let Err(ref err) = result {
         note_caller_refusal(binding, err);
     }
@@ -939,8 +946,8 @@ impl RemoteStatusStore {
                     {
                         // Offline Host (Unknown) or closed Window (AppNotRunning):
                         // project the liveness state while keeping the highest (gen, rev).
-                        let (generation, rev) =
-                            (existing.generation, existing.revision).max((s.generation, s.revision));
+                        let (generation, rev) = (existing.generation, existing.revision)
+                            .max((s.generation, s.revision));
                         (
                             s.state,
                             generation,
@@ -953,7 +960,8 @@ impl RemoteStatusStore {
                         )
                     }
                     Some(existing)
-                        if (s.generation, s.revision) < (existing.generation, existing.revision) =>
+                        if (s.generation, s.revision)
+                            < (existing.generation, existing.revision) =>
                     {
                         (
                             existing.state,
@@ -1039,18 +1047,18 @@ impl RemoteStatusStore {
                 if own.as_deref() == Some(dev_id.as_str()) {
                     return notifications;
                 }
-                let entry = self
-                    .devices
-                    .entry(dev_id.clone())
-                    .or_insert_with(|| RemoteDeviceEntry {
-                        device_id: dev_id.clone(),
-                        name: String::new(),
-                        platform: String::new(),
-                        online,
-                        window_online: window_online.unwrap_or(online),
-                        last_seen_at: None,
-                        sessions: std::collections::HashMap::new(),
-                    });
+                let entry =
+                    self.devices
+                        .entry(dev_id.clone())
+                        .or_insert_with(|| RemoteDeviceEntry {
+                            device_id: dev_id.clone(),
+                            name: String::new(),
+                            platform: String::new(),
+                            online,
+                            window_online: window_online.unwrap_or(online),
+                            last_seen_at: None,
+                            sessions: std::collections::HashMap::new(),
+                        });
                 entry.online = online;
                 if let Some(win_on) = window_online {
                     entry.window_online = win_on;
@@ -1090,18 +1098,18 @@ impl RemoteStatusStore {
                     .get(&dev_id)
                     .map(|d| d.name.clone())
                     .unwrap_or_default();
-                let entry = self
-                    .devices
-                    .entry(dev_id.clone())
-                    .or_insert_with(|| RemoteDeviceEntry {
-                        device_id: dev_id.clone(),
-                        name: dev_name.clone(),
-                        platform: String::new(),
-                        online: true,
-                        window_online: true,
-                        last_seen_at: None,
-                        sessions: std::collections::HashMap::new(),
-                    });
+                let entry =
+                    self.devices
+                        .entry(dev_id.clone())
+                        .or_insert_with(|| RemoteDeviceEntry {
+                            device_id: dev_id.clone(),
+                            name: dev_name.clone(),
+                            platform: String::new(),
+                            online: true,
+                            window_online: true,
+                            last_seen_at: None,
+                            sessions: std::collections::HashMap::new(),
+                        });
 
                 if let Some(existing) = entry.sessions.get(&session_id)
                     && (generation, revision) < (existing.generation, existing.revision)
@@ -1197,7 +1205,7 @@ impl RemoteStatusStore {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
@@ -1228,7 +1236,10 @@ mod tests {
 
         note_caller_refusal(&signed_in, &removed_error("session_revoked"));
         assert!(is_removed(&signed_in));
-        assert_eq!(removal_code(&removed_error("device_revoked")), Some("device_revoked"));
+        assert_eq!(
+            removal_code(&removed_error("device_revoked")),
+            Some("device_revoked")
+        );
         // Another sign-in (a new auth epoch) or another account is not affected.
         assert!(!is_removed(&removal_binding(&user, 8)));
         assert!(!is_removed(&removal_binding("someone-else", 7)));
@@ -1275,7 +1286,11 @@ mod tests {
     fn sse_parser_handles_chunked_status_device_and_keepalive_frames() {
         let mut parser = SseStatusParser::default();
         assert!(parser.push(b": connected\n\n").is_empty());
-        assert!(parser.push(b"event: status\ndata: {\"device_id\":\"AA\",").is_empty());
+        assert!(
+            parser
+                .push(b"event: status\ndata: {\"device_id\":\"AA\",")
+                .is_empty()
+        );
         let batch = parser.push(
             b"\"folder_id\":\"BB\",\"session_id\":\"s1\",\"state\":\"needs_answer\",\"generation\":3,\"revision\":9,\"occurred_at\":\"2026-12-08T01:00:00Z\"}\n\n: keepalive\n\nevent: device\ndata: {\"device_id\":\"AA\",\"online\":true,\"window_online\":false,\"occurred_at\":\"2026-12-08T01:01:00Z\"}\n\n",
         );
@@ -1301,14 +1316,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn next_status_generation_increments_monotonically_across_restarts() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(next_status_generation(dir.path()), 1);
-        assert_eq!(next_status_generation(dir.path()), 2);
-        assert_eq!(next_status_generation(dir.path()), 3);
-    }
-
     #[derive(Default)]
     struct MockTransport {
         statuses: Mutex<Vec<(String, SessionStatusPayload)>>,
@@ -1317,7 +1324,11 @@ mod tests {
     }
 
     impl StatusTransport for MockTransport {
-        fn send_status(&self, device_id: &str, payload: &SessionStatusPayload) -> Result<(), String> {
+        fn send_status(
+            &self,
+            device_id: &str,
+            payload: &SessionStatusPayload,
+        ) -> Result<(), String> {
             let mut fail = self.fail_next.lock().unwrap();
             if *fail {
                 *fail = false;
@@ -1336,10 +1347,11 @@ mod tests {
             complete: bool,
             sessions: &[SessionStatusPayload],
         ) -> Result<(), String> {
-            self.snapshots
-                .lock()
-                .unwrap()
-                .push((device_id.to_owned(), complete, sessions.to_vec()));
+            self.snapshots.lock().unwrap().push((
+                device_id.to_owned(),
+                complete,
+                sessions.to_vec(),
+            ));
             Ok(())
         }
     }
@@ -1674,7 +1686,10 @@ mod tests {
                 }],
             }],
         );
-        assert!(recon.is_empty(), "muted device must not fire OS notifications");
+        assert!(
+            recon.is_empty(),
+            "muted device must not fire OS notifications"
+        );
         assert_eq!(
             store.session("dev-a", "s1").unwrap().state,
             RemoteSessionState::NeedsAnswer
@@ -1695,5 +1710,18 @@ mod tests {
         );
         assert!(store.session("dev-a", "s1").is_none());
         assert!(!store.is_unread("dev-a", "s1"));
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+
+    #[test]
+    fn next_status_generation_increments_monotonically_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(next_status_generation(dir.path()), 1);
+        assert_eq!(next_status_generation(dir.path()), 2);
+        assert_eq!(next_status_generation(dir.path()), 3);
     }
 }

@@ -1192,7 +1192,10 @@ fn a_conversation_started_for_another_computer_stays_marked_sandboxed() {
     use super::agent_conversation_catalog::normalize_record;
     let base = js::with(&record("native-thread"), "sessionId", "session-1");
     let sandboxed = js::with(&base, "sandboxed", true);
-    assert_eq!(normalize_record(&sandboxed).unwrap()["sandboxed"], json!(true));
+    assert_eq!(
+        normalize_record(&sandboxed).unwrap()["sandboxed"],
+        json!(true)
+    );
     for not in [json!(false), json!("true"), json!(1)] {
         let other = js::with(&base, "sandboxed", not);
         assert!(normalize_record(&other).unwrap().get("sandboxed").is_none());

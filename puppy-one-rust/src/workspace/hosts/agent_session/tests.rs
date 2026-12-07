@@ -955,10 +955,7 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
     );
 }
 
-async fn connect_bridge_pair(
-    folders: Arc<TestFolders>,
-    bridge_dir: PathBuf,
-) -> (HostSsh, Access) {
+async fn connect_bridge_pair(folders: Arc<TestFolders>, bridge_dir: PathBuf) -> (HostSsh, Access) {
     let ca = new_key();
     let host_key = new_key();
     let mut host = HostSsh::new(
@@ -1150,7 +1147,10 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
         active: Mutex::new(true),
     });
     let (_host, access) = connect_bridge_pair(folders, bridge_dir.clone()).await;
-    let client = access.agent_session().await.expect("open bridged Channel 1");
+    let client = access
+        .agent_session()
+        .await
+        .expect("open bridged Channel 1");
 
     let caps = client.capabilities().await.expect("capabilities");
     assert!(caps.supports_questions);
@@ -1170,7 +1170,10 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
     assert_eq!(runs[0].questions.len(), 1);
     let proj = project_durable_runs(&runs, None);
     assert_eq!(proj.questions.len(), 1);
-    assert_eq!(proj.presentation.as_ref().map(|p| p.phase.as_str()), Some("waiting"));
+    assert_eq!(
+        proj.presentation.as_ref().map(|p| p.phase.as_str()),
+        Some("waiting")
+    );
 
     let resolved = client
         .control(
@@ -1298,7 +1301,9 @@ async fn bridge_disconnects_immediately_when_agent_capability_revoked() {
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 
-    let service = Arc::new(HostAgentSessionService::new(Arc::new(HangingStreamExecutor)));
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(
+        HangingStreamExecutor,
+    )));
     let allow: BridgeAllow = Arc::new(|_, _| true);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let server_dir = bridge_dir.clone();
@@ -1313,7 +1318,10 @@ async fn bridge_disconnects_immediately_when_agent_capability_revoked() {
         active: Mutex::new(true),
     });
     let (host, access) = connect_bridge_pair(folders.clone(), bridge_dir).await;
-    let client = access.agent_session().await.expect("open bridged Channel 1");
+    let client = access
+        .agent_session()
+        .await
+        .expect("open bridged Channel 1");
     let run = client
         .submit(SubmitTurn {
             request_id: "req-revoke-1".into(),
@@ -1447,12 +1455,18 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
         },
     )
     .expect("open DeviceFolder");
-    let doc = ws.read(std::path::Path::new("readme.md")).expect("read shared file");
+    let doc = ws
+        .read(std::path::Path::new("readme.md"))
+        .expect("read shared file");
     assert_eq!(doc.text, "# Shared OK");
 
     // LazyRemoteAgentSessionPort opens Channel 1 lazily on demand on the exact same pool.
     let lazy = LazyRemoteAgentSessionPort::new(hosts, TEST_FOLDER.into(), "Mac Studio".into());
-    assert!(lazy.list_sessions(10).expect("lazy list_sessions").is_empty());
+    assert!(
+        lazy.list_sessions(10)
+            .expect("lazy list_sessions")
+            .is_empty()
+    );
 
     // Localized AppNotRunning message check (zh-Hans and en).
     crate::localization::set_current("zh-Hans");

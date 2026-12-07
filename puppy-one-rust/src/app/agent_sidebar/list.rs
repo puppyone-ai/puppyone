@@ -1014,7 +1014,9 @@ impl AgentSidebar {
             let label = tr("hosts.agent.onlyThisComputer");
             trailing.push(
                 div()
-                    .id(SharedString::from(format!("agent-sidebar-local-filter-{key}")))
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-local-filter-{key}"
+                    )))
                     .flex_shrink_0()
                     .px(px(5.))
                     .py(px(1.))
@@ -1146,11 +1148,7 @@ impl AgentSidebar {
                 .into_any_element(),
             );
         } else if let Some(sum) = folded {
-            trailing.extend(Self::folded_status_marks(
-                sum,
-                &format!("machine-{key}"),
-                t,
-            ));
+            trailing.extend(Self::folded_status_marks(sum, &format!("machine-{key}"), t));
         }
         let new_chat_id = entry.id.clone();
         let new_chat_selector = format!("agent-sidebar-cloud-new-{}", entry.id);
@@ -1390,11 +1388,7 @@ impl AgentSidebar {
                     .into_any_element(),
             );
         } else if let Some(sum) = folded {
-            trailing.extend(Self::folded_status_marks(
-                sum,
-                &format!("machine-{key}"),
-                t,
-            ));
+            trailing.extend(Self::folded_status_marks(sum, &format!("machine-{key}"), t));
         }
         let mut actions: Vec<AnyElement> = Vec::new();
         if can_chat {

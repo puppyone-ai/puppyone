@@ -262,7 +262,7 @@ impl AgentSidebar {
                     .values()
                     .filter(|d| !seen_remote.contains(&d.device_id.to_lowercase()))
                     .collect();
-                extra.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                extra.sort_by_key(|d| d.name.to_lowercase());
                 for dev in extra {
                     let dev_id = dev.device_id.to_lowercase();
                     let muted = feed.is_device_muted(&dev_id);

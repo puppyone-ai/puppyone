@@ -732,10 +732,7 @@ impl AgentHostRuntimeDriver {
         }
     }
 
-    fn attach_virtual_window(
-        handle: &AgentHostHandle,
-        dispatcher: &Arc<SessionFrameDispatcher>,
-    ) {
+    fn attach_virtual_window(handle: &AgentHostHandle, dispatcher: &Arc<SessionFrameDispatcher>) {
         let (tx, rx) = mpsc::channel::<SessionFrame>();
         let dispatcher = dispatcher.clone();
         let control = HandleFeedControl {
@@ -832,7 +829,10 @@ impl AgentHostRuntimeDriver {
             subscription_id,
         };
         let mut sessions = self.sessions.lock().unwrap();
-        sessions.insert((folder_id.to_owned(), host_session_id.to_owned()), bound.clone());
+        sessions.insert(
+            (folder_id.to_owned(), host_session_id.to_owned()),
+            bound.clone(),
+        );
         sessions.insert((folder_id.to_owned(), agent_session_id), bound.clone());
         Ok(bound)
     }
@@ -850,16 +850,16 @@ impl AgentHostRuntimeDriver {
         }
         // If `host_session_id` names an existing live or historical session on
         // this machine, attach directly to it instead of spawning a duplicate.
-        if !host_session_id.trim().is_empty() && !host_session_id.starts_with("host-session-") {
-            if let Ok(AgentResponse::Snapshot(resumed)) =
+        if !host_session_id.trim().is_empty()
+            && !host_session_id.starts_with("host-session-")
+            && let Ok(AgentResponse::Snapshot(resumed)) =
                 self.request(AgentRequest::ResumeSession(ResumeSession {
                     root_path: root_str.to_owned(),
                     session_id: Some(host_session_id.to_owned()),
                     ..ResumeSession::default()
                 }))
-            {
-                return self.bind_snapshot(folder_id, host_session_id, root_str, resumed);
-            }
+        {
+            return self.bind_snapshot(folder_id, host_session_id, root_str, resumed);
         }
         let resp = self.request(AgentRequest::CreateSession(CreateSession {
             root_path: root_str.to_owned(),
@@ -1271,8 +1271,8 @@ pub fn project_projection_to_durable_runs(
             .filter(|q| q.turn_id.as_str() == turn_id)
             .map(|q| (**q).clone())
             .collect::<Vec<_>>();
-        let is_running = projection.running_turn_id.as_deref() == Some(turn_id)
-            || turn.status == "running";
+        let is_running =
+            projection.running_turn_id.as_deref() == Some(turn_id) || turn.status == "running";
         let state = if has_pending_approval {
             DurableRunState::WaitingApproval
         } else if !questions.is_empty() || is_running {
@@ -1435,9 +1435,7 @@ pub fn build_runtime_host_agent_executor(
 
 /// Phase 1 Window-process factory constructing a [`HostAgentExecutor`] backed
 /// by the Window process's single shared [`AgentHostHandle`].
-pub fn build_window_host_agent_executor(
-    handle: AgentHostHandle,
-) -> Arc<dyn HostAgentExecutor> {
+pub fn build_window_host_agent_executor(handle: AgentHostHandle) -> Arc<dyn HostAgentExecutor> {
     let driver = Arc::new(AgentHostRuntimeDriver::with_handle(handle));
     Arc::new(RuntimeHostAgentExecutor::new(driver))
 }

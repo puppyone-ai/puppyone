@@ -33,8 +33,7 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
         let (guest, guest_frames) = create_sender(999);
         let root = "/workspace/shared";
 
-        h.service
-            .register_remote_guest(999, vec![root.to_owned()]);
+        h.service.register_remote_guest(999, vec![root.to_owned()]);
 
         let created = h
             .service
@@ -91,7 +90,11 @@ fn remote_guest_can_subscribe_submit_approve_answer_and_stop_owners_shared_sessi
         );
         assert!(
             h.service
-                .replay(&guest, &json!({"sessionId": sid, "afterSequence": 0}), Some(root))
+                .replay(
+                    &guest,
+                    &json!({"sessionId": sid, "afterSequence": 0}),
+                    Some(root)
+                )
                 .is_ok()
         );
 
@@ -275,8 +278,7 @@ fn duplicate_approval_from_owner_and_guest_executes_strictly_once() {
         let (owner, _) = create_sender(900);
         let (guest, _) = create_sender(999);
         let root = "/workspace/shared";
-        h.service
-            .register_remote_guest(999, vec![root.to_owned()]);
+        h.service.register_remote_guest(999, vec![root.to_owned()]);
 
         let created = h
             .service
@@ -389,7 +391,11 @@ fn duplicate_approval_from_owner_and_guest_executes_strictly_once() {
             "unexpected post-resolution error: {}",
             third_err.message
         );
-        assert_eq!(*calls.borrow(), 1, "adapter.resolve_approval must run strictly once");
+        assert_eq!(
+            *calls.borrow(),
+            1,
+            "adapter.resolve_approval must run strictly once"
+        );
         h.service.close_all().await.unwrap();
     });
 }
@@ -430,7 +436,11 @@ fn non_shared_folder_home_dir_and_ordinary_second_window_are_rejected() {
             .to_owned();
         let collision_sid = h
             .service
-            .create_session(&owner, &json!({"runtimeId": "codex"}), prefix_collision_root)
+            .create_session(
+                &owner,
+                &json!({"runtimeId": "codex"}),
+                prefix_collision_root,
+            )
             .await
             .unwrap()["session"]["id"]
             .as_str()
@@ -512,8 +522,7 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
         let (remote_proxy, proxy_frames) = create_sender(999);
         let root = "/workspace/shared";
 
-        h.service
-            .register_remote_guest(999, vec![root.to_owned()]);
+        h.service.register_remote_guest(999, vec![root.to_owned()]);
 
         // Remote proxy creates a session -> owner_id == 999, marked sandboxed,
         // and adapter receives `sandbox_folder_root == Some(root)`.
@@ -603,11 +612,7 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
         // Remote proxy's session is still alive and receives events!
         local_frames.borrow_mut().clear();
         proxy_frames.borrow_mut().clear();
-        h.adapter(0).emitter()(native(
-            "turn.completed",
-            "turn-sym",
-            json!({}),
-        ));
+        h.adapter(0).emitter()(native("turn.completed", "turn-sym", json!({})));
         settle().await;
         assert!(local_frames.borrow().is_empty());
         assert!(!proxy_frames.borrow().is_empty());
@@ -631,7 +636,8 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
         let (owner, _) = create_sender(404);
         let root = "/workspace/shared-status";
 
-        let observed: Rc<RefCell<Vec<SessionStatusObservation>>> = Rc::new(RefCell::new(Vec::new()));
+        let observed: Rc<RefCell<Vec<SessionStatusObservation>>> =
+            Rc::new(RefCell::new(Vec::new()));
         let observed_ref = observed.clone();
         h.service.on_session_status(Rc::new(move |obs| {
             observed_ref.borrow_mut().push(obs);
@@ -663,12 +669,9 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
             .await
             .unwrap();
         settle().await;
-        assert!(
-            observed
-                .borrow()
-                .iter()
-                .any(|o| o.session_id == sid && o.state == HostSessionState::Running && o.owner_window_id == 404)
-        );
+        assert!(observed.borrow().iter().any(|o| o.session_id == sid
+            && o.state == HostSessionState::Running
+            && o.owner_window_id == 404));
 
         // 3. Approval requested -> NeedsApproval, reflected in snapshot.
         h.adapter(0).emitter()(native(
@@ -794,8 +797,7 @@ fn a_conversation_started_for_another_computer_reopens_sandboxed_for_everyone() 
         let (local_ui, _local_frames) = create_sender(900);
         let (remote_proxy, _proxy_frames) = create_sender(999);
         let root = "/workspace/shared";
-        h.service
-            .register_remote_guest(999, vec![root.to_owned()]);
+        h.service.register_remote_guest(999, vec![root.to_owned()]);
 
         let created = h
             .service
@@ -811,10 +813,7 @@ fn a_conversation_started_for_another_computer_reopens_sandboxed_for_everyone() 
         h.adapter(0)
             .exit(json!({"expected": false, "diagnostics": "restart"}));
         settle().await;
-        h.service
-            .close_sessions_for_window(999)
-            .await
-            .unwrap();
+        h.service.close_sessions_for_window(999).await.unwrap();
         settle().await;
         assert!(
             h.persistence

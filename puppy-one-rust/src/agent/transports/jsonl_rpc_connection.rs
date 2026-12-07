@@ -149,9 +149,7 @@ pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentRes
                 .unwrap_or_else(|| std::env::vars().collect()),
         );
         for (key, value) in &prepared.env {
-            if key == "SSL_CERT_FILE"
-                && !merged_env.iter().any(|(existing, _)| existing == key)
-            {
+            if key == "SSL_CERT_FILE" && !merged_env.iter().any(|(existing, _)| existing == key) {
                 merged_env.push((key.clone(), value.clone()));
             }
         }
@@ -210,7 +208,10 @@ pub fn sandboxed_agent_environment(
             EXACT_ENVIRONMENT_KEYS.contains(&key.as_str())
                 || provider_key(key)
                 || NODE.contains(&key.as_str())
-                || SHARED.iter().chain(own).any(|prefix| key.starts_with(prefix))
+                || SHARED
+                    .iter()
+                    .chain(own)
+                    .any(|prefix| key.starts_with(prefix))
         })
         .collect()
 }

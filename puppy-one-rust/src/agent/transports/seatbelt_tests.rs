@@ -41,7 +41,9 @@ fn a_sandboxed_agent_stays_in_the_shared_folder() {
         let (code, _, _) = inside.exit.await;
         assert_eq!(code, Some(0));
         assert_eq!(
-            std::fs::read_to_string(root.join("inside.txt")).unwrap().trim(),
+            std::fs::read_to_string(root.join("inside.txt"))
+                .unwrap()
+                .trim(),
             "ok"
         );
         assert!(!stdout.trim().is_empty(), "SSL_CERT_FILE is set on macOS");

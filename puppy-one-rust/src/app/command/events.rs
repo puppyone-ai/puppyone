@@ -840,12 +840,7 @@ impl Shell {
                         folder_id,
                         ..
                     } => {
-                        self.sync_remote_workspace_silently(
-                            device_id,
-                            Some(folder_id),
-                            window,
-                            cx,
-                        );
+                        self.sync_remote_workspace_silently(device_id, Some(folder_id), window, cx);
                     }
                 }
                 self.sync_dialog_status(cx);
@@ -1029,9 +1024,7 @@ impl Shell {
         let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
         let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let link = crate::features::hosts::host_link(cx);
-        let own_device = account
-            .as_deref()
-            .and_then(|a| link.read(cx).device_for(a));
+        let own_device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
         let catalog = crate::features::hosts::global(cx);
         catalog.update(cx, |c, cx| {
             if !c.is_fixture() && c.this_device != own_device {

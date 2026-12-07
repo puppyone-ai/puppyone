@@ -1114,15 +1114,14 @@ impl HostAgentSessionService {
                 notify_signal(&self.signal);
                 Ok(run)
             }
-            SessionControlAction::AnswerQuestion { request_id, answer } => {
-                self.resolve_question_run(
+            SessionControlAction::AnswerQuestion { request_id, answer } => self
+                .resolve_question_run(
                     folder_id,
                     folder_root,
                     run_id,
                     &request_id,
                     vec![vec![answer]],
-                )
-            }
+                ),
             SessionControlAction::ResolveQuestion {
                 request_id,
                 answers,

@@ -219,9 +219,12 @@ impl Cloud for BrokerCloud {
             query: vec![],
             body: Some(json!({ "public_key": public_key })),
         };
-        let result = self
-            .broker
-            .request_scoped_with_headers(&self.binding, &request, &headers, &self.cancel);
+        let result = self.broker.request_scoped_with_headers(
+            &self.binding,
+            &request,
+            &headers,
+            &self.cancel,
+        );
         if let Err(ref err) = result {
             super::status_client::note_caller_refusal(&self.binding, err);
         }
@@ -260,9 +263,9 @@ impl Cloud for BrokerCloud {
             &self.cancel,
         )
         .map_err(|e| auth_failure(&e))?;
-        let result = self
-            .broker
-            .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
+        let result =
+            self.broker
+                .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
             super::status_client::note_caller_refusal(&self.binding, err);
         }

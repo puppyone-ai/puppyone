@@ -64,8 +64,8 @@ pub fn create_claude_runtime_definition(
             if let Some(root) = options.sandbox_folder_root.clone() {
                 let spawner = sandboxed_agent_spawner("claude", root)?;
                 let logger_for_stderr = logger.clone();
-                claude.spawn_claude_code_process = Some(Rc::new(create_claude_spawn(
-                    ClaudeSpawnOptions {
+                claude.spawn_claude_code_process =
+                    Some(Rc::new(create_claude_spawn(ClaudeSpawnOptions {
                         spawn: Some(spawner),
                         on_stderr: Some(Rc::new(move |data: &str| {
                             let diagnostic = redact_secret_text(data);
@@ -79,8 +79,7 @@ pub fn create_claude_runtime_definition(
                             }
                         })),
                         ..Default::default()
-                    },
-                )) as Rc<dyn SpawnClaudeCodeProcess>);
+                    })) as Rc<dyn SpawnClaudeCodeProcess>);
             }
             factory(claude)
         }),

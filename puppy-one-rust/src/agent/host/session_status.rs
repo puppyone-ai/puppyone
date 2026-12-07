@@ -98,7 +98,7 @@ pub fn derive_session_state(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use serde_json::json;
 

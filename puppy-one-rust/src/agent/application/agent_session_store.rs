@@ -179,7 +179,11 @@ impl AgentSessionStore {
                 let rev = if rev == 0 && seq > 0 { 1 } else { rev };
                 let occurred_at = {
                     let updated = session.updated_at();
-                    if updated.is_empty() { now.clone() } else { updated }
+                    if updated.is_empty() {
+                        now.clone()
+                    } else {
+                        updated
+                    }
                 };
                 out.push(SessionStatusObservation {
                     session_id: session.id(),
@@ -224,11 +228,9 @@ impl AgentSessionStore {
                 return;
             };
             let terminal = session.terminal_state();
-            let Some(derived) = derive_session_state(
-                &commit.control,
-                Some(terminal.as_str()),
-                commit.sequence,
-            ) else {
+            let Some(derived) =
+                derive_session_state(&commit.control, Some(terminal.as_str()), commit.sequence)
+            else {
                 return;
             };
             let sid = session.id();
@@ -341,10 +343,7 @@ impl AgentSessionStore {
 
     /// Returns `true` when `window_id` is registered as a remote proxy guest.
     pub fn is_remote_guest(&self, window_id: u64) -> bool {
-        self.state
-            .borrow()
-            .remote_guests
-            .contains_key(&window_id)
+        self.state.borrow().remote_guests.contains_key(&window_id)
     }
 
     /// Owner + Guest access policy (Phase 1):

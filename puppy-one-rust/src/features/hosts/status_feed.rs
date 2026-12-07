@@ -82,11 +82,7 @@ impl HostStatusFeed {
         muted
     }
 
-    pub fn set_active_session(
-        &mut self,
-        active: Option<(String, String)>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_active_session(&mut self, active: Option<(String, String)>, cx: &mut Context<Self>) {
         self.store.set_active_session(active);
         cx.notify();
     }
@@ -99,12 +95,7 @@ impl HostStatusFeed {
     /// Ensures the SSE stream + reconciliation loop is running for the signed-in
     /// account while `enabled` is true. Stops and clears state on sign-out or
     /// when `host_devices_enabled` is turned off.
-    pub fn ensure(
-        &mut self,
-        enabled: bool,
-        own_device: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn ensure(&mut self, enabled: bool, own_device: Option<String>, cx: &mut Context<Self>) {
         self.own_device = own_device;
         let Some((broker, binding)) =
             crate::features::cloud::account::broker_and_binding(cx).filter(|_| enabled)
@@ -142,10 +133,7 @@ impl HostStatusFeed {
         let (tx, rx) = async_channel::unbounded::<FeedMessage>();
         cx.spawn(async move |this, cx| {
             while let Ok(msg) = rx.recv().await {
-                if this
-                    .update(cx, |s, cx| s.handle_message(msg, cx))
-                    .is_err()
-                {
+                if this.update(cx, |s, cx| s.handle_message(msg, cx)).is_err() {
                     break;
                 }
             }
@@ -178,10 +166,8 @@ impl HostStatusFeed {
                             if let Ok(devices) =
                                 fetch_statuses(&broker_rec, &binding_rec, &cancel_rec)
                             {
-                                let _ = tx_conn.try_send(FeedMessage::Reconciled {
-                                    epoch,
-                                    devices,
-                                });
+                                let _ =
+                                    tx_conn.try_send(FeedMessage::Reconciled { epoch, devices });
                             }
                         },
                         move |event| {

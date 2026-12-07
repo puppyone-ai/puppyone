@@ -353,8 +353,7 @@ impl HostLink {
                 result.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
             {
                 s.read_status(since, status);
-                super::window_bridge::shared_agent_scope(cx)
-                    .sync_from_status(s.status.as_ref());
+                super::window_bridge::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
             }
         });
     }

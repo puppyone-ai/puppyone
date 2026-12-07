@@ -196,7 +196,8 @@ pub async fn serve_window_bridge(
         tokio::spawn(async move {
             let mut raw = Vec::new();
             let mut reader = BufReader::new(&mut stream);
-            let read = tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut raw)).await;
+            let read =
+                tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut raw)).await;
             let rest = reader.buffer().to_vec();
             drop(reader);
             if !matches!(read, Ok(Ok(n)) if n > 0 && n <= MAX_HELLO_BYTES) {
@@ -275,8 +276,8 @@ async fn connect_bridge(
     capabilities: &[Capability],
 ) -> Result<(local_ipc::Stream, Vec<u8>), BridgeConnectError> {
     let (socket, token_file) = paths(dir);
-    let token = std::fs::read_to_string(&token_file)
-        .map_err(|_| BridgeConnectError::AppNotRunning)?;
+    let token =
+        std::fs::read_to_string(&token_file).map_err(|_| BridgeConnectError::AppNotRunning)?;
     let token = token.trim().to_owned();
     if token.is_empty() {
         return Err(BridgeConnectError::AppNotRunning);
