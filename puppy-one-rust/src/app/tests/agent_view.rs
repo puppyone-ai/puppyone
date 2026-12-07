@@ -4585,6 +4585,77 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
     });
 }
 
+/// The sidebar's design language (`ade-sidebar-redesign/language.html`): one
+/// piece of information in one place. Grouped by computer, a row leads with
+/// its status and names its Agent only when it is not the computer's usual
+/// one, which the heading names once; on one chosen computer (Grid) the Agent
+/// leads every row and the header below the icon-only tiles names the computer.
+#[gpui::test]
+fn sidebar_rows_say_each_thing_once_in_one_place(cx: &mut TestAppContext) {
+    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::features::settings::{LeftSidebarLayout, Page};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let (usual, unusual) = sessions.update(cx, |s, cx| {
+        let usual = s.add_saved_session_for_test("Usual task", None);
+        s.add_saved_session_for_test("Second usual task", None);
+        let unusual = s.add_saved_session_for_test("Claude task", None);
+        s.set_runtime_for_test(&unusual, Runtime::Claude);
+        cx.notify();
+        (usual, unusual)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+
+    // Grouped by computer (Default): status lane first, usual Agent on the heading.
+    assert!(cx.debug_bounds("agent-sidebar-machine-agent-local").is_some());
+    assert!(cx.debug_bounds(leak(format!("agent-sidebar-status-lane-{usual}"))).is_some());
+    assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{usual}"))).is_none());
+    assert!(cx.debug_bounds(leak(format!("agent-sidebar-row-agent-{usual}"))).is_none());
+    let lane = cx
+        .debug_bounds(leak(format!("agent-sidebar-status-lane-{unusual}")))
+        .expect("status lane");
+    let agent = cx
+        .debug_bounds(leak(format!("agent-sidebar-row-agent-{unusual}")))
+        .expect("an unusual Agent is named at the row's end");
+    assert!(agent.left() > lane.right() + px(40.), "lane {lane:?}, agent {agent:?}");
+
+    // One chosen computer (Grid): the Agent leads every row; the computer is
+    // named in the header below the tiles.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let seg = cx
+        .debug_bounds("experimental-left-sidebar-layout-computer-grid")
+        .expect("grid layout button");
+    cx.simulate_click(seg.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::ComputerGrid
+        );
+    });
+    assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{usual}"))).is_some());
+    assert!(cx.debug_bounds(leak(format!("agent-sidebar-status-lane-{usual}"))).is_none());
+    assert!(cx.debug_bounds("agent-sidebar-machine-agent-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-grid-machine-local").is_some());
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-header-title").is_some(),
+        "the chosen computer is named once, in the header below the icon-only tiles"
+    );
+}
+
 /// Experimental left-sidebar layout routing (`LeftSidebarLayout`): switches
 /// live via Settings → Experimental Features → Left Sidebar Features across
 /// `Default` (existing tree with vertical guides), `ComputerRail` (Scheme H),
@@ -4673,17 +4744,18 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
     assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_none());
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_some());
-    // Computer logo (20px avatar slot centered on 16px ComputerMark) and Provider
-    // logo (16px card_mark) align on the exact same vertical column axis.
+    // Grouped by computer, a row leads with its status lane, on the same
+    // vertical axis as the computer logo (20px avatar slot centered on the
+    // 16px ComputerMark); the Agent is named once on the heading.
     let machine_mark = cx
         .debug_bounds("agent-sidebar-machine-mark-section-local")
         .expect("This Mac computer mark slot in MachineSections");
-    let card_mark = cx
-        .debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[3])))
-        .expect("Provider logo in MachineSections");
+    let status_lane = cx
+        .debug_bounds(leak(format!("agent-sidebar-status-lane-{}", cards[3])))
+        .expect("status lane in MachineSections");
     assert!(
-        (machine_mark.center().x - card_mark.center().x).abs() < px(0.5),
-        "computer logo and provider logo centers align in MachineSections: machine={machine_mark:?}, card={card_mark:?}"
+        (machine_mark.center().x - status_lane.center().x).abs() < px(0.5),
+        "computer logo and status lane centers align in MachineSections: machine={machine_mark:?}, lane={status_lane:?}"
     );
     // In MachineSections (with computer logo shown), the computer logo slot IS
     // the expand/collapse toggle (no separate right-side chevron): clicking it
@@ -4751,12 +4823,17 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
             .is_some(),
         "TwoLine renders two-line card rows"
     );
-    let logo_bounds = cx
-        .debug_bounds(leak(format!(
+    // Grouped by computer, the usual Agent is named once on the heading, so a
+    // row of that Agent carries no logo on line 2.
+    assert!(
+        cx.debug_bounds(leak(format!(
             "agent-sidebar-two-line-provider-logo-{}",
             cards[3]
         )))
-        .expect("TwoLine renders the provider logo on the left of line 2");
+        .is_none(),
+        "TwoLine names only an unusual Agent on line 2"
+    );
+    assert!(cx.debug_bounds("agent-sidebar-machine-agent-section-local").is_some());
     let dot_bounds = cx
         .debug_bounds(leak(format!("agent-sidebar-two-line-dot-{}", cards[3])))
         .expect("TwoLine renders the leading dot slot aligned under the computer logo");
@@ -4779,13 +4856,8 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
         .debug_bounds(leak(format!("agent-sidebar-two-line-time-{}", cards[3])))
         .expect("TwoLine renders the relative time / date at the start of line 2");
     assert!(
-        time_bounds.right() < logo_bounds.left()
-            && logo_bounds.left() - time_bounds.right() <= px(10.),
-        "relative time/date sits on the left with icon-only provider logo tightly right next to it: time={time_bounds:?}, logo={logo_bounds:?}"
-    );
-    assert!(
-        (logo_bounds.center().y - time_bounds.center().y).abs() < px(6.),
-        "provider logo and relative time/date sit on the same second line: logo={logo_bounds:?}, time={time_bounds:?}"
+        time_bounds.left() > dot_bounds.right(),
+        "line 2 starts after the status lane: time={time_bounds:?}, lane={dot_bounds:?}"
     );
     assert!(
         cx.debug_bounds(leak(format!(

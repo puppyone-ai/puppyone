@@ -269,6 +269,23 @@ impl AgentSidebar {
         )
     }
 
+    /// An open computer heading names the Agent its cards usually run, once,
+    /// so the rows below only mark the exceptions.
+    fn usual_agent_mark(&self, machine: &Machine, key: &str, t: &Theme) -> Option<AnyElement> {
+        let agent = self.machine_descriptor(machine)?.usual_agent.clone()?;
+        let selector = format!("agent-sidebar-machine-agent-{key}");
+        Some(
+            div()
+                .debug_selector(move || selector.clone())
+                .child(super::card_mark::inline_agent_glyph(
+                    Some(&agent),
+                    ROW_AGENT_GLYPH,
+                    t,
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// A folded heading's inline count, quiet and tucked right beside its title.
     fn count(count: usize, selector: Option<String>, t: &Theme) -> Option<AnyElement> {
         (count > 0).then(|| {
@@ -1001,9 +1018,13 @@ impl AgentSidebar {
                 t,
             )
         });
-        let trailing: Vec<AnyElement> = folded
-            .map(|sum| Self::folded_status_marks(sum, &format!("machine-{key}"), t))
-            .unwrap_or_default();
+        let trailing: Vec<AnyElement> = match folded {
+            Some(sum) => Self::folded_status_marks(sum, &format!("machine-{key}"), t),
+            None => self
+                .usual_agent_mark(&Machine::Local, key, t)
+                .into_iter()
+                .collect(),
+        };
         let new_chat = div()
             .when(!pinned, |d| {
                 d.debug_selector(|| "agent-sidebar-new-chat-local".into())
@@ -1119,6 +1140,8 @@ impl AgentSidebar {
                 &format!("machine-{key}"),
                 t,
             ));
+        } else {
+            trailing.extend(self.usual_agent_mark(&machine, &key, t));
         }
         let new_chat_id = entry.id.clone();
         let new_chat_selector = format!("agent-sidebar-cloud-new-{}", entry.id);
@@ -1296,6 +1319,8 @@ impl AgentSidebar {
                 &format!("section-{key}"),
                 t,
             ));
+        } else {
+            trailing.extend(self.usual_agent_mark(&machine, &key, t));
         }
 
         let new_machine = machine.clone();

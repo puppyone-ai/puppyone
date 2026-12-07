@@ -3,15 +3,19 @@
 //! All presentation styles share the exact same interaction contract
 //! (selection, click-to-show, right-click context menu, drag-and-drop,
 //! spring-load feedback, inline rename, teammate owner avatar, private-task
-//! lock icon, and hover `...` menu button) and reuse existing Agent brand
-//! marks (`card_mark`), status marks (`SidebarStatusMark`), and theme tokens
-//! unchanged:
-//! - [`CardRowStyle::Standard`]: existing single-line row (`Default`, `MachineSections`, and single-line `ComputerRail`).
-//! - [`CardRowStyle::TwoLine`]: two-line view row (`TwoLine` & two-line `ComputerRail`) — subtle tiny
-//!   leading dot + title on line 1; left-aligned relative time / date tightly
-//!   followed by icon-only provider logo(s) on line 2.
+//! lock icon, and hover `...` menu button). Every row follows the sidebar's
+//! design language (`ade-sidebar-redesign/language.html`): one piece of
+//! information in one place, drawn one way.
+//! - [`CardRowStyle::Standard`] grouped by computer (`Default`,
+//!   `MachineSections`): status in the leading lane, the Agent only when it is
+//!   not the computer's usual one (or the split mark of a multi-session card)
+//!   at the end.
+//! - [`CardRowStyle::Standard`] on one chosen computer (`ComputerGrid`,
+//!   `ComputerRail`): the Agent leads every row, status at the end.
+//! - [`CardRowStyle::TwoLine`]: status lane + title on line 1; time, then the
+//!   Agent and the status words that need the person on line 2.
 use super::layout::{CardRowStyle, two_line_row_height};
-use super::model::{CardPresentation, format_compact_time};
+use super::model::{CardPresentation, MachineDescriptor, format_compact_time};
 use super::*;
 
 impl AgentSidebar {
@@ -94,35 +98,72 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_card_mark;
-        let leading_mark = card_mark::render_card_mark(
-            s,
-            card,
-            card_mark_style,
-            info.shown,
-            row_group,
-            ghost,
-            t,
-            cx,
-        );
+        let status_id = if ghost {
+            format!("ghost-{id}")
+        } else {
+            id.clone()
+        };
+        let status_leads = self.status_leads();
         let align_to_machine = matches!(
             self.layout.mode,
             crate::features::settings::LeftSidebarLayout::MachineSections
                 | crate::features::settings::LeftSidebarLayout::ComputerGrid
         );
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
+        // Grouped by computer, a multi-session card's split mark or an unusual
+        // Agent moves to the row's end; on one chosen computer the Agent leads.
+        let card_mark_el = |selector: String| {
+            div()
+                .when(!ghost, |d| d.debug_selector(move || selector.clone()))
+                .child(card_mark::render_card_mark(
+                    s,
+                    card,
+                    card_mark_style,
+                    info.shown,
+                    row_group.clone(),
+                    ghost,
+                    t,
+                    cx,
+                ))
+        };
+        let leading = if status_leads {
+            let lane_selector = format!("agent-sidebar-status-lane-{id}");
+            div()
+                .mr(px(3.))
+                .size(px(ROW_MARK))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!ghost, |d| d.debug_selector(move || lane_selector.clone()))
+                .when_some(info.mark, |d, mark| {
+                    d.child(Self::status_mark(mark, &status_id, STATUS_MARK))
+                })
+        } else {
+            card_mark_el(leading_selector.clone()).mr(px(3.))
+        };
+        let trailing_agent = status_leads
+            .then(|| {
+                if card.sessions.len() > 1 {
+                    Some(card_mark_el(leading_selector.clone()).into_any_element())
+                } else {
+                    self.machine_descriptor(&card.machine)
+                        .is_some_and(|d| d.is_agent_exception(info))
+                        .then(|| {
+                            let agent_selector = format!("agent-sidebar-row-agent-{id}");
+                            card_mark::agent_glyphs(&info.agent_icon_keys, ROW_AGENT_GLYPH, t)
+                                .when(!ghost, |d| d.debug_selector(move || agent_selector.clone()))
+                                .into_any_element()
+                        })
+                }
+            })
+            .flatten();
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
             .selected(info.shown)
             .open(menu_open)
-            .leading(
-                div()
-                    .mr(px(3.))
-                    .when(!ghost, |d| {
-                        d.debug_selector(move || leading_selector.clone())
-                    })
-                    .child(leading_mark),
-            )
+            .leading(leading)
             .text_color(if info.draft {
                 t.subtle
             } else if info.shown || menu_open || info.unread {
@@ -184,12 +225,10 @@ impl AgentSidebar {
         if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
             row = row.child(owner_el);
         }
-        if let Some(mark) = info.mark {
-            let status_id = if ghost {
-                format!("ghost-{id}")
-            } else {
-                id.clone()
-            };
+        if let Some(agent) = trailing_agent {
+            row = row.child(div().flex_shrink_0().flex().items_center().child(agent));
+        }
+        if let Some(mark) = info.mark.filter(|_| !status_leads) {
             row = row.child(
                 div()
                     .flex_shrink_0()
@@ -198,7 +237,7 @@ impl AgentSidebar {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Self::status_mark(mark, &status_id, 16.)),
+                    .child(Self::status_mark(mark, &status_id, STATUS_MARK)),
             );
         }
         if !info.draft && !ghost {
@@ -251,7 +290,7 @@ impl AgentSidebar {
 
         let in_rail = self.layout.mode == crate::features::settings::LeftSidebarLayout::ComputerRail;
         let compact_two_line = self.hide_computer_logo(cx) || in_rail;
-        let leading = Self::two_line_leading_dot(&id, info.mark, compact_two_line, ghost, t);
+        let leading = Self::two_line_leading_dot(&id, info.mark, compact_two_line, ghost);
 
         let title_el: AnyElement = match renaming {
             Some(input) => div()
@@ -273,26 +312,13 @@ impl AgentSidebar {
                 .into_any_element(),
         };
 
-        let meta_line = Self::two_line_meta_line(&id, info, subtitle, ghost, t);
+        let show_agents = !self.status_leads()
+            || self
+                .machine_descriptor(&card.machine)
+                .is_some_and(|d| d.is_agent_exception(info));
+        let meta_line = Self::two_line_meta_line(&id, info, subtitle, show_agents, ghost, t);
 
         let has_more = !info.draft && !ghost;
-        let line1_unread: Option<AnyElement> = (info.mark == Some(Mark::Unread)).then(|| {
-            let unread_sel = format!("agent-sidebar-two-line-unread-{id}");
-            div()
-                .when(!ghost, |d| {
-                    d.debug_selector(move || unread_sel.clone())
-                })
-                .flex_shrink_0()
-                .when(has_more && !menu_open, |d| {
-                    d.group_hover(row_group.clone(), |s| s.invisible())
-                })
-                .when(has_more && menu_open, |d| d.invisible())
-                .size(px(6.))
-                .rounded_full()
-                .bg(t.accent)
-                .into_any_element()
-        });
-
         let two_line_pl = if in_rail {
             metric::SIDEBAR_ROW_CONTENT_LEFT
         } else if compact_two_line {
@@ -342,8 +368,7 @@ impl AgentSidebar {
                             .line_height(px(theme::ty().left.line_height))
                             .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(title_el)
-                            .children(Self::teammate_owner_element(&id, info, ghost))
-                            .children(line1_unread),
+                            .children(Self::teammate_owner_element(&id, info, ghost)),
                     )
                     .child(meta_line),
             )
@@ -417,28 +442,34 @@ impl AgentSidebar {
             .into_any_element()
     }
 
+    /// Line 1's leading lane: the row's status mark, the same one every
+    /// sidebar row uses, or nothing when the card needs no attention.
     fn two_line_leading_dot(
         card_id: &str,
         mark: Option<Mark>,
         compact: bool,
         ghost: bool,
-        t: &Theme,
     ) -> AnyElement {
-        // Idle and unread rows stay visually clean (no bullet dot); only active
-        // attention states draw a crisp 6px status dot on the leading icon axis.
-        let active_dot = match mark {
-            Some(Mark::Running) => Some(theme::sidebar_status_running(t.dark)),
-            Some(Mark::Waiting) => Some(t.accent),
-            Some(Mark::Failed) => Some(t.danger),
-            Some(Mark::Unread) | None => None,
-        };
         let slot_w = if compact {
             TWO_LINE_COMPACT_DOT_SLOT
         } else {
             AVATAR
         };
+        let mark_size = if compact {
+            TWO_LINE_COMPACT_DOT_SLOT
+        } else {
+            STATUS_MARK
+        };
         let dot_selector = format!("agent-sidebar-two-line-dot-{card_id}");
-        let active_selector = format!("agent-sidebar-two-line-active-dot-{card_id}");
+        let mark_selector = match mark {
+            Some(Mark::Unread) => format!("agent-sidebar-two-line-unread-{card_id}"),
+            _ => format!("agent-sidebar-two-line-active-dot-{card_id}"),
+        };
+        let status_id = if ghost {
+            format!("ghost-{card_id}")
+        } else {
+            card_id.to_owned()
+        };
         div()
             .w(px(slot_w))
             .h(px(theme::ty().left.line_height))
@@ -449,15 +480,11 @@ impl AgentSidebar {
             .when(!ghost, |d| {
                 d.debug_selector(move || dot_selector.clone())
             })
-            .when_some(active_dot, |d, color| {
+            .when_some(mark, |d, mark| {
                 d.child(
                     div()
-                        .when(!ghost, |dot| {
-                            dot.debug_selector(move || active_selector.clone())
-                        })
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(color),
+                        .when(!ghost, |m| m.debug_selector(move || mark_selector.clone()))
+                        .child(Self::status_mark(mark, &status_id, mark_size)),
                 )
             })
             .into_any_element()
@@ -467,6 +494,7 @@ impl AgentSidebar {
         card_id: &str,
         info: &CardPresentation,
         subtitle: Option<&SharedString>,
+        show_agents: bool,
         ghost: bool,
         t: &Theme,
     ) -> AnyElement {
@@ -500,9 +528,9 @@ impl AgentSidebar {
             has_prev = true;
         }
 
-        // 2. Icon-only provider/Agent logo(s), left-aligned tightly to the right
-        // of the relative time / date (no provider name text).
-        if !info.agent_icon_keys.is_empty() {
+        // 2. Icon-only provider/Agent logo(s) after the time: always on one
+        // chosen computer, only the unusual ones when grouped by computer.
+        if show_agents && !info.agent_icon_keys.is_empty() {
             let logo_selector = format!("agent-sidebar-two-line-provider-logo-{card_id}");
             let mut logos = h_flex()
                 .flex_shrink_0()
@@ -518,14 +546,18 @@ impl AgentSidebar {
             has_prev = true;
         }
 
-        // 3. Optional active status (Working / Needs approval / Failed).
+        // 3. Optional active status words; only the two that need the person
+        // carry colour (Needs approval amber, Failed red).
         let status_label = match info.mark {
-            Some(Mark::Running) => Some((
-                tr("puppytwo.sidebar.statusRunning"),
-                theme::sidebar_status_running(t.dark),
+            Some(Mark::Running) => Some((tr("puppytwo.sidebar.statusRunning"), t.subtle)),
+            Some(Mark::Waiting) => Some((
+                tr("puppytwo.sidebar.statusWaiting"),
+                theme::sidebar_status_waiting(t.dark),
             )),
-            Some(Mark::Waiting) => Some((tr("puppytwo.sidebar.statusWaiting"), t.accent)),
-            Some(Mark::Failed) => Some((tr("puppytwo.sidebar.statusFailed"), t.danger)),
+            Some(Mark::Failed) => Some((
+                tr("puppytwo.sidebar.statusFailed"),
+                theme::sidebar_status_failed(t.dark),
+            )),
             Some(Mark::Unread) | None => None,
         };
         if let Some((text, color)) = status_label {
@@ -561,6 +593,22 @@ impl AgentSidebar {
         }
 
         line.into_any_element()
+    }
+
+    /// Whether rows lead with their status (grouped by computer) rather than
+    /// their Agent (one chosen computer).
+    pub(super) fn status_leads(&self) -> bool {
+        matches!(
+            self.layout.mode,
+            crate::features::settings::LeftSidebarLayout::Default
+                | crate::features::settings::LeftSidebarLayout::MachineSections
+                | crate::features::settings::LeftSidebarLayout::TwoLine
+        )
+    }
+
+    /// The resolved computer `machine` names, from the cached layout.
+    pub(super) fn machine_descriptor(&self, machine: &Machine) -> Option<&MachineDescriptor> {
+        self.layout.rail_machines.iter().find(|d| &d.machine == machine)
     }
 
     fn locked_title_element(

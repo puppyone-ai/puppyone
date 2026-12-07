@@ -1873,6 +1873,26 @@ impl Sessions {
         self.library.insert_first(card);
         id
     }
+    /// Re-saves card `card_id`'s sessions as chats of `runtime`.
+    pub(in crate::app) fn set_runtime_for_test(
+        &mut self,
+        card_id: &str,
+        runtime: crate::agent::connections::legacy_runtime_registry::Runtime,
+    ) {
+        if let Some(card) = self.library.card_mut(card_id) {
+            for session in &mut card.sessions {
+                if let Some(RetainedItem::Chat {
+                    runtime: saved,
+                    runtime_id,
+                    ..
+                }) = session.saved.as_mut()
+                {
+                    *saved = runtime;
+                    *runtime_id = Some(runtime.icon_key().into());
+                }
+            }
+        }
+    }
     pub(in crate::app) fn set_card_updated_at_for_test(&mut self, card_id: &str, ms: i64) {
         if let Some(card) = self.library.card_mut(card_id) {
             for session in &mut card.sessions {

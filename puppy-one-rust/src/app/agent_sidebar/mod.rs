@@ -141,6 +141,11 @@ const HEADING_GLYPH: f32 = 16.;
 /// A card's mark: its Agent's glyph alone, no tile, a step under the
 /// computer's avatar so the computer leads.
 const ROW_MARK: f32 = 16.;
+/// A status mark on a sidebar row, folded heading or computer tile slot.
+const STATUS_MARK: f32 = 16.;
+/// An Agent glyph at the end of a grouped row (the exceptions) and on a
+/// computer heading (its usual Agent).
+const ROW_AGENT_GLYPH: f32 = 13.;
 
 /// What a card's, Space's, or Computer's menu acts on.
 #[derive(Clone, Debug, PartialEq)]

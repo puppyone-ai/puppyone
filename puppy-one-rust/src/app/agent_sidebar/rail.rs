@@ -14,6 +14,8 @@ const RAIL_MARK_SIZE: f32 = 18.;
 /// directly on the shared `x = 30px` sidebar icon axis (`6` tiles per row at 256px).
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
+/// A status mark in a tile's or rail tile's corner, on a sidebar-coloured disc.
+const TILE_STATUS: f32 = 10.;
 
 impl AgentSidebar {
     /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
@@ -70,7 +72,7 @@ impl AgentSidebar {
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status_dot = Self::rail_status_dot(m, t);
+            let status = Self::tile_status(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(RAIL_MARK_SIZE)
@@ -87,7 +89,7 @@ impl AgentSidebar {
                 selected,
                 tip,
                 mark,
-                status_dot,
+                status.map(|mark| Self::tile_status_disc(mark, &format!("rail-{}", m.key), t)),
                 t,
             )
             .on_click(cx.listener(move |s, _, window, cx| {
@@ -188,7 +190,7 @@ impl AgentSidebar {
         selected: bool,
         tip: String,
         content: AnyElement,
-        status_dot: Option<Rgba>,
+        status: Option<AnyElement>,
         t: &Theme,
     ) -> Stateful<Div> {
         let id = id.into();
@@ -210,41 +212,47 @@ impl AgentSidebar {
             .tooltip(tooltip(tip))
             .child(content);
 
-        if let Some(dot) = status_dot {
-            tile = tile.child(
-                div()
-                    .absolute()
-                    .right(px(2.))
-                    .bottom(px(2.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(t.sidebar)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().size(px(4.5)).rounded_full().bg(dot)),
-            );
+        if let Some(status) = status {
+            tile = tile.child(div().absolute().right(px(0.)).bottom(px(0.)).child(status));
         }
         tile
     }
 
-    fn rail_status_dot(m: &MachineDescriptor, t: &Theme) -> Option<Rgba> {
+    /// The most pressing state among a computer's cards, for its tile's corner:
+    /// waiting before failed before running; finished work stays quiet.
+    fn tile_status(m: &MachineDescriptor) -> Option<Mark> {
         if m.summary.waiting > 0 {
-            Some(t.accent)
+            Some(Mark::Waiting)
         } else if m.summary.failed > 0 {
-            Some(t.danger)
+            Some(Mark::Failed)
         } else if m.summary.running > 0 {
-            Some(theme::sidebar_status_running(t.dark))
+            Some(Mark::Running)
         } else {
             None
         }
     }
 
+    /// The same status mark rows use, small on a sidebar-coloured disc.
+    fn tile_status_disc(mark: Mark, id: &str, t: &Theme) -> AnyElement {
+        div()
+            .size(px(TILE_STATUS + 2.))
+            .rounded_full()
+            .bg(t.sidebar)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Self::status_mark(mark, id, TILE_STATUS))
+            .into_any_element()
+    }
+
     /// Renders the top borderless square icon-only computer grid for
-    /// `LeftSidebarLayout::ComputerGrid` (Scheme I): transparent `32×32`
-    /// squares at rest (`18px` [`ComputerMark`] at 80% opacity, lifting to
-    /// 100% + hover/selected surface), top-right `6px` status dot with sidebar
-    /// cutout halo, and a matching quiet `+` tile at the end.
+    /// `LeftSidebarLayout::ComputerGrid` (C2 in
+    /// `ade-sidebar-redesign/language.html`): transparent `32×32` squares at
+    /// rest (`18px` [`ComputerMark`] at 80% opacity, lifting to 100% +
+    /// hover/selected surface) with no names — the chosen computer is named
+    /// once in the header below — a top-right status mark (the one rows use)
+    /// when one of its cards is waiting, failed or running, and a matching
+    /// quiet `+` tile at the end.
     pub(super) fn render_computer_grid(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let machines = &self.layout.rail_machines;
         let active_machine = self.effective_rail_machine(machines);
@@ -283,7 +291,8 @@ impl AgentSidebar {
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status_dot = Self::rail_status_dot(m, t);
+            let status = Self::tile_status(m)
+                .map(|mark| Self::tile_status_disc(mark, &format!("grid-{}", m.key), t));
             let hover_bg = if selected { t.selected } else { t.hover };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
@@ -336,20 +345,8 @@ impl AgentSidebar {
                         })
                         .child(mark),
                 )
-                .when_some(status_dot, |d, dot| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(1.))
-                            .right(px(1.))
-                            .size(px(10.))
-                            .rounded_full()
-                            .bg(t.sidebar)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().size(px(6.)).rounded_full().bg(dot)),
-                    )
+                .when_some(status, |d, status| {
+                    d.child(div().absolute().top(px(-1.)).right(px(-1.)).child(status))
                 })
                 .into_any_element()
         };

@@ -207,15 +207,14 @@ pub const fn sidebar_machine_mark(dark: bool) -> u32 {
 pub fn computer_mark_led() -> Rgba {
     rgb(0x8EF0A8)
 }
-/// Warm brand amber for the left sidebar's jumping-bars `Running` status icon
-/// (`ade-sidebar-status/v1.1.html` Scheme A), lifted slightly in dark mode to
-/// match `built-in-agent-dark.svg`.
-pub fn sidebar_status_running(dark: bool) -> Rgba {
-    if dark { rgb(0xF29D4B) } else { rgb(0xE8862A) }
+/// Amber of the left sidebar's `Waiting` dot: with [`sidebar_status_failed`]
+/// the only colour a sidebar row carries (`ade-sidebar-redesign/language.html`).
+pub fn sidebar_status_waiting(dark: bool) -> Rgba {
+    if dark { rgb(0xE2A538) } else { rgb(0xCF8A14) }
 }
-/// Foreground glyph ink (`?` / `!`) inside filled sidebar status badges.
-pub fn sidebar_status_badge_ink() -> Rgba {
-    rgb(0xffffff)
+/// Red of the left sidebar's `Failed` dot.
+pub fn sidebar_status_failed(dark: bool) -> Rgba {
+    if dark { rgb(0xE26464) } else { rgb(0xD24A44) }
 }
 fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
     let a = fg.a.clamp(0., 1.);
@@ -241,23 +240,11 @@ pub fn sidebar_nav_row_bg(selected: bool, hovered: bool, t: &Theme) -> Rgba {
     };
     composite_over(overlay, t.sidebar)
 }
-/// Brand cell tint for Scheme D's multi-session split minimap in the left
-/// sidebar (`ade-card-marks/v1.html`): Claude terracotta, Gemini blue, Codex
-/// medium neutral, terminal light neutral, plus quiet distinct tones for the
-/// remaining built-in runtimes.
-pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
-    match icon_key {
-        Some("claude") => rgb(0xD97757),
-        Some("gemini") => rgb(0x4E86F5),
-        Some("built-in-agent" | "puppyone-agent") => sidebar_status_running(t.dark),
-        Some("cursor") => rgb(0x6E78FF),
-        Some("opencode") => rgb(0x3DA672),
-        Some("pi") => rgb(0x9B6CE0),
-        Some("hermes") => rgb(0xC98A3D),
-        Some("workbuddy") => rgb(0x3B9BB8),
-        Some("codex") => alpha(t.text, 0.45),
-        _ => alpha(t.text, 0.22),
-    }
+/// Cell tint for Scheme D's multi-session split minimap in the left sidebar:
+/// one quiet neutral for every Agent, as sidebar logos are monochrome
+/// (`ade-sidebar-redesign/language.html`).
+pub fn sidebar_card_minimap_fill(t: &Theme) -> Rgba {
+    alpha(t.muted, 0.55)
 }
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {
