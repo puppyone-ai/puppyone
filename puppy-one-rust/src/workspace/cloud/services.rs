@@ -81,7 +81,9 @@ impl Error {
                 if s >= 500
                     || matches!(s, 408 | 429)
                     || reason.is_some_and(|r| {
-                        r.starts_with("personal_agent_") || r.starts_with("workbench_")
+                        r.starts_with("personal_agent_")
+                            || r.starts_with("workbench_")
+                            || r.starts_with("chat_app_")
                     }) =>
             {
                 let stage = diag.stage.map(|st| st.as_str());

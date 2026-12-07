@@ -15,6 +15,8 @@ struct ChatServer {
     connections: Vec<Value>,
     link_state: String,
     link_connection: Option<Value>,
+    /// Slack: a workspace's channels to pick from.
+    channels: Option<Value>,
     writes: Vec<(String, String, Value)>,
 }
 type Shared = Arc<Mutex<ChatServer>>;
@@ -61,6 +63,17 @@ fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> O
             }
         }
         ("GET", "/links/l1") => link(&s),
+        ("GET", rest) if rest.ends_with("/channels") => s.channels.clone()?,
+        ("POST", "/conversations") => {
+            let body = request.body.clone().unwrap_or(Value::Null);
+            let mut chat = chat("c-kyoto", "#kyoto-trip", "active");
+            chat["platform"] = "slack".into();
+            chat["who_can_ask"] = body["who_can_ask"].clone();
+            chat["locale"] = body["locale"].clone();
+            chat["owner_known"] = false.into();
+            s.chats.push(chat.clone());
+            chat
+        }
         (_, rest) if rest.starts_with("/conversations/") => {
             let id = rest["/conversations/".len()..]
                 .split('/')
@@ -556,6 +569,44 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("agents-add:slack").is_some());
     assert!(cx.debug_bounds("agents-add:telegram").is_some());
+
+    // Once the apps are known, the menu lists them: Slack opens on Slack.
+    view.update_in(cx, |s, window, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.close_agents_dialog(window, cx))
+    });
+    draw(cx);
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .unwrap();
+    cx.simulate_mouse_move(cloud_row.center(), None, Modifiers::none());
+    draw(cx);
+    let cloud_more = cx
+        .debug_bounds("agent-sidebar-cloud-more-project-a")
+        .unwrap();
+    cx.simulate_mouse_move(cloud_more.center(), None, Modifiers::none());
+    cx.simulate_click(cloud_more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let add_item = cx.debug_bounds("agent-sidebar-add-to-chat").unwrap();
+    cx.simulate_mouse_move(add_item.center(), None, Modifiers::none());
+    cx.simulate_click(add_item.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    for app in ["telegram", "wecom"] {
+        let id = format!("agent-sidebar-add-to-chat:{app}");
+        assert!(cx.debug_bounds(Box::leak(id.into_boxed_str())).is_some());
+    }
+    let slack = cx
+        .debug_bounds("agent-sidebar-add-to-chat:slack")
+        .expect("the submenu lists Slack");
+    cx.simulate_mouse_move(slack.center(), None, Modifiers::none());
+    cx.simulate_click(slack.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-agents-choose").is_none());
+    assert!(cx.debug_bounds("cloud-chat-add").is_some());
+    assert!(cx.debug_bounds("cloud-chat-slack-add").is_some());
 }
 
 /// In ADE View, an "Open in PuppyOne" deep-link routes through `open_cloud_entry`
@@ -937,7 +988,7 @@ fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
             let chats = s.cloud.read(cx).chats.read(cx);
             chats.flow.is_none()
                 && chats.managed().map(|c| c.id.as_str()) == Some("c-slack-old")
-                && !chats.needs_slack_media_reconnect(chats.managed().unwrap())
+                && !chats.needs_slack_reconnect(chats.managed().unwrap())
         },
     );
     draw(cx);
@@ -945,5 +996,157 @@ fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("cloud-chat-slack-reconnect").is_none(),
         "Reconnect Slack prompt must disappear once files:read is granted"
+    );
+}
+
+fn slack_workspace(server: &Shared) {
+    let mut s = server.lock().unwrap();
+    s.connections = vec![
+        json!({"id": "T1c", "platform": "slack", "display_name": "Acme",
+        "status": "active", "linked_me": true, "granted_scopes": ["chat:write"]}),
+    ];
+    s.channels = Some(json!({"connection_id": "T1c", "workspace_name": "Acme",
+        "complete": true, "missing_scopes": ["channels:join"],
+        "channels": [
+            {"id": "C1", "name": "kyoto-trip", "private": false, "member": false, "members": 8},
+            {"id": "C2", "name": "general", "private": false, "member": true, "members": 24,
+             "bound": {"here": false, "state": "active"}},
+            {"id": "G3", "name": "family-plans", "private": true, "member": true}]}));
+}
+
+/// Slack the way people expect it: the workspace's channels show at once,
+/// one is picked here and the Agent is in it, with no line to copy and no
+/// knock; a channel another project has cannot be picked.
+#[gpui::test]
+fn a_slack_channel_is_picked_and_the_agent_is_in_at_once(cx: &mut TestAppContext) {
+    let server: Shared = Arc::new(Mutex::new(ChatServer {
+        manage: true,
+        ..Default::default()
+    }));
+    slack_workspace(&server);
+    let (view, cx) = open(cx, server.clone());
+    roster(&view, cx);
+    add_from_seat(cx, "agents-add:slack");
+    settle_cloud(&view, cx, "the channels", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .chats
+            .read(cx)
+            .flow
+            .as_ref()
+            .is_some_and(|f| f.channels.is_some())
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-slack-pick").is_some());
+    assert!(cx.debug_bounds("cloud-chat-slack-pick-reconnect").is_some());
+    assert!(cx.debug_bounds("cloud-chat-slack-invite").is_none());
+    for row in ["kyoto-trip", "general", "family-plans"] {
+        let row = format!("cloud-chat-slack-channel:{row}");
+        assert!(cx.debug_bounds(Box::leak(row.into_boxed_str())).is_some());
+    }
+    // Taken by another project: pressing it picks nothing.
+    let general = cx.debug_bounds("cloud-chat-slack-channel:general").unwrap();
+    cx.simulate_click(general.center(), Modifiers::none());
+    draw(cx);
+    assert!(view.read_with(cx, |s, cx| {
+        s.cloud
+            .read(cx)
+            .chats
+            .read(cx)
+            .flow
+            .as_ref()
+            .unwrap()
+            .channel
+            .is_none()
+    }));
+    let kyoto = cx
+        .debug_bounds("cloud-chat-slack-channel:kyoto-trip")
+        .unwrap();
+    cx.simulate_click(kyoto.center(), Modifiers::none());
+    draw(cx);
+    let put = cx.debug_bounds("cloud-chat-slack-put").unwrap();
+    cx.simulate_click(put.center(), Modifiers::none());
+    settle_cloud(&view, cx, "in the channel", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .chats
+            .read(cx)
+            .flow
+            .as_ref()
+            .is_some_and(|f| matches!(f.stage, crate::features::cloud::ChatStage::In(_)))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-in").is_some());
+    // Its Slack account is unknown: it says approvals stay here.
+    assert!(cx.debug_bounds("cloud-chat-owner-unknown").is_some());
+    let bound: Vec<_> = writes(&server)
+        .into_iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/conversations")
+        .collect();
+    assert_eq!(bound.len(), 1);
+    assert_eq!(bound[0].2["channel_id"], "C1");
+    assert_eq!(bound[0].2["who_can_ask"], "members");
+    // No invite link was asked for along the way.
+    assert!(!writes(&server).iter().any(|(_, p, _)| p == "/links"));
+}
+
+/// A Slack chat offers "Project members" and the language it speaks; both
+/// are changed in place.
+#[gpui::test]
+fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
+    let mut slack = chat("c-slack", "#kyoto-trip", "active");
+    slack["platform"] = "slack".into();
+    slack["who_can_ask"] = "members".into();
+    slack["locale"] = "en".into();
+    let server: Shared = Arc::new(Mutex::new(ChatServer {
+        manage: true,
+        chats: vec![slack],
+        ..Default::default()
+    }));
+    let (view, cx) = open(cx, server.clone());
+    view.update_in(cx, |s, window, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.open_chat(Some("c-slack".into()), window, cx))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-chat-language").is_some());
+    view.update(cx, |s, cx| {
+        s.cloud.update(cx, |c, cx| {
+            c.chats.update(cx, |c, cx| {
+                c.change(
+                    "c-slack",
+                    crate::workspace::cloud::chat_apps::Change {
+                        locale: Some("zh"),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            })
+        })
+    });
+    settle_cloud(&view, cx, "the language", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .chats
+            .read(cx)
+            .chat("c-slack")
+            .is_some_and(|c| c.locale.as_deref() == Some("zh"))
+    });
+    assert_eq!(
+        writes(&server).last().unwrap(),
+        &(
+            "PATCH".to_owned(),
+            "/conversations/c-slack".to_owned(),
+            json!({"locale": "zh"})
+        )
+    );
+    // A Telegram chat has no "Project members" and no language from an
+    // older Cloud.
+    assert_eq!(
+        crate::workspace::cloud::chat_apps::WhoCanAsk::choices(
+            crate::workspace::cloud::chat_apps::Platform::Telegram
+        )
+        .len(),
+        2
     );
 }

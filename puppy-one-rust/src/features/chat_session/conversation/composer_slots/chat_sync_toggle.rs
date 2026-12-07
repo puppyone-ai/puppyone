@@ -48,6 +48,9 @@ impl ChatSyncToggle {
     }
 }
 
+/// The channel's name gives way past this, so the composer keeps its room.
+const CHAT_NAME_MAX_W: f32 = 120.;
+
 impl RenderOnce for ChatSyncToggle {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t_pal = cx.palette();
@@ -147,6 +150,16 @@ impl RenderOnce for ChatSyncToggle {
                     .child(logo_el)
                     .when(state.synced && state.active, |d| {
                         d.child(div().size(px(5.)).rounded_full().bg(t_pal.accent))
+                    })
+                    // Where this conversation goes: the channel's own name.
+                    .when(state.synced && !state.chat_name.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "chat-sync-name".into())
+                                .max_w(px(CHAT_NAME_MAX_W))
+                                .truncate()
+                                .child(state.chat_name.clone()),
+                        )
                     })
                     .when(!state.synced, |d| {
                         d.child(t("native.chatApps.threadPostOffBadge"))
