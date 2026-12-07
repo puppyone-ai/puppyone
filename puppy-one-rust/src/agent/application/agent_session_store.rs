@@ -6,7 +6,8 @@ use crate::agent::domain::agent_session_model::SessionRef;
 use crate::agent::runtime::sender::Sender;
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tokio::task::spawn_local;
 
@@ -26,6 +27,28 @@ struct StoreState {
     sessions: Vec<(String, SessionRef)>,
     owner_cleanups: HashMap<u64, OwnerCleanup>,
     closed_instances: Vec<(String, (String, String))>,
+    /// Registered remote-proxy guest windows and the canonical shared folder
+    /// roots (never `$HOME`) they may access as guests.
+    remote_guests: HashMap<u64, HashSet<PathBuf>>,
+}
+
+fn canonical_non_home_root(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    let canonical =
+        crate::platform::paths::canonical_user_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let home = crate::platform::paths::home_dir();
+    if !home.as_os_str().is_empty() {
+        let home_canonical =
+            crate::platform::paths::canonical_user_path(&home).unwrap_or_else(|_| home.clone());
+        if path == home || canonical == home_canonical {
+            return None;
+        }
+    }
+    Some(canonical)
 }
 
 type OwnerDestroyed = Rc<RefCell<Option<Rc<dyn Fn(u64)>>>>;
@@ -117,7 +140,64 @@ impl AgentSessionStore {
         true
     }
 
-    /// `store.requireOwned(sender, id)`.
+    /// Registers (or updates) a remote proxy guest window with its allowed
+    /// canonical shared-with-agent folder roots. `$HOME` is always rejected.
+    pub fn register_remote_guest(
+        &self,
+        window_id: u64,
+        allowed_roots: impl IntoIterator<Item = String>,
+    ) {
+        let roots: HashSet<PathBuf> = allowed_roots
+            .into_iter()
+            .filter_map(|root| canonical_non_home_root(&root))
+            .collect();
+        self.state
+            .borrow_mut()
+            .remote_guests
+            .insert(window_id, roots);
+    }
+
+    /// Removes a remote proxy guest registration.
+    pub fn unregister_remote_guest(&self, window_id: u64) {
+        self.state.borrow_mut().remote_guests.remove(&window_id);
+    }
+
+    /// Returns `true` when `window_id` is registered as a remote proxy guest.
+    pub fn is_remote_guest(&self, window_id: u64) -> bool {
+        self.state
+            .borrow()
+            .remote_guests
+            .contains_key(&window_id)
+    }
+
+    /// Owner + Guest access policy (Phase 1):
+    /// 1. Owner always has access.
+    /// 2. Registered remote proxy guest window has guest access ONLY to
+    ///    sessions whose `workspace_root` lies inside its shared folder roots
+    ///    (never `$HOME`).
+    /// 3. Ordinary local UI windows have symmetric guest access to sessions
+    ///    owned by a registered remote proxy window (e.g. a session created or
+    ///    resumed from another computer).
+    /// 4. Two ordinary UI windows remain strictly isolated from each other.
+    pub fn can_access(&self, sender_id: u64, session: &SessionRef) -> bool {
+        if session.owner_id == sender_id {
+            return true;
+        }
+        let state = self.state.borrow();
+        if let Some(allowed_roots) = state.remote_guests.get(&sender_id) {
+            let Some(session_root) = canonical_non_home_root(&session.workspace_root()) else {
+                return false;
+            };
+            return allowed_roots
+                .iter()
+                .any(|allowed| session_root == *allowed || session_root.starts_with(allowed));
+        }
+        state.remote_guests.contains_key(&session.owner_id)
+    }
+
+    /// `store.requireOwned(sender, id)`: strict owner-only check (used for
+    /// destructive / owner-only commands such as fork, archive, delete,
+    /// compact, steer, and owner close).
     pub fn require_owned(&self, sender: &Sender, id: Option<&Value>) -> AgentResult<SessionRef> {
         let normalized = normalize_required_id(id, "Agent session id")?;
         let Some(session) = self.get(&normalized) else {
@@ -128,6 +208,31 @@ impl AgentSessionStore {
             ));
         };
         if session.owner_id != require_sender_id(sender)? {
+            return Err(project_session_error(
+                "SESSION_UNAUTHORIZED",
+                "Agent session is owned by another window.",
+                false,
+            ));
+        }
+        Ok(session)
+    }
+
+    /// Owner or authorized Guest access check (snapshot, subscribe/feed,
+    /// start_turn, resolve_approval, resolve_question, interrupt_turn, replay).
+    pub fn require_accessible(
+        &self,
+        sender: &Sender,
+        id: Option<&Value>,
+    ) -> AgentResult<SessionRef> {
+        let normalized = normalize_required_id(id, "Agent session id")?;
+        let Some(session) = self.get(&normalized) else {
+            return Err(project_session_error(
+                "SESSION_NOT_FOUND",
+                "Agent session was not found or has already closed.",
+                false,
+            ));
+        };
+        if !self.can_access(require_sender_id(sender)?, &session) {
             return Err(project_session_error(
                 "SESSION_UNAUTHORIZED",
                 "Agent session is owned by another window.",
@@ -148,7 +253,7 @@ impl AgentSessionStore {
         if allow_closed && self.was_closed(sender, request, workspace_root) {
             return Ok(None);
         }
-        let session = self.require_owned(sender, request.get("sessionId"))?;
+        let session = self.require_accessible(sender, request.get("sessionId"))?;
         let instance = request["instanceId"].as_str().filter(|i| !i.is_empty());
         if instance != Some(session.instance_id.as_str()) {
             return Err(project_session_error(

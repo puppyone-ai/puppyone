@@ -143,7 +143,7 @@ impl AgentSessionLifecycle {
         if let Some(live) = requested_live.filter(|s| !s.provider_exited()) {
             let owned = self
                 .runtime
-                .require_owned_session(sender, Some(&Value::from(live.id())))?;
+                .require_accessible_session(sender, Some(&Value::from(live.id())))?;
             require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
             if let Some(expected_runtime) = requested_runtime.as_deref()
                 && expected_runtime != owned.runtime_id().as_str()
@@ -222,7 +222,7 @@ impl AgentSessionLifecycle {
         if let Some(existing) = store.get(&session_id) {
             let owned = self
                 .runtime
-                .require_owned_session(sender, Some(&Value::from(existing.id())))?;
+                .require_accessible_session(sender, Some(&Value::from(existing.id())))?;
             if let Some(expected_runtime) = requested_runtime.as_deref()
                 && expected_runtime != owned.runtime_id().as_str()
             {
@@ -380,7 +380,7 @@ impl AgentSessionLifecycle {
             let opened = (|| {
                 let owned = self
                     .runtime
-                    .require_owned_session(sender, Some(&Value::from(live.id())))?;
+                    .require_accessible_session(sender, Some(&Value::from(live.id())))?;
                 require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
                 Ok::<_, AgentError>(owned)
             })();

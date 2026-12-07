@@ -5,9 +5,10 @@
 //! and enforces P6 folder visibility (`shared + writable + execution.agent`,
 //! never `$HOME`) on every incoming connection and request.
 use super::{
-    agent_executor::build_window_host_agent_executor,
+    agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor},
     link::{HostStatus, global as host_link},
 };
+use crate::agent::host::agent_host::AgentHostHandle;
 use crate::workspace::hosts::{
     agent_session::{BridgeAllow, HostAgentSessionService, is_home_directory, serve_window_bridge},
     process::state_dir,
@@ -30,6 +31,8 @@ struct ScopeState {
     device_id: Option<String>,
     /// `folder_id -> canonical root_path` for active, writable, agent-enabled folders.
     folders: HashMap<String, PathBuf>,
+    /// Window process's single `AgentHostHandle`, synced whenever shared folders change.
+    agent_host: Option<AgentHostHandle>,
 }
 
 /// Thread-safe view of this computer's currently shared, `folder.agent`-enabled
@@ -56,36 +59,57 @@ impl SharedAgentScope {
         }
     }
 
+    /// Attaches the Window process's single [`AgentHostHandle`] and immediately
+    /// registers `HOST_VIRTUAL_WINDOW_ID` as a remote guest scoped strictly to
+    /// the currently allowed shared-with-agent folders.
+    pub fn attach_agent_host(&self, handle: AgentHostHandle) {
+        let roots = {
+            let mut guard = self.inner.write().unwrap();
+            guard.agent_host = Some(handle.clone());
+            Self::compute_allowed_roots(&self.state_dir, &guard)
+        };
+        handle.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, roots);
+    }
+
     /// Updates the live shared-agent folder map from `HostLink`'s latest status.
     pub fn sync_from_status(&self, status: Option<&HostStatus>) {
-        let mut guard = self.inner.write().unwrap();
-        let Some(status) = status else {
-            guard.hydrated = false;
-            guard.paused = false;
-            guard.device_id = None;
-            guard.folders.clear();
-            return;
+        let sync_target = {
+            let mut guard = self.inner.write().unwrap();
+            if let Some(status) = status {
+                guard.hydrated = true;
+                guard.paused = status.paused;
+                guard.device_id = status
+                    .device_id
+                    .clone()
+                    .or_else(|| status.active.as_ref().map(|a| a.device_id.clone()));
+                guard.folders.clear();
+                if !status.paused && status.active.is_some() {
+                    for folder in &status.folders {
+                        if !folder.writable || !folder.execution.agent {
+                            continue;
+                        }
+                        if let Ok(canonical) =
+                            crate::platform::paths::canonical_user_path(&folder.root_path)
+                            && canonical.is_dir()
+                            && !is_home_directory(&canonical)
+                        {
+                            guard.folders.insert(folder.folder_id.clone(), canonical);
+                        }
+                    }
+                }
+            } else {
+                guard.hydrated = false;
+                guard.paused = false;
+                guard.device_id = None;
+                guard.folders.clear();
+            }
+            guard.agent_host.clone().map(|handle| {
+                let roots = Self::compute_allowed_roots(&self.state_dir, &guard);
+                (handle, roots)
+            })
         };
-        guard.hydrated = true;
-        guard.paused = status.paused;
-        guard.device_id = status
-            .device_id
-            .clone()
-            .or_else(|| status.active.as_ref().map(|a| a.device_id.clone()));
-        guard.folders.clear();
-        if status.paused || status.active.is_none() {
-            return;
-        }
-        for folder in &status.folders {
-            if !folder.writable || !folder.execution.agent {
-                continue;
-            }
-            if let Ok(canonical) = crate::platform::paths::canonical_user_path(&folder.root_path)
-                && canonical.is_dir()
-                && !is_home_directory(&canonical)
-            {
-                guard.folders.insert(folder.folder_id.clone(), canonical);
-            }
+        if let Some((handle, roots)) = sync_target {
+            handle.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, roots);
         }
     }
 
@@ -140,13 +164,55 @@ impl SharedAgentScope {
     #[allow(dead_code)]
     pub fn allowed_roots(&self) -> Vec<String> {
         let guard = self.inner.read().unwrap();
-        if !guard.hydrated || guard.paused {
+        Self::compute_allowed_roots(&self.state_dir, &guard)
+    }
+
+    fn compute_allowed_roots(state_dir: &Path, guard: &ScopeState) -> Vec<String> {
+        if guard.hydrated {
+            if guard.paused {
+                return Vec::new();
+            }
+            return guard
+                .folders
+                .values()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+        }
+        Self::persisted_allowed_roots(state_dir)
+    }
+
+    fn persisted_allowed_roots(state_dir: &Path) -> Vec<String> {
+        let Ok(sharing_bytes) = std::fs::read(state_dir.join("sharing.json")) else {
+            return Vec::new();
+        };
+        let Ok(sharing) = serde_json::from_slice::<PersistedSharing>(&sharing_bytes) else {
+            return Vec::new();
+        };
+        if sharing.paused {
             return Vec::new();
         }
-        guard
-            .folders
-            .values()
-            .map(|p| p.to_string_lossy().into_owned())
+        let Some(active) = sharing.active else {
+            return Vec::new();
+        };
+        let Ok(reg_bytes) = std::fs::read(state_dir.join("host-folder-registry.json")) else {
+            return Vec::new();
+        };
+        let Ok(rows) = serde_json::from_slice::<Vec<RegistryRow>>(&reg_bytes) else {
+            return Vec::new();
+        };
+        rows.into_iter()
+            .filter(|row| {
+                row.state == "active"
+                    && row.account_id == active.account_id
+                    && row.device_id == active.device_id
+                    && row.writable
+                    && row.execution.agent
+            })
+            .filter_map(|row| {
+                let canonical = crate::platform::paths::canonical_user_path(&row.root_path).ok()?;
+                (canonical.is_dir() && !is_home_directory(&canonical))
+                    .then(|| canonical.to_string_lossy().into_owned())
+            })
             .collect()
     }
 
@@ -222,7 +288,8 @@ pub fn start_window_agent_bridge(cx: &mut App) {
             return;
         }
     };
-    let executor = build_window_host_agent_executor(handle);
+    let executor = build_window_host_agent_executor(handle.clone());
+    scope.attach_agent_host(handle);
     let service = Arc::new(HostAgentSessionService::new(executor));
     let dir = state_dir(&crate::platform::data_dir());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);

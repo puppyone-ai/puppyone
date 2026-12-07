@@ -689,6 +689,7 @@ pub struct AgentHostRuntimeDriver {
     user_data_path: PathBuf,
     app_version: String,
     handle: OnceLock<Result<AgentHostHandle, String>>,
+    managed_guest_roots: bool,
     authorized_roots: Mutex<HashSet<String>>,
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
     runs: Mutex<HashMap<String, BoundRun>>,
@@ -702,6 +703,7 @@ impl AgentHostRuntimeDriver {
             user_data_path,
             app_version,
             handle: OnceLock::new(),
+            managed_guest_roots: false,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             runs: Mutex::default(),
@@ -711,6 +713,8 @@ impl AgentHostRuntimeDriver {
 
     /// Creates a driver attached to the Window process's existing
     /// [`AgentHostHandle`] without starting a second Agent runtime (Phase 1).
+    /// Root authorization is owned strictly by `SharedAgentScope` via
+    /// `AgentHostHandle::configure_remote_guest`.
     pub fn with_handle(handle: AgentHostHandle) -> Self {
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
         Self::attach_virtual_window(&handle, &dispatcher);
@@ -720,6 +724,7 @@ impl AgentHostRuntimeDriver {
             user_data_path: PathBuf::new(),
             app_version: String::new(),
             handle: cell,
+            managed_guest_roots: true,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             runs: Mutex::default(),
@@ -782,6 +787,9 @@ impl AgentHostRuntimeDriver {
 
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
         let root_str = root_path.to_string_lossy().into_owned();
+        if self.managed_guest_roots {
+            return Ok(root_str);
+        }
         let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {

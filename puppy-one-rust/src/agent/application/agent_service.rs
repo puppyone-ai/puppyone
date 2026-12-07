@@ -120,6 +120,28 @@ impl AgentService {
         }
     }
 
+    /// Registers or updates the shared folder roots accessible to a remote
+    /// proxy guest window (e.g. `HOST_VIRTUAL_WINDOW_ID`).
+    pub fn register_remote_guest(
+        &self,
+        window_id: u64,
+        allowed_roots: impl IntoIterator<Item = String>,
+    ) {
+        self.store.register_remote_guest(window_id, allowed_roots);
+    }
+
+    /// Removes a remote proxy guest registration.
+    #[allow(dead_code)]
+    pub fn unregister_remote_guest(&self, window_id: u64) {
+        self.store.unregister_remote_guest(window_id);
+    }
+
+    /// Detaches all feed subscriptions held by `window_id` (e.g. when a guest
+    /// window closes).
+    pub fn detach_window_subscriptions(&self, window_id: u64) {
+        self.feed.detach_sender(window_id);
+    }
+
     fn require_feed_session(
         &self,
         sender: &Sender,
@@ -133,7 +155,9 @@ impl AgentService {
             self.store
                 .assert_instance(sender, request, Some(workspace_root), false)?;
         }
-        let session = self.store.require_owned(sender, request.get("sessionId"))?;
+        let session = self
+            .store
+            .require_accessible(sender, request.get("sessionId"))?;
         if session.workspace_root() != workspace_root {
             return Err(AgentError::new(
                 "Agent session workspace does not match the authorized workspace.",
@@ -267,7 +291,7 @@ impl AgentService {
         root: &str,
     ) -> AgentResult<Value> {
         let session = self.require_feed_session(sender, request, root)?;
-        self.feed.attach(&session)
+        self.feed.attach(sender, &session)
     }
     pub fn acknowledge_session(
         &self,
@@ -276,7 +300,7 @@ impl AgentService {
         root: &str,
     ) -> AgentResult<Value> {
         let session = self.require_feed_session(sender, request, root)?;
-        self.feed.acknowledge(&session, request)
+        self.feed.acknowledge(sender, &session, request)
     }
     pub fn read_session_watermark(
         &self,
@@ -285,8 +309,11 @@ impl AgentService {
         root: &str,
     ) -> AgentResult<Value> {
         let session = self.require_feed_session(sender, request, root)?;
-        self.feed
-            .watermark(&session, request["subscriptionId"].as_str().unwrap_or(""))
+        self.feed.watermark(
+            sender,
+            &session,
+            request["subscriptionId"].as_str().unwrap_or(""),
+        )
     }
     pub fn detach_session(
         &self,
@@ -295,8 +322,11 @@ impl AgentService {
         root: &str,
     ) -> AgentResult<Value> {
         let session = self.require_feed_session(sender, request, root)?;
-        self.feed
-            .detach(&session, request["subscriptionId"].as_str().unwrap_or(""))
+        self.feed.detach(
+            sender,
+            &session,
+            request["subscriptionId"].as_str().unwrap_or(""),
+        )
     }
     pub async fn list_sessions(
         &self,
@@ -349,6 +379,27 @@ impl AgentService {
         let closing = request["sessionId"]
             .as_str()
             .and_then(|id| self.store.get(id));
+        if let Some(session) = closing.as_ref()
+            && session.owner_id != sender.id()
+            && self.store.can_access(sender.id(), session)
+        {
+            // A Guest closing its own tab detaches its subscriptions without
+            // tearing down the Owner's live session.
+            if let Some(expected_root) = root
+                && session.workspace_root() != expected_root
+            {
+                return Err(AgentError::new(
+                    "Agent session workspace does not match the authorized workspace.",
+                ));
+            }
+            self.feed
+                .detach_sender_for_session(sender.id(), &session.id());
+            return Ok(serde_json::json!({
+                "sessionId": session.id(),
+                "closed": false,
+                "detached": true
+            }));
+        }
         let result = self.lifecycle.close_session(sender, request, root).await;
         if let Some(closing) = closing
             && !self.store.is_current(&closing)

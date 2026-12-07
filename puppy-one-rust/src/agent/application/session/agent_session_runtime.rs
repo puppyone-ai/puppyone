@@ -1124,6 +1124,14 @@ impl AgentSessionRuntime {
         self.0.store.require_owned(sender, id)
     }
 
+    pub fn require_accessible_session(
+        &self,
+        sender: &crate::agent::runtime::sender::Sender,
+        id: Option<&Value>,
+    ) -> AgentResult<SessionRef> {
+        self.0.store.require_accessible(sender, id)
+    }
+
     /// `runtimeSession.requireAvailableModel(session, model)`.
     pub fn require_available_model(
         &self,

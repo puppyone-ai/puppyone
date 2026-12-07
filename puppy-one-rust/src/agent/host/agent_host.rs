@@ -60,6 +60,10 @@ enum Command {
     CloseWindow {
         window: u64,
     },
+    ConfigureRemoteGuest {
+        window: u64,
+        allowed_roots: Vec<String>,
+    },
     InvalidateReadiness {
         runtime_id: Option<String>,
     },
@@ -159,6 +163,7 @@ impl AgentHostHandle {
                                 }
                             }
                             Command::CloseWindow { window } => {
+                                services.service.detach_window_subscriptions(window);
                                 let sender = windows.borrow_mut().remove(&window);
                                 if let Some(sender) = sender {
                                     sender.destroy();
@@ -166,6 +171,14 @@ impl AgentHostHandle {
                                 if let Some(store) = services.attachment_store.as_ref() {
                                     store.revoke_owner(window as i64);
                                 }
+                            }
+                            Command::ConfigureRemoteGuest {
+                                window,
+                                allowed_roots,
+                            } => {
+                                services
+                                    .service
+                                    .register_remote_guest(window, allowed_roots);
                             }
                             Command::InvalidateReadiness { runtime_id } => {
                                 services
@@ -242,6 +255,22 @@ impl AgentHostHandle {
         if let Ok(mut windows) = self.roots.lock() {
             windows.insert(window, canonical);
         }
+    }
+
+    /// Registers (or updates) `window` as a remote proxy guest with access
+    /// strictly limited to `allowed_roots` (canonical shared-with-agent folders;
+    /// `$HOME` is always rejected inside `AgentSessionStore`).
+    pub fn configure_remote_guest(
+        &self,
+        window: u64,
+        allowed_roots: impl IntoIterator<Item = String>,
+    ) {
+        let roots: Vec<String> = allowed_roots.into_iter().collect();
+        self.authorize_roots(window, roots.iter().cloned());
+        let _ = self.commands.send(Command::ConfigureRemoteGuest {
+            window,
+            allowed_roots: roots,
+        });
     }
 
     /// The window closed: its sessions and staged attachments are released.

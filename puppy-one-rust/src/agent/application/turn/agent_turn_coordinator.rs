@@ -77,7 +77,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -282,7 +282,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -385,7 +385,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -501,7 +501,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -598,7 +598,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         let after_sequence = normalize_sequence(request.get("afterSequence"));
         let session_events = session.events();
@@ -657,7 +657,7 @@ impl AgentTurnCoordinator {
         let id = normalize_required_id(session_id, "Agent session id")?;
         let session = self
             .runtime
-            .require_owned_session(sender, Some(&Value::from(id)))?;
+            .require_accessible_session(sender, Some(&Value::from(id)))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         Ok(session
             .capabilities()
