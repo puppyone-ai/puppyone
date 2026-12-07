@@ -91,8 +91,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
-    /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu).
-    AddToChat(String),
+    /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
+    /// straight on one app's steps, or the list of apps (`None`).
+    AddToChat(String, Option<crate::workspace::cloud::chat_apps::Platform>),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
@@ -1379,19 +1380,7 @@ impl AgentSidebar {
                                 });
                             }),
                     )
-                    .item(
-                        MenuItem::new(tr("native.chatApps.addToChat"))
-                            .selector("agent-sidebar-add-to-chat")
-                            .icon("message-circle")
-                            .on_click(move |_, cx| {
-                                let id = chat_id.clone();
-                                let _ = weak_add_to_chat.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::AddToChat(id));
-                                    cx.notify();
-                                });
-                            }),
-                    )
+                    .item(add_to_chat_item(chat_id, weak_add_to_chat, cx))
                     .separator()
                     .item(
                         MenuItem::new(tr("puppytwo.sidebar.newChat"))
@@ -1688,6 +1677,48 @@ impl Render for AgentSidebar {
             .children(customize_sheet)
             .children(unlock_dialog)
     }
+}
+
+/// "Add to chat" on a Cloud Machine: each chat app this Cloud offers in a
+/// submenu, so one press lands on that app's steps; the list of apps while
+/// they are not known yet.
+fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -> MenuItem {
+    let platforms = crate::features::cloud::read_global_chat_sessions(cx)
+        .map(|index| index.platforms().to_vec())
+        .unwrap_or_default();
+    let item = MenuItem::new(tr("native.chatApps.addToChat"))
+        .selector("agent-sidebar-add-to-chat")
+        .icon("message-circle");
+    let open = move |weak: &WeakEntity<AgentSidebar>,
+                     project: &str,
+                     platform: Option<crate::workspace::cloud::chat_apps::Platform>,
+                     cx: &mut App| {
+        let _ = weak.update(cx, |s, cx| {
+            s.menu = None;
+            cx.emit(AgentSidebarEvent::AddToChat(project.to_owned(), platform));
+            cx.notify();
+        });
+    };
+    if platforms.is_empty() {
+        return item.on_click(move |_, cx| open(&weak, &project, None, cx));
+    }
+    item.submenu(move |_, _| {
+        Menu::new("agent-sidebar-add-to-chat-apps")
+            .variant(MenuVariant::SidebarAction)
+            .w(px(204.))
+            .items(platforms.iter().map(|&platform| {
+                let (weak, project) = (weak.clone(), project.clone());
+                let (logo, fills) = crate::features::cloud::chat_platform_logo(platform);
+                MenuItem::new(crate::features::cloud::chat_platform_name(platform))
+                    .selector(format!("agent-sidebar-add-to-chat:{}", platform.wire()))
+                    .icon_element(
+                        img(logo)
+                            .size(px(if fills { 14. } else { 13. }))
+                            .flex_none(),
+                    )
+                    .on_click(move |_, cx| open(&weak, &project, Some(platform), cx))
+            }))
+    })
 }
 
 /// Column wrapper placing [`AgentSidebar`] in the start pane (with optional

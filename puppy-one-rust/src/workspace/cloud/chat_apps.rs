@@ -41,6 +41,9 @@ impl Platform {
 #[serde(rename_all = "snake_case")]
 pub enum WhoCanAsk {
     Anyone,
+    /// Slack: people in the channel whose PuppyOne account (matched by
+    /// email) is a member of this project.
+    Members,
     #[serde(other)]
     Owner,
 }
@@ -48,9 +51,22 @@ impl WhoCanAsk {
     pub fn wire(self) -> &'static str {
         match self {
             Self::Owner => "owner",
+            Self::Members => "members",
             Self::Anyone => "anyone",
         }
     }
+    /// The choices a chat of `platform` offers, in the order shown.
+    pub fn choices(platform: Platform) -> &'static [WhoCanAsk] {
+        match platform {
+            Platform::Slack => &[Self::Members, Self::Owner, Self::Anyone],
+            _ => &[Self::Owner, Self::Anyone],
+        }
+    }
+}
+
+/// The language it speaks in a chat: Chinese, or English for every other.
+pub fn chat_locale(code: &str) -> &'static str {
+    if code.starts_with("zh") { "zh" } else { "en" }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -89,6 +105,24 @@ where
                 serde_json::from_value(Value::String(platform))
                     .ok()
                     .map(|platform| (platform, mention))
+            })
+            .collect(),
+    )
+}
+
+fn known_scopes<'de, D>(
+    from: D,
+) -> std::result::Result<std::collections::HashMap<Platform, Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(
+        std::collections::HashMap::<String, Vec<String>>::deserialize(from)?
+            .into_iter()
+            .filter_map(|(platform, scopes)| {
+                serde_json::from_value(Value::String(platform))
+                    .ok()
+                    .map(|platform| (platform, scopes))
             })
             .collect(),
     )
@@ -141,6 +175,9 @@ pub struct Chat {
     /// Actual OAuth scopes granted to this chat's workspace connection (e.g. Slack `files:read`).
     #[serde(default)]
     pub granted_scopes: Vec<String>,
+    /// The language it speaks there (`en` or `zh`); none from an older Cloud.
+    #[serde(default)]
+    pub locale: Option<String>,
 }
 impl Chat {
     pub fn asking(&self) -> bool {
@@ -193,6 +230,52 @@ pub struct Chats {
     /// How people mention it in each app (Telegram: the bot's username).
     #[serde(default, deserialize_with = "known_mentions")]
     pub mentions: std::collections::HashMap<Platform, String>,
+    /// What a workspace must have granted for everything to work (Slack);
+    /// none from an older Cloud.
+    #[serde(default, deserialize_with = "known_scopes")]
+    pub required_scopes: std::collections::HashMap<Platform, Vec<String>>,
+}
+
+/// One channel of a Slack workspace, to pick from.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SlackChannel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub private: bool,
+    /// The app is in it already.
+    #[serde(default)]
+    pub member: bool,
+    /// People in it, when Slack says.
+    #[serde(default)]
+    pub members: Option<u32>,
+    /// It is in a project's chats already: this one (`here`) or another.
+    #[serde(default)]
+    pub bound: Option<Bound>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Bound {
+    #[serde(default)]
+    pub here: bool,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+}
+
+/// A workspace's channels (public ones, and the private ones it is in).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct SlackChannels {
+    pub connection_id: String,
+    pub workspace_name: String,
+    #[serde(default)]
+    pub channels: Vec<SlackChannel>,
+    /// False when a very large workspace was cut short.
+    #[serde(default = "yes")]
+    pub complete: bool,
+    /// Scopes this workspace still has to grant (it reconnects for them).
+    #[serde(default)]
+    pub missing_scopes: Vec<String>,
 }
 
 /// One Cloud Agent session that originated from (and optionally syncs with) a chat thread.
@@ -281,6 +364,8 @@ pub struct Change {
     /// `Some(None)` is no limit.
     pub daily_limit_units: Option<Option<u32>>,
     pub display_name: Option<String>,
+    /// `en` or `zh`.
+    pub locale: Option<&'static str>,
 }
 impl Change {
     fn body(&self) -> Value {
@@ -296,6 +381,9 @@ impl Change {
         }
         if let Some(name) = &self.display_name {
             body.insert("display_name".into(), name.trim().into());
+        }
+        if let Some(locale) = self.locale {
+            body.insert("locale".into(), locale.into());
         }
         Value::Object(body)
     }
@@ -377,6 +465,34 @@ impl Client {
             self.send(Method::POST, path, Some(body))?,
             "chat connection",
         )
+    }
+    /// Slack: the channels of an installed workspace, to pick one from.
+    pub fn channels(&self, project: &str, connection: &str) -> Result<SlackChannels> {
+        let path = format!(
+            "{}/connections/{}/channels",
+            Self::base(project)?,
+            segment(connection)?
+        );
+        decode(self.send(Method::GET, path, None)?, "slack channels")
+    }
+    /// Slack: the Agent joins `channel` and is in it at once (no knock).
+    pub fn bind(
+        &self,
+        project: &str,
+        connection: &str,
+        channel: &str,
+        who_can_ask: WhoCanAsk,
+        locale: &str,
+    ) -> Result<Chat> {
+        let path = format!("{}/conversations", Self::base(project)?);
+        let body = json!({
+            "platform": "slack",
+            "connection_id": segment(connection)?,
+            "channel_id": segment(channel)?,
+            "who_can_ask": who_can_ask.wire(),
+            "locale": chat_locale(locale),
+        });
+        decode(self.send(Method::POST, path, Some(body))?, "chat")
     }
     pub fn decide(&self, project: &str, chat: &str, allow: bool) -> Result<Chat> {
         let path = format!(
@@ -499,6 +615,7 @@ mod tests {
                              "status": "active"}],
             "platforms": ["telegram", "whatsapp"],
             "mentions": {"telegram": "@PuppyOneBot", "whatsapp": "@P"},
+            "required_scopes": {"slack": ["files:read"], "whatsapp": ["x"]},
         }))
         .unwrap();
         assert_eq!(chats.platforms, [Platform::Telegram]);
@@ -509,6 +626,72 @@ mod tests {
         assert!(chat.owner_known);
         assert!(chats.connections.is_empty());
         assert_eq!(chats.mentions.len(), 1);
+        assert_eq!(chats.required_scopes.len(), 1);
+    }
+
+    #[test]
+    fn slack_channels_are_listed_and_one_is_bound() {
+        let transport = Arc::new(Recorded(
+            Default::default(),
+            Mutex::new(vec![
+                json!({"connection_id": "w1", "workspace_name": "Acme", "complete": true,
+                "missing_scopes": ["channels:join"],
+                "channels": [
+                    {"id": "C1", "name": "kyoto-trip", "private": false, "member": false,
+                     "members": 8, "bound": null},
+                    {"id": "C2", "name": "general", "private": false, "member": true,
+                     "members": null,
+                     "bound": {"here": false, "state": "active", "conversation_id": "x"}}
+                ]}),
+                {
+                    let mut c = chat();
+                    c["platform"] = json!("slack");
+                    c["who_can_ask"] = json!("members");
+                    c["locale"] = json!("zh");
+                    c
+                },
+            ]),
+        ));
+        let client = Client::new(transport.clone());
+        let listed = client.channels("p1", "w1").unwrap();
+        assert_eq!(listed.workspace_name, "Acme");
+        assert_eq!(listed.channels[0].members, Some(8));
+        assert!(listed.channels[1].bound.as_ref().is_some_and(|b| !b.here));
+        assert_eq!(listed.missing_scopes, ["channels:join"]);
+        let chat = client
+            .bind("p1", "w1", "C1", WhoCanAsk::Members, "zh-Hans")
+            .unwrap();
+        assert_eq!(chat.who_can_ask, WhoCanAsk::Members);
+        assert_eq!(chat.locale.as_deref(), Some("zh"));
+        assert!(client.channels("p1", "../w").is_err());
+        let seen = transport.0.lock().unwrap();
+        assert_eq!(
+            seen[0].path,
+            "/projects/p1/chat-apps/connections/w1/channels"
+        );
+        assert_eq!(seen[1].path, "/projects/p1/chat-apps/conversations");
+        assert_eq!(
+            seen[1].body,
+            Some(
+                json!({"platform": "slack", "connection_id": "w1", "channel_id": "C1",
+                        "who_can_ask": "members", "locale": "zh"})
+            )
+        );
+    }
+
+    #[test]
+    fn the_chat_language_is_chinese_or_english() {
+        assert_eq!(chat_locale("zh-Hans"), "zh");
+        assert_eq!(chat_locale("en"), "en");
+        assert_eq!(chat_locale("ja"), "en");
+        assert_eq!(
+            Change {
+                locale: Some("zh"),
+                ..Default::default()
+            }
+            .body(),
+            json!({"locale": "zh"})
+        );
     }
 
     #[test]

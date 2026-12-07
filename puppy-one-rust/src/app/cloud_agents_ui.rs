@@ -27,6 +27,7 @@ mod add;
 mod chat_apps;
 mod dialog;
 mod invite;
+mod slack_channels;
 pub(super) use add::{AddTarget, Pick, add_list, your_agents};
 pub(super) use chat_apps::{ChatInputs, chat_title};
 #[cfg(test)]

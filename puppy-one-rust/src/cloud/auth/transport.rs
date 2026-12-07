@@ -230,7 +230,8 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
         let reason = reason
             .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::personal_agent_code))
             .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::workbench_code))
-            .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::agent_code));
+            .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::agent_code))
+            .or_else(|| raw_code.and_then(crate::workspace::cloud::failure::chat_app_code));
         return Error::Response(status, reason, Default::default());
     }
     let code = value
@@ -252,6 +253,10 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
             }
             if let Some(reason) =
                 raw_code.and_then(crate::workspace::cloud::failure::workbench_code)
+            {
+                return Error::Response(status, Some(reason), Default::default());
+            }
+            if let Some(reason) = raw_code.and_then(crate::workspace::cloud::failure::chat_app_code)
             {
                 return Error::Response(status, Some(reason), Default::default());
             }
@@ -476,6 +481,25 @@ mod refusal_tests {
         );
         // Arbitrary unreviewed prose never survives into Error::Response.
         let unreviewed = serde_json::json!({"detail": "Arbitrary database text"});
+        assert_eq!(response_error(409, &unreviewed), Error::Http(409));
+    }
+
+    /// Picking a Slack channel: each reviewed refusal keeps its code.
+    #[test]
+    fn chat_app_refusals_keep_only_allowlisted_codes() {
+        for (status, code) in [
+            (409, "chat_app_channel_private"),
+            (409, "chat_app_channel_taken"),
+            (409, "chat_app_reconnect_needed"),
+            (429, "chat_app_rate_limited"),
+        ] {
+            let body = serde_json::json!({"detail": {"code": code}});
+            assert_eq!(
+                response_error(status, &body),
+                Error::Response(status, Some(code), Default::default())
+            );
+        }
+        let unreviewed = serde_json::json!({"detail": {"code": "chat_app_something_new"}});
         assert_eq!(response_error(409, &unreviewed), Error::Http(409));
     }
 

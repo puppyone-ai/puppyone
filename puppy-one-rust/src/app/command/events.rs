@@ -1392,7 +1392,8 @@ impl Shell {
                 self.sync_cloud_sessions(project_id.clone(), cx);
                 return;
             }
-            AgentSidebarEvent::AddToChat(project_id) => {
+            AgentSidebarEvent::AddToChat(project_id, platform) => {
+                let target = platform.map(crate::app::cloud_agents_ui::AddTarget::Chat);
                 let project_id = project_id.clone();
                 let project_name = self
                     .cloud
@@ -1408,7 +1409,7 @@ impl Shell {
                     });
                 self.open_cloud_entry(project_id.clone(), window, cx);
                 self.cloud.update(cx, |c, cx| {
-                    c.open_agents_add_for_project(project_id, project_name, None, window, cx)
+                    c.open_agents_add_for_project(project_id, project_name, target, window, cx)
                 });
                 cx.notify();
                 return;
