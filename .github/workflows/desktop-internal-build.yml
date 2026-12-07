@@ -119,37 +119,18 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Test updater monotonicity P0
-        run: npm run test:updater-p0
-
       - name: Verify Internal release version moves forward
         run: >-
           node scripts/verify-desktop-release-version.mjs
           --channel internal
           --candidate-version "${{ steps.release.outputs.version }}"
 
-      - name: Test release transaction and Terminal launcher
-        run: >-
-          npm test --
-          tests/integration/terminal/startup/terminalPreviewLauncher.test.mjs
-          tests/integration/release/build-identity/desktopReleaseMetadata.test.mjs
-          tests/integration/release/packaging/packagedDesktopBuildVerifier.test.mjs
-          tests/architecture/release/build-identity/macosReleasePolicy.test.mjs
-
-      - name: Checkout pinned product baseline worktree
-        id: baseline
-        shell: bash
+      - name: Test shared release-infrastructure and Rust release tooling
         run: |
-          set -euo pipefail
-          SIBLINGS="$(dirname "${GITHUB_WORKSPACE}")"
-          BASELINE_COMMIT="$(node -p "JSON.parse(require('fs').readFileSync('puppy-one-rust/product-source.json', 'utf8')).commit")"
-          BASELINE_NAME="$(basename "$(node -p "JSON.parse(require('fs').readFileSync('puppy-one-rust/product-source.json', 'utf8')).checkout")")"
-          BASELINE_DIR="${SIBLINGS}/${BASELINE_NAME}"
-          git worktree add --detach "${BASELINE_DIR}" "${BASELINE_COMMIT}"
-          echo "dir=${BASELINE_DIR}" >> "${GITHUB_OUTPUT}"
-          echo "PUPPYONE_PRODUCT_ROOT=${BASELINE_DIR}" >> "${GITHUB_ENV}"
+          npm run test:release-infra
+          python3 -B -m unittest discover -s puppy-one-rust/tools/release -p 'test_*.py'
 
-      - name: Cache Cargo release package build and baseline dependencies
+      - name: Cache Cargo release package build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -157,11 +138,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             puppy-one-rust/target/package
-            ${{ steps.baseline.outputs.dir }}/node_modules
-          key: macos-arm64-release-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/product-source.json') }}-${{ github.sha }}
+          key: macos-arm64-release-pkg-v2-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            macos-arm64-release-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/product-source.json') }}-
-            macos-arm64-release-pkg-v1-
+            macos-arm64-release-pkg-v2-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-
+            macos-arm64-release-pkg-v2-
 
       - name: Setup Rust toolchain and native dependencies
         shell: bash
@@ -169,9 +149,6 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
-          if [ ! -d "${PUPPYONE_PRODUCT_ROOT}/node_modules" ]; then
-            npm --prefix "${PUPPYONE_PRODUCT_ROOT}" ci
-          fi
           (cd puppy-one-rust && cargo fetch --locked)
           python3 puppy-one-rust/tools/fetch-pdfium.py
           python3 puppy-one-rust/tools/release/package-excalidraw-pack.py
@@ -415,12 +392,7 @@ jobs:
         run: npm ci
 
       - name: Test Windows Internal release contracts
-        run: >-
-          npm test --
-          tests/integration/release/build-identity/desktopReleaseMetadata.test.mjs
-          tests/integration/release/packaging/packagedDesktopBuildVerifier.test.mjs
-          tests/unit/platform/capabilities/desktopPlatformContract.test.mjs
-          tests/unit/updates/policy/desktopUpdateFeedVerifier.test.mjs
+        run: npm run test:release-infra
 
       - name: Cache Cargo Windows Internal release build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
