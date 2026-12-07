@@ -9,7 +9,7 @@
 //! `Window`, `Help`) opens cleanly as a submenu.
 use crate::{
     app::command::{OpenSettings, Quit},
-    localization::t as tr,
+    localization::{t as tr, tf},
     platform::conventions::Conventions,
     theme,
     ui::components::{
@@ -80,7 +80,7 @@ pub fn render(cx: &App) -> Option<AnyElement> {
                     )
                     .separator()
                     .item(
-                        UiMenuItem::new(format!("Quit {app}"))
+                        UiMenuItem::new(tf("native.menu.quit", &[("app", app.into())]))
                             .id("app-menu-quit")
                             .shortcut(quit_shortcut)
                             .on_click(|window, cx| {

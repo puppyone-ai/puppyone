@@ -123,7 +123,7 @@ fn deferred_card(
         .py(px(10.))
         .text_size(px(ty.meta))
         .text_color(app.muted)
-        .child("Large HTML preview is paused.")
+        .child(crate::localization::t("native.markdown.htmlDeferredNotice"))
         .child(
             div()
                 .id(id)
@@ -143,7 +143,7 @@ fn deferred_card(
                     cx.stop_propagation();
                     send(Command::new(ID, RenderDeferred(at)), window, cx);
                 })
-                .child("Render preview"),
+                .child(crate::localization::t("native.markdown.htmlDeferredAction")),
         )
         .into_any_element()
 }

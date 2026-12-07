@@ -1637,8 +1637,6 @@ mod tests {
 
     #[test]
     fn every_chat_string_exists_in_every_language() {
-        let catalog: serde_json::Value =
-            serde_json::from_str(include_str!("../../../assets/native-locales.json")).unwrap();
         let source = include_str!("chat_apps.rs").to_owned()
             + include_str!("../../features/cloud/chat_apps.rs")
             + include_str!("../window_cloud.rs");
@@ -1651,9 +1649,12 @@ mod tests {
             .filter(|key| key.len() > "native.chatApps.".len())
             .collect();
         assert!(keys.len() > 80);
-        for (locale, entries) in catalog["catalogs"].as_object().unwrap() {
+        for (code, _) in crate::localization::Locale::choices() {
+            let locale = crate::localization::Locale { code: code.into() };
             for key in &keys {
-                assert!(entries.get(*key).is_some(), "{locale} lacks {key}");
+                let value = locale.text(key);
+                assert_ne!(value, *key, "{code} lacks {key}");
+                assert!(!value.trim().is_empty(), "{code} has empty {key}");
             }
         }
     }

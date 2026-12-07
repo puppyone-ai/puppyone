@@ -39,6 +39,10 @@ pub struct Conventions {
     pub reveal_label_key: &'static str,
     /// Localization key for the HTML file-window reveal action.
     pub html_reveal_label_key: &'static str,
+    /// Localization key for the HTML file-window Agent chat tooltip.
+    pub html_chat_tooltip_key: &'static str,
+    /// Localization key for the start-screen local drag-and-drop hint.
+    pub local_drop_hint_key: &'static str,
     /// Localization key for "This Mac" vs "This computer".
     pub this_computer_label_key: &'static str,
     /// Localization key for the Homepage "On this Mac" vs "Local only" group.
@@ -129,6 +133,8 @@ impl Conventions {
                 os,
                 reveal_label_key: "workspace.node.revealInFinder",
                 html_reveal_label_key: "fileMode.html.revealInFinder",
+                html_chat_tooltip_key: "fileMode.html.chatTooltip",
+                local_drop_hint_key: "native.start.dropLocal",
                 this_computer_label_key: "shell.workspaceSwitcher.location.thisMac",
                 onboarding_local_only_key: "onboarding.sharing.thisMac",
                 onboarding_computer_mode_title_key: "onboarding.computerMode.thisMacTitle",
@@ -161,6 +167,8 @@ impl Conventions {
                 os,
                 reveal_label_key: "native.desktop.showInExplorer",
                 html_reveal_label_key: "native.desktop.showInExplorer",
+                html_chat_tooltip_key: "fileMode.html.chatTooltipComputer",
+                local_drop_hint_key: "native.start.dropLocalComputer",
                 this_computer_label_key: "shell.workspaceSwitcher.location.thisComputer",
                 onboarding_local_only_key: "onboarding.sharing.localOnly",
                 onboarding_computer_mode_title_key: "onboarding.computerMode.thisComputerTitle",
@@ -193,6 +201,8 @@ impl Conventions {
                 os,
                 reveal_label_key: "native.desktop.showInFiles",
                 html_reveal_label_key: "native.desktop.showInFiles",
+                html_chat_tooltip_key: "fileMode.html.chatTooltipComputer",
+                local_drop_hint_key: "native.start.dropLocalComputer",
                 this_computer_label_key: "shell.workspaceSwitcher.location.thisComputer",
                 onboarding_local_only_key: "onboarding.sharing.localOnly",
                 onboarding_computer_mode_title_key: "onboarding.computerMode.thisComputerTitle",
@@ -229,6 +239,21 @@ impl Conventions {
         format!("{}{key}", self.primary_modifier_symbol)
     }
 
+    /// Formats a Shift + primary-modifier shortcut label (e.g. `"⇧⌘C"` on macOS,
+    /// `"Ctrl+Shift+C"` on Windows and Linux).
+    pub fn format_shift_primary_shortcut(&self, key: &str) -> String {
+        match self.os {
+            Os::Macos => format!(
+                "{}{}{key}",
+                self.shift_modifier_symbol, self.primary_modifier_symbol
+            ),
+            Os::Windows | Os::Linux | Os::Other => format!(
+                "{}{}{key}",
+                self.primary_modifier_symbol, self.shift_modifier_symbol
+            ),
+        }
+    }
+
     /// Optical vertical lift (px) for single-line Header text: on macOS GPUI
     /// centers line boxes with `(ascent + descent) / 2`, which leaves SF Pro
     /// glyphs ~1.5px below traffic lights and place icons.
@@ -253,6 +278,16 @@ mod tests {
         assert_eq!(mac.format_primary_shortcut("C"), "⌘C");
         assert_eq!(win.format_primary_shortcut("C"), "Ctrl+C");
         assert_eq!(linux.format_primary_shortcut("C"), "Ctrl+C");
+        assert_eq!(mac.format_shift_primary_shortcut("C"), "⇧⌘C");
+        assert_eq!(win.format_shift_primary_shortcut("C"), "Ctrl+Shift+C");
+        assert_eq!(linux.format_shift_primary_shortcut("C"), "Ctrl+Shift+C");
+        assert_eq!(mac.html_chat_tooltip_key, "fileMode.html.chatTooltip");
+        assert_eq!(
+            win.html_chat_tooltip_key,
+            "fileMode.html.chatTooltipComputer"
+        );
+        assert_eq!(mac.local_drop_hint_key, "native.start.dropLocal");
+        assert_eq!(win.local_drop_hint_key, "native.start.dropLocalComputer");
 
         assert_eq!(mac.window_controls_side, WindowControlsSide::Leading);
         assert_eq!(win.window_controls_side, WindowControlsSide::Trailing);

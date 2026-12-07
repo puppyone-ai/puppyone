@@ -918,10 +918,11 @@ impl FileWindow {
             tool_state.mode,
             HtmlToolMode::PickElement | HtmlToolMode::Annotate | HtmlToolMode::Screenshot
         );
+        let conventions = crate::platform::conventions::Conventions::current();
         if chat_open || pointing {
-            let tool = |id: &'static str, glyph: &'static str, label: &str, mode: HtmlToolMode| {
+            let tool = |id: &'static str, glyph: &'static str, label: String, mode: HtmlToolMode| {
                 let host = self.weak.clone();
-                header_action(id, icon(glyph), tr(label).into())
+                header_action(id, icon(glyph), label.into())
                     .debug_selector(|| id.into())
                     .selected(tool_state.mode == mode)
                     .on_click(move |_, w, cx| {
@@ -931,7 +932,10 @@ impl FileWindow {
             let mut annotate = tool(
                 "html-tool-annotate",
                 "highlighter",
-                "fileMode.html.annotate",
+                tf(
+                    "fileMode.html.annotate",
+                    &[("shortcut", conventions.format_primary_shortcut("D").into())],
+                ),
                 HtmlToolMode::Annotate,
             );
             if tool_state.has_annotations {
@@ -942,14 +946,26 @@ impl FileWindow {
                 .action(tool(
                     "html-tool-pick",
                     "mouse-pointer-2",
-                    "fileMode.html.pick",
+                    tf(
+                        "fileMode.html.pick",
+                        &[(
+                            "shortcut",
+                            conventions.format_shift_primary_shortcut("C").into(),
+                        )],
+                    ),
                     HtmlToolMode::PickElement,
                 ))
                 .action(annotate)
                 .action(tool(
                     "html-tool-screenshot",
                     "scissors",
-                    "fileMode.html.screenshot",
+                    tf(
+                        "fileMode.html.screenshot",
+                        &[(
+                            "shortcut",
+                            conventions.format_shift_primary_shortcut("S").into(),
+                        )],
+                    ),
                     HtmlToolMode::Screenshot,
                 ));
         }
@@ -960,7 +976,11 @@ impl FileWindow {
                 header_action(
                     "html-tool-chat",
                     icon("agent-entry"),
-                    tr("fileMode.html.chatTooltip").into(),
+                    tf(
+                        conventions.html_chat_tooltip_key,
+                        &[("shortcut", conventions.format_primary_shortcut("L").into())],
+                    )
+                    .into(),
                 )
                 .debug_selector(|| "html-tool-chat".into())
                 .selected(chat_open)

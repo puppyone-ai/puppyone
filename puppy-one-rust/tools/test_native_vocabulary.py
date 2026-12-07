@@ -1,6 +1,6 @@
 """The native copy keeps the product's vocabulary: `check-native-vocabulary.mjs`
 applies the product's own generated rules and matcher, imported from the pinned
-checkout, to assets/native-locales.json against a baseline that may only
+checkout, to assets/native-locales/*.json against a baseline that may only
 shrink."""
 import json
 import os

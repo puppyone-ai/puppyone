@@ -415,8 +415,6 @@ mod tests {
     /// Every row names how it is asked, and every line is in every language.
     #[test]
     fn every_line_exists_in_every_language() {
-        let catalog: serde_json::Value =
-            serde_json::from_str(include_str!("../../../assets/native-locales.json")).unwrap();
         let source = include_str!("add.rs").to_owned() + include_str!("../editor_start.rs");
         let keys: std::collections::BTreeSet<&str> = source
             .match_indices("\"native.agentsAdd.")
@@ -427,9 +425,12 @@ mod tests {
             .filter(|key| key.len() > "native.agentsAdd.".len())
             .collect();
         assert!(keys.len() >= 10);
-        for (locale, entries) in catalog["catalogs"].as_object().unwrap() {
+        for (code, _) in crate::localization::Locale::choices() {
+            let locale = crate::localization::Locale { code: code.into() };
             for key in &keys {
-                assert!(entries.get(*key).is_some(), "{locale} lacks {key}");
+                let value = locale.text(key);
+                assert_ne!(value, *key, "{code} lacks {key}");
+                assert!(!value.trim().is_empty(), "{code} has empty {key}");
             }
         }
     }

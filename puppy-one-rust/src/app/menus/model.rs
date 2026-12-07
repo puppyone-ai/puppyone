@@ -7,7 +7,7 @@ use crate::{
         OpenSettings, Quit, ToggleFullScreen, Zoom,
     },
     app::menus::keymap::{HideApp, HideOtherApps, ShowAllApps},
-    localization::t as tr,
+    localization::{t as tr, tf},
     platform::conventions::Conventions,
     ui,
 };
@@ -46,18 +46,18 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
                 disabled: false,
                 name: app.into(),
                 items: vec![
-                    MenuItem::action(format!("About {app}"), About),
+                    MenuItem::action(tf("native.menu.about", &[("app", app.into())]), About),
                     MenuItem::action(tr("native.menu.checkForUpdates"), CheckForUpdates),
                     MenuItem::separator(),
                     MenuItem::action(tr("native.menu.settings"), OpenSettings),
                     MenuItem::separator(),
-                    MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    MenuItem::os_submenu(tr("native.menu.services"), SystemMenuType::Services),
                     MenuItem::separator(),
-                    MenuItem::action(format!("Hide {app}"), HideApp),
-                    MenuItem::action("Hide Others", HideOtherApps),
-                    MenuItem::action("Show All", ShowAllApps),
+                    MenuItem::action(tf("native.menu.hideApp", &[("app", app.into())]), HideApp),
+                    MenuItem::action(tr("native.menu.hideOthers"), HideOtherApps),
+                    MenuItem::action(tr("native.menu.showAll"), ShowAllApps),
                     MenuItem::separator(),
-                    MenuItem::action(format!("Quit {app}"), Quit),
+                    MenuItem::action(tf("native.menu.quit", &[("app", app.into())]), Quit),
                 ],
             },
             Menu {
@@ -67,27 +67,30 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
                     MenuItem::action(tr("native.dock.newWindow"), NewWindow),
                     MenuItem::separator(),
                     MenuItem::action(tr("native.execution.title"), ManageExecutions),
-                    MenuItem::action("Close Window", CloseWindow),
+                    MenuItem::action(tr("native.menu.closeWindow"), CloseWindow),
                 ],
             },
-            ui::input::edit_menu(),
+            ui::input::edit_menu(|key| tr(key).into()),
             Menu {
                 disabled: false,
-                name: "View".into(),
-                items: vec![MenuItem::action("Toggle Full Screen", ToggleFullScreen)],
+                name: tr("native.menu.view").into(),
+                items: vec![MenuItem::action(
+                    tr("native.menu.toggleFullScreen"),
+                    ToggleFullScreen,
+                )],
             },
             crate::features::sub_theme_catalog::theme_menu(|key| tr(key).into()),
             Menu {
                 disabled: false,
-                name: "Window".into(),
+                name: tr("native.menu.window").into(),
                 items: vec![
-                    MenuItem::action("Minimize", Minimize),
-                    MenuItem::action("Zoom", Zoom),
+                    MenuItem::action(tr("native.window.minimize"), Minimize),
+                    MenuItem::action(tr("native.menu.zoom"), Zoom),
                 ],
             },
             Menu {
                 disabled: false,
-                name: "Help".into(),
+                name: tr("native.menu.help").into(),
                 items: vec![],
             },
         ];
@@ -101,19 +104,22 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
                 MenuItem::action(tr("native.dock.newWindow"), NewWindow),
                 MenuItem::separator(),
                 MenuItem::action(tr("native.execution.title"), ManageExecutions),
-                MenuItem::action("Close Window", CloseWindow),
+                MenuItem::action(tr("native.menu.closeWindow"), CloseWindow),
             ],
         },
-        ui::input::edit_menu(),
+        ui::input::edit_menu(|key| tr(key).into()),
         Menu {
             disabled: false,
-            name: "View".into(),
-            items: vec![MenuItem::action("Toggle Full Screen", ToggleFullScreen)],
+            name: tr("native.menu.view").into(),
+            items: vec![MenuItem::action(
+                tr("native.menu.toggleFullScreen"),
+                ToggleFullScreen,
+            )],
         },
         crate::features::sub_theme_catalog::theme_menu(|key| tr(key).into()),
         Menu {
             disabled: false,
-            name: "Window".into(),
+            name: tr("native.menu.window").into(),
             items: vec![
                 MenuItem::action(tr("native.window.minimize"), Minimize),
                 MenuItem::action(tr("native.window.maximize"), Zoom),
@@ -121,12 +127,12 @@ pub fn app_menus_for_conventions(conventions: Conventions) -> Vec<Menu> {
         },
         Menu {
             disabled: false,
-            name: "Help".into(),
+            name: tr("native.menu.help").into(),
             items: vec![
                 MenuItem::action(tr("native.menu.checkForUpdates"), CheckForUpdates),
-                MenuItem::action("Feedback", OpenHelp),
+                MenuItem::action(tr("shell.feedback.label"), OpenHelp),
                 MenuItem::separator(),
-                MenuItem::action(format!("About {app}"), About),
+                MenuItem::action(tf("native.menu.about", &[("app", app.into())]), About),
             ],
         },
     ]
@@ -167,5 +173,67 @@ mod tests {
             );
             assert!(!menus.last().unwrap().items.is_empty());
         }
+    }
+
+    #[test]
+    fn all_app_menu_labels_are_localized_across_all_supported_locales() {
+        std::thread::spawn(|| {
+            let collect_labels = |os: Os| -> Vec<String> {
+                let mut labels = Vec::new();
+                for menu in app_menus_for_os(os) {
+                    labels.push(menu.name.to_string());
+                    for item in menu.items {
+                        match item {
+                            MenuItem::Action { name, .. } => labels.push(name.to_string()),
+                            MenuItem::Submenu(sub) => labels.push(sub.name.to_string()),
+                            MenuItem::SystemMenu(sys) => labels.push(sys.name.to_string()),
+                            MenuItem::Separator => {}
+                        }
+                    }
+                }
+                labels
+            };
+
+            crate::localization::set_current("en");
+            let en_win = collect_labels(Os::Windows);
+            let en_mac = collect_labels(Os::Macos);
+
+            for (code, _) in crate::localization::Locale::choices() {
+                crate::localization::set_current(code);
+                for os in [Os::Windows, Os::Linux, Os::Macos] {
+                    for label in collect_labels(os) {
+                        assert!(!label.trim().is_empty(), "{code} ({os:?}) has empty label");
+                        assert!(
+                            !label.starts_with("native.") && !label.starts_with("shell."),
+                            "{code} ({os:?}) exposed unresolved key: {label}"
+                        );
+                    }
+                }
+                if matches!(code, "zh-Hans" | "ja" | "ko") {
+                    let win = collect_labels(Os::Windows);
+                    assert_eq!(win.len(), en_win.len());
+                    for (loc, en) in win.iter().zip(&en_win) {
+                        assert_ne!(
+                            loc, en,
+                            "{code} Windows menu item stayed untranslated English: {en}"
+                        );
+                    }
+                    let mac = collect_labels(Os::Macos);
+                    assert_eq!(mac.len(), en_mac.len());
+                    let app_name = crate::app::windows::application_name();
+                    for (loc, en) in mac.iter().zip(&en_mac) {
+                        if en == app_name {
+                            continue;
+                        }
+                        assert_ne!(
+                            loc, en,
+                            "{code} macOS menu item stayed untranslated English: {en}"
+                        );
+                    }
+                }
+            }
+        })
+        .join()
+        .unwrap();
     }
 }
