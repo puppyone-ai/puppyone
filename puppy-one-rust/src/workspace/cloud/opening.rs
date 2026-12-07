@@ -652,7 +652,7 @@ fn attempt(
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod unit_tests {
     use super::{Failure, Recovery};
     use crate::cloud::auth::Error;
 

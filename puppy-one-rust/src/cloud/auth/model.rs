@@ -789,12 +789,6 @@ mod unit_tests {
             );
         }
     }
-}
-
-#[cfg(test)]
-mod integration_tests {
-    #[allow(unused_imports)]
-    use super::*;
 
     mod request_policy_tests {
         use super::ApiRequest;
@@ -965,6 +959,12 @@ mod integration_tests {
             assert!(!check(Method::POST, "/projects/p/agent-links", Some(key)));
         }
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
     mod source_tests {
         use super::Environment;

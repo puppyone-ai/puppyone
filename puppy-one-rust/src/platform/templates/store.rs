@@ -339,7 +339,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod unit_tests {
     use super::*;
     use crate::platform::templates::package::fixtures::{ID, RELEASE, package};
     use core::prelude::v1::test;
@@ -588,6 +588,12 @@ mod integration_tests {
         );
         assert!(store_of(&moved).resolve(&link, "en").is_err());
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use crate::platform::templates::package::fixtures::{ID, RELEASE};
 
     /// `downloads without forwarding the session token`: the network the
     /// store uses sends no credential and follows no redirect.

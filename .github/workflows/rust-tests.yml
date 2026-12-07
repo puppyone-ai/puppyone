@@ -50,8 +50,10 @@ jobs:
           python3 -B tools/check-editor-architecture.py
           python3 -B -m unittest discover -s tools -p 'test_*.py'
           python3 -B -m unittest discover -s tools/release -p 'test_*.py'
-      - name: Run shared release-infrastructure tests (zero Electron)
-        run: node --test scripts/release-support/tests/*.test.mjs
+      - name: Run shared release-infrastructure & workflow policy checks (zero Electron)
+        run: |
+          node scripts/check-macos-release-config.mjs
+          node --test scripts/release-support/tests/*.test.mjs
 
   macos:
     name: Rust desktop acceptance (macOS)
@@ -93,6 +95,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/rust-verification-python"
           "$RUNNER_TEMP/rust-verification-python/bin/python" -m pip install -r tools/requirements-verification.txt
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"
+      - name: Run fast L1 unit + L2 component fail-early layers
+        run: |
+          cargo test --locked --offline --workspace -- unit_tests::
+          cargo test --locked --offline --workspace -- component_tests::
       - name: Install the pinned native engines
         run: |
           python3 tools/fetch-pdfium.py

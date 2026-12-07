@@ -142,14 +142,18 @@ fn classify_path_segments(segments: &[String], signals: &mut BTreeSet<String>) {
     {
         signals.insert("process".into());
     }
-    if first == "reqwest"
+    let is_reqwest_pure_type = first == "reqwest"
+        && segments
+            .get(1)
+            .is_some_and(|s| matches!(s.as_str(), "Method" | "StatusCode" | "Version" | "header"));
+    if (first == "reqwest" && !is_reqwest_pure_type)
         || first == "russh"
         || first == "tokio_tungstenite"
         || first == "webrtc"
         || matches!(last, "TcpListener" | "UdpSocket" | "TcpStream")
         || joined.contains("std::net::")
         || joined.contains("tokio::net::")
-        || joined.contains("reqwest::")
+        || (joined.contains("reqwest::") && !is_reqwest_pure_type)
         || joined.contains("russh::")
         || joined.contains("tokio_tungstenite::")
         || joined.contains("webrtc::")
@@ -170,7 +174,6 @@ fn walk_use_tree(prefix: &mut Vec<String>, tree: &UseTree, signals: &mut BTreeSe
     match tree {
         UseTree::Path(path) => {
             prefix.push(path.ident.to_string());
-            classify_path_segments(prefix, signals);
             walk_use_tree(prefix, &path.tree, signals);
             prefix.pop();
         }
@@ -771,5 +774,32 @@ mod unit_tests {
         );
         assert_eq!(index.modules[1].mod_names, vec!["unit_tests", "git_tests"]);
         assert!(index.modules[1].excluded);
+    }
+
+    #[test]
+    fn pure_reqwest_http_value_types_do_not_trigger_network_signal() {
+        let source = r#"
+#[cfg(test)]
+mod unit_tests {
+    use reqwest::Method;
+    #[test]
+    fn checks_method() {
+        let _ = Method::GET;
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use reqwest::Client;
+    #[test]
+    fn uses_client() {
+        let _ = Client::new();
+    }
+}
+"#;
+        let mut index = Index::default();
+        index.visit_file(&syn::parse_file(source).unwrap());
+        assert_eq!(index.tests[0]["signals"], json!([]));
+        assert_eq!(index.tests[1]["signals"], json!(["network"]));
     }
 }

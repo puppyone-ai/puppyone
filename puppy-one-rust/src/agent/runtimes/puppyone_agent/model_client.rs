@@ -546,7 +546,7 @@ fn merge_reasoning_detail(target: &mut Vec<Value>, item: &Value) {
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -724,6 +724,11 @@ mod integration_tests {
             "{err}"
         );
     }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
 
     #[test]
     fn complete_with_cancel_aborts_active_http_stream_immediately() {

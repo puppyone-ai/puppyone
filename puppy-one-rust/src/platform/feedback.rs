@@ -336,13 +336,13 @@ fn send_to(url: url::Url, request: &Request, app_version: &str) -> Result<(), Er
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
-    const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    pub(super) const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
 
-    fn request(message: &str, email: &str) -> Request {
+    pub(super) fn request(message: &str, email: &str) -> Request {
         Request {
             message: message.into(),
             email: email.into(),
@@ -350,7 +350,7 @@ mod integration_tests {
             screenshot: None,
         }
     }
-    fn text(body: &[u8]) -> String {
+    pub(super) fn text(body: &[u8]) -> String {
         String::from_utf8_lossy(body).into_owned()
     }
 
@@ -392,82 +392,6 @@ mod integration_tests {
         for word in ["path", "workspace", "account", "token"] {
             assert!(!body.to_lowercase().contains(word), "{word}");
         }
-    }
-
-    /// One loopback exchange: the raw request it received, answered with
-    /// `status`.
-    fn serve_once(status: &'static str) -> (url::Url, std::thread::JoinHandle<String>) {
-        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url =
-            url::Url::parse(&format!("http://{}/f/test", listener.local_addr().unwrap())).unwrap();
-        let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut head = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                head.push_str(&line);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let mut stream = reader.into_inner();
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
-            )
-            .unwrap();
-            head + &text(&body)
-        });
-        (url, server)
-    }
-
-    #[test]
-    fn feedback_posts_one_multipart_form_and_only_a_success_status_counts() {
-        let mut with_shot = request("The sidebar flickers.", "person@example.com");
-        with_shot.screenshot = Some(Screenshot {
-            bytes: PNG.to_vec(),
-            mime: Mime::Png,
-        });
-        let (url, server) = serve_once("200 OK");
-        assert_eq!(send_to(url, &with_shot, "0.4.0"), Ok(()));
-        let received = server.join().unwrap();
-        let lower = received.to_ascii_lowercase();
-        assert!(
-            received.starts_with("POST /f/test HTTP/1.1\r\n"),
-            "{received}"
-        );
-        assert!(lower.contains("\r\naccept: application/json\r\n"));
-        assert!(lower.contains("\r\nuser-agent: puppyone-desktop/0.4.0\r\n"));
-        assert!(
-            lower.contains("\r\ncontent-type: multipart/form-data; boundary=puppyone-feedback-")
-        );
-        assert!(received.contains("name=\"message\"\r\n\r\nThe sidebar flickers.\r\n"));
-        assert!(received.contains("name=\"email\"\r\n\r\nperson@example.com\r\n"));
-        assert!(received.contains("filename=\"feedback-screenshot.png\""));
-
-        // An error status is a rejection; a closed port is unreachable.
-        let (url, server) = serve_once("500 Internal Server Error");
-        assert_eq!(
-            send_to(url, &request("hi", "a@b.co"), "0.4.0"),
-            Err(Error::Rejected)
-        );
-        server.join().unwrap();
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = url::Url::parse(&format!("http://{}/f", closed.local_addr().unwrap())).unwrap();
-        drop(closed);
-        assert_eq!(
-            send_to(url, &request("hi", "a@b.co"), "0.4.0"),
-            Err(Error::Unavailable)
-        );
     }
 
     #[test]
@@ -591,5 +515,87 @@ mod integration_tests {
             .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
             .unwrap();
         assert_eq!(prepare_pasted(bmp).unwrap().mime, Mime::Png);
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::unit_tests::{PNG, request, text};
+    use super::*;
+
+    /// One loopback exchange: the raw request it received, answered with
+    /// `status`.
+    fn serve_once(status: &'static str) -> (url::Url, std::thread::JoinHandle<String>) {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url =
+            url::Url::parse(&format!("http://{}/f/test", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut stream = reader.into_inner();
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+            )
+            .unwrap();
+            head + &text(&body)
+        });
+        (url, server)
+    }
+
+    #[test]
+    fn feedback_posts_one_multipart_form_and_only_a_success_status_counts() {
+        let mut with_shot = request("The sidebar flickers.", "person@example.com");
+        with_shot.screenshot = Some(Screenshot {
+            bytes: PNG.to_vec(),
+            mime: Mime::Png,
+        });
+        let (url, server) = serve_once("200 OK");
+        assert_eq!(send_to(url, &with_shot, "0.4.0"), Ok(()));
+        let received = server.join().unwrap();
+        let lower = received.to_ascii_lowercase();
+        assert!(
+            received.starts_with("POST /f/test HTTP/1.1\r\n"),
+            "{received}"
+        );
+        assert!(lower.contains("\r\naccept: application/json\r\n"));
+        assert!(lower.contains("\r\nuser-agent: puppyone-desktop/0.4.0\r\n"));
+        assert!(
+            lower.contains("\r\ncontent-type: multipart/form-data; boundary=puppyone-feedback-")
+        );
+        assert!(received.contains("name=\"message\"\r\n\r\nThe sidebar flickers.\r\n"));
+        assert!(received.contains("name=\"email\"\r\n\r\nperson@example.com\r\n"));
+        assert!(received.contains("filename=\"feedback-screenshot.png\""));
+
+        // An error status is a rejection; a closed port is unreachable.
+        let (url, server) = serve_once("500 Internal Server Error");
+        assert_eq!(
+            send_to(url, &request("hi", "a@b.co"), "0.4.0"),
+            Err(Error::Rejected)
+        );
+        server.join().unwrap();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url::Url::parse(&format!("http://{}/f", closed.local_addr().unwrap())).unwrap();
+        drop(closed);
+        assert_eq!(
+            send_to(url, &request("hi", "a@b.co"), "0.4.0"),
+            Err(Error::Unavailable)
+        );
     }
 }

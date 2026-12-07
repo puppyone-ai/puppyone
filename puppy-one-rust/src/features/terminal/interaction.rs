@@ -502,7 +502,7 @@ pub fn quote_paths(paths: &[std::path::PathBuf], shell: &str) -> Result<String, 
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn terminal_keys_preserve_navigation_modifiers_and_control_bytes() {
@@ -701,7 +701,10 @@ mod integration_tests {
         assert!(super::quote_paths(&[PathBuf::from("/tmp/a\nb")], "bash").is_err());
         assert!(super::quote_paths(&paths, "claude").is_err());
     }
+}
 
+#[cfg(test)]
+mod integration_tests {
     /// Quoted paths reach a real shell as the same literal arguments,
     /// whatever they contain, and nothing in them runs.
     #[cfg(unix)]
