@@ -6,7 +6,9 @@ use crate::agent::runtime::agent_runtime_manifest::{
 };
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
-use crate::agent::runtimes::cursor::cursor_runtime_definition::acp_adapter_options;
+use crate::agent::runtimes::cursor::cursor_runtime_definition::{
+    acp_adapter_options, apply_acp_sandbox,
+};
 use crate::agent::runtimes::opencode_protocol::opencode_acp_adapter::open_code_acp_adapter;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -61,12 +63,13 @@ pub fn create_open_code_native_runtime_definition(
             ))
         }),
         create_adapter: Rc::new(move |options| {
-            let acp = acp_adapter_options(
+            let mut acp = acp_adapter_options(
                 &options,
                 &OPENCODE_NATIVE_RUNTIME_DESCRIPTOR,
                 &app_version,
                 logger.clone(),
             );
+            apply_acp_sandbox(&mut acp, &options, "opencode")?;
             Ok(Rc::new(open_code_acp_adapter(acp)?) as Rc<dyn AgentRuntimeAdapter>)
         }),
         dispose: None,

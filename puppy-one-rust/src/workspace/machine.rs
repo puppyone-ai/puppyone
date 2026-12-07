@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 /// Synthetic workbench tab-root prefix identifying a hosted Cloud Machine tab
 /// inside ADE View's unified global `AgentBench` container.
 pub const CLOUD_TAB_ROOT_PREFIX: &str = "puppyone-cloud-machine://";
+/// Synthetic workbench tab-root prefix identifying a Remote Host (Other
+/// Computer) shared-folder tab inside ADE View's unified global `AgentBench`
+/// container (`puppyone-remote-machine://<device_id>/<folder_id>`).
+pub const REMOTE_TAB_ROOT_PREFIX: &str = "puppyone-remote-machine://";
 
 /// Canonical identifier for a computer (local, hosted Cloud, or remote host)
 /// shared by IDE View, Homepage, Settings, and ADE View.
@@ -116,11 +120,32 @@ impl MachineId {
             .filter(|id| !id.is_empty())
     }
 
+    /// Canonical synthetic tab root identifying a Remote Host shared folder
+    /// (`device_id`, `folder_id`) inside ADE View's unified global `AgentBench`.
+    pub fn remote_tab_root(device_id: &str, folder_id: &str) -> PathBuf {
+        PathBuf::from(format!("{REMOTE_TAB_ROOT_PREFIX}{device_id}/{folder_id}"))
+    }
+
+    /// Extracts `(device_id, folder_id)` if `root` is a synthetic Remote Host
+    /// tab root; returns `None` for local paths and Cloud tab roots.
+    pub fn remote_target_from_tab_root(root: &Path) -> Option<(&str, &str)> {
+        let rest = root.to_str()?.strip_prefix(REMOTE_TAB_ROOT_PREFIX)?;
+        let (device_id, folder_id) = rest.split_once('/')?;
+        if device_id.is_empty() || folder_id.is_empty() || folder_id.contains('/') {
+            return None;
+        }
+        Some((device_id, folder_id))
+    }
+
     /// Resolves the [`MachineId`] owning an `AgentBench` global tab root.
     pub fn from_tab_root(root: &Path) -> Self {
-        Self::cloud_project_from_tab_root(root)
-            .map(Self::cloud)
-            .unwrap_or(Self::Local)
+        if let Some(project_id) = Self::cloud_project_from_tab_root(root) {
+            return Self::cloud(project_id);
+        }
+        if let Some((device_id, _)) = Self::remote_target_from_tab_root(root) {
+            return Self::remote(device_id);
+        }
+        Self::Local
     }
 }
 
@@ -191,6 +216,16 @@ mod unit_tests {
         assert_eq!(
             MachineId::from_tab_root(Path::new("/Users/me/repo")),
             MachineId::Local
+        );
+
+        let remote_root = MachineId::remote_tab_root("dev-a", "folder-1");
+        assert_eq!(
+            MachineId::remote_target_from_tab_root(&remote_root),
+            Some(("dev-a", "folder-1"))
+        );
+        assert_eq!(
+            MachineId::from_tab_root(&remote_root),
+            MachineId::remote("dev-a")
         );
     }
 }

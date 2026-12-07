@@ -167,7 +167,25 @@ pub struct Inner {
     last_connection_error: RefCell<Option<String>>,
 }
 
+/// Set by the sandboxed launch path only: the whole Codex process tree already
+/// runs inside the operating-system folder sandbox.
+pub const OUTER_SANDBOX_MARKER: &str = "PUPPYONE_OUTER_SANDBOX";
+
 impl Inner {
+    /// Codex's own sandbox stays on unless this process already runs inside the
+    /// folder sandbox on macOS, which forbids nesting `sandbox-exec`. Only the
+    /// sandboxed launch path sets both a spawner and the marker; the marker
+    /// alone (say, from the owner's own environment) never turns it off.
+    pub(super) fn outer_seatbelt(&self) -> bool {
+        self.spawner.is_some()
+            && self
+                .environment
+                .as_ref()
+                .and_then(|e| e.get(OUTER_SANDBOX_MARKER))
+                .and_then(Value::as_str)
+                == Some("seatbelt")
+    }
+
     pub(super) fn connection(&self) -> Option<Rc<dyn RpcConnection>> {
         self.connection.borrow().clone()
     }

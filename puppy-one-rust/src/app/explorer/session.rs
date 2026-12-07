@@ -75,19 +75,26 @@ pub(in crate::app) enum SwitchingTarget {
         project_id: String,
         label: Option<String>,
     },
+    Remote {
+        device_id: String,
+        folder_id: String,
+        label: Option<String>,
+    },
 }
 
 impl SwitchingTarget {
     pub fn cloud_project(&self) -> Option<&str> {
         match self {
             Self::Cloud { project_id, .. } => Some(project_id.as_str()),
-            Self::Local(_) => None,
+            Self::Local(_) | Self::Remote { .. } => None,
         }
     }
 
     pub fn display_name(&self) -> Option<String> {
         match self {
-            Self::Cloud { label, .. } => label.clone().filter(|s| !s.trim().is_empty()),
+            Self::Cloud { label, .. } | Self::Remote { label, .. } => {
+                label.clone().filter(|s| !s.trim().is_empty())
+            }
             Self::Local(path) => path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -393,6 +400,7 @@ impl ExplorerSession {
                 self.retained_cloud.get(project_id).cloned()
             }
             SwitchingTarget::Local(path) => self.retained_local.get(path).cloned(),
+            SwitchingTarget::Remote { .. } => None,
         }
     }
 
@@ -402,6 +410,17 @@ impl ExplorerSession {
                 .agent_target()
                 .is_some_and(|t| t.project == *project_id),
             SwitchingTarget::Local(path) => ws.local_root() == Some(path.as_path()),
+            SwitchingTarget::Remote {
+                device_id,
+                folder_id,
+                ..
+            } => ws.resource_id(Path::new("")).is_ok_and(|id| {
+                id.storage.as_str().ends_with(&format!(
+                    "/{}/{}/",
+                    device_id.to_lowercase(),
+                    folder_id.to_lowercase()
+                ))
+            }),
         }
     }
 

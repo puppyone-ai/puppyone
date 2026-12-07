@@ -49,10 +49,13 @@ pub enum Availability {
     Offline,
     Revoked,
     Denied,
+    /// This computer itself was removed from the account; sign in again.
+    Removed,
 }
 impl Availability {
     pub fn of(error: &HostError) -> Self {
         match (error.code.as_str(), error.status) {
+            ("computer_removed", _) => Self::Removed,
             (
                 "device_offline"
                 | "device_disconnected"
@@ -74,6 +77,7 @@ impl Availability {
             Self::Offline => tf("hosts.folder.offline", &[("host", host.into())]),
             Self::Revoked => t("hosts.folder.revoked").into(),
             Self::Denied => t("hosts.folder.denied").into(),
+            Self::Removed => t("hosts.computerRemoved").into(),
         }
     }
 }

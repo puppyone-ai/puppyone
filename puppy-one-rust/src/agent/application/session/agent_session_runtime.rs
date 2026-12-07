@@ -248,6 +248,9 @@ impl AgentSessionRuntime {
         let readiness = Obj::from(internal_readiness)
             .set("workspaceRoot", workspace_root.as_str())
             .build();
+        let sandbox_folder_root = session
+            .is_sandboxed()
+            .then(|| std::path::PathBuf::from(&workspace_root));
         let adapter = self.0.registry.create_adapter(
             &session.runtime_id(),
             AdapterOptions::with_typed_callbacks(
@@ -256,7 +259,8 @@ impl AgentSessionRuntime {
                 on_event,
                 on_exit,
                 Some(on_session_persisted),
-            ),
+            )
+            .with_sandbox_folder_root(sandbox_folder_root),
         )?;
         session
             .actor
@@ -1122,6 +1126,14 @@ impl AgentSessionRuntime {
         id: Option<&Value>,
     ) -> AgentResult<SessionRef> {
         self.0.store.require_owned(sender, id)
+    }
+
+    pub fn require_accessible_session(
+        &self,
+        sender: &crate::agent::runtime::sender::Sender,
+        id: Option<&Value>,
+    ) -> AgentResult<SessionRef> {
+        self.0.store.require_accessible(sender, id)
     }
 
     /// `runtimeSession.requireAvailableModel(session, model)`.

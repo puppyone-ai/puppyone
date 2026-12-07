@@ -21,7 +21,13 @@ const MAX_SOCKET_PATH: usize = 100;
 /// Resolves the local IPC endpoint path for `dir` (shortening into `~/.puppyone-host`
 /// on Unix when the state directory path is too long for `sockaddr_un`).
 pub fn endpoint_path(dir: &Path) -> PathBuf {
-    let inside = dir.join("control.sock");
+    named_endpoint_path(dir, "control.sock")
+}
+
+/// Resolves a named local IPC endpoint path inside `dir` (shortening into
+/// `~/.puppyone-host` on Unix when `dir/<file_name>` exceeds the `sockaddr_un` limit).
+pub fn named_endpoint_path(dir: &Path, file_name: &str) -> PathBuf {
+    let inside = dir.join(file_name);
     #[cfg(not(unix))]
     {
         inside
@@ -31,7 +37,13 @@ pub fn endpoint_path(dir: &Path) -> PathBuf {
         if inside.as_os_str().len() <= MAX_SOCKET_PATH {
             return inside;
         }
-        let name = &blake3::hash(dir.as_os_str().as_encoded_bytes()).to_hex()[..24];
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(dir.as_os_str().as_encoded_bytes());
+        if file_name != "control.sock" {
+            hasher.update(b":");
+            hasher.update(file_name.as_bytes());
+        }
+        let name = &hasher.finalize().to_hex()[..24];
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         home.join(".puppyone-host").join(format!("{name}.sock"))
     }
@@ -86,6 +98,7 @@ impl Listener {
     pub async fn bind(endpoint: &Path) -> io::Result<Self> {
         if let Some(parent) = endpoint.parent() {
             std::fs::create_dir_all(parent)?;
+            let _ = super::fs::set_private_dir_permissions(parent);
         }
         let _ = std::fs::remove_file(endpoint);
         #[cfg(unix)]

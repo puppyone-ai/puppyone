@@ -90,7 +90,13 @@ impl UnifiedSessionState {
     }
 
     pub fn waiting_question(&self) -> bool {
-        self.waiting_question_live
+        if self.has_live_snapshot {
+            self.waiting_question_live
+        } else {
+            self.runs
+                .last()
+                .is_some_and(|r| r.state.is_active() && !r.questions.is_empty())
+        }
     }
 
     pub fn is_empty_conversation(&self) -> bool {

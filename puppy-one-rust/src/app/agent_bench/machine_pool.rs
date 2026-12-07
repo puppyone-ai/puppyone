@@ -14,11 +14,15 @@
 //!    `Live`, [`MachinePool::mark_live`] upgrades the existing Control-Plane
 //!    `Hub` in place via `attach_workbench` with zero tab teardown.
 use crate::agent::contract::dto::SessionMetadata;
+use crate::agent::contract::session_port::AgentSessionPort;
+use crate::features::chat_session::{
+    HistoryBrowser, UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
+};
 use crate::features::cloud::{HostedChats, Hub};
-use crate::features::chat_session::HistoryBrowser;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
-use gpui::{App, Entity, Window};
+use crate::workspace::hosts::{agent_session::LazyRemoteAgentSessionPort, remote::Hosts};
+use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -391,6 +395,39 @@ impl MachinePool {
             window,
             cx,
         )
+    }
+
+    /// Opens a fresh or restored Remote Host (Other Computer) chat tab over
+    /// Channel 1 (`RemoteAgentSessionPort`) backed by [`UnifiedChatConversation`]
+    /// (`ConversationBackend::Port`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn remote_host_chat(
+        &self,
+        hosts: Arc<Hosts>,
+        folder_id: &str,
+        device_name: &str,
+        tab_root: &Path,
+        session_id: Option<&str>,
+        current_user: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<UnifiedChatItem, String> {
+        let port: Arc<dyn AgentSessionPort> = Arc::new(LazyRemoteAgentSessionPort::new(
+            hosts,
+            folder_id.to_owned(),
+            device_name.to_owned(),
+        ));
+        let (wake, changes) = Wake::channel();
+        let controller = UnifiedSessionController::new(
+            port,
+            session_id.map(str::to_owned),
+            current_user,
+            wake,
+        );
+        let conversation = cx.new(|cx| {
+            UnifiedChatConversation::new(controller, changes, None, window, cx)
+        });
+        Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
     /// Removes a deleted Personal BYO session snapshot & catalog entry on disk.

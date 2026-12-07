@@ -50,6 +50,7 @@ const PRESERVED_ON_DISCOVERY: &[&str] = &[
     "selectedMode",
     "capabilityRevision",
     "modelBindingRevision",
+    "sandboxed",
 ];
 
 /// `logger.warn(message)`.
@@ -1095,6 +1096,11 @@ pub fn normalize_record(value: &Value) -> Option<Value> {
         .opt(
             "capabilityRevision",
             bounded(value.get("capabilityRevision"), 160),
+        )
+        // Sticky: a conversation started for another computer reopens sandboxed.
+        .opt(
+            "sandboxed",
+            (value.get("sandboxed") == Some(&Value::Bool(true))).then_some(true),
         )
         .set("origin", origin)
         .set("availability", availability)

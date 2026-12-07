@@ -30,6 +30,7 @@ mod imp {
         Err(crate::localization::t("native.desktop.openUnsupported").into())
     }
     pub(super) fn show_about_panel() {}
+    pub(super) fn send_notification(_title: &str, _body: &str) {}
 }
 
 /// Reveals `path` in the OS file manager (Finder / Explorer / FileManager1).
@@ -151,6 +152,37 @@ pub fn open_url(url: &str) -> Result<(), String> {
 /// `role: "about"`: shows the platform's standard About panel (macOS AppKit).
 pub fn show_about_panel() {
     imp::show_about_panel();
+}
+
+/// Delivers a best-effort OS desktop notification (e.g. when a remote Agent
+/// session needs approval or an answer). Never blocks the caller and never
+/// fires real OS alerts during tests.
+pub fn send_notification(title: &str, body: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        if let Some(sent) = NOTIFICATIONS.with(|n| n.borrow().clone()) {
+            sent.borrow_mut().push((title.to_owned(), body.to_owned()));
+        }
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        imp::send_notification(title, body);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type Notifications = std::rc::Rc<std::cell::RefCell<Vec<(String, String)>>>;
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static NOTIFICATIONS: std::cell::RefCell<Option<Notifications>> = const { std::cell::RefCell::new(None) };
+}
+/// Tests: this thread's `send_notification` calls are recorded instead of
+/// delivering OS alerts.
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_notifications() -> Notifications {
+    let sent = Notifications::default();
+    NOTIFICATIONS.with(|n| *n.borrow_mut() = Some(sent.clone()));
+    sent
 }
 
 #[cfg(test)]

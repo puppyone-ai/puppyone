@@ -9,7 +9,7 @@ use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::PiAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
-use crate::agent::transports::jsonl_rpc_connection::Spawner;
+use crate::agent::transports::jsonl_rpc_connection::{Spawner, sandboxed_agent_spawner};
 use std::rc::Rc;
 
 /// `adapterFactory(options)`.
@@ -69,7 +69,11 @@ pub fn create_puppyone_agent_runtime_definition(
             pi.on_event = options.on_event.clone();
             pi.on_exit = options.on_exit.clone();
             pi.on_session_persisted = options.on_session_persisted.clone();
-            pi.spawner = spawner.clone();
+            pi.spawner = if let Some(root) = options.sandbox_folder_root.clone() {
+                Some(sandboxed_agent_spawner("puppyone-agent", root)?)
+            } else {
+                spawner.clone()
+            };
             factory(pi, port.clone())
         }),
         dispose: None,

@@ -2,12 +2,18 @@
 //! identity, window ownership and retirement.
 use super::agent_input_policy::{normalize_required_id, require_sender_id};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_session_actor::SessionActor;
 use crate::agent::domain::agent_session_model::SessionRef;
+use crate::agent::host::session_status::{
+    HostSessionState, SessionStatusObservation, derive_session_state,
+};
 use crate::agent::runtime::sender::Sender;
+use crate::clock;
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use tokio::task::spawn_local;
 
 /// `projectSessionError(code, message, retryable)`.
@@ -21,11 +27,44 @@ struct OwnerCleanup {
     session_ids: Vec<String>,
 }
 
+struct StatusBinding {
+    actor: SessionActor,
+    listener: u64,
+    last_revision: u64,
+    emitted_active: bool,
+}
+
+type StatusListener = Rc<dyn Fn(SessionStatusObservation)>;
+
 #[derive(Default)]
 struct StoreState {
     sessions: Vec<(String, SessionRef)>,
     owner_cleanups: HashMap<u64, OwnerCleanup>,
     closed_instances: Vec<(String, (String, String))>,
+    /// Registered remote-proxy guest windows and the canonical shared folder
+    /// roots (never `$HOME`) they may access as guests.
+    remote_guests: HashMap<u64, HashSet<PathBuf>>,
+    status_listeners: Vec<StatusListener>,
+    status_bindings: HashMap<String, StatusBinding>,
+}
+
+fn canonical_non_home_root(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    let canonical =
+        crate::platform::paths::canonical_user_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let home = crate::platform::paths::home_dir();
+    if !home.as_os_str().is_empty() {
+        let home_canonical =
+            crate::platform::paths::canonical_user_path(&home).unwrap_or_else(|_| home.clone());
+        if path == home || canonical == home_canonical {
+            return None;
+        }
+    }
+    Some(canonical)
 }
 
 type OwnerDestroyed = Rc<RefCell<Option<Rc<dyn Fn(u64)>>>>;
@@ -62,6 +101,7 @@ impl AgentSessionStore {
         }
         self.state.borrow_mut().sessions.push((id, session.clone()));
         self.attach_owner(session);
+        self.bind_status_observer(session);
         Ok(())
     }
 
@@ -114,10 +154,226 @@ impl AgentSessionStore {
             .sessions
             .retain(|(key, _)| *key != id);
         self.detach_owner(session);
+        self.unbind_status_observer(session);
         true
     }
 
-    /// `store.requireOwned(sender, id)`.
+    /// Registers a read-only observer invoked whenever any live session's
+    /// coarse status changes or the session is closed.
+    pub fn on_status_change(&self, listener: StatusListener) {
+        self.state.borrow_mut().status_listeners.push(listener);
+    }
+
+    /// Returns a point-in-time snapshot of all non-draft live sessions across
+    /// every window (including the remote proxy virtual window).
+    pub fn snapshot_statuses(&self) -> Vec<SessionStatusObservation> {
+        let now = clock::now_iso();
+        let sessions = self.values();
+        let mut out = Vec::new();
+        for session in sessions {
+            let control = session.actor.control();
+            let seq = session.sequence();
+            let terminal = session.terminal_state();
+            if let Some(state) = derive_session_state(&control, Some(terminal.as_str()), seq) {
+                let rev = control["revision"].as_i64().unwrap_or(0).max(0) as u64;
+                let rev = if rev == 0 && seq > 0 { 1 } else { rev };
+                let occurred_at = {
+                    let updated = session.updated_at();
+                    if updated.is_empty() {
+                        now.clone()
+                    } else {
+                        updated
+                    }
+                };
+                out.push(SessionStatusObservation {
+                    session_id: session.id(),
+                    workspace_root: session.workspace_root(),
+                    owner_window_id: session.owner_id,
+                    state,
+                    revision: rev,
+                    occurred_at,
+                });
+            }
+        }
+        out
+    }
+
+    fn emit_status_observation(state: &Rc<RefCell<StoreState>>, obs: SessionStatusObservation) {
+        let listeners: Vec<StatusListener> = state.borrow().status_listeners.clone();
+        for listener in listeners {
+            listener(obs.clone());
+        }
+    }
+
+    fn bind_status_observer(&self, session: &SessionRef) {
+        let id = session.id();
+        let control = session.actor.control();
+        let initial_rev = control["revision"].as_i64().unwrap_or(0).max(0) as u64;
+        let initial_terminal = session.terminal_state();
+        let initial_state = derive_session_state(
+            &control,
+            Some(initial_terminal.as_str()),
+            session.sequence(),
+        );
+        let initial_rev = if initial_state.is_some() && initial_rev == 0 {
+            1
+        } else {
+            initial_rev
+        };
+        let state_weak = Rc::downgrade(&self.state);
+        let session_weak: Weak<_> = Rc::downgrade(session);
+        let listener = session.actor.subscribe(move |commit| {
+            let (Some(state), Some(session)) = (state_weak.upgrade(), session_weak.upgrade())
+            else {
+                return;
+            };
+            let terminal = session.terminal_state();
+            let Some(derived) =
+                derive_session_state(&commit.control, Some(terminal.as_str()), commit.sequence)
+            else {
+                return;
+            };
+            let sid = session.id();
+            let rev = commit.revision.max(0) as u64;
+            {
+                let mut guard = state.borrow_mut();
+                if let Some(binding) = guard.status_bindings.get_mut(&sid) {
+                    binding.last_revision = binding.last_revision.max(rev);
+                    binding.emitted_active = true;
+                }
+            }
+            let occurred_at = commit
+                .emitted_at
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(clock::now_iso);
+            Self::emit_status_observation(
+                &state,
+                SessionStatusObservation {
+                    session_id: sid,
+                    workspace_root: session.workspace_root(),
+                    owner_window_id: session.owner_id,
+                    state: derived,
+                    revision: rev,
+                    occurred_at,
+                },
+            );
+        });
+        {
+            let mut guard = self.state.borrow_mut();
+            if let Some(prev) = guard.status_bindings.remove(&id) {
+                prev.actor.unsubscribe(prev.listener);
+            }
+            guard.status_bindings.insert(
+                id.clone(),
+                StatusBinding {
+                    actor: session.actor.clone(),
+                    listener,
+                    last_revision: initial_rev,
+                    emitted_active: initial_state.is_some(),
+                },
+            );
+        }
+        if let Some(state) = initial_state {
+            let occurred_at = {
+                let updated = session.updated_at();
+                if updated.is_empty() {
+                    clock::now_iso()
+                } else {
+                    updated
+                }
+            };
+            Self::emit_status_observation(
+                &self.state,
+                SessionStatusObservation {
+                    session_id: id,
+                    workspace_root: session.workspace_root(),
+                    owner_window_id: session.owner_id,
+                    state,
+                    revision: initial_rev,
+                    occurred_at,
+                },
+            );
+        }
+    }
+
+    fn unbind_status_observer(&self, session: &SessionRef) {
+        let id = session.id();
+        let removed = self.state.borrow_mut().status_bindings.remove(&id);
+        let Some(binding) = removed else {
+            return;
+        };
+        binding.actor.unsubscribe(binding.listener);
+        if binding.emitted_active {
+            Self::emit_status_observation(
+                &self.state,
+                SessionStatusObservation {
+                    session_id: id,
+                    workspace_root: session.workspace_root(),
+                    owner_window_id: session.owner_id,
+                    state: HostSessionState::Closed,
+                    revision: binding.last_revision.saturating_add(1),
+                    occurred_at: clock::now_iso(),
+                },
+            );
+        }
+    }
+
+    /// Registers (or updates) a remote proxy guest window with its allowed
+    /// canonical shared-with-agent folder roots. `$HOME` is always rejected.
+    pub fn register_remote_guest(
+        &self,
+        window_id: u64,
+        allowed_roots: impl IntoIterator<Item = String>,
+    ) {
+        let roots: HashSet<PathBuf> = allowed_roots
+            .into_iter()
+            .filter_map(|root| canonical_non_home_root(&root))
+            .collect();
+        self.state
+            .borrow_mut()
+            .remote_guests
+            .insert(window_id, roots);
+    }
+
+    /// Removes a remote proxy guest registration.
+    pub fn unregister_remote_guest(&self, window_id: u64) {
+        self.state.borrow_mut().remote_guests.remove(&window_id);
+    }
+
+    /// Returns `true` when `window_id` is registered as a remote proxy guest.
+    pub fn is_remote_guest(&self, window_id: u64) -> bool {
+        self.state.borrow().remote_guests.contains_key(&window_id)
+    }
+
+    /// Owner + Guest access policy (Phase 1):
+    /// 1. Owner always has access.
+    /// 2. Registered remote proxy guest window has guest access ONLY to
+    ///    sessions whose `workspace_root` lies inside its shared folder roots
+    ///    (never `$HOME`).
+    /// 3. Ordinary local UI windows have symmetric guest access to sessions
+    ///    owned by a registered remote proxy window (e.g. a session created or
+    ///    resumed from another computer).
+    /// 4. Two ordinary UI windows remain strictly isolated from each other.
+    pub fn can_access(&self, sender_id: u64, session: &SessionRef) -> bool {
+        if session.owner_id == sender_id {
+            return true;
+        }
+        let state = self.state.borrow();
+        if let Some(allowed_roots) = state.remote_guests.get(&sender_id) {
+            let Some(session_root) = canonical_non_home_root(&session.workspace_root()) else {
+                return false;
+            };
+            return allowed_roots
+                .iter()
+                .any(|allowed| session_root == *allowed || session_root.starts_with(allowed));
+        }
+        state.remote_guests.contains_key(&session.owner_id)
+    }
+
+    /// `store.requireOwned(sender, id)`: strict owner-only check (used for
+    /// destructive / owner-only commands such as fork, archive, delete,
+    /// compact, steer, and owner close).
     pub fn require_owned(&self, sender: &Sender, id: Option<&Value>) -> AgentResult<SessionRef> {
         let normalized = normalize_required_id(id, "Agent session id")?;
         let Some(session) = self.get(&normalized) else {
@@ -128,6 +384,31 @@ impl AgentSessionStore {
             ));
         };
         if session.owner_id != require_sender_id(sender)? {
+            return Err(project_session_error(
+                "SESSION_UNAUTHORIZED",
+                "Agent session is owned by another window.",
+                false,
+            ));
+        }
+        Ok(session)
+    }
+
+    /// Owner or authorized Guest access check (snapshot, subscribe/feed,
+    /// start_turn, resolve_approval, resolve_question, interrupt_turn, replay).
+    pub fn require_accessible(
+        &self,
+        sender: &Sender,
+        id: Option<&Value>,
+    ) -> AgentResult<SessionRef> {
+        let normalized = normalize_required_id(id, "Agent session id")?;
+        let Some(session) = self.get(&normalized) else {
+            return Err(project_session_error(
+                "SESSION_NOT_FOUND",
+                "Agent session was not found or has already closed.",
+                false,
+            ));
+        };
+        if !self.can_access(require_sender_id(sender)?, &session) {
             return Err(project_session_error(
                 "SESSION_UNAUTHORIZED",
                 "Agent session is owned by another window.",
@@ -148,7 +429,7 @@ impl AgentSessionStore {
         if allow_closed && self.was_closed(sender, request, workspace_root) {
             return Ok(None);
         }
-        let session = self.require_owned(sender, request.get("sessionId"))?;
+        let session = self.require_accessible(sender, request.get("sessionId"))?;
         let instance = request["instanceId"].as_str().filter(|i| !i.is_empty());
         if instance != Some(session.instance_id.as_str()) {
             return Err(project_session_error(

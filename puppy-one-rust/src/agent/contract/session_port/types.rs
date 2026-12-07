@@ -1,7 +1,7 @@
 //! Typed domain & wire DTOs for Channel 1 (`AgentSessionPort`).
 use super::capabilities::MachineCapabilities;
 use super::interaction::QuestionAnswerEntry;
-use crate::agent::contract::dto::ActivityMedia;
+use crate::agent::contract::dto::{ActivityMedia, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -436,6 +436,8 @@ pub struct DurableRun {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<RunArtifact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
@@ -464,6 +466,10 @@ pub enum RunEventKind {
     },
     ToolCompleted {
         tool: DurableToolCall,
+    },
+    /// Updates pending structured questions for an active run.
+    QuestionsUpdated {
+        questions: Vec<Question>,
     },
     /// Publishes or updates a first-class visual/rich artifact produced during the run.
     ArtifactPublished {
@@ -540,6 +546,7 @@ pub enum SessionPortErrorCode {
     NotFound,
     Conflict,
     Unsupported,
+    AppNotRunning,
     Unavailable,
     OutcomeUnknown,
     Internal,
@@ -589,6 +596,10 @@ impl SessionPortError {
 
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(SessionPortErrorCode::Unavailable, message, true)
+    }
+
+    pub fn app_not_running() -> Self {
+        Self::new(SessionPortErrorCode::AppNotRunning, "app_not_running", true)
     }
 
     pub fn outcome_unknown(message: impl Into<String>) -> Self {

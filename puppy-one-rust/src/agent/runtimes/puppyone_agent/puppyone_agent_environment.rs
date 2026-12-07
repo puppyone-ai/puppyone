@@ -5,7 +5,9 @@ use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::platform::paths;
 
-const EXACT_ENVIRONMENT_KEYS: &[&str] = &[
+/// General variables a narrowly-scoped Agent process keeps (paths, locale,
+/// terminal, certificates, proxies, Windows system paths).
+pub const EXACT_ENVIRONMENT_KEYS: &[&str] = &[
     "PATH",
     "HOME",
     "USER",

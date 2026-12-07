@@ -98,6 +98,124 @@ pub struct ProcessIo {
 /// Launches the native process for a connection.
 pub type Spawner = Rc<dyn Fn(&ConnectionOptions) -> AgentResult<ProcessIo>>;
 
+/// Builds a [`Spawner`] that launches every native Agent process inside
+/// `po_workspace::workspace::hosts::exec::FolderSandbox` (macOS Seatbelt /
+/// Linux bubblewrap) confined to `folder_root`.
+///
+/// Fails closed immediately if no operating-system sandbox mechanism is
+/// available ("there is no unsandboxed tier").
+pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentResult<Spawner> {
+    use po_workspace::workspace::hosts::exec::FolderSandbox;
+
+    let home = crate::platform::paths::home_dir();
+    let app_data = vec![
+        crate::platform::paths::data_dir(),
+        crate::platform::paths::config_dir(),
+    ];
+    let search_path = std::env::var("PATH").unwrap_or_default();
+    let sandbox = FolderSandbox::detect(home, app_data, search_path);
+    if sandbox.mechanism.is_none() {
+        return Err(AgentError::coded(
+            "sandbox_unavailable",
+            "Remote Agent sandbox is unavailable on this computer.",
+        ));
+    }
+    let root = crate::platform::paths::canonical_user_path_or_self(&folder_root);
+    let launcher_name = launcher.to_string();
+    let sandbox = std::sync::Arc::new(sandbox);
+    Ok(Rc::new(move |options: &ConnectionOptions| {
+        let prepared = sandbox
+            .wrap_agent_executable(
+                &launcher_name,
+                &options.executable_path,
+                options.args.clone(),
+                &root,
+            )
+            .map_err(|code| {
+                AgentError::coded(
+                    code,
+                    format!("Remote Agent sandbox refused to launch `{launcher_name}` ({code})."),
+                )
+            })?;
+        // Like a remote terminal, which starts from an empty environment, the
+        // Agent keeps only what it needs to run (see
+        // [`sandboxed_agent_environment`]); the user's other tokens stay out.
+        // macOS `SSL_CERT_FILE` comes from `prepared.env` when not already set.
+        let mut merged_env = sandboxed_agent_environment(
+            &launcher_name,
+            options
+                .env
+                .clone()
+                .unwrap_or_else(|| std::env::vars().collect()),
+        );
+        for (key, value) in &prepared.env {
+            if key == "SSL_CERT_FILE" && !merged_env.iter().any(|(existing, _)| existing == key) {
+                merged_env.push((key.clone(), value.clone()));
+            }
+        }
+        let mut wrapped = options.clone();
+        wrapped.executable_path = prepared.program;
+        wrapped.args = prepared.args;
+        wrapped.cwd = root.clone();
+        wrapped.env = Some(merged_env);
+        wrapped.spawner = None;
+        spawn_managed_process(&wrapped)
+    }))
+}
+
+/// The environment a sandboxed (remotely started) Agent process keeps from
+/// the one it would otherwise inherit: general variables (paths, locale,
+/// terminal, certificates, proxies), the model-API keys the built-in Agent
+/// also accepts, and the launcher's own configuration namespace. Everything
+/// else — GitHub and npm tokens, `SSH_AUTH_SOCK`, AWS / Google Cloud account
+/// credentials, other apps' secrets — is dropped, matching the folder
+/// sandbox, which already keeps those files out of reach.
+pub fn sandboxed_agent_environment(
+    launcher: &str,
+    source: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    use crate::agent::runtimes::puppyone_agent::puppyone_agent_environment::{
+        EXACT_ENVIRONMENT_KEYS, PUPPYONE_PROVIDER_ENVIRONMENT_KEYS,
+    };
+    const SHARED: &[&str] = &["PUPPYONE_", "XDG_", "LC_"];
+    const NODE: &[&str] = &["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"];
+    let own: &[&str] = match launcher {
+        "claude" => &["CLAUDE_", "ANTHROPIC_", "DISABLE_", "MCP_"],
+        "codex" => &["CODEX_", "OPENAI_"],
+        "cursor" => &["CURSOR_"],
+        "opencode" => &["OPENCODE_"],
+        "hermes" => &["HERMES_"],
+        "pi" | "puppyone-agent" => &["PI_"],
+        "workbuddy" => &["WORKBUDDY_", "CODEBUDDY_", "ACC_PRODUCT_"],
+        _ => &[],
+    };
+    // Model keys stay; keys to a whole cloud or code-hosting account do not
+    // (the sandbox also keeps `~/.aws`, `~/.config/gcloud` and `gh` out).
+    const ACCOUNT_CREDENTIALS: &[&str] = &[
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "CLOUDFLARE_API_KEY",
+        "COPILOT_GITHUB_TOKEN",
+        "HF_TOKEN",
+    ];
+    let provider_key = |key: &str| {
+        PUPPYONE_PROVIDER_ENVIRONMENT_KEYS.contains(&key)
+            && !key.starts_with("AWS_")
+            && !ACCOUNT_CREDENTIALS.contains(&key)
+    };
+    source
+        .into_iter()
+        .filter(|(key, _)| {
+            EXACT_ENVIRONMENT_KEYS.contains(&key.as_str())
+                || provider_key(key)
+                || NODE.contains(&key.as_str())
+                || SHARED
+                    .iter()
+                    .chain(own)
+                    .any(|prefix| key.starts_with(prefix))
+        })
+        .collect()
+}
+
 /// `new JsonlRpcConnection({ executablePath, args, cwd, env, spawn, … })`.
 #[derive(Clone, Default)]
 pub struct ConnectionOptions {

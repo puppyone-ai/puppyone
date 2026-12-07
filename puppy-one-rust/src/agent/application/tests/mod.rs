@@ -11,6 +11,7 @@ mod unit_tests {
 
     mod concurrency;
     mod control;
+    mod guest_access;
     mod input_policy;
     mod resolution;
     mod runtime_contract;

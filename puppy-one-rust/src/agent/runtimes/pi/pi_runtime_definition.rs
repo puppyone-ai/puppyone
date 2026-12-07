@@ -5,6 +5,7 @@ use super::pi_rpc_adapter::pi_rpc_adapter;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::PiAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
+use crate::agent::transports::jsonl_rpc_connection::sandboxed_agent_spawner;
 use std::rc::Rc;
 
 /// `createPiRuntimeDefinition({ discovery, logger })`.
@@ -25,6 +26,9 @@ pub fn create_pi_runtime_definition(
             pi.on_event = options.on_event.clone();
             pi.on_exit = options.on_exit.clone();
             pi.on_session_persisted = options.on_session_persisted.clone();
+            if let Some(root) = options.sandbox_folder_root.clone() {
+                pi.spawner = Some(sandboxed_agent_spawner("pi", root)?);
+            }
             Ok(Rc::new(pi_rpc_adapter(pi)?) as Rc<dyn AgentRuntimeAdapter>)
         }),
         dispose: None,
