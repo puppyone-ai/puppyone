@@ -538,7 +538,10 @@ fn open_project_link(url: &str, cx: &mut App) -> bool {
         open_in(handle, shell, cx);
         return true;
     }
-    let front = active(cx).filter(|(_, shell)| shell.read(cx).on_home(cx));
+    let front = active(cx).filter(|(_, shell)| {
+        let s = shell.read(cx);
+        s.on_home(cx) || s.is_agent_view(cx)
+    });
     let Some((handle, shell)) = front.or_else(|| {
         let handle = open(None, cx).ok()?;
         live(cx).into_iter().find(|(h, _)| *h == handle)

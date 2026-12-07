@@ -301,6 +301,21 @@ impl WindowCloud {
         let chats = self.chats.read(cx);
         chats.available() && chats.can_manage
     }
+    /// Opens the Agents / Add-to-chat dialog explicitly scoped to `project_id`
+    /// (used from ADE View's Cloud Machine `⋯` menu, where `session.hosted`
+    /// may not match the clicked Cloud Machine).
+    pub(in crate::app) fn open_agents_add_for_project(
+        &mut self,
+        project_id: String,
+        project_name: String,
+        target: Option<AddTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.agents_project_override = Some((project_id, project_name));
+        self.sync_cloud_agents(cx);
+        self.open_agents_add(target, window, cx);
+    }
     /// The Agents dialog on the list, or straight on a place's steps; with
     /// no chat apps to pick from, on the invite.
     pub(in crate::app) fn open_agents_add(
@@ -312,7 +327,10 @@ impl WindowCloud {
         self.agents_panel = false;
         self.show_popover(None, cx);
         self.agents.update(cx, |a, cx| a.open_roster(cx));
-        match target.or_else(|| (!self.can_choose(cx)).then_some(AddTarget::Agent)) {
+        let wait_for_chats = self.agents_project_override.is_some() && !self.chats.read(cx).known;
+        match target
+            .or_else(|| (!self.can_choose(cx) && !wait_for_chats).then_some(AddTarget::Agent))
+        {
             Some(target) => self.pick_add(target, cx),
             None => self.agents_choosing = true,
         }

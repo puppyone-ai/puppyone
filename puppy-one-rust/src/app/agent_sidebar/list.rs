@@ -549,11 +549,7 @@ impl AgentSidebar {
     /// Wraps an actively animating collapsible body so expand/collapse reveals
     /// top-to-bottom on open and retracts bottom-to-top on close along the
     /// 220ms trapezoid curve without squishing inner rows.
-    fn animated_body(
-        body: Div,
-        natural_height: f32,
-        frame: motion::DisclosureFrame,
-    ) -> AnyElement {
+    fn animated_body(body: Div, natural_height: f32, frame: motion::DisclosureFrame) -> AnyElement {
         if frame.animating && natural_height > 0. {
             let visible_h = (natural_height * frame.openness).max(0.);
             div()
@@ -668,9 +664,8 @@ impl AgentSidebar {
             row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.sessions.update(cx, |sessions, cx| {
-                            sessions.fold_space(&space, !folded, cx)
-                        });
+                        s.sessions
+                            .update(cx, |sessions, cx| sessions.fold_space(&space, !folded, cx));
                     }))
             });
         }
@@ -811,9 +806,7 @@ impl AgentSidebar {
         let empty_selector = format!("agent-sidebar-machine-empty-{empty_key}");
         div()
             .id(empty_id)
-            .when(!ghost, |d| {
-                d.debug_selector(move || empty_selector.clone())
-            })
+            .when(!ghost, |d| d.debug_selector(move || empty_selector.clone()))
             .h(px(SPACE_EMPTY_HEIGHT))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
             .flex()
@@ -1114,12 +1107,24 @@ impl AgentSidebar {
                 .into_any_element(),
             );
         } else if let Some(sum) = folded {
-            trailing.extend(Self::folded_status_marks(
-                sum,
-                &format!("machine-{key}"),
-                t,
-            ));
+            trailing.extend(Self::folded_status_marks(sum, &format!("machine-{key}"), t));
         }
+        let more_id = entry.id.clone();
+        let more_selector = format!("agent-sidebar-cloud-more-{}", entry.id);
+        let more_action = div()
+            .when(!pinned, |d| d.debug_selector(move || more_selector.clone()))
+            .child(
+                RowActionButton::more(SharedString::from(format!(
+                    "agent-sidebar-cloud-more-{key}"
+                )))
+                .label(tr("puppytwo.sidebar.more"))
+                .no_tooltip()
+                .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_menu(MenuTarget::CloudMachine(more_id.clone()), e.position(), cx);
+                })),
+            )
+            .into_any_element();
         let new_chat_id = entry.id.clone();
         let new_chat_selector = format!("agent-sidebar-cloud-new-{}", entry.id);
         let new_chat = div()
@@ -1168,7 +1173,7 @@ impl AgentSidebar {
             Some((is_folded, frame)),
             on_toggle,
             trailing,
-            vec![new_chat],
+            vec![more_action, new_chat],
             t,
         )
         .when(arrive_alpha > 0.005, |d| {
@@ -1241,7 +1246,14 @@ impl AgentSidebar {
                     .clone()
                     .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
                     .into();
-                ("local".to_owned(), Machine::Local, identity, name, *folded, *frame)
+                (
+                    "local".to_owned(),
+                    Machine::Local,
+                    identity,
+                    name,
+                    *folded,
+                    *frame,
+                )
             }
             MachineMeta::Cloud {
                 entry,
@@ -1291,11 +1303,7 @@ impl AgentSidebar {
                 .into_any_element(),
             );
         } else if let Some(sum) = folded {
-            trailing.extend(Self::folded_status_marks(
-                sum,
-                &format!("section-{key}"),
-                t,
-            ));
+            trailing.extend(Self::folded_status_marks(sum, &format!("section-{key}"), t));
         }
 
         let new_machine = machine.clone();
@@ -1406,16 +1414,15 @@ impl AgentSidebar {
         let selector = format!("agent-sidebar-show-more-{machine_key}");
         let hover_bg = t.hover;
         let hover_fg = t.text;
-        let text_inset = if self.layout.mode == LeftSidebarLayout::TwoLine
-            && self.hide_computer_logo(cx)
-        {
-            metric::SIDEBAR_ROW_CONTENT_LEFT
-                + SECTION_ICON_ALIGN_INSET
-                + TWO_LINE_COMPACT_DOT_SLOT
-                + TWO_LINE_COMPACT_GAP
-        } else {
-            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
-        };
+        let text_inset =
+            if self.layout.mode == LeftSidebarLayout::TwoLine && self.hide_computer_logo(cx) {
+                metric::SIDEBAR_ROW_CONTENT_LEFT
+                    + SECTION_ICON_ALIGN_INSET
+                    + TWO_LINE_COMPACT_DOT_SLOT
+                    + TWO_LINE_COMPACT_GAP
+            } else {
+                metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
+            };
         div()
             .id(SharedString::from(format!(
                 "agent-sidebar-show-more-{machine_key}"
@@ -1591,7 +1598,11 @@ impl AgentSidebar {
                 cx,
             )
         };
-        layout::sync_list_state(&self.list_state, &self.layout.row_keys, &next_layout.row_keys);
+        layout::sync_list_state(
+            &self.list_state,
+            &self.layout.row_keys,
+            &next_layout.row_keys,
+        );
         self.layout = next_layout;
     }
 
@@ -1622,7 +1633,12 @@ impl AgentSidebar {
             .any(|c| Self::card_matches(s, c, q))
     }
 
-    fn measure_machine_body_height(&self, s: &Sessions, machine: &Machine, row_stride: f32) -> (f32, usize) {
+    fn measure_machine_body_height(
+        &self,
+        s: &Sessions,
+        machine: &Machine,
+        row_stride: f32,
+    ) -> (f32, usize) {
         let mut h = 0.;
         let mut card_count = 0usize;
         let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
@@ -1964,7 +1980,14 @@ impl AgentSidebar {
                                         .bg(t.sidebar_divider),
                                 ),
                         )
-                        .child(self.render_section_machine_heading(s, meta, *connecting, false, t, cx))
+                        .child(self.render_section_machine_heading(
+                            s,
+                            meta,
+                            *connecting,
+                            false,
+                            t,
+                            cx,
+                        ))
                         .into_any_element()
                 } else {
                     h_pad(div())
@@ -1972,7 +1995,14 @@ impl AgentSidebar {
                         .when(*first_cloud_section, |d| {
                             d.debug_selector(|| "agent-sidebar-cloud-projects".into())
                         })
-                        .child(self.render_section_machine_heading(s, meta, *connecting, false, t, cx))
+                        .child(self.render_section_machine_heading(
+                            s,
+                            meta,
+                            *connecting,
+                            false,
+                            t,
+                            cx,
+                        ))
                         .into_any_element()
                 }
             }
@@ -2042,23 +2072,26 @@ impl AgentSidebar {
                 summary,
                 frame,
                 indent,
-            } => h_pad(div())
-                .child(
-                    div().w_full().min_w_0().pl(px(*indent)).child(
+            } => {
+                h_pad(div())
+                    .child(div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
                         ),
-                    ),
-                )
-                .into_any_element(),
+                    ))
+                    .into_any_element()
+            }
             SidebarRowKind::ChatsHeading {
                 machine,
                 key,
                 indent,
             } => h_pad(div())
                 .child(
-                    div().w_full().min_w_0().pl(px(*indent)).child(
-                        self.render_heading(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pl(px(*indent))
+                        .child(self.render_heading(
                             key,
                             tr("puppytwo.sidebar.chats").into(),
                             Place::loose(machine.clone()),
@@ -2067,8 +2100,7 @@ impl AgentSidebar {
                             false,
                             t,
                             cx,
-                        ),
-                    ),
+                        )),
                 )
                 .into_any_element(),
             SidebarRowKind::Card {
@@ -2083,19 +2115,23 @@ impl AgentSidebar {
                     return div().into_any_element();
                 };
                 h_pad(div())
-                    .child(div().w_full().min_w_0().pl(px(*indent)).child(
-                        self.render_card_row(
-                            s,
-                            card,
-                            place,
-                            *display_index,
-                            *style,
-                            subtitle.as_ref(),
-                            false,
-                            t,
-                            cx,
-                        ),
-                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .pl(px(*indent))
+                            .child(self.render_card_row(
+                                s,
+                                card,
+                                place,
+                                *display_index,
+                                *style,
+                                subtitle.as_ref(),
+                                false,
+                                t,
+                                cx,
+                            )),
+                    )
                     .into_any_element()
             }
             SidebarRowKind::ShowMore {
@@ -2103,11 +2139,13 @@ impl AgentSidebar {
                 expanded,
                 hidden_count,
                 indent,
-            } => h_pad(div())
-                .child(div().w_full().min_w_0().pl(px(*indent)).child(
-                    self.render_show_more_row(machine_key, *expanded, *hidden_count, t, cx),
-                ))
-                .into_any_element(),
+            } => {
+                h_pad(div())
+                    .child(div().w_full().min_w_0().pl(px(*indent)).child(
+                        self.render_show_more_row(machine_key, *expanded, *hidden_count, t, cx),
+                    ))
+                    .into_any_element()
+            }
             SidebarRowKind::EmptySpace {
                 place,
                 space_id,
@@ -2221,9 +2259,7 @@ impl AgentSidebar {
             LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
                 let connecting = match meta {
                     MachineMeta::Local { .. } => false,
-                    MachineMeta::Cloud { entry, .. } => {
-                        self.is_cloud_connecting(s, &entry.id, cx)
-                    }
+                    MachineMeta::Cloud { entry, .. } => self.is_cloud_connecting(s, &entry.id, cx),
                 };
                 self.render_section_machine_heading(s, meta, connecting, true, t, cx)
             }

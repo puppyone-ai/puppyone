@@ -453,3 +453,155 @@ fn a_chat_is_renamed_in_place(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(sent, [json!({"display_name": "Launch"})]);
 }
+
+/// In ADE View, a Cloud Machine's menu offers "Add to chat", opens the
+/// existing flow for that exact Cloud Machine, and This Mac never shows it.
+#[gpui::test]
+fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
+    let server: Shared = Arc::new(Mutex::new(ChatServer {
+        manage: true,
+        invites: true,
+        ..Default::default()
+    }));
+    let (view, cx) = setup(cx);
+    let base = cloud_project_responder();
+    let responder = with_catalog(Arc::new(move |request| match answer(&server, request) {
+        Some(data) => Ok(json!({"code": 0, "data": data})),
+        None if request.path.ends_with("/agent-links") => {
+            Ok(json!({"code": 0, "data": {"links": [], "connections": []}}))
+        }
+        None => base(request),
+    }));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "catalog loaded", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .projects()
+            .iter()
+            .any(|e| e.id == "project-a")
+    });
+    draw(cx);
+
+    // Local machine menu must NOT expose "Add to chat".
+    if let Some(local) = cx.debug_bounds("agent-sidebar-machine") {
+        let local_pt = point(local.origin.x + px(42.), local.center().y);
+        cx.simulate_mouse_down(local_pt, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(local_pt, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            cx.debug_bounds("agent-sidebar-inspect-files").is_some(),
+            "Local computer menu should open"
+        );
+        assert!(
+            cx.debug_bounds("agent-sidebar-add-to-chat").is_none(),
+            "Local computer menu must never show Add to chat"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            cx.debug_bounds("agent-sidebar-inspect-files").is_none(),
+            "Local computer menu should dismiss on Escape"
+        );
+    }
+
+    // Hover Cloud Machine heading so its "⋯" action button is visible, then click it.
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("cloud machine heading must be rendered in ADE sidebar");
+    cx.simulate_mouse_move(cloud_row.center(), None, Modifiers::none());
+    draw(cx);
+    let cloud_more = cx
+        .debug_bounds("agent-sidebar-cloud-more-project-a")
+        .expect("hovering Cloud Machine heading must reveal its ⋯ action");
+    cx.simulate_mouse_move(cloud_more.center(), None, Modifiers::none());
+    cx.simulate_click(cloud_more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let add_item = cx
+        .debug_bounds("agent-sidebar-add-to-chat")
+        .expect("Cloud Machine menu must offer Add to chat");
+    cx.simulate_click(add_item.center(), Modifiers::none());
+    settle_cloud(&view, cx, "ADE chat apps loaded", &|s, cx| {
+        s.cloud.read(cx).chats.read(cx).available()
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("cloud-agents-choose").is_some(),
+        "Add to chat dialog must open with platform chooser"
+    );
+    assert!(cx.debug_bounds("agents-add:slack").is_some());
+    assert!(cx.debug_bounds("agents-add:telegram").is_some());
+}
+
+/// In ADE View, an "Open in PuppyOne" deep-link routes through `open_cloud_entry`
+/// and opens the linked Cloud session card in AgentBench.
+#[gpui::test]
+fn open_cloud_link_in_ade_view_opens_the_session_card(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let base = cloud_project_responder();
+    let responder = with_catalog(Arc::new(move |request| {
+        if request.path == "/agents/sessions/sess-chat-1/runs" {
+            return Ok(json!({"data": [{
+                "id": "run-chat-1",
+                "project_id": "project-a",
+                "agent_id": "agent-1",
+                "session_id": "sess-chat-1",
+                "request_id": "req-1",
+                "prompt": "[Slack · #launch · Alex]\nUpdate pricing",
+                "state": "succeeded",
+                "sequence": 3,
+                "snapshot": {"text": "Updated pricing.md"},
+                "created_at": "2026-12-07T00:00:00Z",
+                "updated_at": "2026-12-07T00:01:00Z"
+            }]}));
+        }
+        base(request)
+    }));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "sign-in", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+
+    view.update_in(cx, |s, window, cx| {
+        s.open_cloud_link("project-a".into(), Some("sess-chat-1".into()), window, cx);
+    });
+    settle_cloud(&view, cx, "ADE linked session card shown", &|s, cx| {
+        let sessions = s.agent.sessions.read(cx);
+        let Some(shown_id) = sessions.shown() else {
+            return false;
+        };
+        sessions.library().card(shown_id).is_some_and(|card| {
+            card.sessions.iter().any(|sess| {
+                sess.cloud_project.as_deref() == Some("project-a")
+                    && sess.thread_id() == Some("sess-chat-1")
+            })
+        })
+    });
+    assert!(view.read_with(cx, |s, cx| s.is_agent_view(cx)));
+}

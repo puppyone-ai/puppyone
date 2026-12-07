@@ -91,6 +91,8 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
+    /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu).
+    AddToChat(String),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
@@ -453,9 +455,8 @@ impl AgentSidebar {
     }
 
     fn clear_drag_hover(&mut self, cx: &mut Context<Self>) {
-        let changed = self.drag.active.is_some()
-            || self.drag.target.is_some()
-            || self.drag.spring.is_some();
+        let changed =
+            self.drag.active.is_some() || self.drag.target.is_some() || self.drag.spring.is_some();
         self.drag.active = None;
         self.drag.target = None;
         self.drag.spring = None;
@@ -1269,25 +1270,23 @@ impl AgentSidebar {
                             }),
                     );
                 }
-                menu = menu
-                    .separator()
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.customize"))
-                            .selector("agent-sidebar-customize-computer")
-                            .icon("sliders-horizontal")
-                            .on_click(move |window, cx| {
-                                let _ = weak_customize.update(cx, |s, cx| {
-                                    s.begin_customize(
-                                        "local".into(),
-                                        default_name.clone(),
-                                        identity.clone(),
-                                        at,
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    );
+                menu = menu.separator().item(
+                    MenuItem::new(tr("puppytwo.computer.customize"))
+                        .selector("agent-sidebar-customize-computer")
+                        .icon("sliders-horizontal")
+                        .on_click(move |window, cx| {
+                            let _ = weak_customize.update(cx, |s, cx| {
+                                s.begin_customize(
+                                    "local".into(),
+                                    default_name.clone(),
+                                    identity.clone(),
+                                    at,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                );
             }
             MenuTarget::CloudMachine(project_id) => {
                 let entries = self.visible_cloud_entries(s, cx);
@@ -1312,15 +1311,16 @@ impl AgentSidebar {
                 let files_id = project_id.clone();
                 let screen_id = project_id.clone();
                 let settings_id = project_id.clone();
+                let chat_id = project_id.clone();
                 let delete_id = project_id.clone();
                 let weak_inspect_files = this.clone();
                 let weak_inspect_screen = this.clone();
                 let weak_inspect_settings = this.clone();
+                let weak_add_to_chat = this.clone();
                 let weak_customize = this.clone();
                 let weak_new_machine = this.clone();
                 let weak_delete = this.clone();
-                let screen_on =
-                    crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
+                let screen_on = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
                 menu = menu.item(
                     MenuItem::new(tr("puppytwo.computer.openFiles"))
                         .selector("agent-sidebar-inspect-files")
@@ -1371,6 +1371,19 @@ impl AgentSidebar {
                                         surface: InspectComputerSurface::Settings,
                                         new_chat: false,
                                     });
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        MenuItem::new(tr("native.chatApps.addToChat"))
+                            .selector("agent-sidebar-add-to-chat")
+                            .icon("message-circle")
+                            .on_click(move |_, cx| {
+                                let id = chat_id.clone();
+                                let _ = weak_add_to_chat.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::AddToChat(id));
                                     cx.notify();
                                 });
                             }),
@@ -1600,18 +1613,14 @@ impl Render for AgentSidebar {
             .relative()
             .flex_1()
             .min_h_0()
-            .on_drag_move::<CardDrag>(cx.listener(
-                |s, e: &DragMoveEvent<CardDrag>, _, cx| {
-                    let card_id = e.drag(cx).card.clone();
-                    s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
-                },
-            ))
-            .on_drag_move::<PaneDrag>(cx.listener(
-                |s, e: &DragMoveEvent<PaneDrag>, window, cx| {
-                    let tab = e.drag(cx).tab;
-                    s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
-                },
-            ))
+            .on_drag_move::<CardDrag>(cx.listener(|s, e: &DragMoveEvent<CardDrag>, _, cx| {
+                let card_id = e.drag(cx).card.clone();
+                s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
+            }))
+            .on_drag_move::<PaneDrag>(cx.listener(|s, e: &DragMoveEvent<PaneDrag>, window, cx| {
+                let tab = e.drag(cx).tab;
+                s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
+            }))
             .on_drop(cx.listener(|s, drag: &CardDrag, _, cx| {
                 s.handle_card_drop(drag, cx);
             }))

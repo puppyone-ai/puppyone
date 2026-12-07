@@ -435,16 +435,18 @@ impl Sessions {
         let mut changed = false;
         let mut tabs_to_close = Vec::new();
         for (project_id, sessions) in live_sessions {
-            changed |= self.library.reconcile_cloud_sessions(&project_id, &sessions);
+            changed |= self
+                .library
+                .reconcile_cloud_sessions(&project_id, &sessions);
             let hub = self.launcher.read(cx).hub_for_cloud(&project_id);
             if let Some(hub) = hub
                 && hub.history().loaded
                 && let Some(me) = hub.current_user()
             {
                 let present: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-                let vanished = self
-                    .library
-                    .prune_absent_teammate_cloud_sessions(&project_id, me, &present);
+                let vanished =
+                    self.library
+                        .prune_absent_teammate_cloud_sessions(&project_id, me, &present);
                 if !vanished.is_empty() {
                     changed = true;
                     for session_id in vanished {
@@ -524,7 +526,8 @@ impl Sessions {
                 .update(cx, |l, cx| l.ensure_cloud_chat_plane(&project_id, cx))
         {
             self.pending_cloud_card = None;
-            self.workbench.update(cx, |w, cx| w.set_pending_card(None, cx));
+            self.workbench
+                .update(cx, |w, cx| w.set_pending_card(None, cx));
             self.new_hosted_team_chat(Some(&project_id), window, cx);
             cx.emit(SessionsEvent::Activated {
                 target: ActivationTarget::Cloud(project_id),
@@ -550,17 +553,31 @@ impl Sessions {
         self.open_machine(Machine::cloud(project_id.to_owned()), window, cx);
     }
 
+    /// Opens (or inserts as a sleeping Card and immediately activates) a
+    /// specific hosted Cloud Agent `session_id` under `project_id` in ADE View
+    /// (used by `"Open in PuppyOne"` deep links from Slack / IM).
+    pub fn open_cloud_session(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (card_id, local_session_id, changed) = self
+            .library
+            .ensure_cloud_session_card(project_id, session_id);
+        if changed {
+            self.persist();
+        }
+        self.show_card(&card_id, Some(local_session_id), window, cx);
+    }
+
     /// Activates `machine` (Local or Cloud) by opening its most recently visited
     /// listed card at `0ms` (falling back to the top listed card in library
     /// order), or starting a fresh blank composer on `machine` when it has no
     /// saved cards yet. Emits [`SessionsEvent::Activated`] so `ActiveContext`,
     /// `RightSidebar`, and the top-right computer badge switch atomically.
-    pub fn open_machine(
-        &mut self,
-        machine: Machine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_machine(&mut self, machine: Machine, window: &mut Window, cx: &mut Context<Self>) {
         let latest_card = self
             .recent
             .iter()
@@ -963,7 +980,11 @@ impl Sessions {
                 else {
                     return;
                 };
-                let seed = match owner_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                let seed = match owner_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                {
                     Some(name) => crate::localization::tf(
                         "cloud.agent.task.forkSeed",
                         &[
@@ -1257,11 +1278,7 @@ impl Sessions {
                 .map(|s| s.id.clone())
                 && let Some(tab) = self.live.get(&session_id).map(|l| l.tab)
             {
-                let group = self
-                    .workbench
-                    .read(cx)
-                    .group_of(tab)
-                    .unwrap_or(0);
+                let group = self.workbench.read(cx).group_of(tab).unwrap_or(0);
                 let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
                 match &machine {
                     Machine::Cloud(project_id) => {
@@ -1441,21 +1458,21 @@ impl Sessions {
                     return false;
                 }
                 let can_combine = self.library.card(&card_id).is_some_and(|c| {
-                    !c.is_draft()
-                        && c.machine == source.machine
-                        && c.sessions.len() < CARD_SESSIONS
+                    !c.is_draft() && c.machine == source.machine && c.sessions.len() < CARD_SESSIONS
                 });
                 if !can_combine {
                     return false;
                 }
-                let ok = self.library.move_session(&source.session_id, &card_id, None);
+                let ok = self
+                    .library
+                    .move_session(&source.session_id, &card_id, None);
                 (ok, ok.then_some(card_id))
             }
             PaneDrop::Standalone { place, placement } => {
                 let target_place = place.unwrap_or_else(|| Place::loose(source.machine.clone()));
-                let dest = self
-                    .library
-                    .take_out_at(&source.session_id, Some(target_place), placement);
+                let dest =
+                    self.library
+                        .take_out_at(&source.session_id, Some(target_place), placement);
                 (dest.is_some(), None)
             }
         };
@@ -1569,7 +1586,9 @@ impl Sessions {
                     Some(thread.as_str()),
                 )
             {
-                self.launcher.read(cx).forget_byo_session(project_id, thread);
+                self.launcher
+                    .read(cx)
+                    .forget_byo_session(project_id, thread);
             }
             if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
