@@ -749,6 +749,9 @@ impl AgentBenchLauncher {
             .then(|| self.render_terminal_switch(slot, group, tab, cloud, terminals, cx))
             .flatten();
 
+        let cloud_setup_card = cloud_project
+            .as_deref()
+            .and_then(|project_id| crate::features::cloud::render_cloud_setup_card(project_id, cx));
         let scroll = self.page_scroll(slot, cx);
         div()
             .relative()
@@ -788,6 +791,7 @@ impl AgentBenchLauncher {
                                         .min_w_0()
                                         .max_w(px(HERO_COLUMN_MAX))
                                         .child(heading)
+                                        .children(cloud_setup_card)
                                         .children(place_bar)
                                         .child(hero_card)
                                         .child(availability),

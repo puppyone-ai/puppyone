@@ -12,12 +12,12 @@ use crate::agent::contract::session_port::{
 };
 use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::{Broker, model::Binding};
-use crate::features::cloud::personal_agent::{
+use crate::features::cloud::agent_compute::{
     self, PersonalByoStreamHandle, cli_icon_key, cli_label, cloud_byo_installation_id,
     reasoning_effort_from_str,
 };
 use crate::workspace::cloud::agent::{Run, RunSnapshot, Tool, ToolResult};
-use crate::workspace::cloud::personal_agent::{
+use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, Client as PersonalAgentClient, PersonalAgentRunRequest, ReasoningEffort,
 };
 use std::collections::HashMap;
@@ -80,11 +80,12 @@ impl ByoCore {
             .runs
             .first()
             .and_then(|run| {
-                crate::agent::contract::display_state::clean_provisional_title(&run.prompt)
-                    .or_else(|| {
+                crate::agent::contract::display_state::clean_provisional_title(&run.prompt).or_else(
+                    || {
                         let trimmed = run.prompt.trim();
                         (!trimmed.is_empty()).then(|| trimmed.chars().take(80).collect())
-                    })
+                    },
+                )
             })
             .or_else(|| {
                 state
@@ -199,8 +200,7 @@ impl CloudByoSessionPort {
                     cli: record.cli,
                     model: record.model,
                     effort: record.reasoning_effort,
-                    created_at: (!record.created_at.trim().is_empty())
-                        .then_some(record.created_at),
+                    created_at: (!record.created_at.trim().is_empty()).then_some(record.created_at),
                     seed_title: (!record.title.trim().is_empty()).then_some(record.title),
                     provider_sessions: record.provider_sessions,
                     runs: record.runs,
@@ -349,7 +349,14 @@ impl AgentSessionPort for CloudByoSessionPort {
             s.error = None;
             s.draft.clear();
             let psid = s.provider_sessions.get(&cli).cloned();
-            (cli, s.model.clone(), s.effort, session_id, psid, pending_run)
+            (
+                cli,
+                s.model.clone(),
+                s.effort,
+                session_id,
+                psid,
+                pending_run,
+            )
         };
 
         self.core.hub.set_open_session(self.core.actor, &session_id);
@@ -365,7 +372,7 @@ impl AgentSessionPort for CloudByoSessionPort {
             session_id: Some(session_id),
             run_id: Some(run_id.clone()),
         };
-        let handle = personal_agent::spawn_personal_byo_stream_turn(
+        let handle = agent_compute::spawn_personal_byo_stream_turn(
             exec_ctx.broker_and_binding,
             client,
             project_id,
@@ -576,7 +583,10 @@ impl AgentSessionPort for CloudByoSessionPort {
         })
     }
 
-    fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         let id = self.core.next_listener.fetch_add(1, Ordering::SeqCst);
         self.core.listeners.lock().unwrap().push((id, wake));
         let core = self.core.clone();
