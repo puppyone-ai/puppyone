@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
+    "target": "ES2022",
     "useDefineForClassFields": true,
-    "lib": ["DOM", "DOM.Iterable", "ES2020", "ES2021.Intl"],
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "allowJs": false,
     "skipLibCheck": true,
     "esModuleInterop": true,
@@ -15,7 +15,7 @@
     "paths": {
       "@puppyone/localization": ["web-ui/lib/localization/index.ts"],
       "@puppyone/localization/*": ["web-ui/lib/localization/*"],
-      "@puppyone/shared-ui": ["web-ui/shared-ui/primitives/Tooltip.tsx"],
+      "@puppyone/shared-ui": ["web-ui/shared-ui/index.d.ts"],
       "lucide-react": ["node_modules/lucide-react/dist/lucide-react.d.ts"],
       "react": ["node_modules/@types/react/index.d.ts"],
       "react/jsx-runtime": ["node_modules/@types/react/jsx-runtime.d.ts"]
@@ -25,6 +25,6 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["web-ui", "puppy-one-rust/tools/*-entry.ts", "puppy-one-rust/tools/*-entry.tsx"],
+  "include": ["web-ui"],
   "references": []
 }

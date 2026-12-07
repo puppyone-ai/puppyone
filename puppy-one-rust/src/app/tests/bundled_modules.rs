@@ -63,7 +63,10 @@ fn bundles_ship_the_verified_web_ui_sources() {
         let sources = receipt["sourceHashes"]
             .as_object()
             .unwrap_or_else(|| panic!("{bundle}: missing sourceHashes"));
-        assert!(!sources.is_empty(), "{bundle}: sourceHashes must not be empty");
+        assert!(
+            !sources.is_empty(),
+            "{bundle}: sourceHashes must not be empty"
+        );
         for (module, expected_hash) in sources {
             let actual = sha256_hex(&read(&resolve_source(module)));
             assert_eq!(
