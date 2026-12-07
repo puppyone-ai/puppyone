@@ -5,9 +5,8 @@ name: Rust desktop acceptance
 #      tooling tests, and shared release-infrastructure checks (fast fail).
 #   2. macos: full layered Rust/GPUI acceptance via tools/verify.py (with LLVM
 #      line/branch coverage and native-probes).
-# Electron tests are archived under archive/electron-tests/ and no longer run
-# in CI. `full` adds the release build and editor frame budgets back for
-# release rehearsal.
+# Legacy Electron code and tests were retired at git tag `archive/electron-eol-20261208`.
+# `full` adds the release build and editor frame budgets back for release rehearsal.
 on:
   pull_request:
   push:
