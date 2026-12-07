@@ -14,7 +14,7 @@ use crate::agent::contract::session_port::{
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::cloud::CloudAgentSessionPort;
 use crate::features::chat_session::WorkspaceMediaSource;
-use crate::features::session_ports::memory::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
+use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{
@@ -403,7 +403,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 #[test]
 fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_local_and_russh() {
     use crate::agent::contract::session_port::RunEventKind;
-    use crate::features::session_ports::memory::{MemoryExecutionMode, MemoryRunSink};
+    use crate::features::session_ports::{MemoryExecutionMode, MemoryRunSink};
     use crate::workspace::hosts::agent_session::{HostExecutionMode, HostRunSink};
     use std::sync::{
         Condvar,
@@ -768,7 +768,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     });
 
     // Resolve approval -> run completes cleanly.
-    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true);
+    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true, None);
     wait_for_settled(&ctrl);
     assert_eq!(
         port.approved_calls.lock().unwrap().as_slice(),

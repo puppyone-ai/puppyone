@@ -1,55 +1,79 @@
-//! Local reference ingestion (drag-and-drop workspace paths, external files,
-//! pasted clipboard images, HTML File Mode context staging, and L1
-//! [`SeededSubmission`] auto-submit) for [`UnifiedChatConversation`].
-use super::super::conversation::UnifiedChatConversation;
+//! Draft references the machine stages itself
+//! (`AttachmentCapabilities::staging`): dropped workspace paths, external
+//! files, pasted images, HTML File Mode context, and launcher
+//! [`SeededSubmission`]s staged and sent once the session settles.
+use super::super::UnifiedChatConversation;
 use crate::agent::contract::dto::{DraftReference, PromptMention, ReferenceStatus};
-use crate::features::chat_session::{SeededAttachment, SeededPromptSegment, SeededSubmission, agent_prompt_mention_text, can_submit, is_agent_media_reference, mime_for};
-use crate::features::desktop_agent::{AgentControllerPhase, AgentFile, AgentFileSource, create_agent_file_visual_preview};
+use crate::agent::contract::protocol::StageFile;
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, SessionCommand, SessionCommandOutcome, SessionPortError,
+};
+use crate::features::chat_session::{
+    SeededAttachment, SeededPromptSegment, SeededSubmission, agent_prompt_mention_text,
+    can_submit, is_agent_media_reference, mime_for,
+};
 use crate::localization::{t, tf};
 use crate::ui::form_input::PastedFiles;
 use crate::ui::resource_drag::ResourceDrag;
+use futures_util::future::LocalBoxFuture;
 use gpui::*;
 use std::collections::HashSet;
-use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+type Staging = LocalBoxFuture<'static, Result<SessionCommandOutcome, SessionPortError>>;
+
+/// A file on this computer, to stage by its path.
+fn file_at(path: &Path, name: String, mime: String) -> StageFile {
+    StageFile {
+        size: std::fs::metadata(path).map(|m| m.len() as f64).unwrap_or(0.),
+        name,
+        mime,
+        path: Some(path.to_string_lossy().into_owned()),
+        bytes: None,
+    }
+}
+
+/// Bytes without a path (a pasted image, a capture).
+fn file_bytes(name: String, mime: &str, bytes: Vec<u8>) -> StageFile {
+    StageFile {
+        name,
+        mime: mime.into(),
+        size: bytes.len() as f64,
+        path: None,
+        bytes: Some(Arc::new(bytes)),
+    }
+}
 
 impl UnifiedChatConversation {
-    fn local_reference_ids(&self) -> HashSet<String> {
-        self.local()
-            .map(|l| {
-                l.controller
-                    .get_snapshot()
-                    .references
-                    .iter()
-                    .map(|r| r.id.clone())
-                    .collect()
-            })
+    fn staged_reference_ids(&self) -> HashSet<String> {
+        self.engine_state()
+            .map(|state| state.references.iter().map(|r| r.id.clone()).collect())
             .unwrap_or_default()
     }
 
-    fn announce_local(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        if let Some(local) = self.local_mut() {
-            local.announcement = Some(text.into());
-        }
+    /// Runs a staging `command` on the engine session.
+    fn stage(&self, command: SessionCommand) -> Option<Staging> {
+        Some(self.engine_link()?.command(command))
+    }
+
+    fn announce(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.engine.announcement = Some(text.into());
         cx.notify();
     }
 
-    fn announce_local_batch<E>(
-        &mut self,
-        before: HashSet<String>,
-        batch: impl Future<Output = Result<usize, E>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    /// Announces how many references `batch` added, and how many of the new
+    /// ones failed.
+    fn announce_batch(&mut self, before: HashSet<String>, batch: Staging, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let Ok(count) = batch.await else {
+            let Ok(SessionCommandOutcome::Added(count)) = batch.await else {
                 return;
             };
             let _ = this.update(cx, |s, cx| {
                 let failed = s
-                    .local()
-                    .map(|l| {
-                        l.controller
-                            .get_snapshot()
+                    .engine_state()
+                    .map(|state| {
+                        state
                             .references
                             .iter()
                             .filter(|r| {
@@ -66,81 +90,78 @@ impl UnifiedChatConversation {
                 } else {
                     tf("agent.reference.batchResult", &[("count", count.into())])
                 };
-                s.announce_local(text, cx);
+                s.announce(text, cx);
             });
         })
         .detach();
     }
 
-    pub(in crate::features::chat_session) fn drop_local_resources(
+    pub(in crate::features::chat_session) fn drop_staged_resources(
         &mut self,
         drag: &ResourceDrag,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(root) = drag.workspace.as_ref().and_then(|w| w.local_root()) else {
-            self.announce_local(t("agent.reference.resourceUnavailable"), cx);
+            self.announce(t("agent.reference.resourceUnavailable"), cx);
             return false;
         };
         let Some(paths) = drag.local_paths().filter(|paths| !paths.is_empty()) else {
-            self.announce_local(t("agent.reference.resourceUnavailable"), cx);
+            self.announce(t("agent.reference.resourceUnavailable"), cx);
             return false;
         };
         let ws_root_str = self
-            .local()
-            .map(|l| l.controller.workspace_root().to_owned())
+            .engine_link()
+            .map(|link| link.workspace_root())
             .unwrap_or_default();
         let ws_root = Path::new(&ws_root_str);
         let admitted =
             same_root(root, ws_root) || paths.iter().all(|path| path_inside_root(ws_root, path));
         if !admitted {
-            self.announce_local(t("agent.reference.workspaceMismatch"), cx);
+            self.announce(t("agent.reference.workspaceMismatch"), cx);
             return false;
         }
-        self.add_local_workspace_paths(paths, cx);
+        self.add_staged_workspace_paths(paths, cx);
         true
     }
 
-    pub(in crate::features::chat_session) fn add_local_external_paths(
+    pub(in crate::features::chat_session) fn add_staged_external_paths(
         &mut self,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+        let Some(link) = self.engine_link() else {
             return;
         };
         let mut files = Vec::new();
         for path in paths {
             if path.is_dir() {
-                drop(controller.add_path_text_or_draft(&path.to_string_lossy()));
+                link.send(SessionCommand::AddPathText {
+                    text: path.to_string_lossy().into_owned(),
+                });
                 continue;
             }
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let size = std::fs::metadata(&path)
-                .map(|m| m.len() as f64)
-                .unwrap_or(0.);
-            files.push(AgentFile {
-                mime: mime_for(&name).into(),
-                name,
-                size,
-                source: AgentFileSource::Path(path.to_string_lossy().into_owned()),
-            });
+            let mime = mime_for(&name).to_owned();
+            files.push(file_at(&path, name, mime));
         }
         if !files.is_empty() {
-            let before = self.local_reference_ids();
-            let batch = controller.stage_external_files(files);
-            self.announce_local_batch(before, batch, cx);
+            let before = self.staged_reference_ids();
+            if let Some(batch) = self.stage(SessionCommand::StageFiles { files }) {
+                self.announce_batch(before, batch, cx);
+            }
         }
         cx.notify();
     }
 
-    pub(in crate::features::chat_session) fn paste_local_files(&mut self, pasted: &PastedFiles, cx: &mut Context<Self>) {
-        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
-            return;
-        };
-        let files: Vec<AgentFile> = pasted
+    pub(in crate::features::chat_session) fn paste_staged_files(
+        &mut self,
+        pasted: &PastedFiles,
+        cx: &mut Context<Self>,
+    ) {
+        let files: Vec<StageFile> = pasted
             .images
             .iter()
             .enumerate()
@@ -154,57 +175,42 @@ impl UnifiedChatConversation {
                     ImageFormat::Tiff => ("tiff", "image/tiff"),
                     _ => ("png", "image/png"),
                 };
-                AgentFile {
-                    name: format!("pasted-image-{}.{extension}", index + 1),
-                    mime: mime.into(),
-                    size: image.bytes.len() as f64,
-                    source: AgentFileSource::Bytes(std::rc::Rc::new(image.bytes.clone())),
-                }
+                file_bytes(
+                    format!("pasted-image-{}.{extension}", index + 1),
+                    mime,
+                    image.bytes.clone(),
+                )
             })
             .collect();
         if !files.is_empty() {
-            let before = self.local_reference_ids();
-            let batch = controller.stage_external_files(files);
-            self.announce_local_batch(before, batch, cx);
+            let before = self.staged_reference_ids();
+            if let Some(batch) = self.stage(SessionCommand::StageFiles { files }) {
+                self.announce_batch(before, batch, cx);
+            }
         }
         if !pasted.paths.is_empty() {
-            self.add_local_external_paths(pasted.paths.clone(), cx);
+            self.add_staged_external_paths(pasted.paths.clone(), cx);
         }
         cx.notify();
     }
 
-    pub(in crate::features::chat_session) fn add_local_workspace_paths(
+    pub(in crate::features::chat_session) fn add_staged_workspace_paths(
         &mut self,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
-            return;
-        };
         let paths: Vec<String> = paths
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        let previews = paths
-            .iter()
-            .filter_map(|path| {
-                let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
-                let file = AgentFile {
-                    mime: mime_for(&name).into(),
-                    name,
-                    size: 0.,
-                    source: AgentFileSource::Path(path.clone()),
-                };
-                Some((path.clone(), create_agent_file_visual_preview(&file)?))
-            })
-            .collect();
-        let before = self.local_reference_ids();
-        let batch = controller.add_workspace_paths(paths, previews);
-        self.announce_local_batch(before, batch, cx);
+        let before = self.staged_reference_ids();
+        if let Some(batch) = self.stage(SessionCommand::AddWorkspacePaths { paths }) {
+            self.announce_batch(before, batch, cx);
+        }
         cx.notify();
     }
 
-    pub(in crate::features::chat_session) fn pick_local_external_files(
+    pub(in crate::features::chat_session) fn pick_staged_files(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -217,13 +223,13 @@ impl UnifiedChatConversation {
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = prompt.await {
-                let _ = this.update(cx, |s, cx| s.add_local_external_paths(paths, cx));
+                let _ = this.update(cx, |s, cx| s.add_staged_external_paths(paths, cx));
             }
         })
         .detach();
     }
 
-    pub(in crate::features::chat_session) fn stage_local_html_context(
+    pub(in crate::features::chat_session) fn stage_engine_html_context(
         &mut self,
         workspace_rel_path: &str,
         png: Option<(String, Vec<u8>)>,
@@ -231,28 +237,28 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(controller) = self.local().map(|l| l.controller.clone()) else {
+        let Some(link) = self.engine_link() else {
             return;
         };
         let ws_task = if !workspace_rel_path.is_empty() {
-            let already = controller
-                .get_snapshot()
-                .references
-                .iter()
-                .any(|r| r.relative_path.as_deref() == Some(workspace_rel_path));
+            let already = link.state().is_some_and(|state| {
+                state
+                    .references
+                    .iter()
+                    .any(|r| r.relative_path.as_deref() == Some(workspace_rel_path))
+            });
             (!already).then(|| {
-                controller.add_workspace_paths(vec![workspace_rel_path.to_owned()], Vec::new())
+                link.command(SessionCommand::AddWorkspacePaths {
+                    paths: vec![workspace_rel_path.to_owned()],
+                })
             })
         } else {
             None
         };
         let png_task = png.map(|(name, bytes)| {
-            controller.stage_external_files(vec![AgentFile {
-                name,
-                mime: "image/png".into(),
-                size: bytes.len() as f64,
-                source: AgentFileSource::Bytes(std::rc::Rc::new(bytes)),
-            }])
+            link.command(SessionCommand::StageFiles {
+                files: vec![file_bytes(name, "image/png", bytes)],
+            })
         });
         let prompt = prompt.to_owned();
         self.composer.update(cx, |c, cx| c.focus(window, cx));
@@ -264,8 +270,8 @@ impl UnifiedChatConversation {
                 let _ = task.await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Some((state, view)) = this.read_local_state() {
-                    this.sync_local_composer(&state, &view, window, cx);
+                if let Some((state, view)) = this.read_engine_state() {
+                    this.sync_engine_composer(&state, &view, window, cx);
                 }
             });
             let _ = this.update_in(cx, |this, window, cx| {
@@ -275,11 +281,9 @@ impl UnifiedChatConversation {
                         draft_text.push('\n');
                     }
                     draft_text.push_str(&prompt);
-                    if let Some(local) = this.local() {
-                        local.controller.set_draft_document(&draft_text, &mentions);
-                    }
-                    if let Some((state, view)) = this.read_local_state() {
-                        this.sync_local_composer(&state, &view, window, cx);
+                    link.set_draft(&draft_text, &mentions);
+                    if let Some((state, view)) = this.read_engine_state() {
+                        this.sync_engine_composer(&state, &view, window, cx);
                     }
                 }
                 this.composer.update(cx, |c, cx| c.focus(window, cx));
@@ -296,31 +300,17 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(controller) = self.local_mut().map(|l| {
-            l.staging_seeded_submission = true;
-            l.controller.clone()
-        }) else {
+        let Some(link) = self.engine_link() else {
             return;
         };
+        self.engine.staging_seeded_submission = true;
 
         let mut ws_paths = Vec::new();
-        let mut ws_previews = Vec::new();
         let mut ext_files = Vec::new();
         for attachment in &submission.attachments {
             match attachment {
                 SeededAttachment::WorkspacePath { path, .. } => {
                     let path_str = path.to_string_lossy().into_owned();
-                    if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
-                        let file = AgentFile {
-                            mime: mime_for(&name).into(),
-                            name,
-                            size: 0.,
-                            source: AgentFileSource::Path(path_str.clone()),
-                        };
-                        if let Some(preview) = create_agent_file_visual_preview(&file) {
-                            ws_previews.push((path_str.clone(), preview));
-                        }
-                    }
                     if !ws_paths.contains(&path_str) {
                         ws_paths.push(path_str);
                     }
@@ -329,31 +319,17 @@ impl UnifiedChatConversation {
                     path,
                     display_name,
                     mime,
-                } => {
-                    let size = std::fs::metadata(path)
-                        .map(|m| m.len() as f64)
-                        .unwrap_or(0.);
-                    ext_files.push(AgentFile {
-                        name: display_name.clone(),
-                        mime: mime.clone(),
-                        size,
-                        source: AgentFileSource::Path(path.to_string_lossy().into_owned()),
-                    });
-                }
+                } => ext_files.push(file_at(path, display_name.clone(), mime.clone())),
                 SeededAttachment::PastedImage { name, mime, bytes } => {
-                    ext_files.push(AgentFile {
-                        name: name.clone(),
-                        mime: mime.clone(),
-                        size: bytes.len() as f64,
-                        source: AgentFileSource::Bytes(std::rc::Rc::new((**bytes).clone())),
-                    });
+                    ext_files.push(file_bytes(name.clone(), mime, (**bytes).clone()))
                 }
             }
         }
 
-        let ws_task =
-            (!ws_paths.is_empty()).then(|| controller.add_workspace_paths(ws_paths, ws_previews));
-        let ext_task = (!ext_files.is_empty()).then(|| controller.stage_external_files(ext_files));
+        let ws_task = (!ws_paths.is_empty())
+            .then(|| link.command(SessionCommand::AddWorkspacePaths { paths: ws_paths }));
+        let ext_task = (!ext_files.is_empty())
+            .then(|| link.command(SessionCommand::StageFiles { files: ext_files }));
 
         cx.spawn_in(window, async move |this, cx| {
             if let Some(task) = ws_task {
@@ -363,28 +339,23 @@ impl UnifiedChatConversation {
                 let _ = task.await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(controller) = this.local_mut().map(|l| {
-                    l.staging_seeded_submission = false;
-                    l.controller.clone()
-                }) else {
+                this.engine.staging_seeded_submission = false;
+                let Some(state) = link.state() else {
                     return;
                 };
-                let state = controller.get_snapshot();
                 let (draft_text, draft_mentions) =
                     reconstruct_seeded_draft(&submission, &state.references);
-                controller.set_draft_document(&draft_text, &draft_mentions);
-                if let Some((state, view)) = this.read_local_state() {
-                    this.sync_local_composer(&state, &view, window, cx);
+                link.set_draft(&draft_text, &draft_mentions);
+                if let Some((state, view)) = this.read_engine_state() {
+                    this.sync_engine_composer(&state, &view, window, cx);
                     if can_submit(&state, &view)
                         && view.routing_ready
                         && state.phase == AgentControllerPhase::Ready
                         && !view.unavailable
                     {
-                        if let Some(local) = this.local_mut() {
-                            local.compute_access_prompt = false;
-                        }
+                        this.engine.compute_access_prompt = false;
                         this.transcript.update(cx, |t, _| t.follow_latest());
-                        drop(controller.submit(&state.draft));
+                        link.submit(&state.draft);
                     } else {
                         this.composer.update(cx, |c, cx| c.focus(window, cx));
                     }
@@ -398,30 +369,19 @@ impl UnifiedChatConversation {
 
     #[cfg(test)]
     pub fn debug_staged_summary(&self) -> (String, Vec<String>) {
-        if let Some(local) = self.local() {
-            let snap = local.controller.get_snapshot();
-            let refs = snap
-                .references
-                .iter()
-                .map(|r| {
-                    r.relative_path
-                        .clone()
-                        .unwrap_or_else(|| r.display_name.clone())
-                })
-                .collect();
-            return (snap.draft, refs);
+        let name = |r: &DraftReference| {
+            r.relative_path
+                .clone()
+                .unwrap_or_else(|| r.display_name.clone())
+        };
+        if let Some(state) = self.engine_state() {
+            return (state.draft, state.references.iter().map(name).collect());
         }
-        let draft = self.port_controller().map(|c| c.snapshot().draft).unwrap_or_default();
-        let refs = self
-            .draft_references
-            .iter()
-            .map(|r| {
-                r.relative_path
-                    .clone()
-                    .unwrap_or_else(|| r.display_name.clone())
-            })
-            .collect();
-        (draft, refs)
+        let draft = self
+            .port_controller()
+            .map(|c| c.snapshot().draft)
+            .unwrap_or_default();
+        (draft, self.draft_references.iter().map(name).collect())
     }
 }
 

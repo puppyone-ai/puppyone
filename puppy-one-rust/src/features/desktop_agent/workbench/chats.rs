@@ -8,7 +8,7 @@ use crate::agent::host::agent_host::AgentHostHandle;
 use crate::features::chat_session::{
     AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
-    UnifiedChatItem, parse_agent_chat_history_target,
+    UnifiedChatItem, legacy_local_chat, parse_agent_chat_history_target,
 };
 use crate::features::desktop_agent::application::agent_client_port::{
     AgentClient as _, AgentClientPort,
@@ -24,12 +24,14 @@ use crate::features::desktop_agent::infrastructure::host::{
 };
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::settings::AgentRoutingPreferences;
+use crate::features::session_ports::LocalHostSessionPort;
 use crate::features::settings::PreferencesStore;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// This window's Agent bridge (the preload's `agent:*` API): its frames
 /// arrive on the window's executor, and closing the window releases its
@@ -319,7 +321,9 @@ impl AgentChats {
         Ok(&self.projects[root])
     }
 
-    /// The chat over `controller`, wired to the routing.
+    /// The chat over `controller`, wired to the routing. The chat reaches
+    /// the engine through this computer's session port
+    /// (`session_ports::local`), like a chat on any other machine.
     fn panel_for(
         &mut self,
         root: &Path,
@@ -329,8 +333,18 @@ impl AgentChats {
     ) -> Entity<UnifiedChatConversation> {
         let hidden = hidden_agent_chat_runtime_ids(&self.hidden_agents);
         let (payments, routing) = (self.payments, self.panel_routing());
+        let runtime = self.window.as_ref().map(|agent| agent.runtime.clone());
         let panel = cx.new(|cx| {
-            let mut panel = UnifiedChatConversation::new_local(controller, hidden, window, cx);
+            let mut panel = match runtime {
+                Some(runtime) if !legacy_local_chat() => {
+                    let port = LocalHostSessionPort::new(controller, runtime);
+                    let mut panel =
+                        UnifiedChatConversation::over_port(Arc::new(port), window, cx);
+                    panel.set_hidden_runtime_ids(hidden, cx);
+                    panel
+                }
+                _ => UnifiedChatConversation::new_local(controller, hidden, window, cx),
+            };
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
             panel
@@ -453,14 +467,21 @@ impl AgentChats {
         let controller = registry.get(&item).map_err(|error| error.message)?;
         match session_id {
             Some(session_id) => drop(controller.open_saved_session(&session_id, runtime_id)),
-            None => {
-                controller.begin_initialize_for_runtime(runtime_id);
-                if let Some(prompt) = initial_prompt {
-                    controller.seed_initial_prompt(prompt);
-                }
-            }
+            None => controller.begin_initialize_for_runtime(runtime_id),
         }
         let panel = self.panel_for(root, controller, window, cx);
+        if let Some(prompt) = initial_prompt {
+            panel.update(cx, |p, cx| {
+                p.set_seeded_submission(
+                    SeededSubmission {
+                        text: prompt.to_owned(),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            });
+        }
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
             .with_commit_close(Some(local_commit_close(registry, item))))
@@ -512,15 +533,10 @@ impl AgentChats {
         } = self
             .reserve
             .take_if(|r| r.root == root && r.runtime_id == runtime_id)?;
-        let phase = panel
-            .read(cx)
-            .local_controller()
-            .expect("reserved local chat")
-            .get_snapshot()
-            .phase;
+        let phase = panel.read(cx).engine_state().map(|state| state.phase);
         if matches!(
             phase,
-            AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited
+            Some(AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited)
         ) {
             discard(registry, item, cx);
             return None;
@@ -645,10 +661,9 @@ impl AgentChats {
             AgentControllerPhase, AgentSessionPreparation,
         };
         self.live_panels(Some(root)).iter().all(|panel| {
-            let Some(controller) = panel.read(cx).local_controller() else {
+            let Some(state) = panel.read(cx).engine_state() else {
                 return true;
             };
-            let state = controller.get_snapshot();
             state.phase == AgentControllerPhase::Failed
                 || matches!(
                     state.session_preparation,
@@ -661,22 +676,26 @@ impl AgentChats {
     /// can.
     #[cfg(feature = "dev-capture")]
     pub fn capture_prompt(&self, root: &Path, text: &str, cx: &App) -> bool {
-        let Some(controller) = self.capture_controller(root, cx) else {
+        let Some(panel) = self.capture_panel(root, cx) else {
             return false;
         };
-        let state = controller.get_snapshot();
+        let Some(state) = panel.read(cx).engine_state() else {
+            return false;
+        };
         if state.session.is_none() || state.running_turn_id().is_some() {
             return false;
         }
-        drop(controller.submit(text));
+        panel.read(cx).send_prompt(text);
         true
     }
 
     /// Dev captures: the first chat's turn has settled.
     #[cfg(feature = "dev-capture")]
     pub fn capture_idle(&self, root: &Path, cx: &App) -> bool {
-        self.capture_controller(root, cx).is_some_and(|controller| {
-            let state = controller.get_snapshot();
+        self.capture_panel(root, cx).is_some_and(|panel| {
+            let Some(state) = panel.read(cx).engine_state() else {
+                return false;
+            };
             state.running_turn_id().is_none()
                 && state
                     .projection
@@ -687,12 +706,12 @@ impl AgentChats {
     }
 
     #[cfg(feature = "dev-capture")]
-    fn capture_controller(&self, root: &Path, cx: &App) -> Option<AgentSessionController> {
+    fn capture_panel(&self, root: &Path, cx: &App) -> Option<Entity<UnifiedChatConversation>> {
         let reserved = self.reserve.as_ref().map(|r| r.panel.entity_id());
         self.live_panels(Some(root))
             .into_iter()
             .find(|panel| Some(panel.entity_id()) != reserved)
-            .and_then(|panel| panel.read(cx).local_controller().cloned())
+            .filter(|panel| panel.read(cx).has_engine())
     }
 }
 
@@ -763,10 +782,7 @@ mod integration_tests {
         let panel = reserved(cx).expect("a chat kept ready");
         settle(cx, |cx| {
             panel.read_with(cx, |p, _| {
-                p.local_controller()
-                    .unwrap()
-                    .get_snapshot()
-                    .session_preparation
+                p.engine_state().unwrap().session_preparation
             }) == AgentSessionPreparation::Ready
         });
 
@@ -782,9 +798,8 @@ mod integration_tests {
         assert!(reserved(cx).is_none(), "taken by the first prompt");
         settle(cx, |cx| {
             panel.read_with(cx, |p, _| {
-                p.local_controller()
+                p.engine_state()
                     .unwrap()
-                    .get_snapshot()
                     .projection
                     .messages
                     .iter()
@@ -827,9 +842,7 @@ mod integration_tests {
             .downcast::<crate::features::chat_session::UnifiedChatConversation>()
             .expect("unified local chat view");
         settle(cx, |cx| {
-            panel.read_with(cx, |p, _| {
-                p.local_controller().unwrap().get_snapshot().initialized
-            })
+            panel.read_with(cx, |p, _| p.engine_state().unwrap().initialized)
         });
 
         let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

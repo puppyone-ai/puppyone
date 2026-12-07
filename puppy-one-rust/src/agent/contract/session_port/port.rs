@@ -3,14 +3,15 @@
 use super::capabilities::MachineCapabilities;
 use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
 use super::interaction::SessionDiagnostic;
+use super::session_state::AgentControllerState;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
-    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
-    SessionVisibility, SubmitTurn,
+    RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome, SessionControlAction,
+    SessionPortError, SessionSummary, SessionVisibility, SubmitTurn,
 };
 use super::wake::{ComputeWakeState, TeamSessionMeta};
 use crate::agent::contract::display_types::AgentDisplay;
-use crate::agent::contract::dto::AgentProjection;
+use crate::agent::contract::dto::{AgentProjection, PromptMention};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -42,7 +43,9 @@ pub struct SessionBackendSnapshot {
     pub can_release: bool,
     pub pending_request_id: Option<String>,
     pub pending_prompt: Option<String>,
-    pub draft_override: Option<String>,
+    /// A draft the machine wrote itself (a seeded prompt, a draft restored
+    /// after a failed send); the client adopts each revision once.
+    pub draft_override: Option<DraftOverride>,
     pub team: TeamSessionMeta,
     pub diagnostic: Option<SessionDiagnostic>,
     pub exceptional_state: Option<String>,
@@ -51,6 +54,27 @@ pub struct SessionBackendSnapshot {
     pub commands: Vec<SlashCommandSpec>,
     pub waiting_approval: bool,
     pub waiting_question: bool,
+    /// The whole session state, when the machine's Agent engine reports it
+    /// (runtimes and their readiness, the session's controls, staged
+    /// references, display recovery). The chat then renders from it instead
+    /// of the fields above.
+    pub engine: Option<Box<AgentControllerState>>,
+    /// Preview URLs of the draft's staged references, by reference id.
+    pub reference_previews: Vec<(String, String)>,
+}
+
+/// Receives a [`SessionCommand`]'s outcome.
+pub type CommandReply =
+    Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
+
+/// A draft written by the machine rather than the person (see
+/// [`SessionBackendSnapshot::draft_override`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DraftOverride {
+    /// Grows with every draft the machine writes.
+    pub revision: u64,
+    pub text: String,
+    pub mentions: Vec<PromptMention>,
 }
 
 /// Unified Channel 1 session port implemented identically across:
@@ -107,8 +131,36 @@ pub trait AgentSessionPort: Send + Sync {
     }
 
     /// Optional draft synchronization hook for drivers that persist or inspect
-    /// the live composer draft.
-    fn sync_draft(&self, _draft: &str) {}
+    /// the live composer draft (`mentions` are its reference spans).
+    fn sync_draft(&self, _draft: &str, _mentions: &[PromptMention]) {}
+
+    /// Runs a session-level command (see [`SessionCommand`]). Blocks until the
+    /// machine has carried it out.
+    fn command(&self, _command: SessionCommand) -> Result<SessionCommandOutcome, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "This machine does not take session commands.",
+        ))
+    }
+
+    /// Runs `command` and hands its outcome to `reply`. A port whose calls
+    /// return at once ([`Self::calls_return_at_once`]) answers later without
+    /// blocking the caller; the default answers before it returns.
+    fn send_command(&self, command: SessionCommand, reply: CommandReply) {
+        reply(self.command(command));
+    }
+
+    /// Every call only queues work and returns at once, so a client may call
+    /// the port on its own thread. Ports that wait on a network or another
+    /// process answer `false` and are called on worker threads.
+    fn calls_return_at_once(&self) -> bool {
+        false
+    }
+
+    /// The folder on this machine the session works in, when the client can
+    /// read it directly (images and files the Agent writes there).
+    fn workspace_root(&self) -> Option<String> {
+        None
+    }
 
     /// Optional explicit retry hook (e.g., re-submitting a pending Cloud receipt
     /// or re-running failed local readiness discovery).

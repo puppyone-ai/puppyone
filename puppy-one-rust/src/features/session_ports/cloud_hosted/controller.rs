@@ -395,13 +395,13 @@ impl Hub {
                             .iter()
                             .map(|s| (s.session_id.as_str(), s.updated_at_ms))
                             .collect();
-                        let summaries: Vec<crate::features::cloud::agent::byo_store::ByoSessionSummary> = remote
+                        let summaries: Vec<crate::features::session_ports::cloud_byo::ByoSessionSummary> = remote
                             .sessions
                             .iter()
                             .cloned()
-                            .filter_map(crate::features::cloud::agent::byo_store::ByoSessionSummary::from_wire)
+                            .filter_map(crate::features::session_ports::cloud_byo::ByoSessionSummary::from_wire)
                             .collect();
-                        crate::features::cloud::agent::byo_store::merge_remote_summaries(
+                        crate::features::session_ports::cloud_byo::merge_remote_summaries(
                             hub.dir(),
                             hub.storage(),
                             &summaries,
@@ -410,7 +410,7 @@ impl Hub {
                         // Backfill local BYO sessions created before cloud sync
                         // or while offline (bounded to 20 per refresh).
                         let mut uploaded = 0usize;
-                        for local in crate::features::cloud::agent::byo_store::list(hub.dir(), hub.storage()) {
+                        for local in crate::features::session_ports::cloud_byo::list(hub.dir(), hub.storage()) {
                             if uploaded >= 20 {
                                 break;
                             }
@@ -424,7 +424,7 @@ impl Hub {
                                 continue;
                             }
                             if let Some(record) =
-                                crate::features::cloud::agent::byo_store::load(hub.dir(), hub.storage(), &local.session_id)
+                                crate::features::session_ports::cloud_byo::load(hub.dir(), hub.storage(), &local.session_id)
                                 && !record.runs.is_empty()
                             {
                                 let wire = record.to_wire();
@@ -705,7 +705,7 @@ impl Core {
             (s.saved.session_id.clone(), s.runs.clone())
         };
         if let Some(sid) = session_id {
-            crate::features::cloud::agent::transcript_cache::store(&self.hub.dir, &self.hub.storage, &sid, &runs);
+            super::transcript_cache::store(&self.hub.dir, &self.hub.storage, &sid, &runs);
         }
     }
     fn revision(&self) -> u64 {
@@ -1822,7 +1822,7 @@ impl CloudAgentController {
         let initial_runs = saved
             .session_id
             .as_deref()
-            .map(|sid| crate::features::cloud::agent::transcript_cache::load(&hub.dir, &hub.storage, sid))
+            .map(|sid| super::transcript_cache::load(&hub.dir, &hub.storage, sid))
             .unwrap_or_default();
         if saved
             .agent_id

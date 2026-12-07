@@ -1274,6 +1274,7 @@ mod integration_tests {
                     call_id: "call-approve-1".into(),
                     decision_id: "dec-1".into(),
                     allow: true,
+                    decision: None,
                 },
             )
             .expect("approval forwarded to runtime driver");
@@ -1661,6 +1662,7 @@ mod integration_tests {
                         call_id: "call-shot".into(),
                         decision_id: "dec-1".into(),
                         allow: true,
+                        decision: None,
                     },
                 },
             )

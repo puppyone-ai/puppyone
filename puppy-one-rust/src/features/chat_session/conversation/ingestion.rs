@@ -220,8 +220,8 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_local() {
-            self.stage_local_html_context(workspace_rel_path, png, prompt, window, cx);
+        if self.stages_references() {
+            self.stage_engine_html_context(workspace_rel_path, png, prompt, window, cx);
             return;
         }
         let ctrl = self.controller().clone();

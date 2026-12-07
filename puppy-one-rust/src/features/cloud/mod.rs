@@ -21,22 +21,17 @@ mod workspace_agents;
 mod workspace_presence;
 
 #[allow(unused_imports)]
-pub use agent::{
-    ByoSessionRecord, ByoSessionSummary, HostedChats, hosted_installation, is_byo_retained,
-    is_byo_session_id,
-};
-#[cfg(test)]
-pub use agent::byo_store::{
-    clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test,
-};
-pub use crate::features::session_ports::cloud_hosted::Hub;
-#[cfg(test)]
-pub use crate::features::session_ports::cloud_hosted::LABEL as HOSTED_AGENT_LABEL;
-#[allow(unused_imports)]
 pub use crate::features::session_ports::{
-    cloud_byo::CloudByoSessionPort,
-    cloud_hosted::{CloudAgentSessionPort, CloudHostedSessionPort},
+    ByoSessionRecord, ByoSessionSummary, CloudAgentSessionPort, CloudByoSessionPort,
+    CloudHostedSessionPort, Hub, is_byo_retained, is_byo_session_id,
 };
+#[cfg(test)]
+pub use crate::features::session_ports::{
+    HOSTED_AGENT_LABEL, clear_byo_memory as byo_store_clear_memory_for_test,
+    save_byo_session as byo_store_save_for_test,
+};
+#[allow(unused_imports)]
+pub use agent::{HostedChats, hosted_installation};
 #[allow(unused_imports)]
 pub use agent_compute::{
     CloudSetupCardModel, PersonalAgentSelection, cli_runtime, cloud_active_installation,

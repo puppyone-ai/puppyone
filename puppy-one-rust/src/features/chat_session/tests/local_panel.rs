@@ -97,8 +97,8 @@ fn a_seeded_prompt_sends_once_when_ready_and_otherwise_stays_a_draft(cx: &mut Te
         };
         let (draft, pending) = panel.read_with(cx, |p, _| {
             (
-                p.local_controller().unwrap().get_snapshot().draft,
-                p.local_controller().unwrap().has_pending_initial_auto_submit(),
+                p.engine_state().unwrap().draft,
+                p.has_pending_seeded_prompt(),
             )
         });
         assert!(!pending, "ready={ready}: armed once only");
@@ -125,7 +125,7 @@ fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestA
     draw(cx);
     let recover = |cx: &mut VisualTestContext, policy, stage| {
         panel.update(cx, |p, cx| {
-            p.local_controller().unwrap()
+            p.fixture_engine().unwrap()
                 .store()
                 .patch(
                     StatePatch::new().display_recovery(Some(AgentDisplayRecovery {
@@ -219,7 +219,7 @@ fn a_failed_preparation_needs_attention_and_an_exit_offers_reconnect(cx: &mut Te
             .add_window_view(|window, cx| UnifiedChatConversation::lab_fixture("chat-empty", window, cx));
         draw(cx);
         panel.update(cx, |p, cx| {
-            p.local_controller().unwrap().store().patch(
+            p.fixture_engine().unwrap().store().patch(
                 StatePatch::new()
                     .phase(phase)
                     .error(Some(create_agent_error(code, None))),
@@ -254,12 +254,12 @@ fn an_incompatible_engine_offers_its_recovery_and_keeps_the_draft_editable(
         cx.add_window_view(|window, cx| UnifiedChatConversation::lab_fixture("chat-empty", window, cx));
     draw(cx);
     panel.update(cx, |p, cx| {
-        let mut inspection = p.local_controller().unwrap().get_snapshot().inspection.unwrap();
+        let mut inspection = p.engine_state().unwrap().inspection.unwrap();
         let readiness = inspection.readiness.as_mut().unwrap();
         readiness.status = "unsupported-version".into();
         readiness.code = "RUNTIME_VERSION_UNSUPPORTED".into();
         readiness.message = message.into();
-        p.local_controller().unwrap()
+        p.fixture_engine().unwrap()
             .store()
             .patch(StatePatch::new().inspection(Some(inspection)));
         cx.notify();
@@ -289,7 +289,7 @@ fn an_incompatible_engine_offers_its_recovery_and_keeps_the_draft_editable(
     focus_composer(&panel, cx);
     cx.simulate_input("keep this draft");
     draw(cx);
-    let draft = panel.read_with(cx, |p, _| p.local_controller().unwrap().get_snapshot().draft);
+    let draft = panel.read_with(cx, |p, _| p.engine_state().unwrap().draft);
     assert_eq!(draft, "keep this draft");
 }
 
@@ -325,7 +325,7 @@ fn a_discovery_failure_stays_visible_and_prepares_nothing(cx: &mut TestAppContex
     draw(cx);
     assert_eq!(*asked.borrow(), [AgentOperation::DiscoverRuntimes]);
     assert_eq!(
-        panel.read_with(cx, |p, _| p.local_controller().unwrap().get_snapshot().draft),
+        panel.read_with(cx, |p, _| p.engine_state().unwrap().draft),
         "hello"
     );
 }
@@ -373,7 +373,7 @@ fn first_use_compute_keeps_the_draft_until_the_next_send(cx: &mut TestAppContext
     panel.update_in(cx, |p, window, cx| {
         p.set_presentation(true, true, window, cx);
         p.set_payments(true, cx);
-        p.apply_local_compute(compute("100", false, false, "sign-in-required"), cx);
+        p.apply_engine_compute(compute("100", false, false, "sign-in-required"), cx);
     });
     draw(cx);
     assert!(
@@ -411,19 +411,19 @@ fn first_use_compute_keeps_the_draft_until_the_next_send(cx: &mut TestAppContext
     assert_eq!(asked_for(AgentOperation::StartTurn), 0);
 
     panel.update(cx, |p, cx| {
-        p.apply_local_compute(compute("101", true, false, "loading"), cx)
+        p.apply_engine_compute(compute("101", true, false, "loading"), cx)
     });
     draw(cx);
     assert!(cx.debug_bounds("agent-compute-connecting").is_some());
     let kept = |panel: &Entity<UnifiedChatConversation>, cx: &mut VisualTestContext| {
-        panel.read_with(cx, |p, _| p.local_controller().unwrap().get_snapshot().draft)
+        panel.read_with(cx, |p, _| p.engine_state().unwrap().draft)
     };
     assert_eq!(kept(&panel, cx), draft);
     assert_eq!(asked_for(AgentOperation::StartTurn), 0);
 
     available.set(true);
     panel.update(cx, |p, cx| {
-        p.apply_local_compute(compute("102", true, true, "ready"), cx)
+        p.apply_engine_compute(compute("102", true, true, "ready"), cx)
     });
     draw(cx);
     draw(cx);
@@ -468,7 +468,7 @@ fn startup_is_one_centered_loader_until_the_runtime_is_ready(cx: &mut TestAppCon
     let (panel, _, cx) = seeded(cx, true, None, "");
     let phase = |panel: &Entity<UnifiedChatConversation>, cx: &mut VisualTestContext, phase| {
         panel.update(cx, |p, cx| {
-            p.local_controller().unwrap().store().patch(StatePatch::new().phase(phase));
+            p.fixture_engine().unwrap().store().patch(StatePatch::new().phase(phase));
             cx.notify();
         });
         draw(cx);
@@ -528,7 +528,7 @@ fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppCo
     panel.update_in(cx, |p, window, cx| {
         p.set_presentation(true, true, window, cx);
         p.set_payments(true, cx);
-        p.apply_local_compute(compute("1", false, "sign-in-required"), cx);
+        p.apply_engine_compute(compute("1", false, "sign-in-required"), cx);
     });
     draw(cx);
     assert!(
@@ -552,7 +552,7 @@ fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppCo
     assert_eq!(*events.borrow(), ["connections"]);
 
     panel.update(cx, |p, cx| {
-        p.apply_local_compute(compute("1", true, "insufficient-credit"), cx)
+        p.apply_engine_compute(compute("1", true, "insufficient-credit"), cx)
     });
     draw(cx);
     assert!(
@@ -577,12 +577,12 @@ fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppCo
     };
     let before = discoveries();
     panel.update(cx, |p, cx| {
-        p.apply_local_compute(compute("2", true, "insufficient-credit"), cx)
+        p.apply_engine_compute(compute("2", true, "insufficient-credit"), cx)
     });
     draw(cx);
     assert_eq!(discoveries(), before + 1, "a new catalog rediscovers");
     panel.update(cx, |p, cx| {
-        p.apply_local_compute(compute("2", true, "insufficient-credit"), cx)
+        p.apply_engine_compute(compute("2", true, "insufficient-credit"), cx)
     });
     draw(cx);
     assert_eq!(discoveries(), before + 1, "the same catalog does not");
@@ -616,7 +616,7 @@ fn the_access_prompt_signs_in_retries_with_progress_and_offers_the_trial(cx: &mu
         p.set_presentation(true, true, window, cx);
         p.set_payments(true, cx);
         p.watch_local_wallet(cx);
-        p.apply_local_compute(
+        p.apply_engine_compute(
             ComputeSnapshot {
                 revision: "1".into(),
                 ..Default::default()
@@ -733,7 +733,7 @@ fn finder_drops_insert_folders_as_paths_and_stage_files(cx: &mut TestAppContext)
         draw(cx);
     };
     drop(cx, folder.clone());
-    let draft = panel.read_with(cx, |p, _| p.local_controller().unwrap().get_snapshot().draft);
+    let draft = panel.read_with(cx, |p, _| p.engine_state().unwrap().draft);
     assert!(draft.contains(&*folder.to_string_lossy()), "{draft}");
     assert_eq!(stagings(), 0, "a folder is not an attachment");
     drop(cx, file);
@@ -884,7 +884,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
         draw(cx);
         let ready = wallet.read_with(cx, |w, _| w.reason() == Reason::Ready);
         let panel_has_managed = panel.read_with(cx, |p, _| {
-            p.local().unwrap().compute
+            p.engine.compute
                 .as_ref()
                 .is_some_and(|c| c.sources.values().any(|k| *k == "managed"))
         });
@@ -987,7 +987,7 @@ fn cross_workspace_drags_are_refused_and_announced(cx: &mut TestAppContext) {
             .count()
     };
     let drop = |cx: &mut VisualTestContext, drag| {
-        panel.update(cx, |p, cx| p.drop_local_resources(&drag, cx));
+        panel.update(cx, |p, cx| p.drop_staged_resources(&drag, cx));
         draw(cx);
     };
     let other = crate::workspace::Workspace::open(theirs.path()).unwrap();
@@ -1036,7 +1036,7 @@ fn a_partial_batch_is_announced_and_keeps_its_failed_reference(cx: &mut TestAppC
     });
     draw(cx);
     assert_eq!(announced(cx), ["Added 0; 1 could not be added."]);
-    let references = panel.read_with(cx, |p, _| p.local_controller().unwrap().get_snapshot().references);
+    let references = panel.read_with(cx, |p, _| p.engine_state().unwrap().references);
     assert_eq!(references.len(), 1);
     assert_eq!(
         references[0].status,
@@ -1074,7 +1074,7 @@ fn a_staged_files_mention_follows_its_reference_once_staging_ends(cx: &mut TestA
     draw(cx);
     let (references, document) = panel.update(cx, |p, cx| {
         (
-            p.local_controller().unwrap().get_snapshot().references,
+            p.engine_state().unwrap().references,
             p.composer.read(cx).document(cx),
         )
     });
@@ -1132,18 +1132,17 @@ fn a_dropped_workspace_image_keeps_its_preview(cx: &mut TestAppContext) {
         workspace: Some(workspace.clone()),
         native: std::rc::Rc::new(std::cell::Cell::new(false)),
     };
-    panel.update(cx, |p, cx| p.drop_local_resources(&drag, cx));
+    panel.update(cx, |p, cx| p.drop_staged_resources(&drag, cx));
     draw(cx);
     let local = drag.local_paths().unwrap();
     let previews: Vec<(String, Option<String>)> = panel.read_with(cx, |p, _| {
-        p.local_controller().unwrap()
-            .get_snapshot()
+        p.engine_state().unwrap()
             .references
             .iter()
             .map(|r| {
                 (
                     r.display_name.clone(),
-                    p.local_controller().unwrap().get_reference_preview_url(&r.id),
+                    p.fixture_engine().unwrap().get_reference_preview_url(&r.id),
                 )
             })
             .collect()
@@ -1234,7 +1233,7 @@ fn seeded_launcher_submission_stages_references_and_preserves_mentions(cx: &mut 
 
     let (references, document) = panel.update(cx, |p, cx| {
         (
-            p.local_controller().unwrap().get_snapshot().references,
+            p.engine_state().unwrap().references,
             p.composer.read(cx).document(cx),
         )
     });

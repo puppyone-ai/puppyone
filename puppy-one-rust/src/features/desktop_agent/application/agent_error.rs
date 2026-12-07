@@ -2,16 +2,7 @@
 //! presentation descriptors (`{ code, params?, detail?, operation? }`).
 use crate::agent::agent_error::AgentError;
 use crate::agent::contract::dto::{ErrorParams, OperationFailure};
-
-/// `AgentErrorDescriptor`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ErrorDescriptor {
-    pub code: String,
-    pub params: ErrorParams,
-    pub detail: Option<String>,
-    /// The operation failure an unknown error came from.
-    pub operation: Option<OperationFailure>,
-}
+pub use crate::agent::contract::session_port::ErrorDescriptor;
 
 /// `new AgentOperationError(failure)`: a structured bridge failure.
 pub fn agent_operation_error(failure: OperationFailure) -> AgentError {

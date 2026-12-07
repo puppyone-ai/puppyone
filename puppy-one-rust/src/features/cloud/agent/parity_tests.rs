@@ -1,11 +1,11 @@
 //! End-to-end Cloud Hosted (`cloud-pi`) and Cloud Personal BYO parity tests
 //! running strictly through [`UnifiedChatConversation`], [`UnifiedChatItem`],
 //! [`CloudHostedSessionPort`], [`CloudByoSessionPort`], and [`HostedChats`].
-use crate::features::session_ports::cloud_byo::apply_byo_stream_update;
-use super::byo_store::{self, ByoSessionRecord};
-use crate::features::session_ports::cloud_hosted::{CloudAgentState, Hub};
+use crate::features::session_ports::apply_byo_stream_update;
+use crate::features::session_ports::ByoSessionRecord;
+use crate::features::session_ports::{CloudAgentState, Hub};
 use super::picker::attach_cloud_picker;
-use crate::features::session_ports::cloud_hosted::{
+use crate::features::session_ports::{
     CloudHostedSessionPort, error_diagnostic_lines, error_label_key,
 };
 use super::{HostedChats, HostedHistory};
@@ -776,8 +776,8 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
             updated_at: "2026-12-07T01:00:10Z".into(),
         }],
     };
-    byo_store::save(dir.path(), storage, &record);
-    byo_store::clear_memory();
+    crate::features::session_ports::save_byo_session(dir.path(), storage, &record);
+    crate::features::session_ports::clear_byo_memory();
 
     let history_snap = HostedHistory(hub.clone()).snapshot();
     assert_eq!(history_snap.sessions.len(), 1);
@@ -853,12 +853,12 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
             .set_controls(Some("o3".into()), Some("medium".into()), None);
     });
     settle(cx, "BYO controls persisted", &|_| {
-        byo_store::clear_memory();
-        byo_store::load(dir.path(), storage, "byo-session-restart-1")
+        crate::features::session_ports::clear_byo_memory();
+        crate::features::session_ports::load_byo_session(dir.path(), storage, "byo-session-restart-1")
             .is_some_and(|r| r.model.as_deref() == Some("o3"))
     });
-    byo_store::clear_memory();
-    let reloaded = byo_store::load(dir.path(), storage, "byo-session-restart-1")
+    crate::features::session_ports::clear_byo_memory();
+    let reloaded = crate::features::session_ports::load_byo_session(dir.path(), storage, "byo-session-restart-1")
         .expect("updated record persisted");
     assert_eq!(reloaded.model.as_deref(), Some("o3"));
     assert_eq!(reloaded.reasoning_effort, Some(ReasoningEffort::Medium));

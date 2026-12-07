@@ -8,9 +8,12 @@
 //! typed vocabulary with zero reverse dependencies.
 pub mod artifact_policy;
 mod capabilities;
+#[cfg(any(test, feature = "test-support"))]
+pub mod conformance;
 mod controls;
 mod interaction;
 mod port;
+mod session_state;
 mod stream;
 mod types;
 mod wake;
@@ -38,11 +41,19 @@ pub use controls::{
     SessionControlSpec, SessionRouteSelection, SlashCommandSpec,
 };
 pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
-pub use port::{AgentSessionPort, SessionBackendSnapshot, apply_run_event, project_durable_runs};
+pub use port::{
+    AgentSessionPort, CommandReply, DraftOverride, SessionBackendSnapshot, apply_run_event, project_durable_runs,
+};
+pub use session_state::{
+    AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause,
+    AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation,
+    AgentSubmissionStage, ErrorDescriptor, ReplicaStatus, StateName, StopRequest,
+    StopRequestStatus,
+};
 pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
     ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
-    InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
-    SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
+    InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionCommand,
+    SessionCommandOutcome, SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
 };
 pub use wake::{ComputeWakeState, TeamSessionMeta};

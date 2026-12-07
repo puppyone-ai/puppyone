@@ -121,6 +121,7 @@ impl UnifiedChatConversation {
                     request_id.clone(),
                     uuid::Uuid::new_v4().to_string(),
                     *decision == "accept",
+                    Some(decision.to_string()),
                 );
             }
             DockEvent::Answer(resolution) => {
@@ -141,7 +142,8 @@ impl UnifiedChatConversation {
                     .first()
                     .map(|q| q.request_id.clone())
                     .unwrap_or_default();
-                self.controller().resolve_question(request_id, entries);
+                let rejected = resolution.rejected == Some(true);
+                self.controller().resolve_question(request_id, entries, rejected);
             }
         }
         cx.notify();

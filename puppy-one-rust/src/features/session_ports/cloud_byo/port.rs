@@ -2,9 +2,7 @@
 //! [`AgentSessionPort`] directly over `byo_store` + `po-agent::host::remote_byo`
 //! (`spawn_personal_byo_stream_turn`), with zero GPUI dependencies and zero
 //! Hosted Control Plane calls.
-use crate::features::cloud::agent::byo_store::{self, ByoSessionRecord};
-use crate::features::session_ports::cloud_hosted::Hub;
-use crate::features::cloud::agent::project_cloud_agent_runs_with_context;
+use super::store::{self as byo_store, ByoSessionRecord};
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
     ProviderCapability, RunEvent, SessionBackendSnapshot, SessionBindingMode, SessionControlAction,
@@ -16,6 +14,8 @@ use crate::features::cloud::agent_compute::{
     self, PersonalByoStreamHandle, cli_icon_key, cli_label, cloud_byo_installation_id,
     reasoning_effort_from_str,
 };
+use crate::features::session_ports::cloud_hosted::Hub;
+use crate::features::session_ports::project_cloud_agent_runs_with_context;
 use crate::workspace::cloud::agent::{Run, RunSnapshot, Tool, ToolResult};
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, Client as PersonalAgentClient, PersonalAgentRunRequest, ReasoningEffort,
@@ -556,7 +556,9 @@ impl AgentSessionPort for CloudByoSessionPort {
             }
         });
 
-        Ok(crate::features::session_ports::cloud_hosted::map_run(pending_run))
+        Ok(crate::features::session_ports::cloud_hosted::map_run(
+            pending_run,
+        ))
     }
 
     fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -680,6 +682,8 @@ impl AgentSessionPort for CloudByoSessionPort {
             commands: Vec::new(),
             waiting_approval: false,
             waiting_question: false,
+            engine: None,
+            reference_previews: Vec::new(),
         })
     }
 
@@ -705,7 +709,7 @@ impl AgentSessionPort for CloudByoSessionPort {
         Some(self.core.hub.project().to_owned())
     }
 
-    fn sync_draft(&self, draft: &str) {
+    fn sync_draft(&self, draft: &str, _mentions: &[crate::agent::contract::dto::PromptMention]) {
         self.core.state.lock().unwrap().draft = draft.to_owned();
     }
 

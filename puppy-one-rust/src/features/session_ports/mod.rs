@@ -11,11 +11,39 @@
 //! - [`cloud_byo`]: a personal cloud computer running the user's own CLI Agent;
 //! - [`memory`]: an in-memory reference implementation for tests.
 //!
-//! `conformance` runs one behaviour suite against every implementation.
-pub mod cloud_byo;
-pub mod cloud_hosted;
+//! The contract's `session_port::conformance` suite runs against `memory`,
+//! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`);
+//! the two Cloud ports join it next, over a scripted Cloud.
+mod cloud_byo;
+mod cloud_hosted;
+mod local;
+mod memory;
+mod remote_host;
+
 #[cfg(test)]
-mod conformance;
-pub mod local;
-pub mod memory;
-pub mod remote_host;
+pub(crate) use cloud_byo::apply_byo_stream_update;
+#[allow(unused_imports)]
+pub use cloud_byo::{
+    BYO_SESSION_PREFIX, ByoExecContext, ByoSessionRecord, ByoSessionSummary, CloudByoSessionPort,
+    clear_memory as clear_byo_memory, is_byo_retained, is_byo_session_id,
+    list as list_byo_sessions, load as load_byo_session, remove as remove_byo_session,
+    remove_storage as remove_byo_storage, save as save_byo_session,
+    summary_for as byo_session_summary,
+};
+pub(crate) use cloud_hosted::clear_transcript_memory;
+#[allow(unused_imports)]
+pub use cloud_hosted::{
+    CloudAgentSessionPort, CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, Hub,
+    INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
+    project_cloud_agent_runs, project_cloud_agent_runs_with_context,
+    storage_dir as hosted_storage_dir,
+};
+#[cfg(test)]
+pub(crate) use cloud_hosted::{CloudAgentState, error_diagnostic_lines, error_label_key};
+pub use local::LocalHostSessionPort;
+#[allow(unused_imports)]
+pub use memory::{
+    MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
+};
+#[allow(unused_imports)]
+pub use remote_host::RemoteAgentSessionPort;

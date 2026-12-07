@@ -26,7 +26,7 @@ pub use application::agent_error::ErrorDescriptor;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use application::agent_error::create_agent_error;
 pub use application::agent_reference_preview_store::{
-    create_agent_file_visual_preview, object_url_bytes,
+    AgentReferenceVisualPreview, create_agent_file_visual_preview, object_url_bytes,
 };
 pub use application::agent_session_controller::AgentSessionController;
 #[cfg(feature = "dev-capture")]
@@ -42,3 +42,7 @@ pub use infrastructure::host::window_runtime::WindowUiRuntime;
 #[cfg(feature = "dev-capture")]
 pub use workbench::lab_history_browser;
 pub use workbench::{AgentChats, OpenFailure};
+#[cfg(test)]
+pub use application::ui_runtime::TokioUiRuntime;
+#[cfg(test)]
+pub use infrastructure::host::test_host;

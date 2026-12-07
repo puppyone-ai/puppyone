@@ -2,9 +2,10 @@
 //! banners (compute, model-connection switch confirmation, blocking docks,
 //! degraded-completion recovery surface, and provider notices) rendered inside
 //! [`UnifiedChatConversation`] via the shared [`StatusCard`] / [`ChatSessionShell`].
-use super::super::conversation::{
+use super::super::{
     DiagnosticsBlock, StatusCard, StatusTone, UnifiedChatConversation, reconnecting_notice,
 };
+use crate::agent::contract::session_port::SessionCommand;
 use crate::agent::contract::dto::TurnRecovery;
 use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness};
 use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage};
@@ -18,7 +19,14 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 impl UnifiedChatConversation {
-    pub(in crate::features::chat_session) fn build_local_status_items(
+    /// Sends `command` to the engine session without waiting for it.
+    pub(in crate::features::chat_session) fn send_engine(&self, command: SessionCommand) {
+        if let Some(link) = self.engine_link() {
+            link.send(command);
+        }
+    }
+
+    pub(in crate::features::chat_session) fn build_engine_status_items(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
@@ -123,9 +131,7 @@ impl UnifiedChatConversation {
             )
             .debug_selector(move || retry_selector)
             .on_click(cx.listener(|s, _, _, cx| {
-                if let Some(local) = s.local() {
-                    drop(local.controller.retry_or_refresh(true));
-                }
+                s.send_engine(SessionCommand::Discover { refresh: true });
                 cx.notify();
             }));
             items.push(
@@ -187,9 +193,7 @@ impl UnifiedChatConversation {
                     )
                     .debug_selector(|| "agent-retry-display".into())
                     .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(local) = s.local() {
-                            drop(local.controller.retry_display_recovery());
-                        }
+                        s.send_engine(SessionCommand::RetryDisplay);
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -205,9 +209,7 @@ impl UnifiedChatConversation {
                         )
                         .debug_selector(|| "agent-pause-display".into())
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(local) = s.local() {
-                                local.controller.pause_display_recovery();
-                            }
+                            s.send_engine(SessionCommand::PauseDisplay);
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -224,9 +226,7 @@ impl UnifiedChatConversation {
                 )
                 .debug_selector(|| "agent-manage-executions".into())
                 .on_click(cx.listener(|s, _, _, _| {
-                    if let Some(local) = s.local() {
-                        drop(local.controller.manage_executions());
-                    }
+                    s.send_engine(SessionCommand::ManageExecutions);
                 }))
                 .into_any_element(),
             );
@@ -246,7 +246,7 @@ impl UnifiedChatConversation {
         items
     }
 
-    pub(in crate::features::chat_session) fn build_local_dock_banners(
+    pub(in crate::features::chat_session) fn build_engine_dock_banners(
         &mut self,
         state: &AgentControllerState,
         view: &AgentChatViewModel,
@@ -257,11 +257,11 @@ impl UnifiedChatConversation {
         let m = theme::ty();
         let mut banners: Vec<AnyElement> = Vec::new();
         if view.model_connections {
-            let compute = self.local_compute_view(
+            let compute = self.engine_compute_view(
                 &view.runtime.runtime_models,
                 state.selected_model.as_deref(),
             );
-            banners.push(self.render_local_compute(
+            banners.push(self.render_engine_compute(
                 &compute,
                 state.selected_model.as_deref(),
                 view.compute_disabled,
@@ -278,10 +278,7 @@ impl UnifiedChatConversation {
                     .into_any_element(),
             );
         }
-        if let Some(model) = self
-            .local()
-            .and_then(|l| l.pending_connection_model.clone())
-        {
+        if let Some(model) = self.engine.pending_connection_model.clone() {
             banners.push(
                 v_flex()
                     .gap(px(8.))
@@ -309,10 +306,8 @@ impl UnifiedChatConversation {
                                     &a,
                                 )
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    if let Some(local) = s.local_mut() {
-                                        local.pending_connection_model = None;
-                                    }
-                                    s.refresh_local_views();
+                                    s.engine.pending_connection_model = None;
+                                    s.refresh_engine_views();
                                     cx.notify();
                                 })),
                             )
@@ -325,13 +320,11 @@ impl UnifiedChatConversation {
                                     &a,
                                 )
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    if let Some(local) = s.local_mut() {
-                                        local.pending_connection_model = None;
-                                    }
-                                    s.refresh_local_views();
-                                    if let Some(local) = s.local() {
-                                        drop(local.controller.start_new_model_connection(&model));
-                                    }
+                                    s.engine.pending_connection_model = None;
+                                    s.refresh_engine_views();
+                                    s.send_engine(SessionCommand::StartModelConnection {
+                                        model: model.clone(),
+                                    });
                                     cx.notify();
                                 })),
                             ),
@@ -343,7 +336,7 @@ impl UnifiedChatConversation {
             banners.push(self.docks.clone().into_any_element());
         }
         if let Some(recovery) = view.degraded_recovery.clone() {
-            banners.push(self.render_local_recovery_surface(
+            banners.push(self.render_engine_recovery_surface(
                 &recovery.turn_id,
                 &recovery.recovery,
                 view,
@@ -356,7 +349,7 @@ impl UnifiedChatConversation {
         banners
     }
 
-    fn render_local_recovery_surface(
+    fn render_engine_recovery_surface(
         &mut self,
         turn_id: &str,
         recovery: &TurnRecovery,
@@ -366,7 +359,7 @@ impl UnifiedChatConversation {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let open = self.local().is_some_and(|l| l.recovery_details_open);
+        let open = self.engine.recovery_details_open;
         let submitting = view.submission_pending;
         let runtime_label = view.runtime.runtime_label.clone();
         let turn = turn_id.to_string();
@@ -477,9 +470,7 @@ impl UnifiedChatConversation {
                         )
                         .debug_selector(|| "agent-recovery-details".into())
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(local) = s.local_mut() {
-                                local.recovery_details_open = !local.recovery_details_open;
-                            }
+                            s.engine.recovery_details_open = !s.engine.recovery_details_open;
                             cx.notify();
                         })),
                     )
@@ -498,12 +489,10 @@ impl UnifiedChatConversation {
                         )
                         .debug_selector(|| "agent-recovery-continue".into())
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(local) = s.local() {
-                                drop(local.controller.continue_from_recovery(
-                                    &turn,
-                                    t("agent.recovery.degraded.prompt"),
-                                ));
-                            }
+                            s.send_engine(SessionCommand::ContinueFromRecovery {
+                                turn_id: turn.clone(),
+                                prompt: t("agent.recovery.degraded.prompt").to_owned(),
+                            });
                             cx.notify();
                         })),
                     ),

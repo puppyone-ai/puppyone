@@ -1,9 +1,6 @@
 //! Attaches Cloud Computer's custom Hosted + Personal BYO switcher popover,
 //! draft runtime preview, and pre-submit BYO port upgrade onto a shared
 //! [`UnifiedChatConversation`], keeping `features/chat_session` 100% Cloud-free.
-use crate::features::session_ports::cloud_byo::{ByoExecContext, CloudByoSessionPort};
-use crate::features::session_ports::cloud_hosted::{Hub, LABEL};
-use crate::features::session_ports::cloud_hosted::HOSTED_ICON_KEY;
 use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
 use crate::features::chat_session::{
     BeforeSubmitOutcome, UnifiedChatConversation, UnifiedSessionController,
@@ -15,6 +12,9 @@ use crate::features::cloud::agent_compute::{
     try_selected_agent,
 };
 use crate::features::cloud::clients::personal_agent_client;
+use crate::features::session_ports::HOSTED_ICON_KEY;
+use crate::features::session_ports::{ByoExecContext, CloudByoSessionPort};
+use crate::features::session_ports::{HOSTED_AGENT_LABEL as LABEL, Hub};
 use crate::localization::t;
 use crate::ui::components::{Menu, PopoverMenu};
 use gpui::{prelude::*, *};

@@ -357,6 +357,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
                 call_id: "call-approval-1".into(),
                 decision_id: "dec-1".into(),
                 allow: true,
+                decision: None,
             },
         )
         .expect("resolve approval");
@@ -953,4 +954,101 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
         )),
         "Channel 1 stream must emit ArtifactPublished before Terminal: {events:?}"
     );
+}
+
+/// Answers a prompt at once, or keeps working on an `endless` one until it is
+/// stopped.
+#[derive(Default)]
+struct ConformanceExecutor {
+    stopped: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+}
+
+impl HostAgentExecutor for ConformanceExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability {
+            id: "pi".into(),
+            display_name: "Pi".into(),
+            ..ProviderCapability::default()
+        }]
+    }
+
+    fn execute(&self, _ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        unreachable!("the conformance executor streams")
+    }
+
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let prompt = ctx.turn.prompt_text();
+        if !prompt.contains("endless") {
+            sink.emit(RunEventKind::TextDelta {
+                delta: format!("Answer to {prompt}"),
+            });
+            sink.finish(DurableRunState::Succeeded, None);
+            return Ok(HostExecutionMode::Completed);
+        }
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.stopped
+            .lock()
+            .unwrap()
+            .insert(ctx.run_id.clone(), stopped.clone());
+        std::thread::spawn(move || {
+            sink.emit(RunEventKind::TextDelta {
+                delta: "Working".into(),
+            });
+            while !stopped.load(Ordering::SeqCst) && !sink.is_terminal() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        Ok(HostExecutionMode::Streaming)
+    }
+
+    fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
+        if let Some(flag) = self.stopped.lock().unwrap().get(run_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+/// A port to another computer over a real `russh` loopback, with what keeps
+/// its connection open.
+async fn conformance_port() -> (Arc<dyn AgentSessionPort>, Box<dyn std::any::Any + Send>) {
+    let temp = tempfile::tempdir().unwrap();
+    let folders = Arc::new(TestFolders {
+        root: temp.path().canonicalize().unwrap(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(
+        ConformanceExecutor::default(),
+    )));
+    let (host, access) = connect_pair(folders, Some(service)).await;
+    let client = access.agent_session().await.expect("open Channel 1");
+    let port: Arc<dyn AgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
+    (port, Box::new((temp, host, access)))
+}
+
+/// The contract's conformance suite, over SSH to another computer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_remote_host_port_passes_the_conformance_suite() {
+    use crate::agent::contract::session_port::conformance::{Fixture, check_port};
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let connections = Mutex::new(Vec::new());
+        check_port(&Fixture {
+            name: "remote host",
+            make: Box::new(move || {
+                let (port, connection) = handle.block_on(conformance_port());
+                connections.lock().unwrap().push(connection);
+                port
+            }),
+            quick_prompt: "Hello",
+            endless_prompt: "endless work",
+        });
+    })
+    .await
+    .expect("the suite passes");
 }
