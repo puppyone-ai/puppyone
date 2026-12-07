@@ -99,6 +99,9 @@ encoding_rs = "=0.8.42"
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
 webrtc = "0.17"
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.4"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSView", "NSWindow"] }

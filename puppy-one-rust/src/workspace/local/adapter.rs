@@ -729,8 +729,7 @@ fn classify_fs_event(
             for path in &event.paths {
                 let rel = match path.strip_prefix(root) {
                     Ok(r) => r.to_path_buf(),
-                    Err(_) => path
-                        .canonicalize()
+                    Err(_) => crate::platform::paths::canonical_user_path(path)
                         .ok()
                         .and_then(|c| c.strip_prefix(root).ok().map(Path::to_path_buf))
                         .unwrap_or_default(),

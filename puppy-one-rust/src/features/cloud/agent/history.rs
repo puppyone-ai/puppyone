@@ -3,8 +3,8 @@
 use super::byo_store;
 use super::{Hub, LABEL};
 use crate::agent::contract::dto::{RuntimeDescriptor, SessionDiscovery, SessionMetadata};
-use crate::features::cloud::personal_agent::{cli_icon_key, cli_label};
 use crate::features::chat_session::{ConversationHistorySource, ConversationHistoryState};
+use crate::features::cloud::agent_compute::{cli_icon_key, cli_label};
 use crate::localization::t as tr;
 use crate::wake::Wake;
 use std::sync::Arc;
@@ -63,7 +63,10 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
         })
         .collect();
     for byo in byo_store::list(hub.dir(), hub.storage()) {
-        if sessions.iter().any(|existing| existing.id == byo.session_id) {
+        if sessions
+            .iter()
+            .any(|existing| existing.id == byo.session_id)
+        {
             continue;
         }
         let title = if byo.title.trim().is_empty() {

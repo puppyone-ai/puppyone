@@ -131,7 +131,8 @@ fn admit(folders: &dyn Folders, folder: &str, capability: Capability) -> Result<
     if !grant.active || !grant.capabilities.contains(&capability) {
         return Err("folder_unavailable");
     }
-    let canonical = grant.root.canonicalize().map_err(|_| "root_changed")?;
+    let canonical =
+        crate::platform::paths::canonical_user_path(&grant.root).map_err(|_| "root_changed")?;
     if canonical != grant.root {
         return Err("root_changed");
     }
@@ -288,7 +289,7 @@ impl FileService {
     pub fn root(&self, folder: &str, capability: Capability) -> Result<PathBuf, &'static str> {
         self.admit(folder, capability)?;
         let grant = self.folders.resolve(folder).ok_or("folder_unavailable")?;
-        grant.root.canonicalize().map_err(|_| "root_changed")
+        crate::platform::paths::canonical_user_path(&grant.root).map_err(|_| "root_changed")
     }
     pub fn list(&self, folder: &str, requested: &str) -> Outcome {
         let dir = self.admit(folder, Capability::Read)?;

@@ -170,6 +170,8 @@ struct Session {
     owners: HashSet<u64>,
     /// The process group's leader while it runs.
     pid: Option<u32>,
+    /// OS subtree guard (Win32 Job Object on Windows) so stopping reaps descendants.
+    subtree: Option<crate::platform::process::SubtreeGuard>,
     exited: bool,
     /// Set while the runtime stops the process itself.
     ignore_exit: bool,
@@ -259,7 +261,8 @@ pub fn owner() -> u64 {
 }
 
 fn session_key(root: &Path, app_path: &str) -> String {
-    format!("{}\n{app_path}", root.display())
+    let canonical = crate::platform::paths::canonical_user_path_or_self(root);
+    format!("{}\n{app_path}", canonical.display())
 }
 
 impl Runtime {
@@ -496,6 +499,7 @@ impl Runtime {
             runtime_id: format!("app-runtime-{}", uuid::Uuid::new_v4()),
             owners: HashSet::from([owner]),
             pid: None,
+            subtree: None,
             exited: false,
             ignore_exit: false,
             static_server: None,
@@ -693,7 +697,7 @@ impl Runtime {
         let mut process = Command::new(program);
         process
             .args(&command[1..])
-            .current_dir(&cwd)
+            .current_dir(crate::platform::paths::process_cwd(&cwd))
             .env_clear()
             .envs(&environment)
             .stdin(Stdio::null())
@@ -713,9 +717,12 @@ impl Runtime {
                 return Err(error.to_string());
             }
         };
+        let child_pid = child.id();
+        let subtree = crate::platform::process::SubtreeGuard::attach_pid(Some(child_pid));
         {
             let mut s = session.lock().unwrap();
-            s.pid = Some(child.id());
+            s.pid = Some(child_pid);
+            s.subtree = Some(subtree);
             s.exited = false;
         }
         for stream in [
@@ -751,6 +758,7 @@ impl Runtime {
             let hub = s.hub.upgrade();
             s.exited = true;
             s.pid = None;
+            s.subtree = None;
             if s.status == "stopped" || s.ignore_exit {
                 s.ignore_exit = false;
                 return;
@@ -853,25 +861,37 @@ fn exit_signal(_: &std::process::ExitStatus) -> Option<String> {
 }
 
 /// `terminateSessionChild` / `terminateProcessTree`: TERM the group, then
-/// KILL it if it is still there.
+/// KILL it if it is still there. On Windows, terminates the owning Job Object
+/// so descendant dev servers (e.g. `node` under `npm.cmd`) are reaped too.
 fn terminate(session: &Shared, reason: &str) {
-    let pid = {
+    let (pid, subtree) = {
         let mut s = session.lock().unwrap();
         let Some(pid) = s.pid.filter(|_| !s.exited) else {
+            s.subtree = None;
             return;
         };
         s.ignore_exit = true;
         s.append(&format!("[puppyone] Stopping app preview ({reason}).\n"));
-        pid
+        (pid, s.subtree.take())
     };
-    crate::platform::process::terminate_pid(pid, true, false);
-    if !wait_exit(session, Duration::from_millis(1400)) {
-        crate::platform::process::terminate_pid(pid, true, true);
-        wait_exit(session, Duration::from_millis(500));
+    if let Some(subtree) = subtree {
+        subtree.terminate(false);
+        if !wait_exit(session, Duration::from_millis(1400)) {
+            subtree.terminate(true);
+            wait_exit(session, Duration::from_millis(500));
+        }
+        drop(subtree);
+    } else {
+        crate::platform::process::terminate_pid(pid, true, false);
+        if !wait_exit(session, Duration::from_millis(1400)) {
+            crate::platform::process::terminate_pid(pid, true, true);
+            wait_exit(session, Duration::from_millis(500));
+        }
     }
     let mut s = session.lock().unwrap();
     s.exited = true;
     s.pid = None;
+    s.subtree = None;
 }
 fn wait_exit(session: &Shared, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
@@ -942,8 +962,7 @@ fn join_relative(base: &str, relative: &str) -> String {
 
 /// `loadAppPreviewContext(request)`.
 fn load_context(root: &Path, app_path: &str) -> Result<Context, String> {
-    let root = root
-        .canonicalize()
+    let root = crate::platform::paths::canonical_user_path(root)
         .map_err(|_| "Workspace root path is required.".to_owned())?;
     let content = std::fs::read_to_string(root.join(app_path)).map_err(|e| e.to_string())?;
     let manifest = manifest::parse(&content, app_path).map_err(|e| e.message)?;
@@ -995,8 +1014,7 @@ fn canonical_inside(
     label: &str,
     directory: bool,
 ) -> Result<PathBuf, String> {
-    let canonical = path
-        .canonicalize()
+    let canonical = crate::platform::paths::canonical_user_path(path)
         .map_err(|error| format!("{label} could not be found. {error}"))?;
     if !canonical.starts_with(root) {
         return Err(format!("{label} must stay inside the assigned workspace."));
@@ -1086,14 +1104,63 @@ pub fn format_command(command: &[String]) -> String {
 }
 /// The executable, found where the person's shell would find it.
 fn resolve_program(name: &str) -> PathBuf {
-    if name.contains('/') {
-        return PathBuf::from(name);
+    resolve_program_in(name, &crate::platform::environment::search_dirs())
+}
+
+fn resolve_program_in(name: &str, dirs: &[PathBuf]) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let pathext: Vec<String> = std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+            .split(';')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(|e| {
+                if e.starts_with('.') {
+                    e.to_ascii_lowercase()
+                } else {
+                    format!(".{}", e.to_ascii_lowercase())
+                }
+            })
+            .collect();
+        let has_ext = Path::new(name).extension().is_some();
+        let resolve_in_dir = |base: &Path| -> Option<PathBuf> {
+            if has_ext {
+                return base.is_file().then(|| base.to_path_buf());
+            }
+            // Prefer executable extensions (`.exe`, `.cmd`, `.bat`) before an
+            // extensionless POSIX shim (such as npm's `pnpm` alongside `pnpm.cmd`).
+            let stem = base.as_os_str();
+            for ext in &pathext {
+                let mut candidate = stem.to_os_string();
+                candidate.push(ext);
+                let path = PathBuf::from(candidate);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+            base.is_file().then(|| base.to_path_buf())
+        };
+        if name.contains(['/', '\\']) {
+            return resolve_in_dir(Path::new(name)).unwrap_or_else(|| PathBuf::from(name));
+        }
+        for dir in dirs {
+            if let Some(found) = resolve_in_dir(&dir.join(name)) {
+                return found;
+            }
+        }
+        PathBuf::from(name)
     }
-    crate::platform::environment::search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| PathBuf::from(name))
+    #[cfg(not(windows))]
+    {
+        if name.contains('/') {
+            return PathBuf::from(name);
+        }
+        dirs.iter()
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| PathBuf::from(name))
+    }
 }
 
 /// `allocatePort()`.
@@ -1248,9 +1315,7 @@ fn serve_static_request(mut stream: TcpStream, root: &Path, entry: &str) {
     } else {
         percent_decode(&path[1..])
     };
-    let file = root
-        .join(requested)
-        .canonicalize()
+    let file = crate::platform::paths::canonical_user_path(&root.join(requested))
         .ok()
         .filter(|p| p.starts_with(root) && p.is_file());
     let (status, mime, body) = match file.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
@@ -1438,7 +1503,7 @@ mod tests {
                 "version": 1,
                 "launch": {
                     "kind": "local-server",
-                    "command": ["python3", "-c", LOOPBACK_HTTP_SERVER, "${port}"],
+                    "command": loopback_server_command(),
                     "cwd": "site",
                     "url": "http://127.0.0.1:${port}/"
                 }
@@ -1523,6 +1588,47 @@ class S(http.server.ThreadingHTTPServer):
 S(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()
 ";
 
+    const LOOPBACK_NODE_HTTP_SERVER: &str = "\
+const http = require('http'), fs = require('fs');\
+http.createServer((req, res) => {\
+  const body = fs.readFileSync('index.html');\
+  res.writeHead(200, {'Content-Type': 'text/html', 'Content-Length': body.length, 'Connection': 'close'});\
+  res.end(body);\
+}).listen(Number(process.argv[1]), '127.0.0.1');";
+
+    fn loopback_server_command() -> Vec<String> {
+        let works = |bin: &str| {
+            Command::new(bin)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        if works("python3") {
+            vec![
+                "python3".into(),
+                "-c".into(),
+                LOOPBACK_HTTP_SERVER.into(),
+                "${port}".into(),
+            ]
+        } else if works("node") {
+            vec![
+                "node".into(),
+                "-e".into(),
+                LOOPBACK_NODE_HTTP_SERVER.into(),
+                "${port}".into(),
+            ]
+        } else {
+            vec![
+                "python".into(),
+                "-c".into(),
+                LOOPBACK_HTTP_SERVER.into(),
+                "${port}".into(),
+            ]
+        }
+    }
+
     fn local_server(name: &str) -> String {
         serde_json::json!({
             "type": "puppyone.app",
@@ -1530,12 +1636,22 @@ S(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_f
             "name": name,
             "launch": {
                 "kind": "local-server",
-                "command": ["python3", "-c", LOOPBACK_HTTP_SERVER, "${port}"],
+                "command": loopback_server_command(),
                 "cwd": "site",
                 "url": "http://127.0.0.1:${port}/"
             }
         })
         .to_string()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_program_prefers_cmd_over_extensionless_posix_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("pnpm"), "#!/bin/sh\n").unwrap();
+        std::fs::write(dir.path().join("pnpm.cmd"), "@echo off\r\n").unwrap();
+        let resolved = resolve_program_in("pnpm", &[dir.path().to_path_buf()]);
+        assert_eq!(resolved, dir.path().join("pnpm.cmd"));
     }
 
     #[test]

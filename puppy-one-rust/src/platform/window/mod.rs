@@ -28,6 +28,16 @@ mod imp {
     pub(super) fn toggle_maximize(_: &impl HasWindowHandle) -> bool {
         false
     }
+    pub(super) fn apply_window_icon(_: &impl HasWindowHandle) {}
+}
+
+/// Applies the embedded desktop application icon to `window` where the OS
+/// window class does not load it automatically (Windows `WM_SETICON`).
+pub fn apply_window_icon(window: &impl HasWindowHandle) {
+    #[cfg(not(test))]
+    imp::apply_window_icon(window);
+    #[cfg(test)]
+    let _ = window;
 }
 
 /// Toggles between maximized and normal states using the native OS API when

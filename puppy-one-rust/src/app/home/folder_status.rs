@@ -232,7 +232,9 @@ impl Homepage {
             let _ = this.update(cx, |s, cx| {
                 s.folder_busy = false;
                 let chosen = chosen.and_then(|paths| paths.into_iter().next());
-                let Some(chosen) = chosen.and_then(|p| p.canonicalize().ok()) else {
+                let Some(chosen) =
+                    chosen.and_then(|p| crate::platform::paths::canonical_user_path(&p).ok())
+                else {
                     return cx.notify();
                 };
                 if chosen == from {

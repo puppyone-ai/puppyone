@@ -4,8 +4,8 @@
 //! Every read is a lite head/tail scan or one bounded transcript parse,
 //! exactly as the SDK reads them.
 use super::{ForkSessionOptions, ListSessionsOptions, SessionMessagesOptions};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::clock;
 use crate::platform::paths;
 use crate::text;
@@ -110,7 +110,7 @@ pub fn sanitize_path(value: &str) -> String {
 
 /// `realpath(dir).normalize("NFC")` (`M1`).
 fn canonical_dir(dir: &str) -> String {
-    match std::fs::canonicalize(dir) {
+    match crate::platform::paths::canonical_user_path(Path::new(dir)) {
         Ok(path) => nfc(&path.to_string_lossy()),
         Err(_) => nfc(dir),
     }
@@ -158,9 +158,11 @@ fn project_dirs(root: &Path, path: &str) -> Vec<PathBuf> {
 
 /// `getWorktreePaths(cwd)` (`m4`): `git worktree list --porcelain`.
 fn git_worktrees(cwd: &str) -> Vec<String> {
-    let Ok(mut child) = std::process::Command::new("git")
+    let Ok(mut child) = crate::platform::git::command()
         .args(["worktree", "list", "--porcelain"])
-        .current_dir(cwd)
+        .current_dir(crate::platform::paths::process_cwd(std::path::Path::new(
+            cwd,
+        )))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

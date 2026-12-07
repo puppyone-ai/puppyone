@@ -76,7 +76,7 @@ pub fn project_relative(root: &Path, requested: &str) -> Option<PathBuf> {
             other => normalized.push(other.as_os_str()),
         }
     }
-    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_root = crate::platform::paths::canonical_user_path_or_self(root);
     let canonical = canonical_potential_path(&normalized);
     let relative = canonical
         .strip_prefix(&canonical_root)
@@ -92,7 +92,7 @@ pub fn project_relative(root: &Path, requested: &str) -> Option<PathBuf> {
 /// `canonicalPotentialPath(candidate)`: the nearest existing ancestor,
 /// resolved, with the missing tail appended.
 fn canonical_potential_path(candidate: &Path) -> PathBuf {
-    if let Ok(canonical) = std::fs::canonicalize(candidate) {
+    if let Ok(canonical) = crate::platform::paths::canonical_user_path(candidate) {
         return canonical;
     }
     match (candidate.parent(), candidate.file_name()) {

@@ -700,6 +700,144 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
     assert!(cx.debug_bounds("cloud-byo-sign-in").is_none());
 }
 
+#[gpui::test]
+fn cloud_launcher_renders_setup_card_above_composer_and_unlocks_input_when_ready(
+    cx: &mut TestAppContext,
+) {
+    use crate::cloud::auth::{Cancellation, model::ApiRequest};
+    use crate::features::cloud::Hub;
+    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    use crate::workspace::cloud::personal_agent::{
+        CliAgentId, DiscoveredCloudCliAgent, PersonalAgentWorkbench,
+    };
+    use serde_json::Value;
+
+    struct Offline;
+    impl Transport for Offline {
+        fn request(&self, _: ApiRequest) -> Result<Value, Error> {
+            Err(Error {
+                status: None,
+                code: None,
+                request_id: None,
+                unknown: false,
+                message: "offline".into(),
+            })
+        }
+        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
+            Ok(vec![])
+        }
+    }
+
+    let (workbench, launcher, cx) = compose(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        Client::new(Arc::new(Offline), "project-setup-card".into(), "wb-1".into()),
+        "puppyone-cloud://test/setup-card".into(),
+        dir.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+    launcher.update(cx, |l, cx| {
+        l.open_hub_for_test(hub);
+        l.show(PathBuf::from("setup-card"), cx);
+    });
+    let _tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+
+    // 1. Installed but needs_auth -> renders two-step card above composer with login CTA.
+    cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+            store.seed_for_test(
+                "project-setup-card",
+                PersonalAgentWorkbench {
+                    id: "wb-p".into(),
+                    state: "running".into(),
+                    ..Default::default()
+                },
+                vec![DiscoveredCloudCliAgent {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    tier: 1,
+                    installed: true,
+                    installable: true,
+                    wanted_version: Some("0.174.0".into()),
+                    auth_state: "needs_auth".into(),
+                    auth_methods: vec!["device_code".into(), "loopback".into()],
+                    ..Default::default()
+                }],
+                cx,
+            );
+            store.select_agent("project-setup-card", Some(CliAgentId::Codex), cx);
+        });
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("cloud-setup-card").is_some());
+    assert!(cx.debug_bounds("cloud-setup-step-1").is_some());
+    assert!(cx.debug_bounds("cloud-setup-step-2").is_some());
+    assert!(cx.debug_bounds("cloud-setup-login").is_some());
+
+    // 2. auth_state == unknown -> renders checking + retry, NEVER login button.
+    cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+            store.seed_for_test(
+                "project-setup-card",
+                PersonalAgentWorkbench {
+                    id: "wb-p".into(),
+                    state: "running".into(),
+                    ..Default::default()
+                },
+                vec![DiscoveredCloudCliAgent {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    tier: 1,
+                    installed: true,
+                    installable: true,
+                    auth_state: "unknown".into(),
+                    ..Default::default()
+                }],
+                cx,
+            );
+        });
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("cloud-setup-card").is_some());
+    assert!(cx.debug_bounds("cloud-setup-checking").is_some());
+    assert!(cx.debug_bounds("cloud-setup-retry").is_some());
+    assert!(cx.debug_bounds("cloud-setup-login").is_none());
+
+    // 3. Logged in -> setup card disappears cleanly.
+    cx.update(|_, cx| {
+        crate::features::cloud::global_personal_agent(cx).update(cx, |store, cx| {
+            store.seed_for_test(
+                "project-setup-card",
+                PersonalAgentWorkbench {
+                    id: "wb-p".into(),
+                    state: "running".into(),
+                    ..Default::default()
+                },
+                vec![DiscoveredCloudCliAgent {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    tier: 1,
+                    installed: true,
+                    installable: true,
+                    auth_state: "logged_in".into(),
+                    ..Default::default()
+                }],
+                cx,
+            );
+        });
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("cloud-setup-card").is_none());
+}
+
 /// `uses detected ... and keeps Terminal in the same launch group`,
 /// `switches the same frame to Chat recipes`, `renders only detected ids`,
 /// `keeps local feedback and setup above bundled Agents`: one group lists

@@ -7,31 +7,36 @@
 //! and binding); everything else is reached through these exports.
 pub mod account;
 mod agent;
+pub mod agent_compute;
 mod billing;
 mod catalog;
 mod chat_apps;
 mod clients;
 mod home_details_cache;
 mod machines;
-mod personal_agent;
 mod publish;
 mod repository;
 mod screen;
 mod workspace_agents;
 mod workspace_presence;
 
-#[cfg(test)]
-pub use agent::{
-    LABEL as HOSTED_AGENT_LABEL,
-    byo_store::{
-        clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test,
-    },
-};
 #[allow(unused_imports)]
 pub use agent::{
     ByoSessionRecord, ByoSessionSummary, CloudAgentSessionPort, CloudByoSessionPort,
     CloudHostedSessionPort, HostedChats, Hub, hosted_installation, is_byo_retained,
     is_byo_session_id,
+};
+#[cfg(test)]
+pub use agent::{
+    LABEL as HOSTED_AGENT_LABEL,
+    byo_store::{clear_memory as byo_store_clear_memory_for_test, save as byo_store_save_for_test},
+};
+#[allow(unused_imports)]
+pub use agent_compute::{
+    CloudSetupCardModel, PersonalAgentSelection, cli_runtime, cloud_active_installation,
+    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_setup_card_model,
+    cloud_trigger_summary, cloud_visible_installations, global_personal_agent,
+    is_cloud_setup_blocking_input, render_cloud_setup_card,
 };
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
@@ -53,11 +58,6 @@ pub use home_details_cache::{
 pub use machines::{
     CloudMachines, Status as MachinesStatus, global as global_machines, mark as machine_mark,
     name as machine_name, read as global_machines_read,
-};
-pub use personal_agent::{
-    PersonalAgentSelection, cli_runtime, cloud_active_installation,
-    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_trigger_summary,
-    cloud_visible_installations, global_personal_agent,
 };
 #[cfg(test)]
 pub use publish::install_factory;

@@ -63,3 +63,38 @@ fn electron_dir_prefers_lowercase_channel_name_before_legacy() {
         dir.path().join("puppyone-internal")
     );
 }
+
+#[test]
+fn verbatim_windows_paths_simplify_when_safe_and_stay_verbatim_when_required() {
+    assert_eq!(
+        strip_verbatim_win32_str(r"\\?\C:\Users\guanq\Desktop\你好"),
+        r"C:\Users\guanq\Desktop\你好"
+    );
+    assert_eq!(
+        strip_verbatim_win32_str(r"\\?\UNC\fileserver\share\docs"),
+        r"\\fileserver\share\docs"
+    );
+    // Reserved device names, trailing dots/spaces, and > MAX_PATH stay verbatim.
+    let reserved = r"\\?\C:\work\CON.txt";
+    assert_eq!(strip_verbatim_win32_str(reserved), reserved);
+    let trailing_dot = r"\\?\C:\work\weird.";
+    assert_eq!(strip_verbatim_win32_str(trailing_dot), trailing_dot);
+    let long_path = format!(r"\\?\C:\{}", "a".repeat(260));
+    assert_eq!(strip_verbatim_win32_str(&long_path), long_path);
+}
+
+#[test]
+fn canonical_user_path_and_process_cwd_never_emit_short_verbatim_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let canonical = canonical_user_path(dir.path()).unwrap();
+    let raw = canonical.to_string_lossy();
+    assert!(
+        !raw.starts_with(r"\\?\"),
+        "expected standard user path without verbatim prefix, got: {raw}"
+    );
+    assert_eq!(process_cwd(&canonical), canonical);
+    assert_eq!(
+        canonical_identity_key(&canonical),
+        canonical_identity_key(dir.path().canonicalize().unwrap().as_path())
+    );
+}

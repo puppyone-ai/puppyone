@@ -544,7 +544,7 @@ impl AgentBenchLauncher {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let root = path.canonicalize().unwrap_or(path);
+            let root = crate::platform::paths::canonical_user_path_or_self(&path);
             let _ = this.update_in(cx, |s, window, cx| {
                 s.select_local_place(slot, group, tab, root, window, cx);
             });
@@ -1153,8 +1153,8 @@ impl AgentBenchLauncher {
 
         let (exiting_members, exit_gen) = {
             let has_online = resolved_members.iter().any(|m| m.here);
-            let reduce_motion = cx.reduce_motion()
-                || crate::platform::accessibility::reduce_motion();
+            let reduce_motion =
+                cx.reduce_motion() || crate::platform::accessibility::reduce_motion();
             let page = self.page_mut(slot, cx);
             if has_online {
                 page.last_members = resolved_members.clone();

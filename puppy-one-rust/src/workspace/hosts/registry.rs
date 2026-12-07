@@ -137,7 +137,7 @@ impl Registry {
         if !meta.is_dir() || meta.file_type().is_symlink() {
             return Err("Select a real directory.".into());
         }
-        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
         if root
             .components()
             .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))

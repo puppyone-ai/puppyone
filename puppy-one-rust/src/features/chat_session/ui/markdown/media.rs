@@ -239,8 +239,10 @@ fn extract_relative_candidate(cleaned: &str, workspace_root: Option<&Path>) -> O
             return Some(stripped.to_string_lossy().replace('\\', "/"));
         }
         // Handle symlink-normalized roots on macOS (`/var` vs `/private/var`).
-        if let (Ok(canon_root), Ok(canon_path)) = (root.canonicalize(), path.canonicalize())
-            && let Ok(stripped) = canon_path.strip_prefix(&canon_root)
+        if let (Ok(canon_root), Ok(canon_path)) = (
+            crate::platform::paths::canonical_user_path(root),
+            crate::platform::paths::canonical_user_path(path),
+        ) && let Ok(stripped) = canon_path.strip_prefix(&canon_root)
         {
             return Some(stripped.to_string_lossy().replace('\\', "/"));
         }
@@ -436,7 +438,10 @@ pub fn decode_activity_media_bytes(media: &ActivityMedia) -> Option<(&'static st
 /// "Open" launches our full interactive `HtmlViewer` / `ImageViewer` without
 /// polluting the user's git working tree.
 pub fn materialize_inline_preview_file(extension: &str, bytes: &[u8]) -> Option<PathBuf> {
-    let ext = extension.trim().trim_start_matches('.').to_ascii_lowercase();
+    let ext = extension
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
     if !matches!(
         ext.as_str(),
         "html"

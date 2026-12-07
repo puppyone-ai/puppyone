@@ -10,10 +10,10 @@ use super::installation_registry::{
     get_local_agent_installation_definition,
 };
 use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
+use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::discovery_io_budget::run_discovery_io;
 use crate::agent::tooling::discovery::executable_discovery_port::ExecutableDiscoveryPort;
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths;
 use crate::text;
 use regex::Regex;
@@ -600,7 +600,9 @@ fn verify_candidate_file(
         )));
     }
     let changed = || AgentError::new(format!("Local {label} changed identity before launch."));
-    let resolved = std::fs::canonicalize(file)?.to_string_lossy().into_owned();
+    let resolved = crate::platform::paths::canonical_user_path(Path::new(file))?
+        .to_string_lossy()
+        .into_owned();
     if resolved != expected.filter(|e| !e.is_empty()).unwrap_or(file) {
         return Err(changed());
     }
@@ -752,7 +754,7 @@ fn validate_candidate(candidate: &Pending) -> Observation {
     let launch_directory = Path::new(&launcher_path)
         .parent()
         .unwrap_or(Path::new(&launcher_path));
-    let launch_path_entry = match std::fs::canonicalize(launch_directory) {
+    let launch_path_entry = match crate::platform::paths::canonical_user_path(launch_directory) {
         Ok(path) => path.to_string_lossy().into_owned(),
         Err(error) => return io_observation(&error),
     };
@@ -816,7 +818,7 @@ fn inspect_candidate_file(
     if !safe_absolute_path(filename) {
         return Err(failed("unsafe-path"));
     }
-    let resolved = std::fs::canonicalize(filename)
+    let resolved = crate::platform::paths::canonical_user_path(Path::new(filename))
         .map_err(|error| io_observation(&error))?
         .to_string_lossy()
         .into_owned();

@@ -627,6 +627,37 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(unwrap(value))
         .map_err(|_| Error::invalid("Cloud Agent returned an invalid response."))
 }
+fn extract_agent_surface_ids(value: &Value) -> Vec<String> {
+    let items = value
+        .as_array()
+        .or_else(|| value.get("surfaces").and_then(Value::as_array))
+        .or_else(|| value.get("items").and_then(Value::as_array))
+        .or_else(|| value.get("data").and_then(Value::as_array));
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for item in items {
+        if let Some(kind) = item.get("kind").and_then(Value::as_str)
+            && kind != "agent"
+        {
+            continue;
+        }
+        let Some(id) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .or_else(|| item.get("agent_id").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if !ids.iter().any(|existing: &String| existing == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
+}
 
 /// `CloudAgentClient`.
 #[derive(Clone)]
@@ -800,26 +831,71 @@ impl Client {
             })
             .collect()
     }
-    /// Discovers agent surface IDs belonging to this Project so a teammate who
-    /// has not yet sent a message on this device can still list project-shared
-    /// team channels.
+    /// Discovers agent surface IDs belonging to this Project so a fresh device
+    /// or teammate who has not yet sent a message locally can still list
+    /// existing hosted sessions and project-shared team channels.
+    ///
+    /// Queries the project-scoped surface inventory first (`GET /projects/{id}/access/surfaces`,
+    /// filtering `kind == "agent"` client-side to match `accessSurfacesApi.ts`), then falls back
+    /// to the global filtered surface endpoint (`GET /access/surfaces?project_id=...&kind=agent`).
     pub fn project_agents(&self) -> Result<Vec<String>> {
-        let path = format!("/projects/{}/access/surfaces", segment(&self.project)?);
-        let value = unwrap(self.call(
+        let project_path = format!("/projects/{}/access/surfaces", segment(&self.project)?);
+        let project_result = self.call(Method::GET, project_path, vec![], None);
+        let mut first_error = None;
+        match project_result {
+            Ok(value) => {
+                let ids = extract_agent_surface_ids(&unwrap(value));
+                if !ids.is_empty() {
+                    return Ok(ids);
+                }
+            }
+            Err(err) => first_error = Some(err),
+        }
+        let global_result = self.call(
             Method::GET,
-            path,
-            vec![("kind".into(), "agent".into())],
+            "/access/surfaces".into(),
+            vec![
+                ("project_id".into(), self.project.clone()),
+                ("kind".into(), "agent".into()),
+            ],
             None,
-        )?);
-        let Some(items) = value.as_array() else {
-            return Ok(Vec::new());
-        };
-        Ok(items
-            .iter()
-            .filter_map(|item| item.get("id").and_then(Value::as_str))
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .collect())
+        );
+        match global_result {
+            Ok(value) => Ok(extract_agent_surface_ids(&unwrap(value))),
+            Err(err) => match first_error {
+                Some(primary) => Err(primary),
+                None => Err(err),
+            },
+        }
+    }
+    /// Lists hosted Cloud Agent sessions for this Project without pinning a
+    /// single `agent_id` (used as a fresh-device fallback when no local agent
+    /// cache or `access/surfaces` agent IDs exist yet).
+    pub fn project_sessions(&self) -> Result<Vec<Session>> {
+        let rows: Vec<Session> = decode(self.call(
+            Method::GET,
+            "/agents/sessions".into(),
+            vec![
+                ("project_id".into(), self.project.clone()),
+                ("limit".into(), "200".into()),
+            ],
+            None,
+        )?)?;
+        let total = rows.len();
+        let filtered: Vec<Session> = rows
+            .into_iter()
+            .filter(|row| row.mode == "cloud_pi")
+            .collect();
+        if total > 0 && filtered.is_empty() {
+            crate::platform::diagnostics::note(
+                "[cloud-agent] project_sessions filtered all rows",
+                &[
+                    ("project", &self.project),
+                    ("total", &total.to_string()),
+                ],
+            );
+        }
+        Ok(filtered)
     }
     /// One named query per Agent (at most 200 sessions).
     pub fn sessions(&self, agent: &str) -> Result<Vec<Session>> {
@@ -1290,5 +1366,47 @@ mod tests {
             1,
             "in-process single-flight gate must collapse 4 simultaneous wakes into 1 POST"
         );
+    }
+
+    #[test]
+    fn project_agents_filters_surface_kinds_and_falls_back_to_global_surfaces() {
+        struct SurfaceFallbackTransport {
+            paths: Mutex<Vec<(String, Vec<(String, String)>)>>,
+        }
+        impl Transport for SurfaceFallbackTransport {
+            fn request(&self, request: ApiRequest) -> Result<Value> {
+                self.paths
+                    .lock()
+                    .unwrap()
+                    .push((request.path.clone(), request.query.clone()));
+                if request.path == "/projects/project-a/access/surfaces" {
+                    return Ok(json!({"data": [
+                        {"id": "git-1", "kind": "git_remote"},
+                        {"id": "mcp-1", "kind": "mcp"}
+                    ]}));
+                }
+                if request.path == "/access/surfaces" {
+                    return Ok(json!({"data": {"surfaces": [
+                        {"id": "agent-global", "kind": "agent"},
+                        {"id": "cli-1", "kind": "cli"}
+                    ]}}));
+                }
+                Ok(json!({"data": []}))
+            }
+            fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>> {
+                Ok(vec![])
+            }
+        }
+        let transport = Arc::new(SurfaceFallbackTransport {
+            paths: Mutex::default(),
+        });
+        let client = Client::new_optional(transport.clone(), "project-a".into(), None);
+        let agents = client.project_agents().unwrap();
+        assert_eq!(agents, vec!["agent-global".to_owned()]);
+        let seen = transport.paths.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].0, "/projects/project-a/access/surfaces");
+        assert!(seen[0].1.is_empty());
+        assert_eq!(seen[1].0, "/access/surfaces");
     }
 }

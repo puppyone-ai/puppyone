@@ -25,7 +25,15 @@ pub struct ShellHost {
 }
 impl ShellHost {
     pub fn system(agent: Option<&AgentCommand>) -> Result<Self, String> {
-        Self::build(agent, &std::env::vars().collect(), current_platform())
+        let mut env: Environment = std::env::vars().collect();
+        #[cfg(target_os = "windows")]
+        if let Some(preferred) = preferred_windows_shell() {
+            env.insert(
+                "PUPPYONE_WINDOWS_SHELL".into(),
+                preferred.to_string_lossy().into_owned(),
+            );
+        }
+        Self::build(agent, &env, current_platform())
     }
     pub fn with_colors(mut self, colors: super::environment::DefaultColors) -> Self {
         self.default_colors = Some(colors);
@@ -56,7 +64,8 @@ impl ShellHost {
         let environment = captured.unwrap_or(inherited);
         let read = |key: &str| environment.get(key).filter(|s| !s.is_empty()).cloned();
         let file = if platform == "win32" {
-            read("ComSpec")
+            read("PUPPYONE_WINDOWS_SHELL")
+                .or_else(|| read("ComSpec"))
                 .or_else(|| read("COMSPEC"))
                 .unwrap_or_else(|| "cmd.exe".into())
         } else {
@@ -240,5 +249,60 @@ pub(super) fn current_platform() -> &'static str {
         "darwin"
     } else {
         "linux"
+    }
+}
+
+/// Discovers the preferred interactive Windows shell (`pwsh.exe`, then Windows
+/// PowerShell `powershell.exe`, falling back to `ComSpec` / `cmd.exe`).
+#[cfg(target_os = "windows")]
+pub(super) fn preferred_windows_shell() -> Option<std::path::PathBuf> {
+    let path_var = std::env::var_os("PATH");
+    for exe in ["pwsh.exe", "powershell.exe"] {
+        if let Some(paths) = &path_var {
+            for dir in std::env::split_paths(paths) {
+                let candidate = dir.join(exe);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    if let Some(sys_root) = std::env::var_os("SystemRoot") {
+        let ps = std::path::PathBuf::from(sys_root)
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        if ps.is_file() {
+            return Some(ps);
+        }
+    }
+    None
+}
+
+/// Default interactive shell `(executable, args)` when no prepared
+/// [`ShellHost`] recipe is passed to [`super::Terminal`].
+pub(crate) fn default_interactive_shell() -> (std::path::PathBuf, Vec<String>) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(ps) = preferred_windows_shell() {
+            return (ps, vec!["-NoLogo".into()]);
+        }
+        let cmd = std::env::var_os("ComSpec")
+            .or_else(|| std::env::var_os("COMSPEC"))
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("cmd.exe"));
+        (cmd, Vec::new())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let fallback = if cfg!(target_os = "macos") {
+            "/bin/zsh"
+        } else {
+            "/bin/bash"
+        };
+        let exe = std::env::var_os("SHELL")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| std::path::PathBuf::from(fallback));
+        (exe, vec!["-l".into()])
     }
 }

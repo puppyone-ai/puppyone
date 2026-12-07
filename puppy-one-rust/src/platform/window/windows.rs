@@ -2,18 +2,22 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::Ime::{
                 CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
             },
             WindowsAndMessaging::{
-                GetForegroundWindow, IsZoomed, SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_NORMAL,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ShowWindowAsync, SystemParametersInfoW,
+                GetForegroundWindow, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsZoomed,
+                LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+                SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_NORMAL,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, ShowWindowAsync,
+                SystemParametersInfoW, WM_SETICON,
             },
         },
     },
-    core::BOOL,
+    core::{BOOL, PCWSTR},
 };
 
 pub(super) fn set_content_min_size(_window: &impl HasWindowHandle, _width: f32, _height: f32) {
@@ -71,6 +75,40 @@ pub(super) fn toggle_maximize(window: &impl HasWindowHandle) -> bool {
         let _ = ShowWindowAsync(hwnd, cmd);
     }
     true
+}
+
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn apply_window_icon(window: &impl HasWindowHandle) {
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut c_void);
+    // Resource ID `1` is embedded by `puppy-one-rust/build.rs`.
+    let icon_id = PCWSTR(1usize as *const u16);
+    // SAFETY: `hwnd` is a live top-level Win32 window on the UI thread and
+    // `LR_SHARED` keeps loaded icon handles managed by Windows for the process.
+    unsafe {
+        let Ok(hinstance) = GetModuleHandleW(PCWSTR::null()) else {
+            return;
+        };
+        let big_w = GetSystemMetrics(SM_CXICON);
+        let big_h = GetSystemMetrics(SM_CYICON);
+        if let Ok(big) = LoadImageW(Some(hinstance.into()), icon_id, IMAGE_ICON, big_w, big_h, LR_SHARED)
+            && !big.is_invalid()
+        {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
+        }
+        let small_w = GetSystemMetrics(SM_CXSMICON);
+        let small_h = GetSystemMetrics(SM_CYSMICON);
+        if let Ok(small) = LoadImageW(Some(hinstance.into()), icon_id, IMAGE_ICON, small_w, small_h, LR_SHARED)
+            && !small.is_invalid()
+        {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(small.0 as isize)));
+        }
+    }
 }
 
 #[cfg(feature = "dev-capture")]

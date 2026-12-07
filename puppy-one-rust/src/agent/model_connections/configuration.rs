@@ -377,12 +377,7 @@ pub fn managed(account: &dyn super::ComputeAccount) -> Vec<ModelConnection> {
     managed_connections_for(&binding, &catalog, available)
 }
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("PUPPYONE_RUST_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join("Library/Application Support/PuppyOne GPUI")
-        })
+    crate::platform::data_dir()
 }
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Result<T, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;

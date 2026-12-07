@@ -158,7 +158,7 @@ impl AgentPresence {
         let mut canonical = |p: &Path| {
             roots
                 .entry(p.to_path_buf())
-                .or_insert_with(|| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+                .or_insert_with(|| crate::platform::paths::canonical_user_path_or_self(p))
                 .clone()
         };
         canonical(a) == canonical(b)

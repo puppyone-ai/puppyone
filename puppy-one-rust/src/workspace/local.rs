@@ -482,7 +482,7 @@ impl Workspace {
         Self::open_with_limit(path, legacy_text, MAX_TEXT_BYTES)
     }
     fn open_with_limit(path: &Path, legacy_text: bool, text_limit: usize) -> Result<Arc<Self>> {
-        let path = std::fs::canonicalize(path).map_err(io)?;
+        let path = crate::platform::paths::canonical_user_path(path).map_err(io)?;
         let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority()).map_err(io)?;
         Ok(Arc::new(Self {
             path,
@@ -536,7 +536,10 @@ impl Workspace {
                 .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64);
             let file_name = entry.file_name();
-            let empty = ty.is_dir().then(|| dir_is_empty(&dir, &file_name)).flatten();
+            let empty = ty
+                .is_dir()
+                .then(|| dir_is_empty(&dir, &file_name))
+                .flatten();
             nodes.push(Node {
                 name: file_name.to_string_lossy().into_owned(),
                 folder: ty.is_dir(),

@@ -266,20 +266,97 @@ impl Hub {
         let hub = self.clone();
         std::thread::spawn(move || {
             let mut agents: Vec<String> = hub.agents.lock().unwrap().iter().cloned().collect();
-            if agents.is_empty()
-                && let Ok(discovered) = hub.client.project_agents()
-            {
-                for agent in discovered {
-                    hub.remember_agent(&agent);
-                    agents.push(agent);
+            let mut discovery_error: Option<String> = None;
+            if agents.is_empty() {
+                match hub.client.project_agents() {
+                    Ok(discovered) => {
+                        crate::platform::diagnostics::note(
+                            "[cloud-agent] discovered project agents",
+                            &[
+                                ("project", &hub.client.project),
+                                ("count", &discovered.len().to_string()),
+                            ],
+                        );
+                        for agent in discovered {
+                            hub.remember_agent(&agent);
+                            agents.push(agent);
+                        }
+                    }
+                    Err(e) => {
+                        crate::platform::diagnostics::warn(
+                            "[cloud-agent] project_agents failed",
+                            serde_json::json!({
+                                "project": hub.client.project,
+                                "status": e.status,
+                                "code": e.code,
+                                "request_id": e.request_id,
+                            }),
+                        );
+                        discovery_error = Some(e.message);
+                    }
                 }
             }
             let mut rows: HashMap<String, Session> = HashMap::new();
             let mut error = None;
-            for agent in agents {
-                match hub.client.sessions(&agent) {
+            for agent in &agents {
+                match hub.client.sessions(agent) {
                     Ok(list) => rows.extend(list.into_iter().map(|s| (s.id.clone(), s))),
-                    Err(e) => error = Some(e.message),
+                    Err(e) => {
+                        crate::platform::diagnostics::warn(
+                            "[cloud-agent] sessions query failed",
+                            serde_json::json!({
+                                "project": hub.client.project,
+                                "status": e.status,
+                                "code": e.code,
+                                "request_id": e.request_id,
+                            }),
+                        );
+                        error = Some(e.message);
+                    }
+                }
+            }
+            // Fresh devices whose project has no `kind=agent` access surface
+            // (or whose discovered surface has 0 hosted sessions) fall back to
+            // querying `/agents/sessions?project_id=...` directly and caching
+            // any `agent_id`s returned by the server.
+            if rows.is_empty() && error.is_none() {
+                match hub.client.project_sessions() {
+                    Ok(list) => {
+                        crate::platform::diagnostics::note(
+                            "[cloud-agent] project_sessions fallback",
+                            &[
+                                ("project", &hub.client.project),
+                                ("sessions", &list.len().to_string()),
+                            ],
+                        );
+                        for s in list {
+                            if !s.agent_id.trim().is_empty() {
+                                hub.remember_agent(&s.agent_id);
+                            }
+                            rows.insert(s.id.clone(), s);
+                        }
+                    }
+                    Err(e) => {
+                        crate::platform::diagnostics::warn(
+                            "[cloud-agent] project_sessions fallback failed",
+                            serde_json::json!({
+                                "project": hub.client.project,
+                                "status": e.status,
+                                "code": e.code,
+                                "request_id": e.request_id,
+                            }),
+                        );
+                        // Older/strict servers require `agent_id` on `/agents/sessions`
+                        // and return 400/404/405/422; don't surface a false error banner
+                        // when `project_agents()` already succeeded with 0 surfaces.
+                        let unsupported_fallback =
+                            matches!(e.status, Some(400 | 404 | 405 | 422));
+                        if agents.is_empty() {
+                            error = discovery_error
+                                .take()
+                                .or_else(|| (!unsupported_fallback).then_some(e.message));
+                        }
+                    }
                 }
             }
             let mut sessions: Vec<Session> = rows.into_values().collect();

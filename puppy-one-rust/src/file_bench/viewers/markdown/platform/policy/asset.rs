@@ -2,10 +2,10 @@
 //! filesystem containment policy (`platform/policy/asset.rs`, `TA-51`, `TA-52`).
 use crate::{
     file_bench::{
+        registry::format_byte_limit,
         viewers::markdown::shared::media::{
             self, MAX_DATA_BYTES, MAX_DATA_ENCODED_LEN, MediaSource, MediaSourceError,
         },
-        registry::format_byte_limit,
     },
     localization::{t, tf},
 };
@@ -140,8 +140,7 @@ pub fn verify_workspace_file(
     {
         return Err(AssetFailure::Blocked);
     }
-    let canon_root = workspace_root
-        .canonicalize()
+    let canon_root = crate::platform::paths::canonical_user_path(workspace_root)
         .map_err(|_| AssetFailure::NotFound)?;
     let mut cursor = workspace_root.to_path_buf();
     for component in relative.components() {
@@ -157,7 +156,8 @@ pub fn verify_workspace_file(
             return Err(AssetFailure::Blocked);
         }
     }
-    let canon_file = cursor.canonicalize().map_err(|_| AssetFailure::Blocked)?;
+    let canon_file =
+        crate::platform::paths::canonical_user_path(&cursor).map_err(|_| AssetFailure::Blocked)?;
     if !canon_file.starts_with(&canon_root) {
         return Err(AssetFailure::Blocked);
     }

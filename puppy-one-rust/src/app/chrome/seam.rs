@@ -153,16 +153,6 @@ impl WindowChrome {
         let members = (!self.session.opening || self.session.cloud_opening)
             .then(|| self.owners.cloud.read(cx).members_control(cx))
             .flatten();
-        let livery_strip = self.titlebar_livery(cx).map(|livery| {
-            div()
-                .debug_selector(|| "header-livery-strip".into())
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(3.))
-                .child(crate::ui::livery::LiverySurface::new(livery.spec).preview_mode(true))
-        });
         let menu = (leading && rail == 0.)
             .then(|| app_menu::render(cx))
             .flatten();
@@ -179,7 +169,6 @@ impl WindowChrome {
             .w_full()
             .flex_shrink_0()
             .items_center()
-            .children(livery_strip)
             .when(leading, |d| {
                 d.child(
                     h_flex()
@@ -229,7 +218,6 @@ impl WindowChrome {
             .children(trailing_controls)
             .into_any_element()
     }
-
 }
 
 /// Per-frame pane chrome context when a project window runs without a Header.

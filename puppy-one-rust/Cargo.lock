@@ -6967,6 +6967,7 @@ dependencies = [
  "blake3",
  "cap-std",
  "chrono",
+ "embed-resource",
  "encoding_rs",
  "flate2",
  "futures-util",
@@ -7072,6 +7073,8 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "webview2-com",
+ "windows 0.62.2",
  "wry",
  "zed-reqwest",
 ]

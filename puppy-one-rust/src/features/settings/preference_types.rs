@@ -650,6 +650,18 @@ impl Preferences {
             crate::theme::pane::MIN_RIGHT_SIDEBAR_WIDTH,
             crate::theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
         );
+        // Strip legacy Windows verbatim (`\\?\`) prefixes and deduplicate
+        // `recent_projects` using canonical path identity.
+        let mut seen_keys = std::collections::HashSet::new();
+        let mut cleaned_recent = Vec::with_capacity(p.recent_projects.len());
+        for mut project in p.recent_projects {
+            project.path = crate::platform::paths::strip_verbatim(&project.path);
+            let key = crate::platform::paths::canonical_identity_key(&project.path);
+            if seen_keys.insert(key) {
+                cleaned_recent.push(project);
+            }
+        }
+        p.recent_projects = cleaned_recent;
         Ok(p)
     }
     /// Remember an opened folder at the head of the history; a name given
@@ -659,21 +671,25 @@ impl Preferences {
     /// place.
     pub fn add_recent_projects(&mut self, paths: &[std::path::PathBuf], now: u64) {
         let mut added = Vec::new();
-        for path in paths {
+        for raw_path in paths {
+            let path = crate::platform::paths::strip_verbatim(raw_path);
+            let key = crate::platform::paths::canonical_identity_key(&path);
             if self
                 .recent_projects
                 .iter()
                 .chain(&added)
-                .any(|p: &RecentProject| p.path == *path)
+                .any(|p: &RecentProject| {
+                    crate::platform::paths::canonical_identity_key(&p.path) == key
+                })
             {
                 continue;
             }
             added.push(RecentProject {
-                path: path.clone(),
                 name: path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string()),
+                path,
                 opened_at: now,
                 host_folder: None,
                 fs_identity: None,
@@ -685,7 +701,15 @@ impl Preferences {
     /// its new name, in its place on the list. Sharing named the old place,
     /// so it does not follow; `true` when it had been shared.
     pub fn relocate_project(&mut self, from: &std::path::Path, to: &std::path::Path) -> bool {
-        let Some(index) = self.recent_projects.iter().position(|p| p.path == from) else {
+        let from_clean = crate::platform::paths::strip_verbatim(from);
+        let to_clean = crate::platform::paths::strip_verbatim(to);
+        let from_key = crate::platform::paths::canonical_identity_key(&from_clean);
+        let to_key = crate::platform::paths::canonical_identity_key(&to_clean);
+        let Some(index) = self
+            .recent_projects
+            .iter()
+            .position(|p| crate::platform::paths::canonical_identity_key(&p.path) == from_key)
+        else {
             return false;
         };
         let record = &mut self.recent_projects[index];
@@ -696,14 +720,15 @@ impl Preferences {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string())
         };
-        if record.name == folder_name(from) {
-            record.name = folder_name(to);
+        if record.name == folder_name(&from_clean) {
+            record.name = folder_name(&to_clean);
         }
-        record.path = to.to_path_buf();
+        record.path = to_clean;
         record.fs_identity = None;
         let mut position = 0;
         self.recent_projects.retain(|p| {
-            let keep = position == index || p.path != to;
+            let keep = position == index
+                || crate::platform::paths::canonical_identity_key(&p.path) != to_key;
             position += 1;
             keep
         });
@@ -719,50 +744,58 @@ impl Preferences {
         now: u64,
         gone: impl Fn(&std::path::Path) -> bool,
     ) {
+        let clean = crate::platform::paths::strip_verbatim(path);
+        let key = crate::platform::paths::canonical_identity_key(&clean);
         if let Some(identity) = &identity
             && let Some(from) = self
                 .recent_projects
                 .iter()
                 .find(|p| {
-                    p.path != path && p.fs_identity.as_ref() == Some(identity) && gone(&p.path)
+                    crate::platform::paths::canonical_identity_key(&p.path) != key
+                        && p.fs_identity.as_ref() == Some(identity)
+                        && gone(&p.path)
                 })
                 .map(|p| p.path.clone())
         {
-            self.relocate_project(&from, path);
+            self.relocate_project(&from, &clean);
         }
-        self.remember_project(path, now);
+        self.remember_project(&clean, now);
         if identity.is_some() {
             self.recent_projects[0].fs_identity = identity;
         }
     }
     pub fn remember_project(&mut self, path: &std::path::Path, now: u64) {
+        let clean = crate::platform::paths::strip_verbatim(path);
+        let key = crate::platform::paths::canonical_identity_key(&clean);
         let name = self
             .recent_projects
             .iter()
-            .find(|p| p.path == path)
+            .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
             .map(|p| p.name.clone())
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| {
-                path.file_name()
+                clean
+                    .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string())
+                    .unwrap_or_else(|| clean.display().to_string())
             });
         // Sharing is the folder's, so it outlives a reopening.
         let host_folder = self
             .recent_projects
             .iter()
-            .find(|p| p.path == path)
+            .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
             .and_then(|p| p.host_folder.clone());
         let fs_identity = self
             .recent_projects
             .iter()
-            .find(|p| p.path == path)
+            .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
             .and_then(|p| p.fs_identity.clone());
-        self.recent_projects.retain(|p| p.path != path);
+        self.recent_projects
+            .retain(|p| crate::platform::paths::canonical_identity_key(&p.path) != key);
         self.recent_projects.insert(
             0,
             RecentProject {
-                path: path.to_owned(),
+                path: clean,
                 name,
                 opened_at: now,
                 host_folder,
@@ -773,7 +806,12 @@ impl Preferences {
     /// `markWorkspaceShared`: the id `path` is open to the owner's other
     /// computers under, or none once it is not.
     pub fn mark_shared(&mut self, path: &std::path::Path, folder: Option<String>) {
-        if let Some(project) = self.recent_projects.iter_mut().find(|p| p.path == path) {
+        let key = crate::platform::paths::canonical_identity_key(path);
+        if let Some(project) = self
+            .recent_projects
+            .iter_mut()
+            .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
+        {
             project.host_folder = folder;
         }
     }

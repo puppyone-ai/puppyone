@@ -2,6 +2,7 @@
 //! execution owner. This stage only prepares an already-running workbench;
 //! explicit allocation/resume and visible navigation belong to the later owner.
 pub mod agent;
+pub mod agent_compute_api;
 pub mod agents;
 pub mod billing;
 pub mod cache;
@@ -19,7 +20,7 @@ mod model;
 mod mutations;
 pub mod open_link;
 pub mod opening;
-pub mod personal_agent;
+pub use agent_compute_api as personal_agent;
 pub mod presence;
 pub mod pricing;
 pub mod publish;

@@ -171,8 +171,7 @@ impl ProjectLocations {
         #[cfg(not(test))]
         {
             Self {
-                documents: std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join("Documents")),
+                documents: crate::platform::paths::documents_dir(),
                 initializer: templates::initialization::shared(),
             }
         }
@@ -181,7 +180,7 @@ impl ProjectLocations {
     pub(super) fn default_location(&self) -> Option<PathBuf> {
         let folder = self.documents.as_ref()?.join(DEFAULT_FOLDER);
         std::fs::create_dir_all(&folder).ok()?;
-        folder.canonicalize().ok()
+        crate::platform::paths::canonical_user_path(&folder).ok()
     }
     /// Where new projects are made (`project-initialization-service`).
     pub(super) fn initializer(&self) -> std::sync::Arc<Initializer> {
@@ -404,7 +403,9 @@ impl Homepage {
                     match result {
                         Ok(Ok(Some(paths))) => {
                             if let Some(path) = paths.into_iter().next() {
-                                destination.location = path.canonicalize().ok().or(Some(path));
+                                destination.location = Some(
+                                    crate::platform::paths::canonical_user_path_or_self(&path),
+                                );
                             }
                         }
                         Ok(Err(e)) => error = Some(e.to_string()),

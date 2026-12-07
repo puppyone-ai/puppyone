@@ -2,15 +2,13 @@
 //! `create-terminal-agent-activity-host.mjs`, `terminal-agent-activity-host.mjs`).
 //! A terminal is prepared only while its provider's Hook is enabled (any
 //! Hook for a plain shell); the socket starts with the first such terminal.
-#[cfg(unix)]
-use super::transport;
 use super::{
     Phase, PublicEvent,
     adapters::{self, Normalized},
     env, now_millis,
     registration::{Bridge, Enrollment, ProviderStatus, Registration},
     service::{Service, Session},
-    transport::{Auth, Envelope, Server},
+    transport::{self, Auth, Envelope, Server},
 };
 use std::{
     path::{Path, PathBuf},
@@ -21,7 +19,6 @@ use std::{
 pub type Event = (String, PublicEvent);
 pub struct Host {
     registration: Registration,
-    #[cfg_attr(not(unix), allow(dead_code))]
     runtime_dir: PathBuf,
     auth: Arc<Mutex<Auth>>,
     service: Arc<Mutex<Service>>,
@@ -43,10 +40,7 @@ impl Host {
                 (base.join("home"), base.join("data"))
             };
             #[cfg(not(test))]
-            let (home, data) = (
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
-                crate::platform::data_dir(),
-            );
+            let (home, data) = (crate::platform::paths::home_dir(), crate::platform::data_dir());
             let executable = std::env::current_exe().unwrap_or_default();
             Host::new(
                 Registration {
@@ -151,35 +145,28 @@ impl Host {
         self.service.lock().unwrap().snapshot(owner)
     }
     fn start(&self) -> std::io::Result<PathBuf> {
-        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut server = self.server.lock().unwrap();
         if let Some(server) = server.as_ref() {
             return Ok(server.endpoint.clone());
         }
-        #[cfg(not(unix))]
-        return Err(std::io::ErrorKind::Unsupported.into());
-        #[cfg(unix)]
-        {
-            let auth = self.auth.clone();
-            let verify = Arc::new(move |e: &Envelope| {
-                auth.lock()
-                    .unwrap()
-                    .verify(&e.terminal_session_id, &e.provider_id, &e.token)
-            });
-            let service = Arc::downgrade(&self.service);
-            let handle = Arc::new(move |e: Envelope| {
-                service.upgrade().is_some_and(|service| handle(&service, e))
-            });
-            let started = Server::start(transport::endpoint(&self.runtime_dir), verify, handle)?;
-            let endpoint = started.endpoint.clone();
-            *server = Some(started);
-            expire_leases(Arc::downgrade(&self.service));
-            Ok(endpoint)
-        }
+        let auth = self.auth.clone();
+        let verify = Arc::new(move |e: &Envelope| {
+            auth.lock()
+                .unwrap()
+                .verify(&e.terminal_session_id, &e.provider_id, &e.token)
+        });
+        let service = Arc::downgrade(&self.service);
+        let handle = Arc::new(move |e: Envelope| {
+            service.upgrade().is_some_and(|service| handle(&service, e))
+        });
+        let started = Server::start(transport::endpoint(&self.runtime_dir), verify, handle)?;
+        let endpoint = started.endpoint.clone();
+        *server = Some(started);
+        expire_leases(Arc::downgrade(&self.service));
+        Ok(endpoint)
     }
 }
 /// `handleEnvelope`: the provider's adapter, then the claim service.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn handle(service: &Mutex<Service>, envelope: Envelope) -> bool {
     let Some(normalized) = adapters::normalize(
         &envelope.provider_id,
@@ -215,7 +202,6 @@ fn handle(service: &Mutex<Service>, envelope: Envelope) -> bool {
     service.lock().unwrap().ingest(event, targets)
 }
 /// The two-minute lease, checked every second while the service lives.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn expire_leases(service: Weak<Mutex<Service>>) {
     let _ = std::thread::Builder::new()
         .name("agent-activity-leases".into())
@@ -228,7 +214,7 @@ fn expire_leases(service: Weak<Mutex<Service>>) {
         });
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::platform::agent_activity::{Access, Operation, hook};
@@ -271,11 +257,7 @@ mod tests {
         let args = ["--provider".into(), "codex".into()];
         let input = br#"{"hook_event_name":"PreToolUse","tool_name":"Read","tool_use_id":"c1","tool_input":{"file_path":"src/a.rs"}}"#;
         let cwd = root.to_string_lossy();
-        let send = |endpoint: &str, frame: &str| {
-            use std::io::Write as _;
-            let mut s = std::os::unix::net::UnixStream::connect(endpoint).unwrap();
-            s.write_all(frame.as_bytes()).is_ok()
-        };
+        let send = |endpoint: &str, frame: &str| hook::send(endpoint, frame);
         assert!(hook::forward(&lookup, &args, &input[..], &cwd, send));
         let events = host.events();
         let (owner, event) = events.recv_blocking().unwrap();

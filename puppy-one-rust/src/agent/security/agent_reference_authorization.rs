@@ -1,12 +1,12 @@
 //! `agent-reference-authorization.mjs`: untrusted Renderer path hints as
 //! Main-authorized live workspace references. Files and directories are
 //! re-canonicalized for every turn.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
 use crate::agent::contract::workspace_resource_reference::{
     is_workspace_resource_reference, parse_workspace_resource_reference,
 };
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::platform::paths;
 use crate::text;
 use base64::Engine;
@@ -73,7 +73,8 @@ pub async fn authorize_agent_references(
     {
         return Err(error("Agent file reference budget is invalid."));
     }
-    let canonical_root = std::fs::canonicalize(paths::absolute(workspace_root))?;
+    let canonical_root =
+        crate::platform::paths::canonical_user_path(&paths::absolute(workspace_root))?;
     let mut authorized = Vec::new();
     let mut seen: HashSet<std::path::PathBuf> = HashSet::new();
     for reference in references.iter().take(MAX_REFERENCES) {
@@ -150,7 +151,7 @@ pub async fn authorize_agent_references(
                     paths::resolve(&canonical_root, &requested)
                 }
             });
-        let canonical = std::fs::canonicalize(&resolved)
+        let canonical = crate::platform::paths::canonical_user_path(&resolved)
             .map_err(|_| error("An Agent file reference no longer exists."))?;
         if !paths::is_same_or_inside(&owning_root, &canonical) {
             return Err(error(

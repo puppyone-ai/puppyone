@@ -16,7 +16,6 @@ use crate::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Icon},
     },
-    workspace::cloud::livery::{LiverySpec, LiveryStarMember},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -27,14 +26,6 @@ use std::rc::Rc;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// Space livery background applied to a Cloud Computer Header.
-#[derive(Clone, Debug)]
-pub(super) struct TitleBarLivery {
-    pub spec: LiverySpec,
-    pub members: Vec<LiveryStarMember>,
-    pub activity_buckets: Vec<f32>,
-}
-
 /// `.desktop-titlebar`: the Header's chrome; it fills the frame it is
 /// placed in.
 #[derive(IntoElement, Default)]
@@ -43,7 +34,6 @@ pub(super) struct TitleBar {
     actions: Vec<AnyElement>,
     members: Option<AnyElement>,
     tabs: Option<AnyElement>,
-    livery: Option<TitleBarLivery>,
     transparent: bool,
 }
 impl TitleBar {
@@ -55,13 +45,7 @@ impl TitleBar {
         self.transparent = transparent;
         self
     }
-    /// Cloud Computer Space livery painted behind the Header's frosted decals.
-    pub fn livery(mut self, livery: Option<TitleBarLivery>) -> Self {
-        self.livery = livery;
-        self
-    }
-    /// Collaborating Space human members pill, rendered as its own frosted decal
-    /// beside the trailing actions cluster.
+    /// Collaborating Space human members pill beside the trailing actions cluster.
     pub fn members(mut self, members: Option<AnyElement>) -> Self {
         self.members = members;
         self
@@ -95,7 +79,6 @@ impl RenderOnce for TitleBar {
             self.tabs,
             self.members,
             self.actions,
-            self.livery,
             self.transparent,
             window,
             cx,

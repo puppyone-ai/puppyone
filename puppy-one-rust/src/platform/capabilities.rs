@@ -25,6 +25,7 @@ pub struct Capabilities {
     pub single_instance: Availability,
     pub url_scheme: Availability,
     pub host_sharing: Availability,
+    pub local_vm_desktop: Availability,
 }
 
 impl Capabilities {
@@ -56,6 +57,7 @@ impl Capabilities {
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
                 host_sharing: Availability::Available,
+                local_vm_desktop: Availability::Available,
             },
             Os::Windows => Self {
                 os,
@@ -92,6 +94,11 @@ impl Capabilities {
                     "host_sharing",
                     "native.hosts.unavailable",
                     "Computer folder sharing is available on macOS only.",
+                ),
+                local_vm_desktop: unavail(
+                    "local_vm",
+                    "native.localVm.windowsUnavailable",
+                    "Local desktop VMs are not yet supported on Windows; use a Cloud Computer instead.",
                 ),
             },
             Os::Linux => Self {
@@ -134,6 +141,7 @@ impl Capabilities {
                     "native.hosts.unavailable",
                     "Computer folder sharing is available on macOS only.",
                 ),
+                local_vm_desktop: Availability::Available,
             },
             Os::Other => Self {
                 os,
@@ -207,6 +215,11 @@ impl Capabilities {
                     "native.hosts.unavailable",
                     "Computer folder sharing is not supported on this platform.",
                 ),
+                local_vm_desktop: unavail(
+                    "local_vm",
+                    "native.localVm.unavailable",
+                    "Local desktop VMs are not supported on this platform.",
+                ),
             },
         }
     }
@@ -220,6 +233,7 @@ impl Capabilities {
                 "PDFium library is not installed on this machine.",
             );
         }
+        caps.local_vm_desktop = super::local_vm::availability();
         caps
     }
 }
@@ -239,6 +253,7 @@ mod tests {
         assert!(win.embedded_web.is_available());
         assert!(!win.office_conversion.is_available());
         assert!(!win.quick_look_thumbnails.is_available());
+        assert!(!win.local_vm_desktop.is_available());
 
         let linux = Capabilities::for_os(Os::Linux);
         assert!(!linux.embedded_web.is_available());

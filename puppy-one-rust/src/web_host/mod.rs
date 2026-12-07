@@ -6,14 +6,15 @@
 //! [`backend`].
 mod backend;
 mod compositor;
+pub mod lifecycle;
 mod pointer_bridge;
+
+pub use lifecycle::{BackendCapabilities, LifecyclePhase};
 
 use crate::platform::webview::Content;
 use backend::NativeBackend;
 use compositor::LocalOcclusion;
-pub use pointer_bridge::{
-    NativePointerSignal, RevealZoneRegistration, register_reveal_zone,
-};
+pub use pointer_bridge::{NativePointerSignal, RevealZoneRegistration, register_reveal_zone};
 #[allow(unused_imports)]
 pub(crate) use pointer_bridge::{notify_native_mouse_down, notify_native_pointer_move};
 use std::{

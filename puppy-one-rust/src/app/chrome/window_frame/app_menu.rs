@@ -56,7 +56,7 @@ pub fn render(cx: &App) -> Option<AnyElement> {
             .offset(px(2.))
             .trigger(trigger)
             .menu(move |mut ui_menu, _, _| {
-                ui_menu = ui_menu.w(px(210.));
+                ui_menu = ui_menu.w(px(260.));
                 for (index, menu) in menus.iter().enumerate() {
                     let sub_items = menu.items.clone();
                     let sub_id = format!("app-menu-group-{index}");

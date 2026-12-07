@@ -121,11 +121,9 @@ impl Shell {
                         .active_context
                         .browse_workspace(active_context::WorkspaceTarget::Cloud(target.project));
                 } else if let Some(root) = ws.local_root() {
-                    self.session
-                        .active_context
-                        .browse_workspace(active_context::WorkspaceTarget::Local(
-                            root.to_path_buf(),
-                        ));
+                    self.session.active_context.browse_workspace(
+                        active_context::WorkspaceTarget::Local(root.to_path_buf()),
+                    );
                 }
             }
             if let Some(root) = ws.local_root() {
@@ -143,16 +141,15 @@ impl Shell {
                 if let Some(root) = ws.local_root() {
                     self.context.set_local_root(root.to_owned(), cx);
                 }
-                self.agent
-                    .enter_workspace(&ws, self.is_agent_view(cx), cx);
+                self.agent.enter_workspace(&ws, self.is_agent_view(cx), cx);
                 self.sidebar.update(cx, |s, cx| s.enter(hosted, cx));
                 if let Some(entered_root) = ws.local_root() {
-                    let entered_canon = entered_root
-                        .canonicalize()
-                        .unwrap_or_else(|_| entered_root.to_path_buf());
+                    let entered_canon =
+                        crate::platform::paths::canonical_user_path_or_self(entered_root);
                     let matched = self.session.project.update(cx, |p, _| {
                         let same = p.record.pending_agent_start.as_ref().is_some_and(|s| {
-                            let target = s.root.canonicalize().unwrap_or_else(|_| s.root.clone());
+                            let target =
+                                crate::platform::paths::canonical_user_path_or_self(&s.root);
                             target == entered_canon
                         });
                         if same {
@@ -212,13 +209,13 @@ impl Shell {
                     .update(cx, |s, cx| s.reveal_agent_in_files_view(cx));
                 self.agent.open_hosted_session(session, window, cx);
             } else if start_team_chat {
-                self.agent
-                    .sessions
-                    .update(cx, |s, cx| s.new_hosted_team_chat(hosted.as_deref(), window, cx));
-            } else if let Some(open) = hosted.as_deref() {
-                self.agent.launcher.update(cx, |l, cx| {
-                    l.flush_pending_cloud_prompt(open, window, cx)
+                self.agent.sessions.update(cx, |s, cx| {
+                    s.new_hosted_team_chat(hosted.as_deref(), window, cx)
                 });
+            } else if let Some(open) = hosted.as_deref() {
+                self.agent
+                    .launcher
+                    .update(cx, |l, cx| l.flush_pending_cloud_prompt(open, window, cx));
             }
             let cloud_identity = hosted
                 .as_deref()
@@ -331,7 +328,9 @@ impl Shell {
         self.session.docs.update(cx, |d, _| d.file_window = true);
         self.session.project.update(cx, |p, _| p.file_window = true);
         self.panes.update(cx, |p, cx| p.configure_file_mode(cx));
-        self.agent.bench.update(cx, |b, cx| b.set_top_chrome(None, cx));
+        self.agent
+            .bench
+            .update(cx, |b, cx| b.set_top_chrome(None, cx));
         if file.is_html() {
             let root = file.root.clone();
             self.explorer
@@ -492,7 +491,10 @@ impl Shell {
             frame.h = (frame.h - right_sidebar::INSPECTOR_HEADER_HEIGHT).max(0.);
             (frame, self.right_shows(Surface::Files, cx))
         } else {
-            (panes.open_plane(Side::Start, w, h, rail), panes.explorer().open)
+            (
+                panes.open_plane(Side::Start, w, h, rail),
+                panes.explorer().open,
+            )
         };
         let host = Host {
             frame,

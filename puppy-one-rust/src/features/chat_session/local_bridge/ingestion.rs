@@ -530,9 +530,9 @@ fn reconstruct_seeded_draft(
 
 fn same_root(a: &Path, b: &Path) -> bool {
     a == b
-        || a.canonicalize()
+        || crate::platform::paths::canonical_user_path(a)
             .ok()
-            .zip(b.canonicalize().ok())
+            .zip(crate::platform::paths::canonical_user_path(b).ok())
             .is_some_and(|(a, b)| a == b)
 }
 
@@ -540,8 +540,8 @@ fn path_inside_root(root: &Path, path: &Path) -> bool {
     if path.starts_with(root) {
         return true;
     }
-    root.canonicalize()
+    crate::platform::paths::canonical_user_path(root)
         .ok()
-        .zip(path.canonicalize().ok())
+        .zip(crate::platform::paths::canonical_user_path(path).ok())
         .is_some_and(|(root, path)| path.starts_with(root))
 }

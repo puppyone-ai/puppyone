@@ -644,9 +644,6 @@ impl Shell {
                     self.command(Command::Home, window, cx);
                 }
             }
-            Navigate::SpaceLivery(space) => {
-                return self.open_space_livery_settings(space, window, cx);
-            }
             Navigate::CreateSpace => self
                 .cloud
                 .update(cx, |c, cx| c.open_create_space(window, cx)),

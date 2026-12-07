@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Cross-platform boundary guard (puppyone#130).
+r"""Cross-platform boundary guard (puppyone#130).
 
-Enforces Rules P1-P5 across `src/` and workspace `Cargo.toml` manifests against
+Enforces Rules P1-P6 across `src/` and workspace `Cargo.toml` manifests against
 the shrink-only baseline in `tools/platform-boundary-baseline.json`:
   - P1: No `target_os`, `cfg(windows)`, or `cfg(unix)` outside `src/platform/`
         and `src/web_host/backend/` (production code).
@@ -9,13 +9,16 @@ the shrink-only baseline in `tools/platform-boundary-baseline.json`:
         `libc::`, or the `windows` crate) outside `src/platform/` and
         `src/web_host/backend/` (production code).
   - P3: No OS crate dependencies in `Cargo.toml` outside `crates/po-platform/Cargo.toml`
-        (except `wry` / Apple WebKit crates in `crates/po-file-bench/Cargo.toml`).
+        (except `wry` / Apple WebKit / Windows WebView2 crates in `crates/po-file-bench/Cargo.toml`).
   - P4: No hardcoded `"cmd-..."` (literal or `format!("{...}-...")` with `"cmd"`)
         keybindings anywhere in `src/` (production or tests); use GPUI's
         cross-platform `"secondary-..."` modifier.
   - P5: No runtime OS branching (`Os::current(` or `.os.is_*`) outside
         `src/platform/`, `src/web_host/backend/`, and `P5_ALLOWLIST` (production code);
         express UI and behavior differences via named `Conventions` or capabilities.
+  - P6: No raw `.canonicalize()` / `std::fs::canonicalize()` outside `src/platform/`
+        (production code); use `crate::platform::paths::canonical_user_path[_or_self]`
+        so Windows `\\?\` verbatim prefixes never leak into UI, preferences, or subprocesses.
 
 Usage:
   python3 tools/check-platform-boundaries.py
@@ -45,9 +48,15 @@ OS_API_RE = re.compile(
 HARDCODED_CMD_RE = re.compile(r'"[^"]*\bcmd-[^"]*"')
 FORMAT_DASH_RE = re.compile(r'format!\s*\(\s*"[^"]*\{[^}]+\}-')
 RUNTIME_OS_RE = re.compile(r"\bOs::current\s*\(|\.os\.is_\w+")
+RAW_CANONICALIZE_RE = re.compile(r"\.canonicalize\s*\(|\bstd::fs::canonicalize\b")
 # Explicit production allowlist for P5 (empty by default: prefer named fields
 # on `platform::conventions::Conventions` or `po-platform` capabilities).
 P5_ALLOWLIST: set[str] = set()
+# Files in `po-contracts` (below `po-platform`) that only compare canonicalized
+# paths internally via `strip_prefix` and never return absolute OS paths.
+P6_ALLOWLIST: set[str] = {
+    "src/agent/contract/session_port/artifact_policy.rs",
+}
 
 
 def has_dynamic_cmd_keybinding(no_comments: str) -> bool:
@@ -69,6 +78,7 @@ MANIFEST_OS_DEPS = {
     "windows",
     "windows-sys",
     "windows-registry",
+    "webview2-com",
     "libc",
     "block2",
     "dispatch2",
@@ -76,6 +86,8 @@ MANIFEST_OS_DEPS = {
 }
 PO_EDITOR_ALLOWED_WEB_DEPS = {
     "wry",
+    "webview2-com",
+    "windows",
     "objc2",
     "objc2-foundation",
     "objc2-web-kit",
@@ -237,6 +249,12 @@ def scan_repository(root: Path) -> list[Violation]:
                     f"P5 {rel}",
                     f"[P5] {rel}: runtime OS check (`Os::current()` / `.os.is_*`) outside src/platform/; use a named Conventions/capability field",
                 )
+            if rel not in P6_ALLOWLIST and RAW_CANONICALIZE_RE.search(prod):
+                record(
+                    "P6",
+                    f"P6 {rel}",
+                    f"[P6] {rel}: raw `canonicalize()` outside src/platform/; use `crate::platform::paths::canonical_user_path[_or_self]`",
+                )
 
     for v in scan_manifests(root):
         record(v.rule, v.key, v.message)
@@ -316,6 +334,15 @@ def run_self_tests() -> None:
             },
             {"P5"},
         ),
+        (
+            "P6",
+            {
+                "src/platform/paths/good.rs": "fn f(p: &std::path::Path) { let _ = p.canonicalize(); }\n",
+                "src/app/good_paths.rs": "fn f(p: &std::path::Path) { let _ = crate::platform::paths::canonical_user_path(p); }\n",
+                "src/workspace/bad_canon.rs": "fn g(p: &std::path::Path) { let _ = p.canonicalize(); }\n",
+            },
+            {"P6"},
+        ),
     ]
     for label, files, expected in cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -330,7 +357,7 @@ def run_self_tests() -> None:
                 raise AssertionError(
                     f"Self-test {label} expected {expected}, got {got}: {[v.key for v in found]}"
                 )
-    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P5).")
+    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P6).")
 
 
 def main() -> None:
@@ -422,7 +449,7 @@ def main() -> None:
         sys.exit("\n".join(errors))
 
     print(
-        f"Platform boundary verified: P1-P5 checked, {len(current_set)} baseline exemption(s)"
+        f"Platform boundary verified: P1-P6 checked, {len(current_set)} baseline exemption(s)"
     )
 
 

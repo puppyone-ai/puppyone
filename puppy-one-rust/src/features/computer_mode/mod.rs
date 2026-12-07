@@ -133,7 +133,7 @@ impl LocalComputers {
         registry
             .for_path(&path.to_string_lossy())
             .or_else(|| {
-                let canonical = path.canonicalize().ok()?;
+                let canonical = crate::platform::paths::canonical_user_path(path).ok()?;
                 registry.for_path(&canonical.to_string_lossy())
             })
             .cloned()
@@ -164,7 +164,7 @@ impl LocalComputers {
 
     /// `register`: the workspace at `path` becomes a computer, running.
     pub fn register(&mut self, path: &Path, name: Option<&str>, cx: &mut Context<Self>) {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let path = crate::platform::paths::canonical_user_path_or_self(path);
         let engine = self.runtime.engine();
         let result = self
             .registry
