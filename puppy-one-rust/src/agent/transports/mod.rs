@@ -25,5 +25,8 @@ mod integration_tests {
 #[cfg(all(test, target_os = "macos", feature = "native-probes"))]
 #[path = "."]
 mod e2e_native_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
     mod seatbelt_tests;
 }
