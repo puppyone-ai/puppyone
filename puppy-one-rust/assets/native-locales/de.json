@@ -295,6 +295,8 @@
   "native.agent.fork": "Unterhaltung abzweigen",
   "native.agent.imagesUnsupported": "Diese Laufzeit akzeptiert keine Bilder",
   "native.agent.referenceLimit": "Grenze für Anzahl oder Größe der Referenzen überschritten",
+  "native.agent.removed": "Entfernter Agent",
+  "native.agent.removedDetail": "Dieser Agent ist in dieser Version von PuppyOne nicht mehr verfügbar.",
   "native.agent.renameConversation": "Unterhaltung umbenennen",
   "native.agent.restoreDraft": "Nicht gesendeten Entwurf wiederherstellen",
   "native.agent.restoreDraftDetail": "Vor dem erneuten Senden prüfen.",

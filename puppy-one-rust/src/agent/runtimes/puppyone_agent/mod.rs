@@ -14,6 +14,7 @@ pub mod puppyone_agent_identity;
 pub mod puppyone_agent_kernel;
 pub mod puppyone_agent_public_identity;
 pub mod puppyone_agent_runtime_definition;
+pub mod spec;
 pub mod wire;
 pub use crate::agent::model_connections::configuration;
 pub(crate) mod model_client;

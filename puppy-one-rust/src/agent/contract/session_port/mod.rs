@@ -17,21 +17,24 @@ mod port;
 mod session_state;
 mod stream;
 mod types;
-mod wake;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod unit_tests;
+mod wake;
 
+pub use crate::agent::contract::provider_catalog::{
+    ChatRecipeVariant, CliVersionRange, CloudCliMeta, LocalChatRecipeEntry, ProviderBillingMode,
+    ProviderBrandSpec, ProviderCapabilities, ProviderId, ProviderSpec, all_providers,
+    canonical_display_name, canonical_icon_key, cloud_providers, is_billed_provider,
+    is_registered_provider, local_chat_recipes, lookup_provider, provider_billing_mode,
+    register_provider, register_providers, resolve_provider_id, resolve_provider_id_or_keep,
+};
 pub use artifact_policy::{
     ArtifactCategory, ArtifactPolicy, ChatBlockPresentation, ChatInlinePresentation,
     ClickTargetSurface, CsvPreviewSummary, extract_csv_preview,
     extract_explicit_markdown_artifact_paths, extract_html_title_fast, extract_markdown_excerpt,
     is_ignored_directory_segment, is_ignored_workspace_artifact_path, normalize_artifact_rel_path,
     policy_for_artifact_kind, policy_for_path, policy_for_url,
-};
-pub use crate::agent::contract::provider_catalog::{
-    CANONICAL_PROVIDERS, CanonicalProvider, ProviderBillingMode, canonical_display_name,
-    canonical_icon_key, is_billed_provider, lookup_provider, provider_billing_mode,
 };
 pub use capabilities::{
     AttachmentCapabilities, CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES,

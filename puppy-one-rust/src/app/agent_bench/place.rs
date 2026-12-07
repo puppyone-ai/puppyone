@@ -441,7 +441,7 @@ impl AgentBenchLauncher {
     }
 
     /// The Agent a new chat starts on, as its product mark.
-    pub(crate) fn draft_icon_key(&self) -> Option<&'static str> {
+    pub(crate) fn draft_icon_key(&self) -> Option<String> {
         self.active_installation().map(|i| i.runtime.icon_key())
     }
 

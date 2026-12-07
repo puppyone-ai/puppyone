@@ -14,11 +14,24 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Allowlisted BYO CLI agents managed inside a member's Personal Agent VM.
+///
+/// Thin enum shell over canonical [`po_contracts::agent::contract::provider_catalog::ProviderId`]
+/// values (`"claude"`, `"codex"`, `"github-copilot"`).
+///
+/// On the wire Copilot stays `"copilot"`: the cloud's `AgentId` accepts only
+/// `claude`, `codex` and `copilot` until its own provider registry ships.
+/// Both spellings are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum CliAgentId {
+    #[serde(rename = "claude", alias = "claude-code", alias = "cloud-byo-claude")]
     Claude,
+    #[serde(rename = "codex", alias = "cloud-byo-codex")]
     Codex,
+    #[serde(
+        rename = "copilot",
+        alias = "github-copilot",
+        alias = "cloud-byo-copilot"
+    )]
     Copilot,
 }
 
@@ -32,10 +45,13 @@ impl CliAgentId {
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "claude" => Some(Self::Claude),
-            "codex" => Some(Self::Codex),
-            "copilot" => Some(Self::Copilot),
+        let normalized = po_contracts::agent::contract::provider_catalog::resolve_provider_id(raw)
+            .map(|id| id.0)
+            .unwrap_or_else(|| raw.trim().to_ascii_lowercase());
+        match normalized.as_str() {
+            "claude" | "claude-code" | "cloud-byo-claude" => Some(Self::Claude),
+            "codex" | "cloud-byo-codex" => Some(Self::Codex),
+            "github-copilot" | "copilot" | "cloud-byo-copilot" => Some(Self::Copilot),
             _ => None,
         }
     }
@@ -1167,7 +1183,12 @@ mod unit_tests {
         assert_eq!(listed.sessions[0].session_id, "byo-session-1");
         assert_eq!(listed.deleted_session_ids, vec!["byo-session-old"]);
 
-        assert!(client.get_session("proj-1", "byo-session-missing").unwrap().is_none());
+        assert!(
+            client
+                .get_session("proj-1", "byo-session-missing")
+                .unwrap()
+                .is_none()
+        );
 
         let wire = PersonalAgentSessionRecordWire {
             session_id: "byo-session-1".into(),
@@ -1179,17 +1200,28 @@ mod unit_tests {
             next_seq: 2,
             ..Default::default()
         };
-        let saved = client.upsert_session("proj-1", "byo-session-1", &wire).unwrap();
+        let saved = client
+            .upsert_session("proj-1", "byo-session-1", &wire)
+            .unwrap();
         assert_eq!(saved.session_id, "byo-session-1");
 
         client.delete_session("proj-1", "byo-session-1").unwrap();
 
         let reqs = transport.recorded.lock().unwrap();
         assert_eq!(reqs[0].path, "/projects/proj-1/agent-compute/sessions");
-        assert_eq!(reqs[1].path, "/projects/proj-1/agent-compute/sessions/byo-session-missing");
+        assert_eq!(
+            reqs[1].path,
+            "/projects/proj-1/agent-compute/sessions/byo-session-missing"
+        );
         assert_eq!(reqs[2].method, Method::PUT);
-        assert_eq!(reqs[2].path, "/projects/proj-1/agent-compute/sessions/byo-session-1");
+        assert_eq!(
+            reqs[2].path,
+            "/projects/proj-1/agent-compute/sessions/byo-session-1"
+        );
         assert_eq!(reqs[3].method, Method::DELETE);
-        assert_eq!(reqs[3].path, "/projects/proj-1/agent-compute/sessions/byo-session-1");
+        assert_eq!(
+            reqs[3].path,
+            "/projects/proj-1/agent-compute/sessions/byo-session-1"
+        );
     }
 }

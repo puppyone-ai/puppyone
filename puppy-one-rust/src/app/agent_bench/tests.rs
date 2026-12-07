@@ -198,7 +198,8 @@ fn history_restore_respects_the_chat_limit_before_preparing_a_native_session(
         for n in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
+                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                        .to_provider_id(),
                     thread: None,
                     title: format!("chat {n}"),
                     runtime_id: Some("codex".into()),
@@ -345,7 +346,8 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
         for n in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
+                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                        .to_provider_id(),
                     thread: None,
                     title: format!("chat {n}"),
                     runtime_id: Some("codex".into()),
@@ -767,12 +769,9 @@ fn cloud_launcher_picker_shows_personal_byo_agents_sign_in_and_models(cx: &mut T
         cx.debug_bounds("launcher-agent-puppyone-cloud-agent")
             .is_some()
     );
-    assert!(cx.debug_bounds("launcher-agent-cloud-byo-codex").is_some());
-    assert!(cx.debug_bounds("launcher-agent-cloud-byo-claude").is_some());
-    assert!(
-        cx.debug_bounds("launcher-agent-cloud-byo-copilot")
-            .is_some()
-    );
+    assert!(cx.debug_bounds("launcher-agent-codex").is_some());
+    assert!(cx.debug_bounds("launcher-agent-claude").is_some());
+    assert!(cx.debug_bounds("launcher-agent-github-copilot").is_some());
     assert!(cx.debug_bounds("cloud-byo-sign-in").is_some());
     let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
 
@@ -861,7 +860,11 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut T
     let (workbench, launcher, cx) = compose(cx);
     let dir = tempfile::tempdir().unwrap();
     let hub = Hub::new(
-        Client::new(Arc::new(Offline), "project-setup-card".into(), "wb-1".into()),
+        Client::new(
+            Arc::new(Offline),
+            "project-setup-card".into(),
+            "wb-1".into(),
+        ),
         "puppyone-cloud://test/setup-card".into(),
         dir.path().to_path_buf(),
         Box::new(|| {}),
@@ -1239,34 +1242,38 @@ fn every_agent_row_draws_its_brand_from_the_one_catalog() {
     use crate::ui::agent_brand_mark::{AgentMark, LauncherIdentity, svg_path};
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     for product in agents::LOCAL_AGENTS {
-        let identity = LauncherIdentity::brand(product.runtime.icon_key());
+        let icon_key = product.runtime.icon_key();
+        let identity = LauncherIdentity::brand(&icon_key);
         assert!(
             matches!(identity, LauncherIdentity::Brand(_)),
             "{}",
             product.id
         );
     }
+    let pi_mark = AgentMark::from_icon_key("pi").unwrap();
     assert_eq!(
         LauncherIdentity::brand("pi"),
-        LauncherIdentity::Brand(AgentMark::Pi)
+        LauncherIdentity::Brand(pi_mark.clone())
     );
     for dark in [false, true] {
-        let mark = svg_path(AgentMark::Pi, dark).unwrap();
-        assert!(assets.join(mark).exists(), "{mark}");
+        let mark = svg_path(pi_mark.clone(), dark).unwrap();
+        assert!(assets.join(&mark).exists(), "{mark}");
     }
     let codex = agents::LOCAL_AGENTS
         .iter()
         .find(|a| a.id == "codex")
         .unwrap();
     assert_eq!(codex.label, "Codex");
-    let mark = svg_path(AgentMark::Codex, false).unwrap();
+    let codex_mark = AgentMark::from_icon_key("codex").unwrap();
+    let mark = svg_path(codex_mark, false).unwrap();
     assert_eq!(mark, "agents/chatgpt-mark.svg");
-    assert!(assets.join(mark).exists());
+    assert!(assets.join(&mark).exists());
+    let puppy_icon =
+        crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne.icon_key();
+    let puppy_mark = AgentMark::from_icon_key(&puppy_icon).unwrap();
     assert_eq!(
-        LauncherIdentity::brand(
-            crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne.icon_key()
-        ),
-        LauncherIdentity::Brand(AgentMark::PuppyOne)
+        LauncherIdentity::brand(&puppy_icon),
+        LauncherIdentity::Brand(puppy_mark)
     );
 }
 
@@ -3224,10 +3231,10 @@ fn reopen_cloud_personal_byo_card_restores_codex_session_and_icon_at_0ms(cx: &mu
     });
 
     let retained_in = RetainedItem::Chat {
-        runtime: Runtime::Codex,
+        runtime: Runtime::Codex.to_provider_id(),
         thread: Some("byo-session-e2e".into()),
         title: "你能操纵电脑吗?".into(),
-        runtime_id: Some("cloud-byo-codex".into()),
+        runtime_id: Some("codex".into()),
     };
     let opened = workbench.update_in(cx, |w, window, cx| {
         w.open_retained(cloud_root.clone(), retained_in.clone(), window, cx)

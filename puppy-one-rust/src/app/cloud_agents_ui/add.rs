@@ -49,22 +49,25 @@ const COMMON: [&str; 4] = ["claude", "codex", "cursor", "grok-bot"];
 /// The person's own Agents: found on this computer, then the ones in their
 /// Cloud projects, as brand ids; the common ones while neither is known
 /// (`false`).
-pub(in crate::app) fn your_agents(cx: &App) -> (Vec<&'static str>, bool) {
-    let mut found: Vec<&'static str> = Vec::new();
-    let mut add = |brand: Option<&'static Brand>| {
-        if let Some(brand) = brand
-            && !found.contains(&brand.id)
-        {
-            found.push(brand.id);
+pub(in crate::app) fn your_agents(cx: &App) -> (Vec<String>, bool) {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |brand: Option<Brand>| {
+        if let Some(brand) = brand {
+            let id = brand.id.into_owned();
+            if !found.contains(&id) {
+                found.push(id);
+            }
         }
     };
     let installations = crate::features::local_agents::existing_installation_store(cx)
         .map(|store| store.read(cx).inventory().installations)
         .unwrap_or_default();
     for inst in installations.iter().filter(|i| !i.bundled()) {
+        let icon_key = inst.runtime.icon_key();
         add(agent_brands::resolve(
             Some(inst.id),
-            Some(inst.runtime.icon_key()),
+            Some(icon_key.as_str()),
             Some(&inst.label),
         ));
     }
@@ -78,7 +81,7 @@ pub(in crate::app) fn your_agents(cx: &App) -> (Vec<&'static str>, bool) {
         }
     }
     if found.is_empty() {
-        (COMMON.to_vec(), false)
+        (COMMON.iter().map(|s| (*s).to_owned()).collect(), false)
     } else {
         (found, true)
     }
@@ -102,7 +105,7 @@ fn face(brand: &Brand, ground: Rgba) -> Div {
     if agent_brands::tile(brand) {
         return disc.child(agent_brands::artwork(brand, false, inner).rounded_full());
     }
-    match brand.id {
+    match brand.id.as_ref() {
         "chatgpt" | "codex" => disc.child(
             svg()
                 .path("agents/chatgpt-mark.svg")
@@ -141,8 +144,8 @@ fn app_face(platform: Platform, ground: Rgba) -> Div {
 
 /// The logos, each over the last, in a box sized for them (GPUI does not
 /// size a flex parent to negative-margin overlap).
-fn faces(ids: &[&'static str], ground: Rgba) -> Div {
-    let brands: Vec<&Brand> = ids
+fn faces(ids: &[String], ground: Rgba) -> Div {
+    let brands: Vec<Brand> = ids
         .iter()
         .filter_map(|id| agent_brands::get(id))
         .take(FACES)
@@ -157,7 +160,7 @@ fn faces(ids: &[&'static str], ground: Rgba) -> Div {
                 .absolute()
                 .top_0()
                 .left(px(i as f32 * FACE_STEP))
-                .child(face(brand, ground))
+                .child(face(&brand, ground))
         }))
 }
 
@@ -184,7 +187,7 @@ fn target_key(target: AddTarget) -> &'static str {
 /// then a row per chat app. `ground` is the surface it stands on; `pick`
 /// takes the row pressed.
 pub(in crate::app) fn add_list(
-    agents: Option<&[&'static str]>,
+    agents: Option<&[String]>,
     yours: bool,
     platforms: &[Platform],
     ground: Rgba,

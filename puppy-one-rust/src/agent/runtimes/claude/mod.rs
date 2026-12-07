@@ -17,4 +17,5 @@ pub mod claude_spawn;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod spec;
 pub mod wire;

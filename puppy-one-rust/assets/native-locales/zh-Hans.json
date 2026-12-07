@@ -295,6 +295,8 @@
   "native.agent.fork": "分叉对话",
   "native.agent.imagesUnsupported": "此运行时不接受图片",
   "native.agent.referenceLimit": "引用数量或大小超出限制",
+  "native.agent.removed": "已移除的 Agent",
+  "native.agent.removedDetail": "此 Agent 已在当前版本的 PuppyOne 中移除。",
   "native.agent.renameConversation": "重命名对话",
   "native.agent.restoreDraft": "恢复发送失败的草稿",
   "native.agent.restoreDraftDetail": "请在再次发送前检查内容。",

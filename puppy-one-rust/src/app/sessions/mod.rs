@@ -817,11 +817,12 @@ impl Sessions {
             .and_then(|t| t.retained.as_ref())
             .or(session.saved.as_ref());
         match saved {
-            Some(RetainedItem::Chat { runtime, .. }) => Some(runtime.icon_key().into()),
-            Some(RetainedItem::Terminal { runtime, .. }) => {
-                Some(runtime.map_or(SHELL_MARK, |r| r.icon_key()).into())
-            }
-            _ => self.launcher.read(cx).draft_icon_key().map(str::to_owned),
+            Some(item @ RetainedItem::Chat { .. }) => item.provider_icon_key(),
+            Some(item @ RetainedItem::Terminal { .. }) => Some(
+                item.provider_icon_key()
+                    .unwrap_or_else(|| SHELL_MARK.to_owned()),
+            ),
+            _ => self.launcher.read(cx).draft_icon_key(),
         }
     }
 
@@ -2049,10 +2050,10 @@ impl Sessions {
             session.title = title.into();
             session.saved = Some(match runtime {
                 Some(runtime) => RetainedItem::Chat {
-                    runtime,
+                    runtime: runtime.to_provider_id(),
                     thread: Some(format!("lab-{title}")),
                     title: title.into(),
-                    runtime_id: Some(runtime.icon_key().into()),
+                    runtime_id: Some(runtime.icon_key()),
                 },
                 None => RetainedItem::Terminal {
                     title: title.into(),
@@ -2243,7 +2244,8 @@ impl Sessions {
         let mut session = Session::draft(folder);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                .to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
@@ -2267,8 +2269,8 @@ impl Sessions {
                     ..
                 }) = session.saved.as_mut()
                 {
-                    *saved = runtime;
-                    *runtime_id = Some(runtime.icon_key().into());
+                    *saved = runtime.to_provider_id();
+                    *runtime_id = Some(runtime.icon_key());
                 }
             }
         }
@@ -2352,7 +2354,8 @@ impl Sessions {
         let mut session = Session::cloud_draft(project_id);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne
+                .to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),
             runtime_id: Some("cloud-pi".into()),

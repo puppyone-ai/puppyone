@@ -77,13 +77,7 @@ impl AgentBench {
                 Content::Retained(item) => {
                     entry.title = item.title();
                     entry.kind = item.kind();
-                    entry.icon_key = match item {
-                        RetainedItem::Chat { runtime, .. } => Some(runtime.icon_key().into()),
-                        RetainedItem::Terminal { runtime, .. } => {
-                            runtime.map(|r| r.icon_key().into())
-                        }
-                        RetainedItem::Launcher => None,
-                    };
+                    entry.icon_key = item.provider_icon_key();
                     entry.retained = Some(item.clone());
                 }
                 Content::Item { item, .. } => {
@@ -314,7 +308,9 @@ impl AgentBench {
         } else {
             self.attach(root.clone(), cx);
         }
-        let existing = reuse_active_blank.then(|| self.active_blank_launcher()).flatten();
+        let existing = reuse_active_blank
+            .then(|| self.active_blank_launcher())
+            .flatten();
         let (group, tab) = if let Some((gid, tab)) = existing {
             if let Some(p) = self.project_mut() {
                 p.loading = false;
@@ -471,7 +467,10 @@ impl AgentBench {
 
     /// A new launcher tab in `group` (`createLauncher`).
     pub fn new_launcher_tab(&mut self, group: Id, cx: &mut Context<Self>) -> Option<Id> {
-        let target_root = self.is_showing_global().then(|| self.root().cloned()).flatten();
+        let target_root = self
+            .is_showing_global()
+            .then(|| self.root().cloned())
+            .flatten();
         let p = self.project_mut()?;
         // Explicit work takes precedence over an older asynchronous restore.
         p.loading = false;
@@ -1000,7 +999,10 @@ impl AgentBench {
     }
 
     pub(super) fn add(&mut self, group: Id, cx: &mut Context<Self>) {
-        let target_root = self.is_showing_global().then(|| self.root().cloned()).flatten();
+        let target_root = self
+            .is_showing_global()
+            .then(|| self.root().cloned())
+            .flatten();
         if let Some(p) = self.project_mut() {
             let id = p.layout.add(group);
             p.content.insert(id, Content::Launcher);

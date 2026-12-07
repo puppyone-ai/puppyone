@@ -1,5 +1,6 @@
 //! `connections/tools/claude-tool.mjs`.
 use super::local_agent_tool_registry::LocalAgentToolDescriptor;
+use crate::agent::runtimes::claude::spec::DISPLAY_NAME as CLAUDE_DISPLAY_NAME;
 use crate::agent::tooling::connections::probes::versioned_local_agent_probe::probe_versioned_local_agent;
 use std::rc::Rc;
 
@@ -8,14 +9,14 @@ pub fn claude_local_tool() -> LocalAgentToolDescriptor {
     LocalAgentToolDescriptor {
         id: "claude".into(),
         installation_id: Some("claude".into()),
-        display_name: "Claude Code".into(),
+        display_name: CLAUDE_DISPLAY_NAME.into(),
         executable_names: None,
         probe: Some(Rc::new(|request| {
             Box::pin(async move {
                 Ok(probe_versioned_local_agent(
                     request.candidate.as_ref(),
                     "claude",
-                    "Claude Code",
+                    CLAUDE_DISPLAY_NAME,
                     &request.env,
                     Some(request.signal),
                 )

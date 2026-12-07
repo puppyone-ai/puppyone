@@ -25,7 +25,7 @@ impl AgentBench {
         let t = cx.palette();
         let identity = |runtime: Option<Runtime>| {
             runtime.map_or(LauncherIdentity::Shell, |r| {
-                LauncherIdentity::brand(r.icon_key())
+                LauncherIdentity::brand(&r.icon_key())
             })
         };
         let launcher_mark = matches!(content, Content::Launcher)
@@ -42,15 +42,21 @@ impl AgentBench {
                     .color(fg)
                     .into_any_element()
             }
-            Content::Retained(RetainedItem::Chat { runtime, .. }) => launcher_icon(
-                LauncherIdentity::brand(runtime.icon_key()),
-                true,
-                t.dark,
-                t.muted,
-            )
-            .into_any_element(),
-            Content::Retained(RetainedItem::Terminal { runtime, .. }) => {
-                launcher_icon(identity(*runtime), true, t.dark, t.muted).into_any_element()
+            Content::Retained(item @ RetainedItem::Chat { .. }) => {
+                let mark = item
+                    .provider_icon_key()
+                    .as_deref()
+                    .map(LauncherIdentity::brand)
+                    .unwrap_or(LauncherIdentity::Shell);
+                launcher_icon(mark, true, t.dark, t.muted).into_any_element()
+            }
+            Content::Retained(item @ RetainedItem::Terminal { .. }) => {
+                let mark = item
+                    .provider_icon_key()
+                    .as_deref()
+                    .map(LauncherIdentity::brand)
+                    .unwrap_or(LauncherIdentity::Shell);
+                launcher_icon(mark, true, t.dark, t.muted).into_any_element()
             }
             Content::Item { item, .. } => item.status_mark(tab, fg, cx).unwrap_or_else(|| {
                 let snapshot = item.snapshot(cx);
@@ -317,11 +323,8 @@ impl AgentBench {
             let active = g.active == Some(tab);
             let compact = !active && layout.mode != Mode::Full;
             let project_tooltip: Option<SharedString> = if self.is_showing_global() {
-                let unique_projects: std::collections::HashSet<&std::path::Path> = project
-                    .tab_roots
-                    .values()
-                    .map(PathBuf::as_path)
-                    .collect();
+                let unique_projects: std::collections::HashSet<&std::path::Path> =
+                    project.tab_roots.values().map(PathBuf::as_path).collect();
                 (unique_projects.len() > 1)
                     .then(|| {
                         self.tab_root(tab)
@@ -618,17 +621,20 @@ impl AgentBench {
             .items_center()
             .px(px(metrics::HEADER_PADDING_INLINE))
             .child(rail)
-            .when(window_top && self.dragging.is_none() && drag_width > 0., |d| {
-                d.child(
-                    window_drag_area(("workbench-header-drag", group))
-                        .debug_selector(move || format!("workbench-header-drag-{group}"))
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(drag_left))
-                        .w(px(drag_width)),
-                )
-            })
+            .when(
+                window_top && self.dragging.is_none() && drag_width > 0.,
+                |d| {
+                    d.child(
+                        window_drag_area(("workbench-header-drag", group))
+                            .debug_selector(move || format!("workbench-header-drag-{group}"))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(drag_left))
+                            .w(px(drag_width)),
+                    )
+                },
+            )
             .into_any_element()
     }
 }

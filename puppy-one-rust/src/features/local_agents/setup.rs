@@ -429,7 +429,7 @@ fn agent_icon(id: &str, cx: &App) -> AnyElement {
     let t = cx.palette();
     match local_agent_inventory::runtime_for(id) {
         Some(runtime) => launcher_icon(
-            LauncherIdentity::brand(runtime.icon_key()),
+            LauncherIdentity::brand(&runtime.icon_key()),
             false,
             cx.is_dark(),
             t.muted,

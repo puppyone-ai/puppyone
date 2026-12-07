@@ -14,6 +14,9 @@
 mod attachments;
 mod composer;
 mod history;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
@@ -23,9 +26,6 @@ mod pending;
 mod place;
 mod provider_popover;
 mod state;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
 pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;
@@ -41,8 +41,11 @@ use crate::features::agent_bench::{
     AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
     PendingCard, RetainedItem,
 };
+use crate::features::chat_session::{
+    AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent, SeededSubmission,
+    SessionPickers, filter_launcher_inspection,
+};
 use crate::features::cloud::{CloudCatalog, hosted_installation};
-use crate::features::chat_session::{AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent, SeededSubmission, SessionPickers, filter_launcher_inspection};
 use crate::features::desktop_agent::AgentChats;
 use crate::features::local_agents::{
     AgentAccess, ModelBook, agent_chat_runtime_id, agent_model_book,
@@ -2919,22 +2922,17 @@ impl AgentBenchLauncher {
                 thread,
                 runtime_id,
             } if cloud_project.is_some() => {
+                if item.is_removed_provider() {
+                    return Err(crate::localization::t("native.agent.removed").to_string());
+                }
                 let project_id = cloud_project.unwrap();
-                if crate::features::cloud::is_byo_retained(
-                    runtime_id.as_deref(),
-                    thread.as_deref(),
-                ) {
-                    use crate::agent::connections::legacy_runtime_registry::Runtime;
+                if crate::features::cloud::is_byo_retained(runtime_id.as_deref(), thread.as_deref())
+                {
                     use crate::workspace::cloud::personal_agent::CliAgentId;
                     let fallback_cli = runtime_id
                         .as_deref()
                         .and_then(crate::features::cloud::cloud_byo_agent_from_installation_id)
-                        .or(match runtime {
-                            Runtime::Codex => Some(CliAgentId::Codex),
-                            Runtime::Claude => Some(CliAgentId::Claude),
-                            Runtime::Copilot => Some(CliAgentId::Copilot),
-                            _ => None,
-                        });
+                        .or_else(|| CliAgentId::parse(runtime.as_str()));
                     let item = self.pool.personal_byo_chat_for_project(
                         &project_id,
                         root,
@@ -2966,13 +2964,16 @@ impl AgentBenchLauncher {
                 runtime_id,
                 ..
             } => {
+                if item.is_removed_provider() {
+                    return Err(crate::localization::t("native.agent.removed").to_string());
+                }
                 // A chat retained before it ran on the Agent service names a
                 // provider thread, not an Agent session: it reopens new.
                 let thread = thread.clone().filter(|_| runtime_id.is_some());
                 let runtime_id = runtime_id.clone().or_else(|| {
                     self.installations
                         .iter()
-                        .find(|i| i.runtime == *runtime)
+                        .find(|i| i.runtime.to_provider_id() == *runtime)
                         .map(agent_chat_runtime_id)
                 });
                 let runtime_id = runtime_id.ok_or_else(|| {
@@ -3029,7 +3030,7 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
         self.read(cx).render_pending_card(self.clone(), pending, cx)
     }
     fn draft_icon_key(&self, cx: &App) -> Option<String> {
-        self.read(cx).draft_icon_key().map(str::to_owned)
+        self.read(cx).draft_icon_key()
     }
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement> {
         self.read(cx).history.contains_key(&tab).then(|| {

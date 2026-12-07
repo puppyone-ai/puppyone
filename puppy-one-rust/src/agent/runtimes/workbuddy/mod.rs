@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/workbuddy`.
+pub mod spec;
 #[cfg(test)]
 mod tests;
 pub mod workbuddy_acp_adapter;

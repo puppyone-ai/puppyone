@@ -78,10 +78,11 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
         .filter_map(|r| {
             let text = |key: &str| r.get(key).and_then(|v| v.as_str());
             let (thread, runtime_id) = (text("sessionId")?, text("runtimeId")?);
-            let runtime = Runtime::from_icon_key(
-                crate::features::local_agents::local_agent_id_for_agent_chat_runtime(runtime_id),
-            )
-            .unwrap_or(Runtime::PuppyOne);
+            let local_id =
+                crate::features::local_agents::local_agent_id_for_agent_chat_runtime(runtime_id);
+            let runtime = Runtime::from_icon_key(&local_id)
+                .unwrap_or(Runtime::PuppyOne)
+                .to_provider_id();
             let folder = text("workspaceRoot")
                 .map(PathBuf::from)
                 .filter(|root| root != home);
@@ -133,7 +134,7 @@ mod unit_tests {
         let mut c = Session::draft(None);
         c.title = title.into();
         c.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Codex,
+            runtime: Runtime::Codex.to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
@@ -232,7 +233,7 @@ mod unit_tests {
         );
         assert!(matches!(
             &cards[0].sessions[0].saved,
-            Some(RetainedItem::Chat { runtime: Runtime::Claude, thread: Some(t), .. }) if t == "b"
+            Some(RetainedItem::Chat { runtime, thread: Some(t), .. }) if runtime == "claude" && t == "b"
         ));
         let stand_in = serde_json::json!({ "records": [
             { "sessionId": "e", "workspaceRoot": "/Users/me", "runtimeId": "codex",
@@ -309,7 +310,10 @@ mod unit_tests {
         assert_eq!(saved["version"], 3);
         assert_eq!(saved["spaces"][0]["machine"], "cloud:org-team-42");
         assert_eq!(saved["cards"][0]["machine"], "cloud:org-team-42");
-        assert_eq!(saved["cards"][0]["chats"][0]["cloud_project"], "proj-cloud-7");
+        assert_eq!(
+            saved["cards"][0]["chats"][0]["cloud_project"],
+            "proj-cloud-7"
+        );
 
         let back = read_library(saved).unwrap();
         assert_eq!(back.spaces_of(&team).count(), 1);

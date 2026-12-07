@@ -5,7 +5,10 @@
 use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
 use crate::agent::contract::dto::{Model, RuntimeInspection};
 use crate::features::agent_bench::Id;
-use crate::features::chat_session::{AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection, SessionPickers, derive_agent_session_controls};
+use crate::features::chat_session::{
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection, SessionPickers,
+    derive_agent_session_controls,
+};
 use crate::features::local_agents::{agent_chat_runtime_id, local_agent_id_for_agent_chat_runtime};
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences};
 use crate::localization::{Arg, bidi_isolate, t as tr, tf};
@@ -58,7 +61,7 @@ fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Opt
         });
     }
     let local_id = local_agent_id_for_agent_chat_runtime(runtime_id);
-    if hidden_agents.iter().any(|h| h == local_id) {
+    if hidden_agents.iter().any(|h| h == &local_id) {
         return None;
     }
     let product = agents::LOCAL_AGENTS.iter().find(|a| a.id == local_id)?;

@@ -295,6 +295,8 @@
   "native.agent.fork": "会話をフォーク",
   "native.agent.imagesUnsupported": "このランタイムは画像を受け付けません",
   "native.agent.referenceLimit": "参照の数またはサイズの上限を超えました",
+  "native.agent.removed": "削除された Agent",
+  "native.agent.removedDetail": "この Agent は、このバージョンの PuppyOne では利用できなくなりました。",
   "native.agent.renameConversation": "会話の名前を変更",
   "native.agent.restoreDraft": "送信に失敗した下書きを復元",
   "native.agent.restoreDraftDetail": "再送信する前に内容を確認してください。",

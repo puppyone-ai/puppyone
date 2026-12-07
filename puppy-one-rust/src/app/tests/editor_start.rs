@@ -3,8 +3,8 @@
 use super::*;
 use crate::{
     app::editor_start::{StartAgent, StartContext, StartHandoff},
-    file_bench::workbench::layout::Direction,
     features::create_new::Entry,
+    file_bench::workbench::layout::Direction,
     workspace::cloud::chat_apps::Platform,
 };
 use core::prelude::v1::test;
@@ -336,7 +336,7 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
                     loading: false,
                     local_agents: vec![StartAgent {
                         runtime_id: "claude".into(),
-                        icon_key: "claude",
+                        icon_key: "claude".into(),
                         label: "Claude Code".into(),
                     }],
                     ..Default::default()
@@ -375,7 +375,7 @@ fn start_view_agent_row_follows_local_and_cloud_context(cx: &mut TestAppContext)
     cloud(
         cx,
         Some(StartHandoff {
-            agents: vec!["claude", "codex"],
+            agents: vec!["claude".into(), "codex".into()],
             yours: true,
             platforms: vec![Platform::Slack, Platform::Telegram],
         }),

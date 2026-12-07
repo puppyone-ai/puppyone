@@ -11,7 +11,12 @@ pub(super) struct GroupEdges {
 }
 
 impl AgentBench {
-    pub(super) fn group(&mut self, id: Id, edges: GroupEdges, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn group(
+        &mut self,
+        id: Id,
+        edges: GroupEdges,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entity = cx.entity();
         crate::ui::layout::with_bounds(("group-bounds", id), move |bounds, window, cx| {
             let width = f32::from(bounds.size.width);
@@ -59,7 +64,15 @@ impl AgentBench {
             let trailing = edges.right.then_some(top_chrome.trailing).flatten();
             if panes {
                 let content_size = (width, (height - theme::HEADER).max(0.));
-                self.render_pane_bar(id, g.active, content_size, window_top, leading, trailing, cx)
+                self.render_pane_bar(
+                    id,
+                    g.active,
+                    content_size,
+                    window_top,
+                    leading,
+                    trailing,
+                    cx,
+                )
             } else {
                 self.render_header(id, width, window_top, leading, trailing, cx)
                     .into_any_element()
@@ -81,33 +94,51 @@ impl AgentBench {
                 let item = item.clone();
                 let tab = g.active.unwrap();
                 let title = item.title();
-                v_flex()
-                    .p(px(20.))
-                    .gap(px(12.))
-                    .child(title)
-                    .child(
-                        div()
-                            .text_color(t.muted)
-                            .child(crate::localization::t("native.agent.retainedDetail")),
-                    )
-                    .child(
-                        h_flex().child(
-                            Button::new(("resume-retained", tab))
-                                .variant(ButtonVariant::OutlinePrimary)
-                                .icon("rotate-ccw")
-                                .label(crate::localization::t(
-                                    if matches!(item, RetainedItem::Terminal { .. }) {
-                                        "terminal.launcher.shell.action"
-                                    } else {
-                                        "agent.readiness.reconnect"
-                                    },
-                                ))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.reopen(id, tab, item.clone(), w, cx)
-                                })),
-                        ),
-                    )
-                    .into_any_element()
+                if item.is_removed_provider() {
+                    v_flex()
+                        .p(px(20.))
+                        .gap(px(12.))
+                        .child(title)
+                        .child(
+                            div()
+                                .text_color(t.muted)
+                                .child(crate::localization::t("native.agent.removed")),
+                        )
+                        .child(
+                            div()
+                                .text_color(t.subtle)
+                                .child(crate::localization::t("native.agent.removedDetail")),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .p(px(20.))
+                        .gap(px(12.))
+                        .child(title)
+                        .child(
+                            div()
+                                .text_color(t.muted)
+                                .child(crate::localization::t("native.agent.retainedDetail")),
+                        )
+                        .child(
+                            h_flex().child(
+                                Button::new(("resume-retained", tab))
+                                    .variant(ButtonVariant::OutlinePrimary)
+                                    .icon("rotate-ccw")
+                                    .label(crate::localization::t(
+                                        if matches!(item, RetainedItem::Terminal { .. }) {
+                                            "terminal.launcher.shell.action"
+                                        } else {
+                                            "agent.readiness.reconnect"
+                                        },
+                                    ))
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.reopen(id, tab, item.clone(), w, cx)
+                                    })),
+                            ),
+                        )
+                        .into_any_element()
+                }
             }
             Some(Content::Item { item, .. }) => {
                 div().size_full().child(item.view()).into_any_element()
@@ -118,9 +149,10 @@ impl AgentBench {
                         .active
                         .and_then(|tab| self.tab_root(tab).cloned())
                         .or_else(|| self.root().cloned());
-                    let can_chat = tab_root
-                        .as_deref()
-                        .map_or_else(|| self.can_create(ItemKind::Chat), |r| self.can_create_for(r, ItemKind::Chat));
+                    let can_chat = tab_root.as_deref().map_or_else(
+                        || self.can_create(ItemKind::Chat),
+                        |r| self.can_create_for(r, ItemKind::Chat),
+                    );
                     let can_terminal = tab_root.as_deref().map_or_else(
                         || self.can_create(ItemKind::Terminal),
                         |r| self.can_create_for(r, ItemKind::Terminal),

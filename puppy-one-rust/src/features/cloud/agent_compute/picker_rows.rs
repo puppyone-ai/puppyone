@@ -82,7 +82,7 @@ pub fn cloud_active_installation(store: &PersonalAgentStore, project_id: &str) -
 pub fn cloud_trigger_summary(
     store: &PersonalAgentStore,
     project_id: &str,
-) -> (Option<&'static str>, String, Option<String>) {
+) -> (Option<String>, String, Option<String>) {
     let Some(cli) = store.selected_agent(project_id) else {
         let hosted = hosted_installation();
         return (Some(hosted.runtime.icon_key()), hosted.label, None);
@@ -90,16 +90,16 @@ pub fn cloud_trigger_summary(
     let icon = Some(cli_icon_key(cli));
     let fallback = cli_label(cli);
     let Some(project) = store.project(project_id) else {
-        return (icon, fallback.to_owned(), None);
+        return (icon, fallback, None);
     };
     let controls = project.controls_for(cli);
     if !controls.is_empty() {
-        let (label, effort) = session_menu::trigger_summary(&controls, fallback);
+        let (label, effort) = session_menu::trigger_summary(&controls, &fallback);
         return (icon, label, effort);
     }
     // Not ready yet: just the Agent's name. What it waits on is said once,
     // in the status row under the composer.
-    (icon, fallback.to_owned(), None)
+    (icon, fallback, None)
 }
 
 /// Composer trigger summary `(icon_key, label, secondary_effort_or_hint)` for
@@ -111,13 +111,13 @@ pub fn cloud_pinned_byo_trigger_summary(
     cli: CliAgentId,
     saved_model: Option<&str>,
     saved_effort: Option<ReasoningEffort>,
-) -> (Option<&'static str>, String, Option<String>) {
+) -> (Option<String>, String, Option<String>) {
     let icon = Some(cli_icon_key(cli));
     let fallback = cli_label(cli);
     if let Some(project) = store.project(project_id) {
         let controls = project.controls_for_with_selection(cli, saved_model, saved_effort);
         if !controls.is_empty() {
-            let (label, effort) = session_menu::trigger_summary(&controls, fallback);
+            let (label, effort) = session_menu::trigger_summary(&controls, &fallback);
             return (icon, label, effort);
         }
         let hint = saved_effort
@@ -126,14 +126,14 @@ pub fn cloud_pinned_byo_trigger_summary(
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .map(session_menu::clean_model_label)
-            .unwrap_or_else(|| fallback.to_owned());
+            .unwrap_or(fallback);
         return (icon, label, hint);
     }
     let label = saved_model
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(session_menu::clean_model_label)
-        .unwrap_or_else(|| fallback.to_owned());
+        .unwrap_or(fallback);
     let effort = saved_effort
         .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)));
     (icon, label, effort)

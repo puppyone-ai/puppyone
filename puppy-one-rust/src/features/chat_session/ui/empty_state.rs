@@ -36,18 +36,20 @@ impl Render for EmptyStateView {
         let turns = self.turns;
         let runtime = self.icon_key.as_deref().and_then(AgentMark::from_icon_key);
         let label = self.label.clone();
-        let vector = runtime.and_then(|runtime| svg_path(runtime, palette.dark));
+        let vector = runtime
+            .as_ref()
+            .and_then(|runtime| svg_path(runtime.clone(), palette.dark));
         // What the mark is drawn from, for tests: the theme-coloured vector,
         // a greyed brand image, or the generic bot.
-        let drawn = match (vector, runtime) {
+        let drawn = match (&vector, &runtime) {
             (Some(_), _) => "vector",
             (None, Some(_)) => "image",
             (None, None) => "bot",
         };
         let selector = format!("agent-empty-logo:{drawn}:{turns}");
-        let mark: AnyElement = match runtime.zip(vector) {
-            Some((_, path)) => svg()
-                .path(path)
+        let mark: AnyElement = match (runtime, vector) {
+            (Some(_), Some(path)) => svg()
+                .path(SharedString::from(path))
                 .size(px(28.))
                 .text_color(a.empty_brand)
                 .with_animation(
@@ -66,16 +68,14 @@ impl Render for EmptyStateView {
                     },
                 )
                 .into_any_element(),
-            None => match runtime {
-                Some(runtime) => div()
-                    .opacity(0.55)
-                    .child(brand_image(runtime, palette.dark, 28.).grayscale(true))
-                    .into_any_element(),
-                None => Icon::new("bot")
-                    .with_size(px(28.))
-                    .color(a.empty_brand)
-                    .into_any_element(),
-            },
+            (Some(runtime), None) => div()
+                .opacity(0.55)
+                .child(brand_image(runtime, palette.dark, 28.).grayscale(true))
+                .into_any_element(),
+            (None, _) => Icon::new("bot")
+                .with_size(px(28.))
+                .color(a.empty_brand)
+                .into_any_element(),
         };
         v_flex()
             .size_full()

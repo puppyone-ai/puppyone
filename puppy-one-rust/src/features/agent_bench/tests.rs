@@ -5,9 +5,9 @@ use std::cell::{Cell, RefCell};
 /// submission keeps its tab; a confirmed running one closes unasked.
 #[gpui::test]
 fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::InputPart;
     use crate::cloud::auth::Cancellation;
     use crate::cloud::auth::model::ApiRequest;
-    use crate::agent::contract::session_port::InputPart;
     use crate::features::chat_session::{UnifiedChatConversation, UnifiedSessionController};
     use crate::features::cloud::{HostedChats, Hub};
     use crate::workspace::cloud::agent::Client;
@@ -101,9 +101,8 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    let hosted = |cx: &App, f: &dyn Fn(&UnifiedSessionController) -> bool| {
-        f(chat.read(cx).controller())
-    };
+    let hosted =
+        |cx: &App, f: &dyn Fn(&UnifiedSessionController) -> bool| f(chat.read(cx).controller());
     chat.update(cx, |c, _| {
         let _ = c.controller().submit(vec![InputPart::Text {
             text: "hello".into(),
@@ -216,7 +215,8 @@ fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
             p.content.insert(
                 id,
                 Content::Retained(RetainedItem::Chat {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
+                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                        .to_provider_id(),
                     thread: None,
                     title: format!("c{n}"),
                     runtime_id: Some("codex".into()),

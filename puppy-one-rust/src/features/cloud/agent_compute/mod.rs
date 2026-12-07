@@ -10,6 +10,9 @@
 //! - [`errors`]: localized plain-language error copy and diagnostics logging
 
 pub mod errors;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 pub mod login;
 pub mod loopback_relay;
 pub mod picker_rows;
@@ -17,9 +20,6 @@ pub mod readiness;
 mod setup_flow;
 pub mod status_row;
 pub mod store;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 
 #[allow(unused_imports)]
 pub use login::ActiveOAuthFlow;
@@ -59,42 +59,33 @@ use std::path::PathBuf;
 pub const DEFAULT_CLOUD_BYO_AGENTS: &[CliAgentId] =
     &[CliAgentId::Codex, CliAgentId::Claude, CliAgentId::Copilot];
 
-/// Installation id for a Personal BYO CLI inside the Cloud Computer model picker.
+/// Canonical installation id for a Personal BYO CLI inside the Cloud Computer
+/// model picker (no `cloud-byo-` host prefix; host is a separate parameter).
 pub const fn cloud_byo_installation_id(cli: CliAgentId) -> &'static str {
-    match cli {
-        CliAgentId::Codex => "cloud-byo-codex",
-        CliAgentId::Claude => "cloud-byo-claude",
-        CliAgentId::Copilot => "cloud-byo-copilot",
-    }
+    cli.as_str()
 }
 
-/// Parses a Cloud Computer picker agent id into a [`CliAgentId`].
-/// Returns `None` for the Hosted `Puppyone Agent` installation id.
+/// Parses a Cloud Computer picker agent id (canonical or legacy `cloud-byo-*`
+/// alias) into a [`CliAgentId`]. Returns `None` for the Hosted `Puppyone Agent`
+/// installation id.
 pub fn cloud_byo_agent_from_installation_id(id: &str) -> Option<CliAgentId> {
-    match id {
-        "cloud-byo-codex" | "codex" => Some(CliAgentId::Codex),
-        "cloud-byo-claude" | "claude" => Some(CliAgentId::Claude),
-        "cloud-byo-copilot" | "copilot" | "github-copilot" => Some(CliAgentId::Copilot),
-        _ => None,
-    }
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    CliAgentId::parse(id)
 }
 
-/// Human-facing label for a Personal BYO CLI.
-pub const fn cli_label(cli: CliAgentId) -> &'static str {
-    match cli {
-        CliAgentId::Codex => "Codex",
-        CliAgentId::Claude => "Claude Code",
-        CliAgentId::Copilot => "GitHub Copilot",
-    }
+/// Human-facing label for a Personal BYO CLI, read from [`provider_catalog`].
+pub fn cli_label(cli: CliAgentId) -> String {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::canonical_display_name(cli.as_str())
+        .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
-/// Brand mark icon key matching [`crate::ui::agent_brand_mark`].
-pub const fn cli_icon_key(cli: CliAgentId) -> &'static str {
-    match cli {
-        CliAgentId::Codex => "codex",
-        CliAgentId::Claude => "claude",
-        CliAgentId::Copilot => "github-copilot",
-    }
+/// Brand mark icon key matching [`crate::ui::agent_brand_mark`], read from
+/// [`provider_catalog`].
+pub fn cli_icon_key(cli: CliAgentId) -> String {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::canonical_icon_key(cli.as_str())
+        .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
 /// Runtime enum matching a Personal BYO CLI.
@@ -112,7 +103,7 @@ pub fn cloud_byo_installation(cli: CliAgentId) -> Installation {
     Installation {
         runtime: cli_runtime(cli),
         id: cloud_byo_installation_id(cli),
-        label: cli_label(cli).into(),
+        label: cli_label(cli),
         executable: PathBuf::new(),
         chat: true,
     }

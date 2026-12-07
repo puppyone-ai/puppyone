@@ -64,10 +64,6 @@ pub fn navigation_cursor() -> gpui::CursorStyle {
 pub fn control() -> f32 {
     ty().control_size
 }
-/// `.desktop-terminal-launcher-icon.is-opencode` backing behind the OpenCode mark.
-pub fn opencode_mark_surface() -> Rgba {
-    rgb(0x111418)
-}
 /// `AgentCreature`'s bodies: clear, mid-light colours that stay apart from
 /// each other and readable on light and dark Headers.
 pub fn agent_creature(index: usize) -> Rgba {
@@ -190,14 +186,22 @@ pub fn sidebar_machine_ink(dark: bool) -> Rgba {
 /// one its mark wears): as is on light grounds, lifted toward white on dark
 /// ones so it still reads as text.
 pub fn sidebar_machine_name(color: u32, dark: bool) -> Rgba {
-    if dark { tint(rgb(color), 0.62) } else { rgb(color) }
+    if dark {
+        tint(rgb(color), 0.62)
+    } else {
+        rgb(color)
+    }
 }
 /// Softer computer name ink for refined experimental sidebar layouts
 /// (`ComputerGrid`, `MachineSections`, `TwoLine`, `ComputerRail`): lifts the
 /// computer's signature hue further toward white in dark mode (`42%` colour /
 /// `58%` white) so headings stay calm and legible without shouting.
 pub fn sidebar_machine_name_soft(color: u32, dark: bool) -> Rgba {
-    if dark { tint(rgb(color), 0.42) } else { rgb(color) }
+    if dark {
+        tint(rgb(color), 0.42)
+    } else {
+        rgb(color)
+    }
 }
 /// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
 pub const fn sidebar_machine_mark(dark: bool) -> u32 {
@@ -241,28 +245,25 @@ pub fn sidebar_nav_row_bg(selected: bool, hovered: bool, t: &Theme) -> Rgba {
     composite_over(overlay, t.sidebar)
 }
 /// Brand cell tint for Scheme D's multi-session split minimap in the left
-/// sidebar (`ade-card-marks/v1.html`): Claude terracotta, Gemini blue, Codex
-/// medium neutral, terminal light neutral, plus quiet distinct tones for the
-/// remaining built-in runtimes.
+/// sidebar (`ade-card-marks/v1.html`): reads each provider's declared brand
+/// tint from [`crate::provider_catalog`], falling back to neutral text alpha.
 pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
-    match icon_key {
-        Some("claude") => rgb(0xD97757),
-        Some("gemini") => rgb(0x4E86F5),
-        Some("built-in-agent" | "puppyone-agent") => {
-            if t.dark {
-                rgb(0xF29D4B)
-            } else {
-                rgb(0xE8862A)
-            }
+    if let Some(key) = icon_key
+        && let Some(spec) = crate::provider_catalog::lookup_provider(key)
+    {
+        let rgb_color = if t.dark {
+            spec.brand.minimap_rgb_dark.or(spec.brand.minimap_rgb_light)
+        } else {
+            spec.brand.minimap_rgb_light.or(spec.brand.minimap_rgb_dark)
+        };
+        if let Some(hex) = rgb_color {
+            return rgb(hex);
         }
-        Some("cursor") => rgb(0x6E78FF),
-        Some("opencode") => rgb(0x3DA672),
-        Some("pi") => rgb(0x9B6CE0),
-        Some("hermes") => rgb(0xC98A3D),
-        Some("workbuddy") => rgb(0x3B9BB8),
-        Some("codex") => alpha(t.text, 0.45),
-        _ => alpha(t.text, 0.22),
+        if let Some(text_alpha) = spec.brand.minimap_text_alpha {
+            return alpha(t.text, text_alpha);
+        }
     }
+    alpha(t.text, 0.22)
 }
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {
@@ -1366,8 +1367,16 @@ impl Theme {
         } else {
             mix(self.file.json, paper_bg, 0.06)
         };
-        let archive_fold = mix(self.text, archive_paper, if self.dark { 0.11 } else { 0.08 });
-        let archive_tooth = mix(self.text, archive_paper, if self.dark { 0.48 } else { 0.50 });
+        let archive_fold = mix(
+            self.text,
+            archive_paper,
+            if self.dark { 0.11 } else { 0.08 },
+        );
+        let archive_tooth = mix(
+            self.text,
+            archive_paper,
+            if self.dark { 0.48 } else { 0.50 },
+        );
 
         // Restrained monochrome-slate gallery mat & recessed photo well.
         let photo_well = if self.dark {
@@ -1375,9 +1384,21 @@ impl Theme {
         } else {
             mix(self.text, paper_bg, 0.075)
         };
-        let photo_shape_back = mix(self.brand_blue, photo_well, if self.dark { 0.20 } else { 0.16 });
-        let photo_shape_back = mix(self.text, photo_shape_back, if self.dark { 0.18 } else { 0.22 });
-        let photo_shape_front = mix(self.text, photo_shape_back, if self.dark { 0.18 } else { 0.20 });
+        let photo_shape_back = mix(
+            self.brand_blue,
+            photo_well,
+            if self.dark { 0.20 } else { 0.16 },
+        );
+        let photo_shape_back = mix(
+            self.text,
+            photo_shape_back,
+            if self.dark { 0.18 } else { 0.22 },
+        );
+        let photo_shape_front = mix(
+            self.text,
+            photo_shape_back,
+            if self.dark { 0.18 } else { 0.20 },
+        );
         let photo_dot = mix(self.text, photo_well, if self.dark { 0.38 } else { 0.14 });
 
         // Flat matte charcoal cinema slate frame for video tiles.
@@ -1789,7 +1810,9 @@ mod unit_tests {
         let luminance = |c: Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         for dark in [false, true] {
             let t = Theme::new(dark);
-            for color in [0x5D7D9C, 0x8C71A8, 0x618F78, 0x9C7C57, 0x9C616E, 0x7A8C5C, 0x5C8A8A] {
+            for color in [
+                0x5D7D9C, 0x8C71A8, 0x618F78, 0x9C7C57, 0x9C616E, 0x7A8C5C, 0x5C8A8A,
+            ] {
                 let s = computer_banner_surface(color, t.canvas, t.text, dark);
                 let spread = s.bg.r.max(s.bg.g).max(s.bg.b) - s.bg.r.min(s.bg.g).min(s.bg.b);
                 assert!(

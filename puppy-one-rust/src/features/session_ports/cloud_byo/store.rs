@@ -112,8 +112,8 @@ impl ByoSessionRecord {
             title: title
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| cli_label(cli))
-                .to_owned(),
+                .map(str::to_owned)
+                .unwrap_or_else(|| cli_label(cli)),
             created_at: now.clone(),
             updated_at: now,
             updated_at_ms: now_ms,
@@ -320,9 +320,7 @@ impl ByoSessionSummary {
             created_at: wire.created_at,
             updated_at: wire.updated_at,
             updated_at_ms: wire.updated_at_ms,
-            provider_session_id: wire
-                .provider_session_id
-                .filter(|s| !s.trim().is_empty()),
+            provider_session_id: wire.provider_session_id.filter(|s| !s.trim().is_empty()),
             terminal_state: wire.terminal_state.unwrap_or_else(|| "idle".into()),
         })
     }
@@ -597,7 +595,9 @@ pub fn merge_remote_summaries(
 
         if !deleted.is_empty() {
             let before = index.sessions.len();
-            index.sessions.retain(|s| !deleted.contains(s.session_id.as_str()));
+            index
+                .sessions
+                .retain(|s| !deleted.contains(s.session_id.as_str()));
             if index.sessions.len() != before {
                 changed = true;
             }
@@ -607,9 +607,7 @@ pub fn merge_remote_summaries(
         }
 
         for remote in remote_summaries {
-            if remote.session_id.trim().is_empty()
-                || deleted.contains(remote.session_id.as_str())
-            {
+            if remote.session_id.trim().is_empty() || deleted.contains(remote.session_id.as_str()) {
                 continue;
             }
             if let Some(local) = index

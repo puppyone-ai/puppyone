@@ -1,121 +1,80 @@
 //! Port of `AgentBrandMark`: official local product assets shared by the
 //! launcher, workbench tabs and the empty state.
+//!
+//! Reads every mark's assets, optical scales, backing surface, and monochrome
+//! SVGs strictly from [`crate::provider_catalog::ProviderSpec`].
+use crate::provider_catalog::{ProviderId, ProviderSpec, lookup_provider};
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
-/// The Agent product a mark draws (`AgentLauncherIcon`'s `iconKey`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentMark {
-    PuppyOne,
-    Codex,
-    Claude,
-    Cursor,
-    Hermes,
-    OpenCode,
-    Pi,
-    WorkBuddy,
-    Copilot,
-}
-/// GitHub Copilot's single-colour mark, drawn in the surrounding colour.
-const COPILOT_MARK: &str = "agents/github-copilot.svg";
+
+/// Thin handle identifying an Agent product's visual mark via its canonical
+/// [`ProviderId`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AgentMark(ProviderId);
+
 impl AgentMark {
-    /// The mark an `iconKey` names (`agentBrandCatalog`).
+    /// The mark an `iconKey`, canonical ID, or legacy alias names.
     pub fn from_icon_key(key: &str) -> Option<Self> {
-        Some(match key {
-            "built-in-agent" | "puppyone-agent" => Self::PuppyOne,
-            "codex" => Self::Codex,
-            "claude" => Self::Claude,
-            "cursor" => Self::Cursor,
-            "opencode" => Self::OpenCode,
-            "pi" => Self::Pi,
-            "hermes" => Self::Hermes,
-            "workbuddy" => Self::WorkBuddy,
-            "github-copilot" | "copilot" => Self::Copilot,
-            _ => return None,
-        })
+        lookup_provider(key).map(|spec| Self(spec.id))
+    }
+
+    /// Resolves a mark from a [`ProviderId`].
+    pub fn from_provider_id(id: &ProviderId) -> Option<Self> {
+        Self::from_icon_key(id.as_str())
+    }
+
+    /// The canonical [`ProviderId`] backing this mark.
+    pub fn provider_id(&self) -> &ProviderId {
+        &self.0
+    }
+
+    fn spec(&self) -> Option<ProviderSpec> {
+        lookup_provider(self.0.as_str())
     }
 }
-fn asset(runtime: AgentMark, dark: bool) -> &'static str {
-    match runtime {
-        AgentMark::PuppyOne => {
-            if dark {
-                "built-in-agent-dark.svg"
-            } else {
-                "built-in-agent.svg"
-            }
-        }
-        AgentMark::Codex => {
-            if dark {
-                "codex-dark.png"
-            } else {
-                "codex-light.png"
-            }
-        }
-        AgentMark::Claude => "claude-code.svg",
-        AgentMark::Cursor => {
-            if dark {
-                "cursor-dark.svg"
-            } else {
-                "cursor.svg"
-            }
-        }
-        AgentMark::OpenCode => "opencode.svg",
-        AgentMark::Pi => {
-            if dark {
-                "pi-dark.svg"
-            } else {
-                "pi.svg"
-            }
-        }
-        AgentMark::Hermes => "hermes.png",
-        AgentMark::WorkBuddy => "workbuddy.png",
-        AgentMark::Copilot => {
-            if dark {
-                "github-copilot-dark.svg"
-            } else {
-                "github-copilot.svg"
-            }
-        }
+
+fn asset_path(spec: &ProviderSpec, dark: bool) -> String {
+    let file = if dark {
+        spec.brand
+            .dark_asset
+            .as_deref()
+            .unwrap_or(spec.brand.light_asset.as_ref())
+    } else {
+        spec.brand.light_asset.as_ref()
+    };
+    if file.starts_with("agents/") {
+        file.to_owned()
+    } else {
+        format!("agents/{file}")
     }
 }
-/// The ChatGPT mark Codex uses (`agentBrandCatalog`), drawn as an alpha mask
-/// in the surrounding colour like `AgentMonochromeBrandImage`.
-const CHATGPT_MARK: &str = "agents/chatgpt-mark.svg";
+
 pub fn brand_image(runtime: AgentMark, dark: bool, size: f32) -> Img {
-    img(SharedString::from(format!(
-        "agents/{}",
-        asset(runtime, dark)
-    )))
-    .size(px(size))
-    .object_fit(ObjectFit::Contain)
+    let path = runtime
+        .spec()
+        .map(|spec| asset_path(&spec, dark))
+        .unwrap_or_default();
+    img(SharedString::from(path))
+        .size(px(size))
+        .object_fit(ObjectFit::Contain)
 }
+
 /// SVG mark path for monochrome presentation (`appearance="monochrome"`);
 /// raster marks have no monochrome form.
-pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<&'static str> {
-    if runtime == AgentMark::Codex {
-        return Some(CHATGPT_MARK);
+pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
+    let spec = runtime.spec()?;
+    if let Some(svg) = spec.brand.launcher_svg.as_deref() {
+        return Some(svg.to_owned());
     }
-    if runtime == AgentMark::Copilot {
-        return Some(COPILOT_MARK);
-    }
-    let path = asset(runtime, dark);
-    path.ends_with(".svg").then_some(match path {
-        "built-in-agent-dark.svg" => "agents/built-in-agent-dark.svg",
-        "built-in-agent.svg" => "agents/built-in-agent.svg",
-        "claude-code.svg" => "agents/claude-code.svg",
-        "cursor-dark.svg" => "agents/cursor-dark.svg",
-        "cursor.svg" => "agents/cursor.svg",
-        "opencode.svg" => "agents/opencode.svg",
-        "pi-dark.svg" => "agents/pi-dark.svg",
-        _ => "agents/pi.svg",
-    })
+    let path = asset_path(&spec, dark);
+    path.ends_with(".svg").then_some(path)
 }
 
 /// `AgentBrandMark appearance="monochrome"` inside `.desktop-agent-history-option`:
 /// a 14px slot (radius 3, `--desktop-agent-brand-mark-scale: 1`, overflow
-/// visible). ChatGPT/Codex, Claude, Cursor and Pi have single-colour marks in
-/// `color`; other brands keep their image at its `assetOpticalScale`, and
-/// OpenCode sits on `--po-canvas`.
+/// visible). Single-colour marks render as SVG in `color`; other brands keep
+/// their image at `optical_scale` (and optional canvas backing).
 pub fn monochrome_mark(
     runtime: AgentMark,
     dark: bool,
@@ -130,99 +89,90 @@ pub fn monochrome_mark(
         .items_center()
         .justify_center()
         .rounded(px(3.));
-    let mark = match runtime {
-        AgentMark::PuppyOne => Some("agents/built-in-agent.svg"),
-        AgentMark::Codex => Some(CHATGPT_MARK),
-        AgentMark::Claude => Some("agents/claude-code.svg"),
-        AgentMark::Cursor => Some("agents/cursor-monochrome.svg"),
-        AgentMark::Pi => Some("agents/pi-monochrome.svg"),
-        AgentMark::Copilot => Some(COPILOT_MARK),
-        _ => None,
+    let Some(spec) = runtime.spec() else {
+        return slot;
     };
-    if let Some(path) = mark {
+    if let Some(path) = spec.brand.monochrome_svg.as_deref() {
         return slot.child(
             svg()
-                .path(path)
+                .path(SharedString::from(path.to_owned()))
                 .size(px(size))
                 .flex_shrink_0()
                 .text_color(color),
         );
     }
-    let scale = match runtime {
-        AgentMark::Hermes => 0.82,
-        AgentMark::OpenCode => 1.3,
-        _ => 1.,
+    let scale = if spec.brand.monochrome_on_canvas || spec.brand.tile_full_bleed {
+        spec.brand.optical_scale
+    } else {
+        1.
     };
-    slot.when(runtime == AgentMark::OpenCode, |d| d.bg(canvas))
+    slot.when(spec.brand.monochrome_on_canvas, |d| d.bg(canvas))
         .child(
             brand_image(runtime, dark, size * scale)
                 .grayscale(true)
                 .flex_shrink_0(),
         )
 }
-/// What `AgentLauncherIcon` draws: an Agent brand or the shell. (Native chats
-/// always know their runtime, so the product's chat fallback glyph is unused.)
-#[derive(Clone, Copy, Debug, PartialEq)]
+
+/// What `AgentLauncherIcon` draws: an Agent brand or the shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherIdentity {
     Brand(AgentMark),
     Shell,
 }
+
 impl LauncherIdentity {
     /// The brand `icon_key` names, or the shell's glyph for none.
     pub fn brand(icon_key: &str) -> Self {
         AgentMark::from_icon_key(icon_key).map_or(Self::Shell, Self::Brand)
     }
 }
+
 /// `AgentLauncherIcon` with `src/components/brand/agent-launcher-icon.css`:
 /// an 18px (14px compact) clipped slot in `--po-text-muted`, the brand's
-/// optical scale (`agentBrandCatalog` `assetOpticalScale`) and its resting
-/// opacity. Hover owners raise the opacity to 1.
+/// optical scale and its resting opacity. Hover owners raise the opacity to 1.
 pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, color: Rgba) -> Div {
     let size = if compact { 14. } else { 18. };
     let mut radius = if compact { 3. } else { 4. };
     let mut opacity = if compact { 0.78 } else { 0.72 };
     let mut backing = None;
     let inner: AnyElement = match identity {
-        LauncherIdentity::Brand(AgentMark::Codex) => {
-            radius = 4.;
-            opacity = 0.9;
-            svg()
-                .path(CHATGPT_MARK)
-                .size(px(size))
-                .text_color(color)
-                .into_any_element()
-        }
-        LauncherIdentity::Brand(AgentMark::Copilot) => {
-            opacity = 0.9;
-            svg()
-                .path(COPILOT_MARK)
-                .size(px(size * 0.92))
-                .text_color(color)
-                .into_any_element()
-        }
-        LauncherIdentity::Brand(runtime) => {
-            let scale = match runtime {
-                AgentMark::Claude | AgentMark::Cursor => 0.84,
-                AgentMark::Hermes if compact => 0.94,
-                AgentMark::Hermes => 0.82,
-                AgentMark::OpenCode => 1.3,
-                AgentMark::Pi => 1.28,
-                _ => 1.,
-            };
-            match runtime {
-                AgentMark::Pi => radius = 3.,
-                AgentMark::Hermes => radius = 4.,
-                AgentMark::OpenCode => backing = Some(crate::theme::opencode_mark_surface()),
-                AgentMark::PuppyOne => {
-                    radius = 5.;
-                    opacity = 1.;
+        LauncherIdentity::Brand(runtime) => match runtime.spec() {
+            Some(spec) => {
+                if let Some(r) = spec.brand.launcher_radius {
+                    radius = r;
                 }
-                _ => {}
+                if let Some(op) = spec.brand.launcher_opacity {
+                    opacity = op;
+                }
+                if let Some(hex) = spec.brand.backing_rgb {
+                    backing = Some(gpui::rgb(hex));
+                }
+                if let Some(svg_file) = spec.brand.launcher_svg.as_deref() {
+                    svg()
+                        .path(SharedString::from(svg_file.to_owned()))
+                        .size(px(size * spec.brand.launcher_svg_scale))
+                        .text_color(color)
+                        .into_any_element()
+                } else {
+                    let scale = if compact {
+                        spec.brand
+                            .compact_optical_scale
+                            .unwrap_or(spec.brand.optical_scale)
+                    } else {
+                        spec.brand.optical_scale
+                    };
+                    brand_image(runtime, dark, size * scale)
+                        .flex_shrink_0()
+                        .into_any_element()
+                }
             }
-            brand_image(runtime, dark, size * scale)
-                .flex_shrink_0()
-                .into_any_element()
-        }
+            None => Icon::new("bot")
+                .with_size(px(if compact { 14. } else { 16. }))
+                .stroke(1.6)
+                .color(color)
+                .into_any_element(),
+        },
         LauncherIdentity::Shell => Icon::new("square-terminal")
             .with_size(px(if compact { 14. } else { 16. }))
             .stroke(1.6)
@@ -244,8 +194,7 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
 
 /// The brand glyph on a list row's tile at `glyph` (the open marks' size:
 /// 14 on the Puppy Two sidebar's 18px tile, 7 in a quarter of it): every
-/// brand at one optical size, the dense ChatGPT knot a step under the open
-/// marks so it does not outweigh them.
+/// brand at one optical size.
 pub fn tile_glyph_at(
     identity: LauncherIdentity,
     glyph: f32,
@@ -253,43 +202,44 @@ pub fn tile_glyph_at(
     color: Rgba,
 ) -> AnyElement {
     match identity {
-        LauncherIdentity::Brand(AgentMark::Codex) => svg()
-            .path(CHATGPT_MARK)
-            .size(px(glyph * 11. / 12.))
-            .flex_shrink_0()
-            .text_color(color)
-            .into_any_element(),
-        LauncherIdentity::Brand(AgentMark::Copilot) => svg()
-            .path(COPILOT_MARK)
-            .size(px(glyph))
-            .flex_shrink_0()
-            .text_color(color)
-            .into_any_element(),
-        LauncherIdentity::Brand(AgentMark::OpenCode) => div()
-            .size(px(glyph))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .rounded(px(glyph / 4.))
-            .bg(crate::theme::opencode_mark_surface())
-            .child(brand_image(AgentMark::OpenCode, dark, glyph * 1.3))
-            .into_any_element(),
-        LauncherIdentity::Brand(runtime) => {
-            // Each image's own padding, as `launcher_icon` scales it against
-            // Claude's.
-            let scale = match runtime {
-                AgentMark::Claude | AgentMark::Cursor => 1.,
-                AgentMark::Hermes => 0.98,
-                AgentMark::Pi => 1.52,
-                _ => 1.19,
-            };
-            brand_image(runtime, dark, glyph * scale)
-                .flex_shrink_0()
-                .opacity(0.85)
-                .into_any_element()
-        }
+        LauncherIdentity::Brand(runtime) => match runtime.spec() {
+            Some(spec) => {
+                if let Some(svg_file) = spec.brand.launcher_svg.as_deref() {
+                    return svg()
+                        .path(SharedString::from(svg_file.to_owned()))
+                        .size(px(glyph * spec.brand.tile_svg_scale))
+                        .flex_shrink_0()
+                        .text_color(color)
+                        .into_any_element();
+                }
+                if let Some(hex) = spec.brand.backing_rgb {
+                    return div()
+                        .size(px(glyph))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .rounded(px(glyph / 4.))
+                        .bg(gpui::rgb(hex))
+                        .child(brand_image(
+                            runtime,
+                            dark,
+                            glyph * spec.brand.tile_optical_scale,
+                        ))
+                        .into_any_element();
+                }
+                brand_image(runtime, dark, glyph * spec.brand.tile_optical_scale)
+                    .flex_shrink_0()
+                    .opacity(0.85)
+                    .into_any_element()
+            }
+            None => Icon::new("bot")
+                .with_size(px(glyph))
+                .stroke(if glyph < 12. { 2. } else { 1.6 })
+                .color(color)
+                .into_any_element(),
+        },
         // The shell's glyph is a framed square: at the open marks' size it
         // reads as large as they do.
         LauncherIdentity::Shell => Icon::new("square-terminal")

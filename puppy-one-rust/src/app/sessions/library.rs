@@ -647,7 +647,7 @@ impl Library {
             session.title = title.clone();
             session.updated_at_ms = remote_updated;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PuppyOne,
+                runtime: Runtime::PuppyOne.to_provider_id(),
                 thread: Some(remote.id.clone()),
                 title,
                 runtime_id: Some("cloud-pi".into()),
@@ -725,7 +725,7 @@ impl Library {
             session.title = title.clone();
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PuppyOne,
+                runtime: Runtime::PuppyOne.to_provider_id(),
                 thread: Some(remote.session_id.clone()),
                 title,
                 runtime_id: Some("remote-host".into()),
@@ -799,7 +799,7 @@ impl Library {
             session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PuppyOne,
+                runtime: Runtime::PuppyOne.to_provider_id(),
                 thread: Some(info.session_id.clone()),
                 title: String::new(),
                 runtime_id: Some("puppyone-agent".into()),
@@ -831,7 +831,7 @@ impl Library {
             .retain(|e| !(e.project_id == project_id && e.thread_id == session_id));
         let mut session = Session::cloud_draft(project_id);
         session.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::PuppyOne,
+            runtime: Runtime::PuppyOne.to_provider_id(),
             thread: Some(session_id.to_owned()),
             title: String::new(),
             runtime_id: Some("cloud-pi".into()),
@@ -859,7 +859,7 @@ impl Library {
                 continue;
             }
             let title = summary.title.trim();
-            let runtime = crate::features::cloud::cli_runtime(summary.cli);
+            let runtime = crate::features::cloud::cli_runtime(summary.cli).to_provider_id();
             let updated_ms = (summary.updated_at_ms > 0).then_some(summary.updated_at_ms);
             // 1. Update existing session in place without disturbing Card/Space order.
             if let Some(existing) = self
@@ -887,7 +887,7 @@ impl Library {
                     }) = &mut existing.saved
                     {
                         *saved_title = title.to_owned();
-                        *saved_runtime = runtime;
+                        *saved_runtime = runtime.clone();
                         *saved_runtime_id = Some(summary.runtime_id.clone());
                     }
                     changed = true;
@@ -1344,7 +1344,7 @@ mod unit_tests {
         let mut c = Session::draft(None);
         c.title = title.into();
         c.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Codex,
+            runtime: Runtime::Codex.to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
@@ -1849,7 +1849,7 @@ mod unit_tests {
         assert_eq!(
             session.saved,
             Some(RetainedItem::Chat {
-                runtime: Runtime::Codex,
+                runtime: Runtime::Codex.to_provider_id(),
                 thread: Some("byo-session-abc".into()),
                 title: "你能操纵电脑吗?".into(),
                 runtime_id: Some("cloud-byo-codex".into()),
@@ -1887,7 +1887,7 @@ mod unit_tests {
         assert_eq!(
             reloaded_byo.saved,
             Some(RetainedItem::Chat {
-                runtime: Runtime::Codex,
+                runtime: Runtime::Codex.to_provider_id(),
                 thread: Some("byo-session-abc".into()),
                 title: "你能操纵电脑吗?".into(),
                 runtime_id: Some("cloud-byo-codex".into()),
@@ -1917,7 +1917,7 @@ mod unit_tests {
         let mut s1 = Session::draft(None);
         s1.title = "再换一个稍微大点的题".into();
         s1.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Claude,
+            runtime: Runtime::Claude.to_provider_id(),
             thread: Some("48738ca3".into()),
             title: "再换一个稍微大点的题".into(),
             runtime_id: Some("claude".into()),
@@ -1925,7 +1925,7 @@ mod unit_tests {
         let mut s2 = Session::draft(None);
         s2.title = "再换一个稍微大点的题".into();
         s2.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Claude,
+            runtime: Runtime::Claude.to_provider_id(),
             thread: Some("48738ca3".into()),
             title: "再换一个稍微大点的题".into(),
             runtime_id: Some("claude".into()),
@@ -1933,7 +1933,7 @@ mod unit_tests {
         let mut s3 = Session::draft(None);
         s3.title = "质因数分解".into();
         s3.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Codex,
+            runtime: Runtime::Codex.to_provider_id(),
             thread: Some("dfe2f495".into()),
             title: "质因数分解".into(),
             runtime_id: Some("codex".into()),

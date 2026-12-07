@@ -166,9 +166,22 @@ fn visible_installations_hide_byo_when_server_reports_unsupported() {
     let mut store = PersonalAgentStore::default();
     let default_list = cloud_visible_installations(&store, "proj-1");
     assert_eq!(default_list[0].id, hosted_installation().id);
-    assert!(default_list.iter().any(|i| i.id == "cloud-byo-codex"));
-    assert!(default_list.iter().any(|i| i.id == "cloud-byo-claude"));
-    assert!(default_list.iter().any(|i| i.id == "cloud-byo-copilot"));
+    assert!(default_list.iter().any(|i| i.id == "codex"));
+    assert!(default_list.iter().any(|i| i.id == "claude"));
+    assert!(default_list.iter().any(|i| i.id == "github-copilot"));
+    // Legacy `cloud-byo-*` aliases still resolve cleanly.
+    assert_eq!(
+        cloud_byo_agent_from_installation_id("cloud-byo-codex"),
+        Some(CliAgentId::Codex)
+    );
+    assert_eq!(
+        cloud_byo_agent_from_installation_id("cloud-byo-claude"),
+        Some(CliAgentId::Claude)
+    );
+    assert_eq!(
+        cloud_byo_agent_from_installation_id("cloud-byo-copilot"),
+        Some(CliAgentId::Copilot)
+    );
 
     store.projects.insert(
         "proj-1".into(),
@@ -196,7 +209,7 @@ fn visible_installations_follow_what_the_computer_offers_after_it_answers() {
         .iter()
         .map(|i| i.id)
         .collect();
-    assert_eq!(ids, vec![hosted_installation().id, "cloud-byo-codex"]);
+    assert_eq!(ids, vec![hosted_installation().id, "codex"]);
 
     // The chosen CLI stays listed so its status row can explain itself.
     store.projects.get_mut("proj-old").unwrap().selected_agent = Some(CliAgentId::Copilot);
@@ -204,7 +217,7 @@ fn visible_installations_follow_what_the_computer_offers_after_it_answers() {
         .iter()
         .map(|i| i.id)
         .collect();
-    assert!(ids.contains(&"cloud-byo-copilot"));
+    assert!(ids.contains(&"github-copilot"));
     assert_eq!(
         cloud_cli_readiness(store.project("proj-old").unwrap(), CliAgentId::Copilot),
         CloudCliReadiness::NotOffered
@@ -223,7 +236,7 @@ fn trigger_summary_names_the_agent_when_logged_out_and_the_model_when_logged_in(
     store.projects.insert("proj-1".into(), project);
 
     let (icon, label, hint) = cloud_trigger_summary(&store, "proj-1");
-    assert_eq!(icon, Some("codex"));
+    assert_eq!(icon.as_deref(), Some("codex"));
     assert_eq!(label, "Codex");
     // What it waits on is the status row's job, not the trigger's.
     assert_eq!(hint, None);
@@ -234,7 +247,7 @@ fn trigger_summary_names_the_agent_when_logged_out_and_the_model_when_logged_in(
         .unwrap()
         .apply_discovered_agents(vec![sample_codex(true)]);
     let (icon, label, effort) = cloud_trigger_summary(&store, "proj-1");
-    assert_eq!(icon, Some("codex"));
+    assert_eq!(icon.as_deref(), Some("codex"));
     assert_eq!(label, "GPT-5.4");
     assert!(effort.is_some());
 }

@@ -4,3 +4,4 @@
 //! downloads the pinned CLI and keeps its sign-in in `~/.copilot`, and
 //! [`crate::agent::runtimes::remote_byo_runner`] drives it through `execd`.
 pub mod copilot_acp_adapter;
+pub mod spec;

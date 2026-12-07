@@ -54,7 +54,7 @@ pub(super) fn face(name: &str, avatar: Option<&str>, size: f32, t: Theme) -> Div
         .overflow_hidden()
         .bg(ground)
         .child(match agent_brand(name, avatar) {
-            Some(brand) => agent_brands::image(brand, t.dark, size * 0.6).into_any_element(),
+            Some(brand) => agent_brands::image(&brand, t.dark, size * 0.6).into_any_element(),
             None => img(agent_creature::image(name, true, ground))
                 .size(px(size))
                 .into_any_element(),

@@ -116,36 +116,37 @@ pub fn cloud_cli_readiness(project: &ProjectPersonalAgent, cli: CliAgentId) -> C
     }
 }
 
-/// The account the person signs in with (`登录 ChatGPT`).
-pub const fn cli_account_name(cli: CliAgentId) -> &'static str {
-    match cli {
-        CliAgentId::Codex => "ChatGPT",
-        CliAgentId::Claude => "Claude",
-        CliAgentId::Copilot => "GitHub",
-    }
+/// The account the person signs in with (`登录 ChatGPT`), read from [`provider_catalog`].
+pub fn cli_account_name(cli: CliAgentId) -> String {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
+        .and_then(|spec| spec.cloud.map(|c| c.account_name.into_owned()))
+        .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
-/// The subscription a turn is billed to (`用你的 ChatGPT 订阅`).
-pub const fn cli_plan_name(cli: CliAgentId) -> &'static str {
-    match cli {
-        CliAgentId::Codex => "ChatGPT",
-        CliAgentId::Claude => "Claude",
-        CliAgentId::Copilot => "GitHub Copilot",
-    }
+/// The subscription a turn is billed to (`用你的 ChatGPT 订阅`), read from [`provider_catalog`].
+pub fn cli_plan_name(cli: CliAgentId) -> String {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
+        .and_then(|spec| spec.cloud.map(|c| c.plan_name.into_owned()))
+        .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
 /// The sign-in that needs the least from the person: a device code when the
-/// CLI offers one (Codex, Copilot), else the browser round trip (Claude).
+/// CLI offers one, else the browser round trip.
 pub fn preferred_auth_method(
     cli: CliAgentId,
     discovered: Option<&DiscoveredCloudCliAgent>,
 ) -> CloudCliAuthMethod {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let default_device_code =
+        crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
+            .and_then(|spec| spec.cloud)
+            .is_some_and(|c| c.prefers_device_code);
     match discovered.filter(|d| !d.auth_methods.is_empty()) {
         Some(agent) if agent.supports_device_code() => CloudCliAuthMethod::DeviceCode,
         Some(_) => CloudCliAuthMethod::Loopback,
-        None if matches!(cli, CliAgentId::Codex | CliAgentId::Copilot) => {
-            CloudCliAuthMethod::DeviceCode
-        }
+        None if default_device_code => CloudCliAuthMethod::DeviceCode,
         None => CloudCliAuthMethod::Loopback,
     }
 }

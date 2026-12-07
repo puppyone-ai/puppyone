@@ -11,7 +11,6 @@
 //! reports what was dropped where.
 use super::header::window_drag_area;
 use super::*;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::component::Sizable as _;
@@ -154,19 +153,22 @@ impl AgentBench {
             Some(Content::Item { item, .. }) => {
                 let snapshot = item.snapshot(cx);
                 let icon = snapshot.icon_key.or_else(|| match item.retained(cx) {
-                    RetainedItem::Terminal { runtime, .. } => {
-                        Some(runtime.map_or(SHELL_MARK, Runtime::icon_key).to_owned())
-                    }
+                    retained @ RetainedItem::Terminal { .. } => Some(
+                        retained
+                            .provider_icon_key()
+                            .unwrap_or_else(|| SHELL_MARK.to_owned()),
+                    ),
                     _ => None,
                 });
                 (icon, snapshot.title.into())
             }
             Some(Content::Retained(item)) => {
                 let icon = match item {
-                    RetainedItem::Chat { runtime, .. } => Some(runtime.icon_key().to_owned()),
-                    RetainedItem::Terminal { runtime, .. } => {
-                        Some(runtime.map_or(SHELL_MARK, |r| r.icon_key()).to_owned())
-                    }
+                    RetainedItem::Chat { .. } => item.provider_icon_key(),
+                    RetainedItem::Terminal { .. } => Some(
+                        item.provider_icon_key()
+                            .unwrap_or_else(|| SHELL_MARK.to_owned()),
+                    ),
                     RetainedItem::Launcher => None,
                 };
                 (icon, item.title().into())
@@ -245,7 +247,10 @@ impl AgentBench {
             let is_terminal = matches!(
                 content,
                 Some(Content::Item { item, .. }) if item.kind() == ItemKind::Terminal
-            ) || matches!(content, Some(Content::Retained(RetainedItem::Terminal { .. })));
+            ) || matches!(
+                content,
+                Some(Content::Retained(RetainedItem::Terminal { .. }))
+            );
             let action_color = if active || panes <= 1 {
                 theme::alpha(t.subtle, 0.72)
             } else {
@@ -407,20 +412,17 @@ impl AgentBench {
                 }
                 if panes > 1 {
                     has_pane_actions = true;
-                    pane_bar = pane_bar.child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap(px(1.))
-                            .child(pane_action(
+                    pane_bar =
+                        pane_bar.child(h_flex().flex_shrink_0().items_center().gap(px(1.)).child(
+                            pane_action(
                                 group,
                                 PaneAction::Close,
                                 AgentBenchEvent::Close(tab),
                                 None,
                                 action_color,
                                 cx,
-                            )),
-                    );
+                            ),
+                        ));
                 }
             } else {
                 // Quiet persistent controls, right to left: close the pane,

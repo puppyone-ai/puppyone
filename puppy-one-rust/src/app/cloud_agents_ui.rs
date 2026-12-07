@@ -74,10 +74,8 @@ pub(super) struct Look {
 
 /// The brand the Agent chose, else the one its name names; none for an
 /// Agent that chose "other", which is drawn as its own creature.
-pub(super) fn agent_brand(
-    name: &str,
-    avatar: Option<&str>,
-) -> Option<&'static agent_brands::Brand> {
+pub(super) fn agent_brand(name: &str, avatar: Option<&str>) -> Option<agent_brands::Brand> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     if avatar == Some("other") {
         None
     } else {
@@ -101,7 +99,7 @@ pub(super) fn agent_mark(name: &str, avatar: Option<&str>, look: Look, t: Theme)
         header,
     } = look;
     let ink = if active || waiting { t.text } else { t.muted };
-    let drawing: AnyElement = match brand {
+    let drawing: AnyElement = match brand.as_ref() {
         None => {
             let scale = if waiting { 0.68 } else { 1. };
             img(agent_creature::image(name, active, ground))
@@ -123,7 +121,7 @@ pub(super) fn agent_mark(name: &str, avatar: Option<&str>, look: Look, t: Theme)
         }
         Some(brand) => match agent_brands::monochrome(brand) {
             Some(path) => svg()
-                .path(path)
+                .path(SharedString::from(path.to_owned()))
                 .size(px(size * 0.56))
                 .text_color(ink)
                 .when(!active && header, |s| s.opacity(0.7))
@@ -136,7 +134,7 @@ pub(super) fn agent_mark(name: &str, avatar: Option<&str>, look: Look, t: Theme)
         },
     };
     let creature = brand.is_none();
-    let tile = brand.is_some_and(agent_brands::tile);
+    let tile = brand.as_ref().is_some_and(agent_brands::tile);
     let fill = if waiting || creature || tile {
         None
     } else if active {
@@ -222,13 +220,13 @@ pub(in crate::app) fn compact_agent_face(
             .rounded(px(radius))
             .flex_none()
             .into_any_element(),
-        Some(brand) => match agent_brands::monochrome(brand) {
+        Some(brand) => match agent_brands::monochrome(&brand) {
             Some(path) => svg()
-                .path(path)
+                .path(SharedString::from(path.to_owned()))
                 .size(px(size))
                 .text_color(t.text)
                 .into_any_element(),
-            None => agent_brands::artwork(brand, t.dark, size)
+            None => agent_brands::artwork(&brand, t.dark, size)
                 .rounded(px(radius))
                 .into_any_element(),
         },
@@ -454,7 +452,7 @@ fn header_agent_tile(
         t.panel_raised
     };
     let edge = theme::alpha(t.text, if quiet { 0.08 } else { 0.12 });
-    match brand {
+    match brand.as_ref() {
         Some(brand) if agent_brands::tile(brand) => tile
             .child(
                 agent_brands::artwork(brand, t.dark, HEADER_TILE)
@@ -472,7 +470,7 @@ fn header_agent_tile(
         Some(brand) => {
             let mark: AnyElement = match agent_brands::monochrome(brand) {
                 Some(path) => svg()
-                    .path(path)
+                    .path(SharedString::from(path.to_owned()))
                     .size(px(12.))
                     .text_color(if quiet { t.muted } else { t.text })
                     .into_any_element(),
@@ -1861,14 +1859,18 @@ mod unit_tests {
     /// a brand it is its own creature, never a letter of its name.
     #[test]
     fn an_agent_shows_the_brand_it_chose_else_its_names_else_a_creature() {
-        let brand = |name: &str, avatar: Option<&str>| agent_brand(name, avatar).map(|b| b.id);
-        assert_eq!(brand("Grok Bot", None), Some("grok-bot"));
+        let brand =
+            |name: &str, avatar: Option<&str>| agent_brand(name, avatar).map(|b| b.id.into_owned());
+        assert_eq!(brand("Grok Bot", None).as_deref(), Some("grok-bot"));
         assert_eq!(brand("Research helper", None), None);
         assert_eq!(brand("秘书小陈", None), None);
-        assert_eq!(brand("薄肌孙教练", Some("grok-bot")), Some("grok-bot"));
+        assert_eq!(
+            brand("薄肌孙教练", Some("grok-bot")).as_deref(),
+            Some("grok-bot")
+        );
         assert_eq!(brand("Claude helper", Some("other")), None);
         assert_eq!(
-            brand("Codex", Some("a-picture-this-build-does-not-know")),
+            brand("Codex", Some("a-picture-this-build-does-not-know")).as_deref(),
             Some("codex")
         );
     }

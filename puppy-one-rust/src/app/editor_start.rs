@@ -30,7 +30,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StartAgent {
     pub runtime_id: String,
-    pub icon_key: &'static str,
+    pub icon_key: String,
     pub label: String,
 }
 
@@ -51,7 +51,7 @@ pub(super) struct StartContext {
 /// apps this Cloud offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct StartHandoff {
-    pub agents: Vec<&'static str>,
+    pub agents: Vec<String>,
     pub yours: bool,
     pub platforms: Vec<Platform>,
 }
@@ -345,7 +345,7 @@ impl EditorArea {
                 .enumerate()
                 .map(|(i, agent)| {
                     let runtime_id = agent.runtime_id.clone();
-                    let mark: AnyElement = match AgentMark::from_icon_key(agent.icon_key) {
+                    let mark: AnyElement = match AgentMark::from_icon_key(&agent.icon_key) {
                         Some(mark) => brand_image(mark, t.dark, 16.)
                             .rounded(px(4.))
                             .into_any_element(),

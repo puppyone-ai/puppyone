@@ -125,7 +125,7 @@ pub async fn discover_claude_runtime(
     let tmpdir = options.tmpdir.clone().unwrap_or_else(std::env::temp_dir);
     let probe_directory: Rc<RefCell<Option<PathBuf>>> = Rc::default();
     let mut discovery = DiscoverExecutableOptions::new(
-        "Claude Code",
+        super::spec::DISPLAY_NAME,
         Rc::new(|value: &str| parse_claude_version(value)),
     );
     discovery.installation_id = Some("claude".into());

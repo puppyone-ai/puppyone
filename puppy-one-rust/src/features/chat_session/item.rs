@@ -190,7 +190,7 @@ impl AgentBenchItem for UnifiedChatItem {
         let (runtime_id, runtime, thread, title) = self.conversation.read(cx).retained_info();
         RetainedItem::Chat {
             runtime_id,
-            runtime,
+            runtime: runtime.to_provider_id(),
             thread,
             title,
         }

@@ -1,25 +1,93 @@
-//! Canonical Agent Provider catalog — single source of truth across Local
-//! (`po-agent`), Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and Cloud
-//! Personal BYO (`execd`).
+//! Canonical Agent Provider contract types and runtime-populated registry.
+//!
+//! Layer L0 (`po-contracts`): defines only product-agnostic types (`ProviderId`,
+//! `ProviderSpec`, capabilities, branding metadata, CLI version range) and the
+//! process registry API. Concrete product specifications live strictly in each
+//! product's own folder under `src/agent/runtimes/<product>/` and are registered
+//! by the composition root.
 //!
 //! Enforces two orthogonal axes:
 //! - **Execution Host (Where)**: Local / RemoteHost / Cloud
 //! - **Agent Provider (Who & Billing)**:
-//!   - [`ProviderBillingMode::ManagedBilled`]: PuppyOne's Built-in Agent
-//!     Provider (`puppyone-agent` / `cloud-pi`), billed through PuppyOne's
-//!     compute/model-connections layer regardless of whether it runs locally,
-//!     remotely, or in the cloud.
-//!   - [`ProviderBillingMode::BringOwn`]: Third-party CLI providers (Codex,
-//!     Claude Code, GitHub Copilot, OpenCode, Pi, Cursor, Hermes, WorkBuddy), using the user's
-//!     own credentials/billing regardless of host.
+//!   - [`ProviderBillingMode::ManagedBilled`]: Built-in provider billed through
+//!     PuppyOne's compute/model-connections layer across every host.
+//!   - [`ProviderBillingMode::BringOwn`]: Third-party providers using the user's
+//!     own credentials/billing across every host.
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::{OnceLock, RwLock};
+
+/// Canonical string identifier for one Agent product (e.g. `"codex"`, `"claude"`).
+///
+/// Execution location (local / remote / cloud) is a separate parameter and is
+/// never encoded into `ProviderId`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProviderId(pub String);
+
+impl ProviderId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.trim().is_empty()
+    }
+}
+
+impl From<&str> for ProviderId {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<String> for ProviderId {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<str> for ProviderId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProviderId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for ProviderId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for ProviderId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<String> for ProviderId {
+    fn eq(&self, other: &String) -> bool {
+        self.0 == *other
+    }
+}
 
 /// Whether an Agent Provider is billed through PuppyOne's Built-in compute
 /// system or uses the user's own third-party credentials.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderBillingMode {
-    /// PuppyOne Built-in Agent Provider — billed across Local, Remote, and Cloud.
+    /// Managed Built-in Agent Provider — billed across Local, Remote, and Cloud.
     ManagedBilled,
     /// Third-party BYO Provider — never billed by PuppyOne regardless of host.
     #[default]
@@ -32,179 +100,411 @@ impl ProviderBillingMode {
     }
 }
 
-/// Static authoritative metadata for one product Agent Provider.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CanonicalProvider {
-    pub canonical_id: &'static str,
-    pub display_name: &'static str,
-    pub icon_key: &'static str,
-    pub billing: ProviderBillingMode,
-    pub cloud_byo_id: Option<&'static str>,
-    pub aliases: &'static [&'static str],
+/// Product-level capability flags declared in a [`ProviderSpec`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCapabilities {
+    pub chat: bool,
+    pub terminal: bool,
+    pub hook: bool,
+    pub local_install: bool,
+    pub cloud: bool,
+    pub history_import: bool,
 }
 
-/// All product Agent Providers recognized by PuppyOne across every host.
-pub const CANONICAL_PROVIDERS: &[CanonicalProvider] = &[
-    CanonicalProvider {
-        canonical_id: "puppyone-agent",
-        display_name: "PuppyOne Agent",
-        icon_key: "puppyone-agent",
-        billing: ProviderBillingMode::ManagedBilled,
-        cloud_byo_id: None,
-        aliases: &["puppyone-agent", "cloud-pi", "built-in-agent", "puppyone"],
-    },
-    CanonicalProvider {
-        canonical_id: "codex",
-        display_name: "Codex",
-        icon_key: "codex",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: Some("cloud-byo-codex"),
-        aliases: &["codex", "cloud-byo-codex"],
-    },
-    CanonicalProvider {
-        canonical_id: "claude",
-        display_name: "Claude Code",
-        icon_key: "claude",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: Some("cloud-byo-claude"),
-        aliases: &["claude", "claude-code", "cloud-byo-claude"],
-    },
-    CanonicalProvider {
-        canonical_id: "opencode-native",
-        display_name: "OpenCode",
-        icon_key: "opencode",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: None,
-        aliases: &["opencode-native", "opencode"],
-    },
-    CanonicalProvider {
-        canonical_id: "pi",
-        display_name: "Pi",
-        icon_key: "pi",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: None,
-        aliases: &["pi"],
-    },
-    CanonicalProvider {
-        canonical_id: "github-copilot",
-        display_name: "GitHub Copilot",
-        icon_key: "github-copilot",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: Some("cloud-byo-copilot"),
-        aliases: &["github-copilot", "copilot", "cloud-byo-copilot"],
-    },
-    CanonicalProvider {
-        canonical_id: "cursor",
-        display_name: "Cursor",
-        icon_key: "cursor",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: None,
-        aliases: &["cursor", "cursor-cli"],
-    },
-    CanonicalProvider {
-        canonical_id: "hermes",
-        display_name: "Hermes",
-        icon_key: "hermes",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: None,
-        aliases: &["hermes"],
-    },
-    CanonicalProvider {
-        canonical_id: "workbuddy",
-        display_name: "WorkBuddy",
-        icon_key: "workbuddy",
-        billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: None,
-        aliases: &["workbuddy", "workbuddy-china", "workbuddy-international"],
-    },
-];
+/// Supported CLI version range verified against remote/cloud installations.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliVersionRange {
+    pub min_inclusive: Option<Cow<'static, str>>,
+    pub max_exclusive: Option<Cow<'static, str>>,
+}
 
-/// Resolves any runtime id, Cloud BYO installation id, or icon key to its
-/// canonical [`CanonicalProvider`] descriptor.
-pub fn lookup_provider(id_or_icon: &str) -> Option<&'static CanonicalProvider> {
-    let needle = id_or_icon.trim();
-    if needle.is_empty() {
-        return None;
+/// Visual branding metadata for one Agent product.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderBrandSpec {
+    /// Default asset filename under `assets/agents/` (light theme).
+    pub light_asset: Cow<'static, str>,
+    /// Optional dark-theme asset filename under `assets/agents/`.
+    pub dark_asset: Option<Cow<'static, str>>,
+    /// Optional brand-catalog light asset override (when distinct from workbench mark).
+    pub brand_light_asset: Option<Cow<'static, str>>,
+    /// Optional brand-catalog dark asset override.
+    pub brand_dark_asset: Option<Option<Cow<'static, str>>>,
+    /// Optional brand-catalog id override (when legacy UI keys differ from canonical ProviderId).
+    pub brand_id: Option<Cow<'static, str>>,
+    /// Single-colour SVG path (e.g. `"agents/mark.svg"`) for workbench monochrome marks.
+    pub monochrome_svg: Option<Cow<'static, str>>,
+    /// Optional single-colour SVG path for invite/connection monochrome brand cards.
+    pub brand_monochrome_svg: Option<Cow<'static, str>>,
+    /// Optional single-colour SVG path used in launcher/tile slots instead of raster.
+    pub launcher_svg: Option<Cow<'static, str>>,
+    /// Optical scale for `launcher_svg` in launcher slots.
+    pub launcher_svg_scale: f32,
+    /// Optical scale for `launcher_svg` in sidebar tile slots.
+    pub tile_svg_scale: f32,
+    /// Optical scale compensating for asset safety area in standard slots.
+    pub optical_scale: f32,
+    /// Optional optical scale override in compact launcher slots.
+    pub compact_optical_scale: Option<f32>,
+    /// Optical scale in sidebar tile slots.
+    pub tile_optical_scale: f32,
+    /// Optional corner radius override for launcher slots.
+    pub launcher_radius: Option<f32>,
+    /// Optional resting opacity override for launcher slots.
+    pub launcher_opacity: Option<f32>,
+    /// Optional solid RGB backing color behind the mark (e.g. `0x111418`).
+    pub backing_rgb: Option<u32>,
+    /// Whether monochrome raster fallback sits on `--po-canvas`.
+    pub monochrome_on_canvas: bool,
+    /// Whether square artwork fills a circular tile edge-to-edge.
+    pub tile_full_bleed: bool,
+    /// Brand tint RGB in light mode for sidebar split minimaps.
+    pub minimap_rgb_light: Option<u32>,
+    /// Brand tint RGB in dark mode for sidebar split minimaps.
+    pub minimap_rgb_dark: Option<u32>,
+    /// Neutral text-alpha tint for sidebar split minimaps (when no RGB tint is set).
+    pub minimap_text_alpha: Option<f32>,
+    /// Extra whole-word matching aliases for connection/invite brand recognition.
+    pub brand_aliases: Cow<'static, [Cow<'static, str>]>,
+    /// Optional brand-catalog display name override (defaults to `ProviderSpec::display_name`).
+    pub brand_display_name: Option<Cow<'static, str>>,
+    /// Sort priority in brand resolution lists (lower searches earlier).
+    pub brand_sort_order: u16,
+}
+
+impl Default for ProviderBrandSpec {
+    fn default() -> Self {
+        Self {
+            light_asset: Cow::Borrowed(""),
+            dark_asset: None,
+            brand_light_asset: None,
+            brand_dark_asset: None,
+            brand_id: None,
+            monochrome_svg: None,
+            brand_monochrome_svg: None,
+            launcher_svg: None,
+            launcher_svg_scale: 1.0,
+            tile_svg_scale: 1.0,
+            optical_scale: 1.0,
+            compact_optical_scale: None,
+            tile_optical_scale: 1.19,
+            launcher_radius: None,
+            launcher_opacity: None,
+            backing_rgb: None,
+            monochrome_on_canvas: false,
+            tile_full_bleed: false,
+            minimap_rgb_light: None,
+            minimap_rgb_dark: None,
+            minimap_text_alpha: None,
+            brand_aliases: Cow::Borrowed(&[]),
+            brand_display_name: None,
+            brand_sort_order: 100,
+        }
     }
-    CANONICAL_PROVIDERS.iter().find(|entry| {
-        entry.canonical_id.eq_ignore_ascii_case(needle)
-            || entry.icon_key.eq_ignore_ascii_case(needle)
-            || entry
-                .cloud_byo_id
-                .is_some_and(|id| id.eq_ignore_ascii_case(needle))
-            || entry
+}
+
+/// Optional chat launch variant for products that expose multiple regional or
+/// channel-specific runtime IDs under one canonical `ProviderId`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRecipeVariant {
+    pub runtime_id: Cow<'static, str>,
+    pub local_agent_id: Cow<'static, str>,
+    pub label: Cow<'static, str>,
+}
+
+/// Cloud Computer sign-in & presentation metadata for cloud-capable providers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudCliMeta {
+    pub account_name: Cow<'static, str>,
+    pub plan_name: Cow<'static, str>,
+    pub prefers_device_code: bool,
+    pub cloud_sort_order: u16,
+}
+
+/// Authoritative specification for one Agent product across the desktop app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderSpec {
+    pub id: ProviderId,
+    pub display_name: Cow<'static, str>,
+    pub icon_key: Cow<'static, str>,
+    pub billing: ProviderBillingMode,
+    pub aliases: Cow<'static, [Cow<'static, str>]>,
+    pub capabilities: ProviderCapabilities,
+    pub brand: ProviderBrandSpec,
+    pub cli_version_range: Option<CliVersionRange>,
+    pub chat_variants: Cow<'static, [ChatRecipeVariant]>,
+    pub cloud: Option<CloudCliMeta>,
+}
+
+impl ProviderSpec {
+    pub fn brand_id(&self) -> &str {
+        self.brand.brand_id.as_deref().unwrap_or(self.id.as_str())
+    }
+
+    pub fn brand_name(&self) -> &str {
+        self.brand
+            .brand_display_name
+            .as_deref()
+            .unwrap_or(self.display_name.as_ref())
+    }
+
+    pub fn brand_light_asset(&self) -> &str {
+        self.brand
+            .brand_light_asset
+            .as_deref()
+            .unwrap_or(self.brand.light_asset.as_ref())
+    }
+
+    pub fn brand_dark_asset(&self) -> Option<&str> {
+        match &self.brand.brand_dark_asset {
+            Some(override_dark) => override_dark.as_deref(),
+            None => self.brand.dark_asset.as_deref(),
+        }
+    }
+
+    pub fn matches_key(&self, needle: &str) -> bool {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return false;
+        }
+        self.id.as_str().eq_ignore_ascii_case(needle)
+            || self.icon_key.eq_ignore_ascii_case(needle)
+            || self
                 .aliases
                 .iter()
                 .any(|alias| alias.eq_ignore_ascii_case(needle))
-    })
+            || self.chat_variants.iter().any(|variant| {
+                variant.runtime_id.eq_ignore_ascii_case(needle)
+                    || variant.local_agent_id.eq_ignore_ascii_case(needle)
+            })
+    }
 }
 
-/// Returns the billing mode for `id_or_icon` (defaults to [`ProviderBillingMode::BringOwn`]
+/// Derived chat recipe entry returned by [`local_chat_recipes`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalChatRecipeEntry {
+    pub provider_id: ProviderId,
+    pub runtime_id: String,
+    pub local_agent_id: String,
+    pub label: String,
+    pub icon_key: String,
+}
+
+static PROVIDER_SPECS: RwLock<Vec<ProviderSpec>> = RwLock::new(Vec::new());
+static DEFAULT_PROVIDER_LOADER: OnceLock<fn() -> Vec<ProviderSpec>> = OnceLock::new();
+
+/// Installs the composition root's lazy default loader so callers in lower
+/// crates can read registered specs without depending on the provider layer.
+pub fn install_default_provider_loader(loader: fn() -> Vec<ProviderSpec>) {
+    let _ = DEFAULT_PROVIDER_LOADER.set(loader);
+}
+
+fn ensure_loaded() {
+    let empty = PROVIDER_SPECS
+        .read()
+        .map(|guard| guard.is_empty())
+        .unwrap_or(true);
+    if !empty {
+        return;
+    }
+    if let Some(loader) = DEFAULT_PROVIDER_LOADER.get() {
+        let specs = loader();
+        if let Ok(mut guard) = PROVIDER_SPECS.write()
+            && guard.is_empty()
+        {
+            *guard = specs;
+        }
+    }
+}
+
+/// Replaces the active provider specification table (called by the composition
+/// root or tests).
+pub fn register_providers(specs: Vec<ProviderSpec>) {
+    if let Ok(mut guard) = PROVIDER_SPECS.write() {
+        *guard = specs;
+    }
+}
+
+/// Appends or updates a single provider specification by canonical [`ProviderId`].
+pub fn register_provider(spec: ProviderSpec) {
+    ensure_loaded();
+    if let Ok(mut guard) = PROVIDER_SPECS.write() {
+        if let Some(existing) = guard.iter_mut().find(|entry| entry.id == spec.id) {
+            *existing = spec;
+        } else {
+            guard.push(spec);
+        }
+    }
+}
+
+/// Clears all registered provider specifications (intended for isolated tests).
+pub fn clear_providers() {
+    if let Ok(mut guard) = PROVIDER_SPECS.write() {
+        guard.clear();
+    }
+}
+
+/// Returns all registered provider specifications in registration order.
+pub fn all_providers() -> Vec<ProviderSpec> {
+    ensure_loaded();
+    PROVIDER_SPECS
+        .read()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+/// Resolves any canonical ID, icon key, chat variant ID, or legacy alias to its
+/// registered [`ProviderSpec`].
+pub fn lookup_provider(id_or_alias: &str) -> Option<ProviderSpec> {
+    let needle = id_or_alias.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    ensure_loaded();
+    PROVIDER_SPECS
+        .read()
+        .ok()?
+        .iter()
+        .find(|entry| entry.matches_key(needle))
+        .cloned()
+}
+
+/// Resolves any canonical ID or legacy alias to its canonical [`ProviderId`].
+pub fn resolve_provider_id(id_or_alias: &str) -> Option<ProviderId> {
+    lookup_provider(id_or_alias).map(|entry| entry.id)
+}
+
+/// Resolves a raw persisted ID or legacy enum name to its canonical [`ProviderId`],
+/// preserving the raw string intact when the provider is no longer registered.
+pub fn resolve_provider_id_or_keep(raw: &str) -> ProviderId {
+    resolve_provider_id(raw).unwrap_or_else(|| ProviderId::new(raw.trim()))
+}
+
+/// Whether `id_or_alias` belongs to a currently registered Agent provider.
+pub fn is_registered_provider(id_or_alias: &str) -> bool {
+    lookup_provider(id_or_alias).is_some()
+}
+
+/// Returns the billing mode for `id_or_alias` (defaults to [`ProviderBillingMode::BringOwn`]
 /// for unknown third-party providers).
-pub fn provider_billing_mode(id_or_icon: &str) -> ProviderBillingMode {
-    lookup_provider(id_or_icon)
+pub fn provider_billing_mode(id_or_alias: &str) -> ProviderBillingMode {
+    lookup_provider(id_or_alias)
         .map(|entry| entry.billing)
         .unwrap_or(ProviderBillingMode::BringOwn)
 }
 
-/// Whether `id_or_icon` is PuppyOne's own Managed-Billed Built-in Provider
+/// Whether `id_or_alias` is a Managed-Billed Built-in Provider
 /// (independent of Local, Remote Host, or Cloud execution).
-pub fn is_billed_provider(id_or_icon: &str) -> bool {
-    provider_billing_mode(id_or_icon).is_billed()
+pub fn is_billed_provider(id_or_alias: &str) -> bool {
+    provider_billing_mode(id_or_alias).is_billed()
 }
 
-/// Canonical brand-mark icon key for `id_or_icon`.
-pub fn canonical_icon_key(id_or_icon: &str) -> Option<&'static str> {
-    lookup_provider(id_or_icon).map(|entry| entry.icon_key)
+/// Canonical brand-mark icon key for `id_or_alias`.
+pub fn canonical_icon_key(id_or_alias: &str) -> Option<String> {
+    lookup_provider(id_or_alias).map(|entry| entry.icon_key.into_owned())
 }
 
-/// Canonical display name for `id_or_icon`.
-pub fn canonical_display_name(id_or_icon: &str) -> Option<&'static str> {
-    lookup_provider(id_or_icon).map(|entry| entry.display_name)
+/// Canonical display name for `id_or_alias`.
+pub fn canonical_display_name(id_or_alias: &str) -> Option<String> {
+    lookup_provider(id_or_alias).map(|entry| entry.display_name.into_owned())
+}
+
+/// All registered cloud-capable BYO providers, sorted by `cloud_sort_order`.
+pub fn cloud_providers() -> Vec<ProviderSpec> {
+    let mut list: Vec<ProviderSpec> = all_providers()
+        .into_iter()
+        .filter(|spec| spec.capabilities.cloud && !spec.billing.is_billed())
+        .collect();
+    list.sort_by_key(|spec| {
+        (
+            spec.cloud
+                .as_ref()
+                .map(|c| c.cloud_sort_order)
+                .unwrap_or(u16::MAX),
+            spec.id.0.clone(),
+        )
+    });
+    list
+}
+
+/// All non-billed local chat recipes in alphabetical label order, derived from
+/// registered [`ProviderSpec`] entries.
+pub fn local_chat_recipes() -> Vec<LocalChatRecipeEntry> {
+    let mut entries = Vec::new();
+    for spec in all_providers() {
+        if spec.billing.is_billed() || !spec.capabilities.chat {
+            continue;
+        }
+        if spec.chat_variants.is_empty() {
+            entries.push(LocalChatRecipeEntry {
+                provider_id: spec.id.clone(),
+                runtime_id: spec.id.0.clone(),
+                local_agent_id: spec.id.0.clone(),
+                label: spec.display_name.into_owned(),
+                icon_key: spec.icon_key.into_owned(),
+            });
+        } else {
+            for variant in spec.chat_variants.iter() {
+                entries.push(LocalChatRecipeEntry {
+                    provider_id: spec.id.clone(),
+                    runtime_id: variant.runtime_id.clone().into_owned(),
+                    local_agent_id: variant.local_agent_id.clone().into_owned(),
+                    label: variant.label.clone().into_owned(),
+                    icon_key: spec.icon_key.clone().into_owned(),
+                });
+            }
+        }
+    }
+    entries.sort_by_key(|entry| entry.label.to_ascii_lowercase());
+    entries
 }
 
 #[cfg(test)]
 mod unit_tests {
     use super::*;
 
+    fn sample_spec(id: &'static str, billing: ProviderBillingMode) -> ProviderSpec {
+        ProviderSpec {
+            id: ProviderId::new(id),
+            display_name: Cow::Borrowed("Sample Agent"),
+            icon_key: Cow::Borrowed(id),
+            billing,
+            aliases: Cow::Borrowed(&[Cow::Borrowed("legacy-sample"), Cow::Borrowed("SampleEnum")]),
+            capabilities: ProviderCapabilities {
+                chat: true,
+                ..Default::default()
+            },
+            brand: ProviderBrandSpec::default(),
+            cli_version_range: None,
+            chat_variants: Cow::Borrowed(&[]),
+            cloud: None,
+        }
+    }
+
     #[test]
-    fn billing_follows_builtin_provider_across_all_hosts_never_third_party() {
-        for builtin in ["puppyone-agent", "cloud-pi", "built-in-agent"] {
-            assert_eq!(
-                provider_billing_mode(builtin),
-                ProviderBillingMode::ManagedBilled,
-                "{builtin}"
-            );
-            assert!(is_billed_provider(builtin), "{builtin}");
-            assert_eq!(canonical_icon_key(builtin), Some("puppyone-agent"));
-        }
-        for third_party in [
-            "codex",
-            "cloud-byo-codex",
-            "claude",
-            "cloud-byo-claude",
-            "opencode-native",
-            "opencode",
-            "pi",
-            "github-copilot",
-            "copilot",
-            "cloud-byo-copilot",
-            "cursor",
-            "hermes",
-            "workbuddy-china",
-            "workbuddy-international",
-        ] {
-            assert_eq!(
-                provider_billing_mode(third_party),
-                ProviderBillingMode::BringOwn,
-                "{third_party}"
-            );
-            assert!(!is_billed_provider(third_party), "{third_party}");
-            assert!(canonical_icon_key(third_party).is_some(), "{third_party}");
-            assert!(
-                canonical_display_name(third_party).is_some(),
-                "{third_party}"
-            );
-        }
+    fn provider_registry_resolves_canonical_ids_aliases_and_unknown_ids() {
+        register_providers(vec![
+            sample_spec("alpha-managed", ProviderBillingMode::ManagedBilled),
+            sample_spec("beta-byo", ProviderBillingMode::BringOwn),
+        ]);
+
+        assert_eq!(
+            provider_billing_mode("alpha-managed"),
+            ProviderBillingMode::ManagedBilled
+        );
+        assert!(is_billed_provider("alpha-managed"));
+        assert_eq!(
+            provider_billing_mode("beta-byo"),
+            ProviderBillingMode::BringOwn
+        );
+        assert!(!is_billed_provider("beta-byo"));
+        assert_eq!(
+            resolve_provider_id("SampleEnum"),
+            Some(ProviderId::new("alpha-managed"))
+        );
+        assert_eq!(
+            resolve_provider_id_or_keep("removed-provider"),
+            ProviderId::new("removed-provider")
+        );
+        assert!(!is_registered_provider("removed-provider"));
     }
 }

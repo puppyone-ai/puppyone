@@ -72,6 +72,7 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
+    agent::host::provider_registry::ensure_builtin_providers_registered();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
     if std::env::args().nth(1).as_deref() == Some(platform::agent_activity::hook::FLAG) {

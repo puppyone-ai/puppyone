@@ -340,7 +340,7 @@ impl AgentSettings {
         };
         let agent_icon = |runtime: crate::agent::connections::legacy_runtime_registry::Runtime| {
             launcher_icon(
-                LauncherIdentity::brand(runtime.icon_key()),
+                LauncherIdentity::brand(&runtime.icon_key()),
                 false,
                 dark,
                 t.muted,

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     agent::connections::legacy_local_agent_inventory::Installation,
-    features::local_agents::{LOCAL_AGENT_CHAT_RECIPES, local_agent_id_for_agent_chat_runtime},
+    features::local_agents::{local_agent_chat_recipes, local_agent_id_for_agent_chat_runtime},
     platform::agent_activity::{host::Host, registration::Enrollment},
     workspace::cloud::catalog::Item,
 };
@@ -72,16 +72,16 @@ pub(in crate::app::home) fn resolve_local_agents(
         .filter(|inst| !inst.bundled() && !hidden_agent_ids.iter().any(|h| h == inst.id))
         .map(|inst| inst.id)
         .collect();
-    LOCAL_AGENT_CHAT_RECIPES
-        .iter()
-        .filter(|recipe| found_ids.contains(local_agent_id_for_agent_chat_runtime(recipe.id)))
+    local_agent_chat_recipes()
+        .into_iter()
+        .filter(|recipe| found_ids.contains(recipe.local_agent_id.as_str()))
         .map(|recipe| {
-            let provider_id = local_agent_id_for_agent_chat_runtime(recipe.id);
+            let provider_id = local_agent_id_for_agent_chat_runtime(&recipe.id);
             HomepageLocalAgent {
-                runtime_id: recipe.id.to_owned(),
-                label: recipe.label.to_owned(),
-                icon_key: recipe.icon_key.to_owned(),
-                connected: enrolled_provider_ids.contains(provider_id),
+                runtime_id: recipe.id,
+                label: recipe.label,
+                icon_key: recipe.icon_key,
+                connected: enrolled_provider_ids.contains(&provider_id),
             }
         })
         .collect()
@@ -218,7 +218,7 @@ impl Homepage {
                 .iter()
                 .filter(|agent| {
                     let provider_id = local_agent_id_for_agent_chat_runtime(&agent.runtime_id);
-                    !hidden.iter().any(|h| h == provider_id)
+                    !hidden.iter().any(|h| h == &provider_id)
                 })
                 .cloned()
                 .collect();

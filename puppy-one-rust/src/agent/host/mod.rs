@@ -1,11 +1,12 @@
 //! The Agent host thread and its window bridge.
 pub mod agent_host;
 pub mod create_agent_runtime_host;
-pub mod remote_byo;
-pub mod session_status;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod provider_registry;
+pub mod remote_byo;
+pub mod session_status;
 
 pub use session_status::{HostSessionState, SessionStatusObservation, derive_session_state};
 

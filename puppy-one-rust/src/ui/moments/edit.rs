@@ -401,7 +401,7 @@ pub fn scene(t: &Theme, picture: Picture, clock: Clock, _cast: Cast) -> AnyEleme
         );
 
     let claude =
-        agent_brands::get("claude").map(|brand| agent_brands::image(brand, t.dark, 16. * k));
+        agent_brands::get("claude").map(|brand| agent_brands::image(&brand, t.dark, 16. * k));
     let prompt_view = div()
         .absolute()
         .left(u(k, 76.))

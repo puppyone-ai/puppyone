@@ -143,7 +143,7 @@ fn scene(p: Option<f32>, agent: &str, t: Theme) -> Div {
                             .justify_center()
                             .rounded_full()
                             .bg(theme::alpha(t.text, 0.08))
-                            .children(brand.map(|b| agent_brands::image(b, t.dark, 11.))),
+                            .children(brand.as_ref().map(|b| agent_brands::image(b, t.dark, 11.))),
                     )
                     .child(line(quiet, Some(34.))),
             )

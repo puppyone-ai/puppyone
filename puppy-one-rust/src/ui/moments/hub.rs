@@ -236,7 +236,7 @@ fn agent(t: &Theme, side: f32, agent: &Orbiting, drift: f32) -> impl IntoElement
             .size(px(mark))
             .text_color(t.text)
             .into_any_element(),
-        Some(brand) => agent_brands::image(brand, t.dark, mark).into_any_element(),
+        Some(brand) => agent_brands::image(&brand, t.dark, mark).into_any_element(),
         None => div().into_any_element(),
     };
     div()
@@ -411,6 +411,7 @@ mod unit_tests {
 
     #[test]
     fn hub_and_spoke_agents_resolve_brand_artwork_and_spoke_bounds() {
+        crate::ui::agent_brands::unit_tests::register_ui_test_providers();
         for agent in AGENTS.iter().chain(SPOKE_AGENTS.iter()) {
             assert!(
                 agent_brands::get(agent.id).is_some(),
@@ -419,7 +420,9 @@ mod unit_tests {
             );
         }
         assert_eq!(
-            agent_brands::get("cursor").and_then(|b| b.dark),
+            agent_brands::get("cursor")
+                .and_then(|b| b.dark.map(|d| d.into_owned()))
+                .as_deref(),
             Some("cursor-dark.svg")
         );
         for agent in SPOKE_AGENTS {

@@ -7,3 +7,4 @@ pub mod pi_history_source;
 pub mod pi_identity;
 pub mod pi_rpc_adapter;
 pub mod pi_runtime_definition;
+pub mod spec;

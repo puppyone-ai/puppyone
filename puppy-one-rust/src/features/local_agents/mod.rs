@@ -16,7 +16,7 @@ mod settings;
 mod setup;
 
 pub use chat_recipes::{
-    LOCAL_AGENT_CHAT_RECIPES, agent_chat_runtime_id, hidden_agent_chat_runtime_ids,
+    agent_chat_runtime_id, hidden_agent_chat_runtime_ids, local_agent_chat_recipes,
     local_agent_id_for_agent_chat_runtime,
 };
 pub use settings::AgentSettings;

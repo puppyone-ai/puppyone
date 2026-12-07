@@ -1,13 +1,13 @@
 //! L1 hero prompt composer card and its session trigger. The menu the
 //! trigger opens is the shared session menu ([`super::provider_popover`]).
 use super::*;
+use crate::features::chat_session::AgentTheme;
+use crate::features::chat_session::session_menu::{
+    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, marked_session_trigger,
+};
 use crate::features::chat_session::{
     PrimaryActionState, VisibilityToggle, composer_primary_button,
 };
-use crate::features::chat_session::AgentTheme;
-use crate::features::chat_session::{session_menu::{
-    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, marked_session_trigger,
-}};
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
@@ -112,10 +112,11 @@ impl AgentBenchLauncher {
         let summary = self.trigger_summary(active, cloud_project, cx);
         let attention = !cloud
             && active.is_some_and(|inst| self.needs_sign_in(&agent_chat_runtime_id(inst), cx));
+        let icon_key = active.map(|inst| inst.runtime.icon_key());
         let trigger = marked_session_trigger(
             ("launcher-agent-picker", key_id),
             "launcher-agent-picker",
-            active.map(|inst| inst.runtime.icon_key()),
+            icon_key.as_deref(),
             summary,
             picker_open,
             false,

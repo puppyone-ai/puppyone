@@ -295,6 +295,8 @@
   "native.agent.fork": "대화 포크",
   "native.agent.imagesUnsupported": "이 런타임은 이미지를 받지 않습니다",
   "native.agent.referenceLimit": "참조 개수 또는 크기 한도를 초과했습니다",
+  "native.agent.removed": "제거된 Agent",
+  "native.agent.removedDetail": "이 Agent는 이 버전의 PuppyOne에서 더 이상 사용할 수 없습니다.",
   "native.agent.renameConversation": "대화 이름 변경",
   "native.agent.restoreDraft": "전송 실패한 초안 복원",
   "native.agent.restoreDraftDetail": "다시 보내기 전에 내용을 확인하세요.",

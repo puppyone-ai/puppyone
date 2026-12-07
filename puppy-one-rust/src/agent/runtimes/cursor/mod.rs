@@ -8,3 +8,4 @@ pub mod cursor_runtime_definition;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod spec;

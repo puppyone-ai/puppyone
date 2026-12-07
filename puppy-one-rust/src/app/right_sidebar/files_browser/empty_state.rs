@@ -105,7 +105,7 @@ fn mini_brand_disc(brand: &Brand, ground: Rgba) -> Div {
     if agent_brands::tile(brand) {
         return disc.child(agent_brands::artwork(brand, false, inner).rounded_full());
     }
-    match brand.id {
+    match brand.id.as_ref() {
         "chatgpt" | "codex" => disc.child(
             svg()
                 .path("agents/chatgpt-mark.svg")
@@ -122,7 +122,7 @@ fn mini_brand_disc(brand: &Brand, ground: Rgba) -> Div {
 
 fn trailing_agent_faces(ground: Rgba, t: Theme, cx: &App) -> Div {
     let (ids, _) = your_agents(cx);
-    let brands: Vec<&Brand> = ids
+    let brands: Vec<Brand> = ids
         .iter()
         .filter_map(|id| agent_brands::get(id))
         .take(MINI_FACES_MAX)
@@ -143,7 +143,7 @@ fn trailing_agent_faces(ground: Rgba, t: Theme, cx: &App) -> Div {
                 .absolute()
                 .top_0()
                 .left(px(i as f32 * MINI_FACE_STEP))
-                .child(mini_brand_disc(brand, ground))
+                .child(mini_brand_disc(&brand, ground))
         }));
     h_flex()
         .flex_none()
@@ -299,7 +299,9 @@ impl FilesBrowser {
                                 .items_center()
                                 .justify_center()
                                 .child(Spinner::new(
-                                    SharedString::from(format!("ade-files-empty-creating-{kind_key}")),
+                                    SharedString::from(format!(
+                                        "ade-files-empty-creating-{kind_key}"
+                                    )),
                                     t.divider,
                                     t.muted,
                                 )),

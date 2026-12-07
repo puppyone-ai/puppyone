@@ -6,7 +6,12 @@ use crate::agent::tooling::installation::installation_definition::{
 
 /// `claudeInstallationDefinition`.
 pub fn claude_installation_definition() -> InstallationDefinition {
-    InstallationDefinition::named("claude", "Claude Code", &["claude"]).with_candidates(|context| {
+    InstallationDefinition::named(
+        "claude",
+        crate::agent::runtimes::claude::spec::DISPLAY_NAME,
+        &["claude"],
+    )
+    .with_candidates(|context| {
         let executable = executable_name("claude", context.platform);
         let mut candidates = Vec::new();
         if let Some(path) = context.var("CLAUDE_CODE_PATH") {

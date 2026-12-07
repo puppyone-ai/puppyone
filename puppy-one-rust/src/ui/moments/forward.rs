@@ -353,22 +353,25 @@ fn qr(t: &Theme, s: f32) -> impl IntoElement {
 /// Who is handed the link (`Cast::agent`): its name, and its mark for the
 /// phone's header. ChatGPT's artwork is white, so it takes the surface's ink;
 /// other Agents keep their own round mark.
-fn receiver(t: &Theme, s: f32, cast: Cast) -> (&'static str, AnyElement) {
+fn receiver(t: &Theme, s: f32, cast: Cast) -> (String, AnyElement) {
     let Some(brand) = agent_brands::get(cast.agent) else {
-        return (cast.agent, div().size(u(s, 13.)).into_any_element());
+        return (
+            cast.agent.to_owned(),
+            div().size(u(s, 13.)).into_any_element(),
+        );
     };
-    let mark = match agent_brands::monochrome(brand) {
+    let mark = match agent_brands::monochrome(&brand) {
         Some(path) if brand.id == "chatgpt" => svg()
-            .path(path)
+            .path(SharedString::from(path.to_owned()))
             .size(u(s, 13.))
             .flex_none()
             .text_color(t.text)
             .into_any_element(),
-        _ => agent_brands::artwork(brand, t.dark, 13. * s)
+        _ => agent_brands::artwork(&brand, t.dark, 13. * s)
             .rounded_full()
             .into_any_element(),
     };
-    (brand.name, mark)
+    (brand.name.into_owned(), mark)
 }
 
 /// `.onboarding-scene-phone`: ChatGPT receives the link as a preview of the

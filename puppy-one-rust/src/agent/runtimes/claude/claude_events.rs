@@ -274,7 +274,10 @@ pub fn normalize_claude_message(message: &Value, state: &mut ClaudeEventState) -
             .flatten()
             .filter_map(Value::as_str)
             .find_map(|raw| {
-                crate::agent::domain::session_title::sanitize_generated_title(raw, "Claude Code")
+                crate::agent::domain::session_title::sanitize_generated_title(
+                    raw,
+                    super::spec::DISPLAY_NAME,
+                )
             });
             match title {
                 Some(title) => vec![event(
@@ -299,7 +302,10 @@ pub fn normalize_claude_message(message: &Value, state: &mut ClaudeEventState) -
             .flatten()
             .filter_map(Value::as_str)
             .find_map(|raw| {
-                crate::agent::domain::session_title::sanitize_generated_title(raw, "Claude Code")
+                crate::agent::domain::session_title::sanitize_generated_title(
+                    raw,
+                    super::spec::DISPLAY_NAME,
+                )
             });
             match title {
                 Some(title) => vec![event(

@@ -1,6 +1,6 @@
 //! `agentBrandCatalog.test.tsx`: the brand catalog against the bundled
 //! assets (read here, outside the UI primitives).
-use crate::ui::agent_brands::{BRANDS, get, monochrome};
+use crate::ui::agent_brands::{all_brands, get, monochrome};
 use core::prelude::v1::test;
 
 fn asset(file: &str) -> String {
@@ -16,12 +16,13 @@ fn asset(file: &str) -> String {
 /// each theme`.
 #[test]
 fn every_brand_has_one_id_a_name_a_scale_and_themed_assets() {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     let mut ids = std::collections::HashSet::new();
-    for brand in &BRANDS {
-        assert!(ids.insert(brand.id), "{} twice", brand.id);
+    for brand in all_brands() {
+        assert!(ids.insert(brand.id.clone()), "{} twice", brand.id);
         assert!(!brand.name.is_empty() && brand.scale > 0., "{}", brand.id);
-        let light = asset(brand.light);
-        let dark = brand.dark.map(asset);
+        let light = asset(&brand.light);
+        let dark = brand.dark.as_deref().map(asset);
         // An image cannot take currentColor from the surface: such a mark
         // needs a dark-theme asset that does not use it.
         if brand.light.ends_with(".svg") && light.contains("currentColor") {
@@ -39,15 +40,17 @@ fn every_brand_has_one_id_a_name_a_scale_and_themed_assets() {
 /// a current-color monochrome vector`.
 #[test]
 fn monochrome_marks_are_vectors_drawn_in_the_surface_colour() {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     for id in ["chatgpt", "claude", "codex", "cursor", "pi"] {
-        let path = monochrome(get(id).unwrap()).unwrap_or_else(|| panic!("{id}"));
+        let brand = get(id).unwrap();
+        let path = monochrome(&brand).unwrap_or_else(|| panic!("{id}"));
         assert!(path.ends_with(".svg"), "{id}");
         asset(path);
     }
-    assert_eq!(
-        monochrome(get("codex").unwrap()),
-        monochrome(get("chatgpt").unwrap())
-    );
+    let codex = get("codex").unwrap();
+    let chatgpt = get("chatgpt").unwrap();
+    assert_eq!(monochrome(&codex), monochrome(&chatgpt));
     assert!(asset("pi-monochrome.svg").contains("viewBox=\"150 150 500 500\""));
-    assert_eq!(monochrome(get("workbuddy").unwrap()), None);
+    let wb = get("workbuddy").unwrap();
+    assert_eq!(monochrome(&wb), None);
 }

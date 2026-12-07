@@ -147,11 +147,7 @@ type Fixture<'a> = (
     &'a mut VisualTestContext,
 );
 
-fn settle(
-    cx: &mut VisualTestContext,
-    what: &str,
-    ready: &dyn Fn(&mut VisualTestContext) -> bool,
-) {
+fn settle(cx: &mut VisualTestContext, what: &str, ready: &dyn Fn(&mut VisualTestContext) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !ready(cx) {
         cx.run_until_parked();
@@ -479,9 +475,7 @@ fn teammate_task_shows_readonly_dock_and_takeover_unlocks_composer(cx: &mut Test
 }
 
 #[gpui::test]
-fn cloud_session_shares_chat_shell_geometry_and_capability_composer_slots(
-    cx: &mut TestAppContext,
-) {
+fn cloud_session_shares_chat_shell_geometry_and_capability_composer_slots(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -831,8 +825,8 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
     assert_eq!(
         retained,
         RetainedItem::Chat {
-            runtime_id: Some("cloud-byo-codex".into()),
-            runtime: Runtime::Codex,
+            runtime_id: Some("codex".into()),
+            runtime: Runtime::Codex.to_provider_id(),
             thread: Some("byo-session-restart-1".into()),
             title: "你能操纵电脑吗?".into(),
         }
@@ -842,7 +836,7 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
         let snap = conv.controller().snapshot();
         assert!(!snap.running());
         assert!(!snap.is_empty_conversation());
-        assert_eq!(snap.selected_provider_id.as_deref(), Some("cloud-byo-codex"));
+        assert_eq!(snap.selected_provider_id.as_deref(), Some("codex"));
         let proj = conv.controller().projection();
         assert_eq!(proj.messages.len(), 2);
         assert_eq!(proj.messages[0].text, "你能操纵电脑吗?");

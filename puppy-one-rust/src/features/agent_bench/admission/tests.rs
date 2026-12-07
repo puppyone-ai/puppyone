@@ -45,7 +45,8 @@ impl AgentBenchItem for Item {
             },
             ItemKind::Chat => RetainedItem::Chat {
                 title: "Prepared".into(),
-                runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex,
+                runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                    .to_provider_id(),
                 thread: None,
                 runtime_id: Some("codex".into()),
             },
@@ -75,7 +76,11 @@ fn item(kind: ItemKind, cx: &mut Context<AgentBench>) -> Rc<dyn AgentBenchItem> 
 }
 fn setup(
     cx: &mut TestAppContext,
-) -> (Entity<AgentBench>, tempfile::TempDir, &mut VisualTestContext) {
+) -> (
+    Entity<AgentBench>,
+    tempfile::TempDir,
+    &mut VisualTestContext,
+) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();

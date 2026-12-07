@@ -52,7 +52,7 @@ const WORKBUDDY_CLI: &[&str] = &[
 pub const LOCAL_AGENTS: &[LocalAgent] = &[
     LocalAgent {
         id: "claude",
-        label: "Claude Code",
+        label: crate::agent::runtimes::claude::spec::DISPLAY_NAME,
         runtime: Runtime::Claude,
         locator: Locator::Path(&["claude"]),
     },

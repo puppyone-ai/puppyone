@@ -295,6 +295,8 @@
   "native.agent.fork": "Fork conversation",
   "native.agent.imagesUnsupported": "This runtime does not accept images",
   "native.agent.referenceLimit": "Reference count or size limit exceeded",
+  "native.agent.removed": "Removed Agent",
+  "native.agent.removedDetail": "This Agent is no longer available in this version of PuppyOne.",
   "native.agent.renameConversation": "Rename conversation",
   "native.agent.restoreDraft": "Restore failed draft",
   "native.agent.restoreDraftDetail": "Review it before sending again.",

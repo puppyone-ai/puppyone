@@ -1,7 +1,6 @@
 //! `bootstrap/create-agent-runtime-host.mjs`: the only production
 //! composition root that imports concrete Agent runtimes.
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use crate::agent::protocols::acp::acp_runtime_adapter::Logger;
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_registry::{
@@ -43,6 +42,7 @@ use crate::agent::runtimes::workbuddy::workbuddy_discovery::{
     WorkBuddyDiscoveryOptions, create_work_buddy_discovery,
 };
 use crate::agent::runtimes::workbuddy::workbuddy_runtime_definition::create_work_buddy_runtime_definition_with_standby;
+use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use std::rc::Rc;
 
 /// `DEFAULT_AGENT_RUNTIME_ID`.
@@ -78,6 +78,7 @@ pub struct DefaultRuntimeHostOptions {
 pub fn create_default_agent_runtime_host(
     options: DefaultRuntimeHostOptions,
 ) -> AgentResult<AgentRuntimeHost> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     let app_version = options.app_version.as_deref();
     let logger = options.logger.clone();
     let env_cache = options

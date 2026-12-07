@@ -180,7 +180,7 @@ pub(super) fn attach_cloud_picker(
             let trigger = session_trigger(
                 "cloud-chat-agent-picker-trigger",
                 selector,
-                icon_key,
+                icon_key.as_deref(),
                 (label, effort),
                 open,
                 disabled,

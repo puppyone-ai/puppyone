@@ -1,114 +1,82 @@
-//! The Agent Chat recipes of local Agents (`localAgentCatalog.ts`'s
-//! `localAgentIdForAgentChatRuntime` and `agentChatCreationRecipes.ts`): which
-//! chat runtime a detected installation starts, and which runtimes hiding a
-//! local Agent hides.
+//! The Agent Chat recipes of local Agents: derived strictly from registered
+//! [`crate::agent::contract::provider_catalog::ProviderSpec`] entries.
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
+use crate::agent::contract::provider_catalog::{self, LocalChatRecipeEntry};
 
-/// `BUILT_IN_AGENT_RUNTIME_ID`.
-const BUILT_IN_AGENT_RUNTIME_ID: &str = "puppyone-agent";
-
-/// One entry of `LOCAL_AGENT_CHAT_RECIPES` (`localAgentCatalog.ts`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One entry of the local Agent chat recipes list.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalAgentChatRecipe {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub icon_key: &'static str,
+    pub id: String,
+    pub local_agent_id: String,
+    pub label: String,
+    pub icon_key: String,
 }
 
-/// `LOCAL_AGENT_CHAT_RECIPES` in canonical label order.
-pub const LOCAL_AGENT_CHAT_RECIPES: [LocalAgentChatRecipe; 8] = [
-    LocalAgentChatRecipe {
-        id: "claude",
-        label: "Claude Code",
-        icon_key: "claude",
-    },
-    LocalAgentChatRecipe {
-        id: "codex",
-        label: "Codex",
-        icon_key: "codex",
-    },
-    LocalAgentChatRecipe {
-        id: "cursor",
-        label: "Cursor",
-        icon_key: "cursor",
-    },
-    LocalAgentChatRecipe {
-        id: "hermes",
-        label: "Hermes Agent",
-        icon_key: "hermes",
-    },
-    LocalAgentChatRecipe {
-        id: "opencode-native",
-        label: "OpenCode",
-        icon_key: "opencode",
-    },
-    LocalAgentChatRecipe {
-        id: "pi",
-        label: "Pi",
-        icon_key: "pi",
-    },
-    LocalAgentChatRecipe {
-        id: "workbuddy-china",
-        label: "WorkBuddy (China)",
-        icon_key: "workbuddy",
-    },
-    LocalAgentChatRecipe {
-        id: "workbuddy-international",
-        label: "WorkBuddy (International)",
-        icon_key: "workbuddy",
-    },
-];
+impl From<LocalChatRecipeEntry> for LocalAgentChatRecipe {
+    fn from(entry: LocalChatRecipeEntry) -> Self {
+        Self {
+            id: entry.runtime_id,
+            local_agent_id: entry.local_agent_id,
+            label: entry.label,
+            icon_key: entry.icon_key,
+        }
+    }
+}
 
-/// `LOCAL_AGENT_CHAT_RECIPES`' runtime ids.
-const LOCAL_AGENT_CHAT_RUNTIME_IDS: [&str; 8] = [
-    "claude",
-    "codex",
-    "cursor",
-    "hermes",
-    "opencode-native",
-    "pi",
-    "workbuddy-china",
-    "workbuddy-international",
-];
+/// All local Agent chat recipes in canonical alphabetical label order, derived
+/// from [`provider_catalog::local_chat_recipes`].
+pub fn local_agent_chat_recipes() -> Vec<LocalAgentChatRecipe> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    provider_catalog::local_chat_recipes()
+        .into_iter()
+        .map(LocalAgentChatRecipe::from)
+        .collect()
+}
 
 /// `localAgentIdForAgentChatRuntime(runtimeId)`.
-pub fn local_agent_id_for_agent_chat_runtime(runtime_id: &str) -> &str {
-    match runtime_id {
-        "opencode-native" => "opencode",
-        id => id,
-    }
+pub fn local_agent_id_for_agent_chat_runtime(runtime_id: &str) -> String {
+    local_agent_chat_recipes()
+        .into_iter()
+        .find(|recipe| recipe.id == runtime_id)
+        .map(|recipe| recipe.local_agent_id)
+        .unwrap_or_else(|| runtime_id.to_owned())
 }
 
 /// The Chat recipe (runtime id) of a detected installation.
 pub fn agent_chat_runtime_id(installation: &Installation) -> String {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     if installation.bundled() {
-        return BUILT_IN_AGENT_RUNTIME_ID.into();
+        return provider_catalog::all_providers()
+            .into_iter()
+            .find(|spec| spec.billing.is_billed())
+            .map(|spec| spec.id.0)
+            .unwrap_or_else(|| installation.id.to_owned());
     }
-    LOCAL_AGENT_CHAT_RUNTIME_IDS
+    local_agent_chat_recipes()
         .into_iter()
-        .find(|id| local_agent_id_for_agent_chat_runtime(id) == installation.id)
-        .unwrap_or(installation.id)
-        .into()
+        .find(|recipe| recipe.local_agent_id == installation.id)
+        .map(|recipe| recipe.id)
+        .unwrap_or_else(|| installation.id.to_owned())
 }
 
 /// `resolveAgentChatRuntimeVisibility(...).hiddenRuntimeIds`: the Built-in
 /// Agent is never hidden.
 pub fn hidden_agent_chat_runtime_ids(hidden_local_agent_ids: &[String]) -> Vec<String> {
-    LOCAL_AGENT_CHAT_RUNTIME_IDS
+    local_agent_chat_recipes()
         .into_iter()
-        .filter(|id| {
+        .filter(|recipe| {
             hidden_local_agent_ids
                 .iter()
-                .any(|hidden| hidden == local_agent_id_for_agent_chat_runtime(id))
+                .any(|hidden| hidden == &recipe.local_agent_id)
         })
-        .map(str::to_string)
+        .map(|recipe| recipe.id)
         .collect()
 }
 
 #[cfg(test)]
 mod unit_tests {
     use super::{
-        BUILT_IN_AGENT_RUNTIME_ID, LOCAL_AGENT_CHAT_RECIPES, hidden_agent_chat_runtime_ids,
+        hidden_agent_chat_runtime_ids, local_agent_chat_recipes,
         local_agent_id_for_agent_chat_runtime,
     };
 
@@ -117,8 +85,10 @@ mod unit_tests {
     /// order, each naming the local Agent it starts.
     #[test]
     fn recipes_are_alphabetical_and_name_their_local_agent() {
+        let recipes = local_agent_chat_recipes();
+        let ids: Vec<&str> = recipes.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(
-            LOCAL_AGENT_CHAT_RECIPES.map(|r| r.id),
+            ids,
             [
                 "claude",
                 "codex",
@@ -130,7 +100,7 @@ mod unit_tests {
                 "workbuddy-international",
             ]
         );
-        let labels = LOCAL_AGENT_CHAT_RECIPES.map(|r| r.label.to_lowercase());
+        let labels: Vec<String> = recipes.iter().map(|r| r.label.to_lowercase()).collect();
         let mut sorted = labels.clone();
         sorted.sort();
         assert_eq!(labels, sorted);
@@ -140,13 +110,14 @@ mod unit_tests {
         );
         assert_eq!(local_agent_id_for_agent_chat_runtime("codex"), "codex");
     }
+
     #[test]
     fn hidden_local_agents_hide_their_chat_runtimes_but_never_the_built_in() {
         assert_eq!(
             hidden_agent_chat_runtime_ids(&[
                 "opencode".into(),
                 "codex".into(),
-                BUILT_IN_AGENT_RUNTIME_ID.into()
+                "puppyone-agent".into(),
             ]),
             ["codex", "opencode-native"]
         );

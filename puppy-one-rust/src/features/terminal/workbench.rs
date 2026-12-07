@@ -6,8 +6,8 @@ use super::{SessionStatus, TerminalView, path_label};
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::agent_bench::{
-    CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, RetainedItem, AgentBench,
-    AgentBenchItem,
+    AgentBench, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
+    RetainedItem,
 };
 use crate::localization::{t as tr, tf};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
@@ -159,7 +159,7 @@ impl AgentBenchItem for TerminalItem {
         let terminal = self.view.read(cx);
         let active = self.runtime.is_some() && terminal.agent_active();
         let identity = self.runtime.map_or(LauncherIdentity::Shell, |r| {
-            LauncherIdentity::brand(r.icon_key())
+            LauncherIdentity::brand(&r.icon_key())
         });
         // `[data-status="exited"] .desktop-terminal-tab-status { opacity: 0.42 }`
         Some(
@@ -183,7 +183,7 @@ impl AgentBenchItem for TerminalItem {
     fn retained(&self, _: &App) -> RetainedItem {
         RetainedItem::Terminal {
             title: self.title.clone(),
-            runtime: self.runtime,
+            runtime: self.runtime.map(|r| r.to_provider_id()),
         }
     }
 

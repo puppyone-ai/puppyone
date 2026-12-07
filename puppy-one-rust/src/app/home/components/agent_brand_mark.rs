@@ -59,16 +59,16 @@ impl RenderOnce for HomepageAgentBrandMark {
                 agent_brands::resolve(None, self.icon_key.as_deref(), Some(self.label.as_ref()))
             });
         if let Some(brand) = brand {
-            let monochrome_path = matches!(brand.id, "chatgpt" | "codex")
-                .then(|| agent_brands::monochrome(brand))
+            let monochrome_path = matches!(brand.id.as_ref(), "chatgpt" | "codex")
+                .then(|| agent_brands::monochrome(&brand).map(str::to_owned))
                 .flatten();
             let artwork: AnyElement = match monochrome_path {
                 Some(path) => svg()
-                    .path(path)
+                    .path(SharedString::from(path))
                     .size(px(self.size))
                     .text_color(ink)
                     .into_any_element(),
-                None => agent_brands::image(brand, t.dark, self.size).into_any_element(),
+                None => agent_brands::image(&brand, t.dark, self.size).into_any_element(),
             };
             return div()
                 .size(px(self.size))
