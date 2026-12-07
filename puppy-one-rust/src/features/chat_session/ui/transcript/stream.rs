@@ -1,11 +1,10 @@
-//! `useAgentStreamPresentation`: a streaming answer catches up with the
-//! provider's text on word/phrase boundaries at 60fps while newly revealed
-//! phrases bloom smoothly (`alpha 0.08 -> 1.0` over 220ms) and only the
-//! affected transcript row redraws.
+//! A streaming answer shows one finished paragraph at a time
+//! ([`ParagraphGate`], the way Codex's TUI streams): finished lines go out one
+//! per 60Hz frame, a backlog drains at once, each newly shown paragraph blooms
+//! (`alpha 0.08 -> 1.0` over 220ms), and only the affected transcript row
+//! redraws.
 use super::view::{TranscriptModel, TranscriptView};
-use crate::features::chat_session::domain::stream_presentation::{
-    next_agent_stream_text, should_smooth_first_chunk,
-};
+use crate::features::chat_session::domain::stream_presentation::ParagraphGate;
 use gpui::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -29,9 +28,8 @@ impl TranscriptModel {
         self.reveal_clock_ms
     }
 
-    /// `useAgentStreamPresentation(text, streaming)`: the provider text stays
-    /// authoritative; a streaming answer catches up in smooth phrases per frame,
-    /// and settled answers show immediately.
+    /// The provider text stays authoritative; a streaming answer shows the
+    /// paragraphs its gate let through, and settled answers show immediately.
     pub(super) fn presented_text(&self, id: &str, text: &str, streaming: bool) -> String {
         match self.stream_text.get(id) {
             Some(displayed) if streaming && text.starts_with(displayed.as_str()) => {
@@ -43,8 +41,8 @@ impl TranscriptModel {
 }
 
 impl TranscriptView {
-    /// Tracks streaming answers and drives 16ms frames while any answer is
-    /// catching up OR finishing its 220ms ink reveal bloom.
+    /// Tracks streaming answers and drives 16ms frames while any answer has
+    /// paragraphs left to show OR is finishing its 220ms ink reveal bloom.
     pub(super) fn sync_stream_presentation(&mut self, cx: &mut Context<Self>) {
         let needs_frames = {
             let mut m = self.model.borrow_mut();
@@ -55,25 +53,43 @@ impl TranscriptView {
                 .filter(|(_, part)| part.kind == "assistant" && part.streaming)
                 .map(|(id, part)| (id.clone(), part.text.clone()))
                 .collect();
-            m.stream_text.retain(|id, displayed| {
-                streaming
-                    .get(id)
-                    .is_some_and(|text| text.starts_with(displayed.as_str()))
-            });
+            // A stream that finished, or rewrote what it had sent, drops its gate.
+            let stale: Vec<String> = m
+                .stream_text
+                .iter()
+                .filter(|(id, displayed)| {
+                    !streaming.get(*id).is_some_and(|text| {
+                        text.starts_with(displayed.as_str())
+                            && m.stream_gates.get(*id).is_some_and(|g| g.fits(text))
+                    })
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in stale {
+                m.stream_text.remove(&id);
+                m.stream_gates.remove(&id);
+            }
             let mut reveal_kicked = false;
-            let smooth_new_first_chunk = m.seeded && !m.reduce_motion;
+            let seeded = m.seeded;
             for (id, text) in &streaming {
                 let inserted = !m.stream_text.contains_key(id);
                 let prev_len = m.stream_text.get(id).map_or(0, String::len);
-                m.stream_text.entry(id.clone()).or_insert_with(|| {
-                    if smooth_new_first_chunk && should_smooth_first_chunk(text) {
-                        // Start a freshly arriving large first chunk from empty so it
-                        // glides in smoothly instead of popping onto the screen at once.
-                        String::new()
+                if inserted {
+                    // A new answer in a conversation already on screen starts
+                    // empty and shows paragraph by paragraph; an answer already
+                    // under way when the conversation opened shows its
+                    // finished paragraphs at once.
+                    let gate = if seeded {
+                        ParagraphGate::default()
                     } else {
-                        text.clone()
-                    }
-                });
+                        ParagraphGate::primed(text, now_ms)
+                    };
+                    m.stream_text
+                        .insert(id.clone(), text[..gate.shown()].to_string());
+                    m.stream_gates.insert(id.clone(), gate);
+                } else if let Some(gate) = m.stream_gates.get_mut(id) {
+                    gate.observe(text, now_ms);
+                }
                 if !m.reduce_motion {
                     m.reveal_states.entry(id.clone()).or_default();
                     if !text.is_empty() && (inserted || text.len() > prev_len) {
@@ -101,9 +117,9 @@ impl TranscriptView {
                 });
             }
             let text_lagging = m
-                .stream_text
+                .stream_gates
                 .iter()
-                .any(|(id, displayed)| streaming.get(id) != Some(displayed));
+                .any(|(id, gate)| streaming.get(id).is_some_and(|text| gate.is_pending(text)));
             let reveal_animating = !m.reduce_motion
                 && (reveal_kicked
                     || m.reveal_states
@@ -127,8 +143,9 @@ impl TranscriptView {
         }));
     }
 
-    /// One 60Hz frame: advances lagging text by one phrase beat and repaints
-    /// any row with active ink reveal spans, touching ONLY affected rows.
+    /// One 60Hz frame: lets each streaming answer's gate show its next finished
+    /// paragraph and repaints any row with active ink reveal spans, touching
+    /// ONLY affected rows.
     fn advance_stream_frame(&mut self, cx: &mut Context<Self>) -> bool {
         let (rows_to_splice, text_grew, keep_going) = {
             let mut m = self.model.borrow_mut();
@@ -137,17 +154,20 @@ impl TranscriptView {
             let mut lagging = false;
             let mut text_grew = false;
             let parts = Arc::clone(&m.parts);
-            for (id, displayed) in m.stream_text.iter_mut() {
+            let model = &mut *m;
+            for (id, gate) in model.stream_gates.iter_mut() {
                 let Some(part) = parts.get(id) else {
                     continue;
                 };
-                if *displayed == part.text {
-                    continue;
+                let shown = gate.advance(&part.text, now_ms);
+                lagging |= gate.is_pending(&part.text);
+                if model.stream_text.get(id).map(String::len) != Some(shown) {
+                    model
+                        .stream_text
+                        .insert(id.clone(), part.text[..shown].to_string());
+                    text_grew = true;
+                    touched_parts.insert(id.clone());
                 }
-                *displayed = next_agent_stream_text(displayed, &part.text);
-                lagging |= *displayed != part.text;
-                text_grew = true;
-                touched_parts.insert(id.clone());
             }
 
             let mut reveal_active = false;
