@@ -12,12 +12,13 @@
 //! - Only canonicalized granted folder roots are authorized on the host's
 //!   internal `AgentHostHandle`.
 use crate::agent::contract::dto::{
-    AgentProjection, DraftReference, RuntimeInspection, SessionFrame, SessionSnapshot,
+    AgentProjection, DraftReference, RuntimeInspection, SessionFrame, SessionOpenResult,
+    SessionSnapshot,
 };
 use crate::agent::contract::protocol::{
     AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, FeedAck,
-    InterruptTurn, ListSessions, ResolveApproval, ResolveQuestion, ResumeSession, RuntimeQuery,
-    SessionTarget, StageFile, StageReferences, StartTurn,
+    InterruptTurn, ListSessions, OpenSession, ResolveApproval, ResolveQuestion, ResumeSession,
+    RuntimeQuery, SessionTarget, StageFile, StageReferences, StartTurn,
 };
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, DurableToolCall, IncrementalRunProjector, IncrementalStep,
@@ -837,6 +838,28 @@ impl AgentHostRuntimeDriver {
         Ok(bound)
     }
 
+    /// The runtime of `session_id` as this computer lists it (recorded
+    /// conversations and the archived catalog); opening needs it.
+    fn listed_runtime(&self, root_str: &str, session_id: &str) -> Option<String> {
+        let Ok(AgentResponse::Sessions(page)) =
+            self.request(AgentRequest::ListSessions(ListSessions {
+                root_path: root_str.to_owned(),
+                include_archived: Some(true),
+                ..ListSessions::default()
+            }))
+        else {
+            return None;
+        };
+        page.sessions
+            .into_iter()
+            .find(|item| item.id == session_id)
+            .and_then(|item| {
+                item.runtime_id
+                    .filter(|id| !id.trim().is_empty())
+                    .or_else(|| (!item.provider.trim().is_empty()).then_some(item.provider))
+            })
+    }
+
     fn ensure_session(
         &self,
         folder_id: &str,
@@ -1110,18 +1133,36 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         session_id: &str,
     ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
-        let resp = self.request(AgentRequest::ResumeSession(ResumeSession {
-            root_path: root_str.clone(),
-            session_id: Some(session_id.to_owned()),
-            ..ResumeSession::default()
-        }))?;
-        let snapshot = match resp {
-            AgentResponse::Snapshot(snapshot) => snapshot,
-            AgentResponse::NoSnapshot => return Ok(Some(Vec::new())),
+        // Reading a conversation never starts its CLI here: open it (a recorded
+        // one comes straight from this computer's `chats.sqlite`). Resume only
+        // when it cannot be opened, as before records existed.
+        let opened = self
+            .listed_runtime(&root_str, session_id)
+            .map(|runtime_id| {
+                self.request(AgentRequest::OpenSession(OpenSession {
+                    root_path: root_str.clone(),
+                    session_id: session_id.to_owned(),
+                    runtime_id,
+                    item_id: None,
+                }))
+            });
+        let snapshot = match opened {
+            Some(Ok(AgentResponse::Opened(SessionOpenResult::Opened(snapshot)))) => snapshot,
             _ => {
-                return Err(SessionPortError::unavailable(
-                    "Host Agent runtime returned unexpected resume-session response.",
-                ));
+                let resp = self.request(AgentRequest::ResumeSession(ResumeSession {
+                    root_path: root_str.clone(),
+                    session_id: Some(session_id.to_owned()),
+                    ..ResumeSession::default()
+                }))?;
+                match resp {
+                    AgentResponse::Snapshot(snapshot) => snapshot,
+                    AgentResponse::NoSnapshot => return Ok(Some(Vec::new())),
+                    _ => {
+                        return Err(SessionPortError::unavailable(
+                            "Host Agent runtime returned unexpected resume-session response.",
+                        ));
+                    }
+                }
             }
         };
         let projection = AgentProjection::project(&snapshot.display, None).map_err(|err| {
@@ -1150,7 +1191,9 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         // started locally on Machine A) is bound so remote Approve / Answer / Stop
         // work immediately.
         let key = (folder_id.to_owned(), real_session_id.clone());
-        let bound = match self.sessions.lock().unwrap().get(&key).cloned() {
+        // Release the lock before binding: `bind_snapshot` takes it again.
+        let existing = self.sessions.lock().unwrap().get(&key).cloned();
+        let bound = match existing {
             Some(existing) => existing,
             None => self.bind_snapshot(folder_id, &real_session_id, &root_str, snapshot)?,
         };
@@ -2453,5 +2496,130 @@ mod integration_tests {
         assert_eq!(replica.assistant_text, "Stream ready!");
         assert_eq!(replica.state, DurableRunState::Succeeded);
         assert_eq!(driver.seen_roots.lock().unwrap().as_slice(), &[canonical]);
+    }
+
+    /// A host whose Agent service records conversations into `db_path`. With
+    /// `resume_fails`, every native resume fails, so only the record can
+    /// answer a read.
+    fn start_recording_host(db_path: PathBuf, resume_fails: bool) -> AgentHostHandle {
+        use crate::agent::application::agent_requests::AgentRequests;
+        use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
+        use crate::agent::domain::agent_error::AgentError;
+        use crate::agent::host::agent_host::{AgentHostServices, window_root_authorizer};
+        use crate::agent::storage::chat_record_store::ChatRecordStore;
+        AgentHostHandle::start(Box::new(move |roots| {
+            let harness = create_service_harness(HarnessOptions {
+                answer_turns: true,
+                chat_records: Some(std::rc::Rc::new(ChatRecordStore::open(db_path))),
+                resume_session_error: resume_fails
+                    .then(|| AgentError::new("The native conversation is gone.")),
+                ..HarnessOptions::default()
+            });
+            Ok(AgentHostServices {
+                requests: AgentRequests {
+                    agent_service: std::rc::Rc::new(harness.service.clone()),
+                    local_agent_inventory: None,
+                    authorize_workspace_root: window_root_authorizer(roots),
+                    resolve_workspace_resource: None,
+                    attachment_store: None,
+                    pick_workspace_paths: None,
+                },
+                service: harness.service,
+                attachment_store: None,
+            })
+        }))
+        .expect("host")
+    }
+
+    /// Phase 3 of chat records (ADR-026): another computer reads a conversation
+    /// from this computer's own `chats.sqlite`. The read starts no CLI here
+    /// (every native resume fails on the restarted host), and the reading
+    /// computer keeps no copy.
+    #[test]
+    fn another_computer_reads_a_conversation_from_this_computers_records_without_its_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared_root = temp.path().join("granted-repo");
+        std::fs::create_dir_all(&shared_root).unwrap();
+        let root = shared_root.canonicalize().unwrap();
+        let root_str = root.to_string_lossy().into_owned();
+        let db_path = temp.path().join("machine-a/agent-runtime/chats.sqlite");
+
+        // On this computer (A), its own window records a conversation.
+        let host = start_recording_host(db_path.clone(), false);
+        host.open_window(1, Box::new(|_event: AgentEvent| {}));
+        host.authorize_roots(1, [root_str.clone()]);
+        let created = runtime()
+            .block_on(host.request(
+                1,
+                AgentRequest::CreateSession(CreateSession {
+                    root_path: root_str.clone(),
+                    runtime_id: Some("codex".into()),
+                    ..CreateSession::default()
+                }),
+            ))
+            .expect("create");
+        let AgentResponse::Snapshot(created) = created else {
+            panic!("expected a snapshot");
+        };
+        let session_id = created.session.id.clone();
+        runtime()
+            .block_on(host.request(
+                1,
+                AgentRequest::StartTurn(StartTurn {
+                    root_path: root_str.clone(),
+                    session_id: session_id.clone(),
+                    prompt: "Summarize the shared notes".into(),
+                    ..StartTurn::default()
+                }),
+            ))
+            .expect("turn");
+        runtime().block_on(host.shutdown());
+
+        // A restarts; its CLI can no longer resume anything. B connects.
+        let host = start_recording_host(db_path.clone(), true);
+        host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
+        let executor = build_window_host_agent_executor(host.clone());
+        let cloud = fake_with_agent_executor(root.clone(), executor);
+        let hosts = Hosts::new(cloud);
+        let port = runtime()
+            .block_on(hosts.agent_session(FOLDER))
+            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
+            .expect("Channel 1 port over real russh");
+
+        let listed = port.list_sessions(10).expect("list");
+        assert!(
+            listed
+                .iter()
+                .any(|s| s.id == session_id && s.title.is_some()),
+            "B lists A's recorded conversation: {listed:?}"
+        );
+        let runs = port.get_runs(&session_id).expect("B reads the record");
+        assert_eq!(runs.len(), 1, "one recorded turn: {runs:?}");
+        assert!(runs[0].prompt.contains("Summarize the shared notes"));
+        assert!(
+            !runs[0].assistant_text.is_empty(),
+            "the recorded answer comes back"
+        );
+        runtime().block_on(host.shutdown());
+
+        // Only A keeps the record.
+        let copies: Vec<PathBuf> = walk_files(temp.path())
+            .into_iter()
+            .filter(|p| p.file_name().is_some_and(|n| n == "chats.sqlite"))
+            .collect();
+        assert_eq!(copies, vec![db_path]);
+    }
+
+    fn walk_files(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walk_files(&path));
+            } else {
+                out.push(path);
+            }
+        }
+        out
     }
 }
