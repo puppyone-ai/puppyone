@@ -86,7 +86,9 @@ pub(super) fn apply_window_icon(window: &impl HasWindowHandle) {
         return;
     };
     let hwnd = HWND(handle.hwnd.get() as *mut c_void);
-    // Resource ID `1` is embedded by `puppy-one-rust/build.rs`.
+    // Resource ID `1` is embedded by `puppy-one-rust/build.rs`; this is
+    // MAKEINTRESOURCE(1), an integer ID in a pointer, never dereferenced.
+    #[allow(clippy::manual_dangling_ptr)]
     let icon_id = PCWSTR(1usize as *const u16);
     // SAFETY: `hwnd` is a live top-level Win32 window on the UI thread and
     // `LR_SHARED` keeps loaded icon handles managed by Windows for the process.

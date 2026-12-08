@@ -89,7 +89,7 @@ jobs:
       - name: Run strict clippy (all targets)
         if: matrix.run_clippy
         run: |
-          cargo clippy --locked --workspace --all-targets --features native-probes,live-tests -- -D warnings
+          cargo clippy --locked --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: matrix.run_tests
         run: |

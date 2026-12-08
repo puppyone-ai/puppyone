@@ -84,10 +84,7 @@ pub(super) fn open_url(url: &str) -> Result<(), String> {
 }
 
 pub(super) fn show_about_panel() {
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        return;
-    }
+    // Tests never open the modal About box.
     #[cfg(not(any(test, feature = "test-support")))]
     {
         use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
