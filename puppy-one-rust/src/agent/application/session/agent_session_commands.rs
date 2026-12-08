@@ -104,6 +104,7 @@ impl AgentSessionCommands {
                 .bootstrap_native_session(&session, &selected, "resume", thread_id)
                 .await?;
             apply_provider_session(&session, &booted.provider_session);
+            self.runtime.journal().register_session(&session);
             self.runtime.coordinator().record_operation_success(
                 &session.runtime_id(),
                 &session.workspace_root(),
@@ -172,10 +173,27 @@ impl AgentSessionCommands {
                     .await?
             }
         }
+        let archived_at = clock::now_iso();
         self.runtime
             .cache()
-            .archive(session_id.clone(), clock::now_iso())
+            .archive(session_id.clone(), archived_at.clone())
             .await?;
+        if let Some(records) = self.runtime.chat_records()
+            && records
+                .get_session(session_id.clone(), Some(workspace_root.to_string()))
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+            && let Err(error) = records
+                .archive_session(session_id.clone(), archived_at)
+                .await
+        {
+            self.runtime.logger().warn(
+                &format!("Unable to archive chat record: {}", error.message),
+                Value::Null,
+            );
+        }
         Ok(json!({ "sessionId": session_id, "archived": true }))
     }
 
@@ -219,6 +237,22 @@ impl AgentSessionCommands {
             }
         }
         self.runtime.cache().remove(session_id.clone()).await?;
+        if let Some(records) = self.runtime.chat_records()
+            && records
+                .get_session(session_id.clone(), Some(workspace_root.to_string()))
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+            && let Err(error) = records
+                .soft_delete_session(session_id.clone(), clock::now_iso())
+                .await
+        {
+            self.runtime.logger().warn(
+                &format!("Unable to delete chat record: {}", error.message),
+                Value::Null,
+            );
+        }
         Ok(
             json!({ "sessionId": session_id, "deleted": true, "nativeDeleted": delete_native && active.is_some() }),
         )
@@ -258,6 +292,16 @@ impl AgentSessionCommands {
         session_id: &str,
         workspace_root: &str,
     ) -> AgentResult<()> {
+        if let Some(records) = self.runtime.chat_records()
+            && records
+                .get_session(session_id.to_string(), Some(workspace_root.to_string()))
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            return Ok(());
+        }
         let persisted = self
             .runtime
             .cache()

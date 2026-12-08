@@ -541,6 +541,9 @@ impl AgentSessionStore {
         if let Some(timer) = retired.state_mut().persist_timer.take() {
             timer.abort();
         }
+        if let Some(timer) = retired.state_mut().record_flush_timer.take() {
+            timer.abort();
+        }
         self.remove(&retired);
         Some(retired)
     }
@@ -567,6 +570,9 @@ impl AgentSessionStore {
                 continue;
             }
             if let Some(timer) = session.state_mut().persist_timer.take() {
+                timer.abort();
+            }
+            if let Some(timer) = session.state_mut().record_flush_timer.take() {
                 timer.abort();
             }
             self.remove(&session);

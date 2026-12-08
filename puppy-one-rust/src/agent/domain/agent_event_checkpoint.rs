@@ -14,9 +14,76 @@ use crate::text;
 use serde_json::{Value, json};
 
 pub const MAX_CHECKPOINT_EVENTS_PER_TURN: usize = 512;
-const MAX_ASSISTANT_TEXT: usize = 128 * 1024;
-const MAX_ACTIVITY_TEXT: usize = 64 * 1024;
-const TRUNCATION_MARKER: &str = "\n… earlier output truncated …\n";
+pub const MAX_ASSISTANT_TEXT: usize = 128 * 1024;
+pub const MAX_ACTIVITY_TEXT: usize = 64 * 1024;
+pub const TRUNCATION_MARKER: &str = "\n… earlier output truncated …\n";
+
+/// Whether `event` is one of the streaming delta kinds coalesced before
+/// durable chat-record storage (`assistant.delta`, `reasoning.summary.delta`,
+/// `command.output.delta`).
+pub fn is_stream_delta_event(event: &Value) -> bool {
+    matches!(
+        event.event_type(),
+        "assistant.delta" | "reasoning.summary.delta" | "command.output.delta"
+    )
+}
+
+/// Coalesces two consecutive streaming delta events belonging to the same item
+/// into one bounded event using the checkpoint size limits (128 KiB body,
+/// 64 KiB activity) while preserving the first event's `emittedAt` timestamp
+/// so replayed message timestamps match live rendering.
+pub fn merge_record_stream_delta(previous: &Value, event: &Value) -> Option<Value> {
+    if !is_stream_delta_event(previous) || !is_stream_delta_event(event) {
+        return None;
+    }
+    let merged = merge_adjacent_text_delta(previous, event)?;
+    match previous.get("emittedAt").filter(|v| v.is_string()) {
+        Some(emitted_at) => Some(js::with(&merged, "emittedAt", emitted_at.clone())),
+        None => Some(merged),
+    }
+}
+
+/// Bounds a single canonical event's text/output payload to the checkpoint
+/// limits (128 KiB for body text, 64 KiB for activity/output text), attaching
+/// the truncation marker and `payload.truncated = true` when truncated.
+pub fn bound_record_event_payload(event: &Value) -> Value {
+    let event_type = event.event_type();
+    let (field, limit, keep_tail): (&str, usize, bool) = match event_type {
+        "assistant.delta" => ("delta", MAX_ASSISTANT_TEXT, false),
+        "assistant.completed" | "user.message" => ("text", MAX_ASSISTANT_TEXT, false),
+        "turn.started" => ("prompt", MAX_ASSISTANT_TEXT, false),
+        "reasoning.summary.delta" => ("delta", MAX_ACTIVITY_TEXT, false),
+        "plan.updated" => ("text", MAX_ACTIVITY_TEXT, false),
+        "command.output.delta" => ("delta", MAX_ACTIVITY_TEXT, true),
+        "tool.progress" | "tool.completed" => ("outputPreview", MAX_ACTIVITY_TEXT, false),
+        _ => return event.clone(),
+    };
+    let Some(raw) = event.field(field).and_then(Value::as_str) else {
+        return event.clone();
+    };
+    let length = text::len16(raw);
+    if length <= limit {
+        return event.clone();
+    }
+    let marker_length = text::len16(TRUNCATION_MARKER);
+    let bounded = if keep_tail {
+        let keep = limit.saturating_sub(marker_length);
+        format!(
+            "{TRUNCATION_MARKER}{}",
+            text::tail16(raw, length.saturating_sub(keep))
+        )
+    } else {
+        format!(
+            "{}{TRUNCATION_MARKER}",
+            text::head16(raw, limit.saturating_sub(marker_length))
+        )
+    };
+    let payload = Obj::from(event.payload())
+        .set(field, bounded)
+        .set("truncated", true)
+        .build();
+    js::with(event, "payload", payload)
+}
 
 const CHECKPOINT_TYPES: &[&str] = &[
     "turn.started",

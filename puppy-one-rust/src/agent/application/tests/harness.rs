@@ -2,7 +2,7 @@
 //! Codex manifest with a scripted adapter and in-memory persistence.
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::{
-    AttachmentStore, Guard, HistoryCatalog, Logger, Pending, SessionCache,
+    AttachmentStore, ChatRecords, Guard, HistoryCatalog, Logger, Pending, SessionCache,
 };
 use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
 use crate::agent::contract::js::Obj;
@@ -487,6 +487,7 @@ pub struct HarnessOptions {
     pub capabilities: Option<Value>,
     pub runtime_dispose: Option<DisposeRuntime>,
     pub attachment_store: Option<Rc<dyn AttachmentStore>>,
+    pub chat_records: Option<Rc<dyn ChatRecords>>,
     pub resume_session_error: Option<AgentError>,
     pub native_sessions: Vec<Value>,
     pub resume_events: Vec<Value>,
@@ -635,6 +636,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
             runtime_registry: registry,
             session_cache: Rc::new(persistence.clone()),
             conversation_catalog: Some(Rc::new(persistence.clone())),
+            chat_records: options.chat_records,
             logger: Some(logger.clone()),
             attachment_store: options.attachment_store,
             process_supervisor: None,
@@ -731,6 +733,7 @@ pub fn create_multi_runtime_harness() -> Harness {
             runtime_registry: registry,
             session_cache: Rc::new(persistence.clone()),
             conversation_catalog: Some(Rc::new(persistence.clone())),
+            chat_records: None,
             logger: Some(logger.clone()),
             attachment_store: None,
             process_supervisor: None,

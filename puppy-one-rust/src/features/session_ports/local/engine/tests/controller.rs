@@ -2025,3 +2025,78 @@ fn bound_new_tab_retry_never_resumes_unrelated_session_and_bound_saved_reopens_e
         controller.dispose(false);
     });
 }
+
+#[test]
+fn open_saved_record_backed_session_renders_without_discovering_runtimes() {
+    run(async {
+        let f = bridge_fixture(json!({}));
+        let mut dormant_snap = snapshot(
+            "recorded-1",
+            vec![
+                event(
+                    1,
+                    "session.started",
+                    json!({ "title": "Recorded chat" }),
+                    None,
+                    None,
+                    "recorded-1",
+                ),
+                event(
+                    2,
+                    "turn.started",
+                    json!({ "prompt": "Hello SQLite" }),
+                    Some("turn-1"),
+                    None,
+                    "recorded-1",
+                ),
+                event(
+                    3,
+                    "assistant.completed",
+                    json!({ "text": "Read without CLI" }),
+                    Some("turn-1"),
+                    Some("msg-1"),
+                    "recorded-1",
+                ),
+                event(
+                    4,
+                    "turn.completed",
+                    json!({ "status": "completed" }),
+                    Some("turn-1"),
+                    None,
+                    "recorded-1",
+                ),
+            ],
+            &json!({}),
+        );
+        dormant_snap["control"] = json!({
+            "connection": { "status": "exited", "reason": "provider-idle-exit" },
+            "execution": { "status": "ended", "certainty": "confirmed", "nativeOutcome": "completed" },
+            "history": { "status": "complete", "complete": true },
+            "interaction": { "approvals": [], "questions": [] },
+            "commands": {},
+        });
+        f.bridge.resolve(
+            "openAgentSession",
+            json!({ "status": "opened", "snapshot": dormant_snap }),
+        );
+
+        let controller = f.controller();
+        assert!(
+            controller
+                .open_saved_session("recorded-1", "opencode")
+                .await
+                .expect("open dormant recorded session")
+        );
+        assert_eq!(
+            f.bridge.count("discoverAgentRuntimes"),
+            0,
+            "opening a dormant record-backed conversation must not probe or start CLI runtimes"
+        );
+        assert_eq!(state(&controller)["phase"], json!("ready"));
+        assert_eq!(
+            message_texts(&controller),
+            vec![json!("Hello SQLite"), json!("Read without CLI")]
+        );
+        controller.dispose(false);
+    });
+}

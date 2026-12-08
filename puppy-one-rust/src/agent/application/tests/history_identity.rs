@@ -177,6 +177,7 @@ impl Harness {
             runtime_registry: registry,
             session_cache: Rc::new(repository),
             conversation_catalog: Some(Rc::new(catalog.clone())),
+            chat_records: None,
             logger: Some(Rc::new(RecordingLogger::default())),
             attachment_store: None,
             process_supervisor: None,

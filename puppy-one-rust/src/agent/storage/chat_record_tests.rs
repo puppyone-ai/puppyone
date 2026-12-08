@@ -1,0 +1,915 @@
+//! Integration tests for local durable chat records (`chats.sqlite`):
+//! - streaming delta coalescing & truncation bounds
+//! - live vs reopened display parity across host restart (ADR-022)
+//! - reading recorded conversations with CLI unavailable (no adapter start)
+//! - lazy reconnect for follow-up turns without duplicating recorded history
+//! - degraded/corrupt/newer-schema store never blocks chat and emits diagnostics
+//! - legacy conversations continue on legacy path without entering `chats.sqlite`
+use super::chat_record_migrations::{LATEST_SCHEMA_VERSION, OpenOutcome, open_and_migrate};
+use super::chat_record_store::ChatRecordStore;
+use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
+use crate::agent::application::ports::{ChatRecordStoreHealth, ChatRecords, ListChatSessionsQuery};
+use crate::agent::application::tests::harness::{
+    CODEX_MANIFEST, FakePersistence, HarnessOptions, RecordingLogger, create_sender,
+    create_service_harness, run, settle,
+};
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_event_checkpoint::{
+    MAX_ACTIVITY_TEXT, MAX_ASSISTANT_TEXT, TRUNCATION_MARKER,
+};
+use crate::agent::runtime::agent_runtime_registry::{
+    AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
+};
+use crate::agent::runtime::tasks::CancelSignal;
+use core::prelude::v1::test;
+use futures_util::future::LocalBoxFuture;
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+/// Normalizes volatile sequence/stream numbers so live and reopened displays
+/// can be compared for strict semantic parity (ADR-022).
+fn semantic_display_summary(display: &Value) -> Value {
+    let messages: Vec<Value> = display["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            json!({
+                "role": m["role"],
+                "turnId": m["turnId"],
+                "itemId": m["itemId"],
+                "text": m["text"],
+                "streaming": m["streaming"],
+                "truncated": m.get("truncated").cloned().unwrap_or(json!(false)),
+            })
+        })
+        .collect();
+    let activities: Vec<Value> = display["activities"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| {
+            json!({
+                "kind": a["kind"],
+                "turnId": a["turnId"],
+                "itemId": a["itemId"],
+                "label": a["label"],
+                "status": a["status"],
+                "output": a["output"],
+            })
+        })
+        .collect();
+    let turns: Vec<Value> = display["turns"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| {
+            json!({
+                "id": t["id"],
+                "status": t["status"],
+            })
+        })
+        .collect();
+    json!({
+        "sessionState": display["sessionState"],
+        "missingRanges": display["missingRanges"],
+        "messages": messages,
+        "activities": activities,
+        "turns": turns,
+        "presentationPhase": display["presentation"]["phase"],
+        "presentationTerminalState": display["presentation"]["terminalState"],
+    })
+}
+
+struct FailingDiscovery;
+
+impl RuntimeDiscovery for FailingDiscovery {
+    fn discover(
+        &self,
+        _refresh: bool,
+        _signal: CancelSignal,
+    ) -> LocalBoxFuture<'static, AgentResult<Value>> {
+        Box::pin(async { Err(AgentError::new("CLI binary not installed on this device")) })
+    }
+}
+
+#[test]
+fn coalesces_streaming_deltas_to_one_row_per_item_and_bounds_oversized_payloads() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let store = ChatRecordStore::open(db_path.clone());
+        let harness = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store.clone())),
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(10);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_string();
+
+        let adapter = harness.adapter(0);
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": session_id, "prompt": "Stream a response" }),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Emit 10 reasoning deltas, 15 command output deltas, and 20 assistant deltas.
+        for i in 0..10 {
+            adapter.emit(json!({
+                "type": "reasoning.summary.delta",
+                "providerSessionId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "reason-1",
+                "payload": { "delta": format!("step-{i} "), "summaryIndex": 0 },
+            }));
+        }
+        adapter.emit(json!({
+            "type": "tool.started",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "kind": "command", "label": "echo test", "command": "echo test", "status": "running" },
+        }));
+        for i in 0..15 {
+            adapter.emit(json!({
+                "type": "command.output.delta",
+                "providerSessionId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "command-1",
+                "payload": { "delta": format!("line-{i}\n") },
+            }));
+        }
+        adapter.emit(json!({
+            "type": "tool.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "kind": "command", "label": "echo test", "command": "echo test", "status": "completed" },
+        }));
+        for i in 0..20 {
+            adapter.emit(json!({
+                "type": "assistant.delta",
+                "providerSessionId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "msg-1",
+                "payload": { "delta": format!("chunk-{i} ") },
+            }));
+        }
+        adapter.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "payload": { "status": "completed" },
+        }));
+
+        // Close cleanly to ensure all pending records flush before inspecting SQLite.
+        harness.service.close_all().await.unwrap();
+
+        let reopened = ChatRecordStore::open(db_path.clone());
+        let loaded = reopened
+            .load_session_with_events(session_id.clone(), Some("/workspace".into()))
+            .await
+            .unwrap()
+            .expect("session recorded in chats.sqlite");
+
+        // Exactly 1 row per logical event/item (no per-chunk delta explosion):
+        // 1: session.started
+        // 2: turn.started
+        // 3: reasoning.summary.delta (10 chunks coalesced -> 1 row)
+        // 4: tool.started
+        // 5: command.output.delta (15 chunks coalesced -> 1 row)
+        // 6: tool.completed
+        // 7: assistant.delta (20 chunks coalesced -> 1 row)
+        // 8: turn.completed
+        let kinds: Vec<&str> = loaded.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "session.started",
+                "turn.started",
+                "reasoning.summary.delta",
+                "tool.started",
+                "command.output.delta",
+                "tool.completed",
+                "assistant.delta",
+                "turn.completed",
+            ]
+        );
+        let seqs: Vec<i64> = loaded.events.iter().map(|e| e.sequence).collect();
+        assert_eq!(seqs, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(loaded.session.last_sequence, 8);
+        assert_eq!(
+            loaded.events[6].envelope["payload"]["delta"]
+                .as_str()
+                .unwrap(),
+            (0..20).map(|i| format!("chunk-{i} ")).collect::<String>()
+        );
+
+        // Verify oversized payload truncation (128 KiB body, 64 KiB activity).
+        let huge_store = ChatRecordStore::open(dir.path().join("huge.sqlite"));
+        let huge_harness = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(huge_store.clone())),
+            ..Default::default()
+        });
+        let (owner2, _) = create_sender(11);
+        let created2 = huge_harness
+            .service
+            .create_session(&owner2, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let sid2 = created2["session"]["id"].as_str().unwrap().to_string();
+        let adapter2 = huge_harness.adapter(0);
+        huge_harness
+            .service
+            .start_turn(
+                &owner2,
+                &json!({ "sessionId": sid2, "prompt": "Big output" }),
+                None,
+            )
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            adapter2.emit(json!({
+                "type": "command.output.delta",
+                "providerSessionId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "big-cmd",
+                "payload": { "delta": "x".repeat(8 * 1024) },
+            }));
+        }
+        for _ in 0..10 {
+            adapter2.emit(json!({
+                "type": "assistant.delta",
+                "providerSessionId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "big-stream",
+                "payload": { "delta": "z".repeat(16 * 1024) },
+            }));
+        }
+        adapter2.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "big-msg",
+            "payload": { "text": "y".repeat(MAX_ASSISTANT_TEXT + 5_000) },
+        }));
+        adapter2.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "payload": { "status": "completed" },
+        }));
+        huge_harness.service.close_all().await.unwrap();
+
+        let reopened_huge = ChatRecordStore::open(dir.path().join("huge.sqlite"));
+        let loaded_huge = reopened_huge
+            .load_session_with_events(sid2, Some("/workspace".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let cmd_rows: Vec<_> = loaded_huge
+            .events
+            .iter()
+            .filter(|e| e.kind == "command.output.delta")
+            .collect();
+        assert_eq!(cmd_rows.len(), 1);
+        let cmd_row = cmd_rows[0];
+        assert_eq!(cmd_row.envelope["payload"]["truncated"], json!(true));
+        let cmd_text = cmd_row.envelope["payload"]["delta"].as_str().unwrap();
+        assert!(cmd_text.starts_with(TRUNCATION_MARKER));
+        assert!(cmd_text.chars().count() <= MAX_ACTIVITY_TEXT);
+
+        let stream_rows: Vec<_> = loaded_huge
+            .events
+            .iter()
+            .filter(|e| e.kind == "assistant.delta")
+            .collect();
+        assert_eq!(stream_rows.len(), 1);
+        assert_eq!(stream_rows[0].envelope["payload"]["truncated"], json!(true));
+        let stream_text = stream_rows[0].envelope["payload"]["delta"]
+            .as_str()
+            .unwrap();
+        assert!(stream_text.ends_with(TRUNCATION_MARKER));
+        assert!(stream_text.chars().count() <= MAX_ASSISTANT_TEXT);
+
+        let msg_row = loaded_huge
+            .events
+            .iter()
+            .find(|e| e.kind == "assistant.completed")
+            .unwrap();
+        assert_eq!(msg_row.envelope["payload"]["truncated"], json!(true));
+        let msg_text = msg_row.envelope["payload"]["text"].as_str().unwrap();
+        assert!(msg_text.chars().count() <= MAX_ASSISTANT_TEXT);
+
+        reopened.close().await.unwrap();
+        reopened_huge.close().await.unwrap();
+    });
+}
+
+#[test]
+fn live_display_matches_reopened_display_from_sqlite_across_host_restart() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+
+        // Host 1: run a rich conversation with reasoning, command output, file change, and answer.
+        let store1 = ChatRecordStore::open(db_path.clone());
+        let host1 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store1)),
+            ..Default::default()
+        });
+        let (owner1, _) = create_sender(20);
+        let created = host1
+            .service
+            .create_session(&owner1, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_string();
+        let adapter1 = host1.adapter(0);
+
+        host1
+            .service
+            .start_turn(
+                &owner1,
+                &json!({ "sessionId": session_id, "prompt": "Check Cargo.toml and summarize" }),
+                None,
+            )
+            .await
+            .unwrap();
+        adapter1.emit(json!({
+            "type": "reasoning.summary.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "reason-1",
+            "payload": { "delta": "Reading ", "summaryIndex": 0 },
+        }));
+        adapter1.emit(json!({
+            "type": "reasoning.summary.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "reason-1",
+            "payload": { "delta": "Cargo.toml", "summaryIndex": 0, "completed": true },
+        }));
+        adapter1.emit(json!({
+            "type": "tool.started",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "kind": "command", "label": "head -n 5 Cargo.toml", "command": "head -n 5 Cargo.toml", "status": "running" },
+        }));
+        adapter1.emit(json!({
+            "type": "command.output.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "delta": "[workspace]\n" },
+        }));
+        adapter1.emit(json!({
+            "type": "command.output.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "delta": "members = [\"crates/*\"]\n" },
+        }));
+        adapter1.emit(json!({
+            "type": "tool.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "command-1",
+            "payload": { "kind": "command", "label": "head -n 5 Cargo.toml", "command": "head -n 5 Cargo.toml", "status": "completed" },
+        }));
+        adapter1.emit(json!({
+            "type": "assistant.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "answer-1",
+            "payload": { "delta": "It is a Cargo " },
+        }));
+        adapter1.emit(json!({
+            "type": "assistant.delta",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "answer-1",
+            "payload": { "delta": "workspace." },
+        }));
+        adapter1.emit(json!({
+            "type": "assistant.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "answer-1",
+            "payload": { "text": "It is a Cargo workspace." },
+        }));
+        adapter1.emit(json!({
+            "type": "turn.completed",
+            "providerSessionId": "thread-1",
+            "turnId": "turn-1",
+            "payload": { "status": "completed" },
+        }));
+
+        // Capture live display snapshot before closing Host 1.
+        let live_snapshot = host1
+            .service
+            .open_session(
+                &owner1,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(live_snapshot["status"], "opened");
+        let live_summary = semantic_display_summary(&live_snapshot["snapshot"]["display"]);
+
+        host1.service.close_all().await.unwrap();
+
+        // Host 2: brand new host reading only from chats.sqlite; zero CLI adapters may start.
+        let store2 = ChatRecordStore::open(db_path);
+        let host2 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store2.clone())),
+            ..Default::default()
+        });
+        let (owner2, _) = create_sender(21);
+        let reopened = host2
+            .service
+            .open_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(reopened["status"], "opened");
+        assert!(
+            host2.adapters.borrow().is_empty(),
+            "opening from chats.sqlite must not spawn any CLI adapter"
+        );
+        let reopened_summary = semantic_display_summary(&reopened["snapshot"]["display"]);
+        assert_eq!(reopened_summary, live_summary);
+
+        // Also cross-check direct domain reducer replay (ADR-022) from raw SQLite rows.
+        let loaded = store2
+            .load_session_with_events(session_id.clone(), Some("/workspace".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let raw_events: Vec<Value> = loaded
+            .events
+            .into_iter()
+            .map(|row| {
+                let mut env = row.envelope;
+                if let Some(obj) = env.as_object_mut() {
+                    obj.insert("sequence".into(), json!(row.sequence));
+                }
+                env
+            })
+            .collect();
+        let direct_replay =
+            crate::agent::domain::transcript::transcript_reducer::apply_agent_events(
+                &crate::agent::domain::transcript::transcript_reducer::create_agent_projection(),
+                &raw_events,
+                Default::default(),
+            );
+        let direct_summary = semantic_display_summary(&direct_replay.to_value());
+        for key in [
+            "sessionState",
+            "missingRanges",
+            "messages",
+            "activities",
+            "turns",
+        ] {
+            assert_eq!(direct_summary[key], live_summary[key], "mismatch on {key}");
+        }
+        host2.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn opens_recorded_conversation_without_starting_cli_even_when_runtime_fails() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+
+        // Record a completed conversation in Host 1.
+        let store1 = ChatRecordStore::open(db_path.clone());
+        let host1 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store1)),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner1, _) = create_sender(30);
+        let created = host1
+            .service
+            .create_session(&owner1, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_string();
+        host1
+            .service
+            .start_turn(
+                &owner1,
+                &json!({ "sessionId": session_id, "prompt": "Hello offline world" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host1.service.close_all().await.unwrap();
+
+        // Host 2 has a completely broken CLI runtime whose discovery errors and
+        // whose adapter factory panics if ever invoked.
+        let broken_registry = AgentRuntimeRegistry::new(
+            vec![RuntimeDefinition {
+                manifest: serde_json::from_str(CODEX_MANIFEST).unwrap(),
+                discovery: Rc::new(FailingDiscovery),
+                create_adapter: Rc::new(|_| {
+                    panic!("CLI adapter must never start when reading chats.sqlite")
+                }),
+                dispose: None,
+            }],
+            None,
+            None,
+        )
+        .unwrap();
+        let store2 = ChatRecordStore::open(db_path);
+        let persistence = Rc::new(FakePersistence::default());
+        let service2 = AgentService::new(AgentServiceOptions {
+            runtime_registry: broken_registry,
+            session_cache: Rc::new(persistence.clone()),
+            conversation_catalog: Some(Rc::new(persistence)),
+            chat_records: Some(Rc::new(store2)),
+            logger: Some(Rc::new(RecordingLogger::default())),
+            attachment_store: None,
+            process_supervisor: None,
+        });
+
+        let (owner2, _) = create_sender(31);
+        let opened = service2
+            .open_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(opened["status"], "opened");
+        let messages = opened["snapshot"]["display"]["messages"]
+            .as_array()
+            .unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["text"], "Hello offline world");
+        assert_eq!(messages[1]["text"], "Answer to Hello offline world");
+        assert_eq!(
+            opened["snapshot"]["control"]["connection"]["status"],
+            "exited"
+        );
+        assert_eq!(
+            opened["snapshot"]["control"]["connection"]["reason"],
+            "provider-idle-exit"
+        );
+        assert_eq!(
+            opened["snapshot"]["display"]["presentation"]["phase"],
+            "ready"
+        );
+        service2.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn resumes_reopened_record_backed_session_on_follow_up_turn_without_duplicating_history() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+
+        // Host 1: Turn 1.
+        let store1 = ChatRecordStore::open(db_path.clone());
+        let host1 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store1)),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner1, _) = create_sender(40);
+        let created = host1
+            .service
+            .create_session(&owner1, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_string();
+        host1
+            .service
+            .start_turn(
+                &owner1,
+                &json!({ "sessionId": session_id, "prompt": "First question" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host1.service.close_all().await.unwrap();
+
+        // Host 2: open without CLI, then resume to send Turn 2.
+        let store2 = ChatRecordStore::open(db_path.clone());
+        let host2 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store2)),
+            answer_turns: true,
+            // Even if native history would return Turn 1 again, record-backed
+            // resume must NOT re-hydrate from CLI and duplicate Turn 1.
+            historical_events: vec![
+                json!({ "type": "turn.started", "providerSessionId": "thread-1", "turnId": "native-dup-turn", "payload": { "prompt": "Duplicate native turn", "restored": true } }),
+                json!({ "type": "assistant.completed", "providerSessionId": "thread-1", "turnId": "native-dup-turn", "itemId": "dup-ans", "payload": { "text": "Duplicate answer" } }),
+                json!({ "type": "turn.completed", "providerSessionId": "thread-1", "turnId": "native-dup-turn", "payload": { "status": "completed", "restored": true } }),
+            ],
+            ..Default::default()
+        });
+        let (owner2, _) = create_sender(41);
+        let opened = host2
+            .service
+            .open_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(opened["status"], "opened");
+        assert!(host2.adapters.borrow().is_empty());
+
+        // User sends a follow-up -> controller reconnects via resume_session.
+        let resumed = host2
+            .service
+            .resume_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed["control"]["connection"]["status"], "connected");
+        assert_eq!(host2.adapters.borrow().len(), 1);
+        assert_eq!(
+            host2.adapter(0).history_reads.get(),
+            0,
+            "record-backed resume must not hydrate duplicate turns from native CLI"
+        );
+
+        host2
+            .service
+            .start_turn(
+                &owner2,
+                &json!({ "sessionId": session_id, "prompt": "Second question" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host2.service.close_all().await.unwrap();
+
+        // Host 3: verify both turns are cleanly persisted without duplicates.
+        let store3 = ChatRecordStore::open(db_path);
+        let loaded = store3
+            .load_session_with_events(session_id, Some("/workspace".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let prompts: Vec<&str> = loaded
+            .events
+            .iter()
+            .filter(|e| e.kind == "turn.started")
+            .filter_map(|e| e.envelope["payload"]["prompt"].as_str())
+            .collect();
+        assert_eq!(prompts, vec!["First question", "Second question"]);
+        let seqs: Vec<i64> = loaded.events.iter().map(|e| e.sequence).collect();
+        let expected_seqs: Vec<i64> = (1..=loaded.events.len() as i64).collect();
+        assert_eq!(seqs, expected_seqs);
+        store3.close().await.unwrap();
+    });
+}
+
+#[test]
+fn unavailable_or_newer_schema_store_does_not_block_chat_and_emits_diagnostic_warning() {
+    run(async {
+        // Case 1: corrupt SQLite file.
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt_path = dir.path().join("corrupt.sqlite");
+        std::fs::write(&corrupt_path, b"corrupted bytes").unwrap();
+        let corrupt_store = ChatRecordStore::open(corrupt_path);
+        assert!(matches!(
+            corrupt_store.health(),
+            ChatRecordStoreHealth::Unavailable { .. }
+        ));
+
+        let harness = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(corrupt_store)),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(50);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_string();
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": session_id, "prompt": "Still works" }),
+                None,
+            )
+            .await
+            .unwrap();
+        settle().await;
+        let live = harness
+            .service
+            .open_session(
+                &owner,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        let messages = live["snapshot"]["display"]["messages"].as_array().unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m["text"] == "Answer to Still works"),
+            "chat must continue normally when DB is corrupt"
+        );
+        let activities = live["snapshot"]["display"]["activities"]
+            .as_array()
+            .unwrap();
+        assert!(
+            activities.iter().any(|a| {
+                a["kind"] == "warning"
+                    && a["itemId"] == "chat-records-unavailable"
+                    && a["label"]
+                        .as_str()
+                        .is_some_and(|label| label.contains("Chat records are unavailable"))
+            }),
+            "existing UI warning channel must report chat records unavailable: {activities:?}"
+        );
+        assert!(
+            harness
+                .logger
+                .warnings
+                .borrow()
+                .iter()
+                .any(|(msg, _)| msg.contains("Chat records unavailable")),
+            "diagnostic log must be emitted"
+        );
+        harness.service.close_all().await.unwrap();
+
+        // Case 2: newer schema version (read-only).
+        let newer_path = dir.path().join("newer.sqlite");
+        {
+            let OpenOutcome::ReadWrite { conn, .. } = open_and_migrate(&newer_path).unwrap() else {
+                panic!("expected ReadWrite");
+            };
+            conn.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION + 10)
+                .unwrap();
+        }
+        let newer_store = ChatRecordStore::open(newer_path);
+        assert!(matches!(
+            newer_store.health(),
+            ChatRecordStoreHealth::ReadOnlyNewerSchema { .. }
+        ));
+        let harness2 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(newer_store)),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner2, _) = create_sender(51);
+        let created2 = harness2
+            .service
+            .create_session(&owner2, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let sid2 = created2["session"]["id"].as_str().unwrap().to_string();
+        harness2
+            .service
+            .start_turn(
+                &owner2,
+                &json!({ "sessionId": sid2, "prompt": "Chat on older app" }),
+                None,
+            )
+            .await
+            .unwrap();
+        settle().await;
+        let live2 = harness2
+            .service
+            .open_session(
+                &owner2,
+                &json!({ "sessionId": sid2, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert!(
+            live2["snapshot"]["display"]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["text"] == "Answer to Chat on older app")
+        );
+        assert!(
+            live2["snapshot"]["display"]["activities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| {
+                    a["kind"] == "warning"
+                        && a["itemId"] == "chat-records-unavailable"
+                        && a["label"]
+                            .as_str()
+                            .is_some_and(|label| label.contains("Chat records are unavailable"))
+                })
+        );
+        harness2.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn legacy_conversation_not_in_sqlite_resumes_via_native_history_without_writing_new_store() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let store = ChatRecordStore::open(db_path.clone());
+        let harness = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(store.clone())),
+            answer_turns: true,
+            native_sessions: vec![json!({
+                "providerSessionId": "legacy-thread-1",
+                "title": "Old chat",
+                "createdAt": "2026-09-01T00:00:00.000Z",
+                "updatedAt": "2026-09-01T00:00:01.000Z",
+            })],
+            historical_events: vec![
+                json!({ "type": "turn.started", "providerSessionId": "legacy-thread-1", "turnId": "old-turn-1", "payload": { "prompt": "Old question", "restored": true } }),
+                json!({ "type": "assistant.completed", "providerSessionId": "legacy-thread-1", "turnId": "old-turn-1", "itemId": "old-ans-1", "payload": { "text": "Old answer" } }),
+                json!({ "type": "turn.completed", "providerSessionId": "legacy-thread-1", "turnId": "old-turn-1", "payload": { "status": "completed", "restored": true } }),
+            ],
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(60);
+        let listed = harness
+            .service
+            .list_sessions(
+                &owner,
+                &json!({ "runtimeId": "codex", "discoverNative": true }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        let legacy_id = listed["sessions"][0]["id"].as_str().unwrap().to_string();
+
+        // Opening the legacy conversation uses the existing CLI hydration path.
+        let opened = harness
+            .service
+            .open_session(
+                &owner,
+                &json!({ "sessionId": legacy_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(opened["status"], "opened");
+        assert!(
+            opened["snapshot"]["display"]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["text"] == "Old answer")
+        );
+
+        // Continuing the legacy conversation runs normally without writing to chats.sqlite.
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": legacy_id, "prompt": "Follow up on old chat" }),
+                None,
+            )
+            .await
+            .unwrap();
+        harness.service.close_all().await.unwrap();
+
+        let reopened = ChatRecordStore::open(db_path);
+        let recorded = reopened
+            .list_sessions(ListChatSessionsQuery::default())
+            .await
+            .unwrap();
+        assert!(
+            recorded.is_empty(),
+            "continuing a legacy conversation must not write rows into chats.sqlite"
+        );
+        reopened.close().await.unwrap();
+    });
+}

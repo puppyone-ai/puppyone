@@ -4,10 +4,13 @@ use super::super::agent_input_policy::{
     normalize_optional_id, normalize_optional_string, normalize_required_id, normalize_runtime_id,
     require_matching_workspace, require_sender_id, require_workspace_root,
 };
+use super::super::ports::LoadedChatRecord;
 use super::super::runtime_resolution::runtime_resolution_coordinator::ResolvedRuntime;
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_open_errors::{classify_session_open_failure, session_open_failure};
 use super::agent_session_runtime::AgentSessionRuntime;
+use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
+use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use crate::agent::domain::agent_session_model::{
     SessionRecordInput, SessionRef, apply_provider_session, create_agent_session_record,
@@ -92,6 +95,7 @@ impl AgentSessionLifecycle {
                 .bootstrap_native_session(&session, &selected, "create", None)
                 .await?;
             apply_provider_session(&session, &booted.provider_session);
+            self.runtime.journal().register_session(&session);
             self.runtime.finish_native_session(&session)?;
             self.record_runtime_success(&session, &selected, &booted.inspection);
             if !session.state().lifecycle_event_seen {
@@ -203,13 +207,48 @@ impl AgentSessionLifecycle {
             requested_runtime.as_deref(),
             lease_owner.as_deref(),
         );
+        let mut record_backed = false;
+        let mut record_next_sequence = 1i64;
         let persisted = match retired {
-            Some(retired) => Some(persisted_record_from_session(&retired)),
+            Some(retired) => {
+                record_backed = retired.state().record_backed;
+                record_next_sequence = retired.state().record_next_sequence;
+                Some(persisted_record_from_session(&retired))
+            }
             None => match &requested_session_id {
                 Some(id) => {
-                    cache
-                        .find_by_id(id.clone(), Some(workspace_root.to_string()))
-                        .await?
+                    let from_records = if let Some(records) = self.runtime.chat_records() {
+                        match records
+                            .load_session_with_events(id.clone(), Some(workspace_root.to_string()))
+                            .await
+                        {
+                            Ok(found) => found,
+                            Err(error) => {
+                                self.runtime.logger().warn(
+                                    &format!(
+                                        "Unable to read chat records during resume: {}",
+                                        error.message
+                                    ),
+                                    Value::Null,
+                                );
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(loaded) = from_records {
+                        record_backed = true;
+                        record_next_sequence = loaded.session.last_sequence + 1;
+                        Some(persisted_value_from_chat_record(
+                            &loaded,
+                            self.static_runtime_descriptor(&loaded.session.provider_id),
+                        ))
+                    } else {
+                        cache
+                            .find_by_id(id.clone(), Some(workspace_root.to_string()))
+                            .await?
+                    }
                 }
                 None => {
                     cache
@@ -222,7 +261,7 @@ impl AgentSessionLifecycle {
             return Ok(Value::Null);
         };
         let session_id = persisted["sessionId"].as_str().unwrap_or("").to_string();
-        if let Some(existing) = store.get(&session_id) {
+        if let Some(existing) = store.get(&session_id).filter(|s| !s.provider_exited()) {
             let owned = self
                 .runtime
                 .require_accessible_session(sender, Some(&Value::from(existing.id())))?;
@@ -302,17 +341,18 @@ impl AgentSessionLifecycle {
             state.model_binding_revision = persisted["modelBindingRevision"]
                 .as_str()
                 .map(str::to_string);
-            state.source_scope_id = Some(
-                persisted["sourceScopeId"]
-                    .as_str()
-                    .unwrap_or("default")
-                    .to_string(),
-            );
+            state.source_scope_id = persisted["sourceScopeId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| (!record_backed).then(|| "default".into()));
             // A conversation started for another computer stays sandboxed for
             // good, and anything reopened on another computer's behalf starts
             // sandboxed: a native process outside the sandbox never takes its turns.
             state.sandboxed =
                 persisted["sandboxed"] == Value::Bool(true) || store.is_remote_guest(owner_id);
+            state.record_backed = record_backed;
+            state.record_next_sequence = record_next_sequence.max(1);
         }
         store.add(&session)?;
         let thread_id = session.provider_session_id();
@@ -327,10 +367,20 @@ impl AgentSessionLifecycle {
                 .await?;
             apply_provider_session(&session, &booted.provider_session);
             self.record_runtime_success(&session, &selected, &booted.inspection);
-            // Resume always reconciles against native objects. The bounded local
-            // ledger is a presentation cache and cannot prove that an old active
-            // turn has (or has not) reached a native terminal state.
-            hydrate_agent_session(&session, self.runtime.journal(), None).await?;
+            if record_backed {
+                // Record-backed conversations already loaded their canonical
+                // events from `chats.sqlite`; do not re-hydrate from the native
+                // CLI and duplicate recorded turns.
+                session.state_mut().history_coverage = Some("complete".into());
+                session.actor.dispatch(json!({
+                    "type": "history.loaded",
+                    "coverage": "complete",
+                    "reason": null,
+                }))?;
+            } else {
+                // Legacy conversations still reconcile against native objects.
+                hydrate_agent_session(&session, self.runtime.journal(), None).await?;
+            }
             self.runtime.finish_native_session(&session)?;
             if !session.state().lifecycle_event_seen {
                 self.runtime.journal().emit(
@@ -383,8 +433,13 @@ impl AgentSessionLifecycle {
         require_workspace_root(Some(workspace_root))?;
         let session_id = normalize_required_id(request.get("sessionId"), "Agent session id")?;
         let runtime_id = normalize_runtime_id(request.get("runtimeId"));
+        let lease_owner = normalize_optional_id(request.get("itemId"))
+            .or_else(|| normalize_optional_id(request.get("controllerId")));
         let store = self.runtime.store();
-        if let Some(live) = store.get(&session_id).filter(|s| !s.provider_exited()) {
+        if let Some(live) = store
+            .get(&session_id)
+            .filter(|s| !s.provider_exited() || s.state().record_backed)
+        {
             let opened = (|| {
                 let owned = self
                     .runtime
@@ -401,6 +456,38 @@ impl AgentSessionLifecycle {
                 Ok(owned) => json!({ "status": "opened", "snapshot": session_snapshot(&owned) }),
                 Err(error) => classify_session_open_failure(&error),
             });
+        }
+        if let Some(records) = self.runtime.chat_records() {
+            match records
+                .load_session_with_events(session_id.clone(), Some(workspace_root.to_string()))
+                .await
+            {
+                Ok(Some(loaded)) => {
+                    if let Some(expected_runtime) = runtime_id.as_deref()
+                        && expected_runtime != loaded.session.provider_id.as_str()
+                    {
+                        return Ok(session_open_failure(
+                            "SESSION_NOT_FOUND",
+                            "Agent runtime does not match the session.",
+                            false,
+                        ));
+                    }
+                    return match self.open_record_backed_session(sender, loaded, lease_owner) {
+                        Ok(snapshot) => Ok(json!({ "status": "opened", "snapshot": snapshot })),
+                        Err(error) => Ok(classify_session_open_failure(&error)),
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.runtime.logger().warn(
+                        &format!(
+                            "Unable to read chat records while opening session: {}",
+                            error.message
+                        ),
+                        Value::Null,
+                    );
+                }
+            }
         }
         let persisted = self
             .runtime
@@ -533,9 +620,15 @@ impl AgentSessionLifecycle {
             Some(store) => store.close().await,
             None => Ok(()),
         };
+        let chat_records = match self.runtime.chat_records() {
+            Some(records) => records.close().await,
+            None => Ok(()),
+        };
         let registry = shared(self.runtime.registry().dispose()).await;
-        let failed =
-            sessions.iter().any(Result::is_err) || attachments.is_err() || registry.is_err();
+        let failed = sessions.iter().any(Result::is_err)
+            || attachments.is_err()
+            || chat_records.is_err()
+            || registry.is_err();
         if failed {
             return Err(AgentError::new(
                 "Agent shutdown could not release every resource.",
@@ -579,4 +672,119 @@ impl AgentSessionLifecycle {
             .coordinator()
             .record_operation_failure(&session.runtime_id(), &session.workspace_root());
     }
+
+    fn static_runtime_descriptor(&self, provider_id: &str) -> Value {
+        self.runtime
+            .registry()
+            .descriptors()
+            .into_iter()
+            .find(|descriptor| descriptor["id"].as_str() == Some(provider_id))
+            .unwrap_or_else(|| {
+                json!({
+                    "id": provider_id,
+                    "displayName": provider_id,
+                    "kind": "native-cli",
+                })
+            })
+    }
+
+    /// Opens a recorded conversation directly from `chats.sqlite` without
+    /// running discovery or launching any native CLI process. The session
+    /// enters the settled idle-disconnect state so the UI renders its complete
+    /// transcript immediately and lazily attaches the CLI only when the user
+    /// submits a follow-up turn.
+    fn open_record_backed_session(
+        &self,
+        sender: &Sender,
+        loaded: LoadedChatRecord,
+        lease_owner: Option<String>,
+    ) -> AgentResult<Value> {
+        let owner_id = require_sender_id(sender)?;
+        let store = self.runtime.store();
+        let descriptor = self.static_runtime_descriptor(&loaded.session.provider_id);
+        let replay_events = replay_envelopes_from_chat_record(&loaded);
+        let session = create_agent_session_record(SessionRecordInput {
+            id: loaded.session.id.clone(),
+            owner_id,
+            sender: sender.clone(),
+            workspace_root: loaded.session.workspace_root.clone(),
+            runtime_id: loaded.session.provider_id.clone(),
+            runtime: Some(descriptor),
+            model: loaded.session.model.clone(),
+            effort: None,
+            mode: None,
+            events: replay_events,
+            sequence: loaded.session.last_sequence,
+            created_at: Some(loaded.session.created_at.clone()),
+            title: Some(loaded.session.title.clone()),
+            terminal_state: Some(loaded.session.last_state.clone()),
+        })?;
+        session.set_lease_owner(lease_owner);
+        {
+            let mut state = session.state_mut();
+            state.provider_session_id = loaded.session.provider_session_id.clone();
+            state.updated_at = loaded.session.updated_at.clone();
+            state.source_scope_id = None;
+            state.history_coverage = Some("complete".into());
+            state.native_persistence_confirmed = loaded.session.provider_session_id.is_some();
+            state.sandboxed = store.is_remote_guest(owner_id);
+            state.record_backed = true;
+            state.record_next_sequence = loaded.session.last_sequence + 1;
+            if let Some(model) = loaded.session.model.as_deref().filter(|m| !m.is_empty()) {
+                state.models = vec![json!({
+                    "id": model,
+                    "model": model,
+                    "displayName": model,
+                    "isDefault": true,
+                })];
+            }
+        }
+        session.actor.dispatch(json!({
+            "type": "history.loaded",
+            "coverage": "complete",
+            "reason": null,
+        }))?;
+        session.actor.dispatch(json!({
+            "type": "adapter.exited",
+            "reason": AGENT_IDLE_DISCONNECT_REASON,
+        }))?;
+        if let Some(records) = self.runtime.chat_records() {
+            let health = records.health();
+            if !health.is_ready() {
+                self.runtime
+                    .journal()
+                    .warn_records_unavailable(&session, &health, None);
+            }
+        }
+        store.add(&session)?;
+        Ok(session_snapshot(&session))
+    }
+}
+
+fn replay_envelopes_from_chat_record(loaded: &LoadedChatRecord) -> Vec<Value> {
+    loaded
+        .events
+        .iter()
+        .map(|row| js::with(&row.envelope, "sequence", row.sequence))
+        .collect()
+}
+
+fn persisted_value_from_chat_record(loaded: &LoadedChatRecord, runtime: Value) -> Value {
+    let s = &loaded.session;
+    Obj::new()
+        .set("sessionId", s.id.as_str())
+        .set("workspaceRoot", s.workspace_root.as_str())
+        .set("runtimeId", s.provider_id.as_str())
+        .set("runtime", runtime)
+        .set("provider", s.provider_id.as_str())
+        .set("providerSessionId", s.provider_session_id.clone())
+        .set("title", s.title.as_str())
+        .set("createdAt", s.created_at.as_str())
+        .set("updatedAt", s.updated_at.as_str())
+        .set("terminalState", s.last_state.as_str())
+        .set("selectedModel", s.model.clone())
+        .set("lastSequence", s.last_sequence)
+        .set("events", replay_envelopes_from_chat_record(loaded))
+        .set("availability", "available")
+        .build()
 }

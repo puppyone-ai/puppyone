@@ -3,6 +3,8 @@
 pub mod agent_attachment_store;
 pub mod agent_conversation_catalog;
 pub mod agent_session_repository;
+pub mod chat_record_migrations;
+pub mod chat_record_store;
 pub mod ephemeral_agent_session_cache;
 pub mod legacy_file_change_evidence;
 pub mod legacy_session_format;
@@ -16,5 +18,6 @@ mod integration_tests {
     #[cfg(unix)]
     mod attachment_tests;
     mod cache_tests;
+    mod chat_record_tests;
     mod persistence_tests;
 }

@@ -1037,6 +1037,9 @@ impl AgentSessionRuntime {
         if let Some(timer) = session.state_mut().persist_timer.take() {
             timer.abort();
         }
+        if let Some(timer) = session.state_mut().record_flush_timer.take() {
+            timer.abort();
+        }
         let journal = self.0.journal.clone();
         let target = session.clone();
         spawn_local(async move { journal.persist_now(&target).await });
@@ -1075,6 +1078,9 @@ impl AgentSessionRuntime {
             if let Some(timer) = state.persist_timer.take() {
                 timer.abort();
             }
+            if let Some(timer) = state.record_flush_timer.take() {
+                timer.abort();
+            }
         }
         self.clear_interrupt_fallback(session);
         self.fail_pending_closed(session, "approvals", "session-closed");
@@ -1090,6 +1096,18 @@ impl AgentSessionRuntime {
                 revoke_active_agent_references(&target, runtime.0.attachments.as_ref()).await;
                 if remove_persistence {
                     runtime.0.cache.remove(target.id()).await?;
+                    if target.state().record_backed
+                        && let Some(records) = runtime.0.journal.chat_records()
+                        && let Err(error) = records.purge_session(target.id()).await
+                    {
+                        runtime.0.logger.warn(
+                            &format!(
+                                "Unable to remove uncommitted chat record: {}",
+                                redact_secret_text(&error.message)
+                            ),
+                            Value::Null,
+                        );
+                    }
                 } else if persist {
                     runtime.0.journal.persist_now(&target).await;
                 }
@@ -1196,6 +1214,12 @@ impl AgentSessionRuntime {
 
     pub fn journal(&self) -> &AgentEventJournal {
         &self.0.journal
+    }
+
+    pub fn chat_records(
+        &self,
+    ) -> Option<&Rc<dyn crate::agent::application::ports::ChatRecords>> {
+        self.0.journal.chat_records()
     }
 
     pub fn coordinator(&self) -> &RuntimeResolutionCoordinator {

@@ -90,6 +90,24 @@ pub struct SessionState {
     /// turns ONLY to sandboxed sessions; unsandboxed local sessions allow
     /// remote viewing, approval, question answers, and stopping only.
     pub sandboxed: bool,
+    /// `true` when this conversation is recorded in `chats.sqlite` (new
+    /// conversations and conversations reopened from `chats.sqlite`). Legacy
+    /// conversations from `conversations.json` keep this `false` so continuing
+    /// them preserves legacy behavior without writing to the new database.
+    pub record_backed: bool,
+    /// Ensures a non-blocking "chat records unavailable" warning is emitted at
+    /// most once per session.
+    pub record_warning_emitted: bool,
+    /// `true` when metadata or events for this session have changed since the
+    /// last `chats.sqlite` flush.
+    pub record_dirty: bool,
+    /// Next 1-based contiguous record `sequence` to assign in `chats.sqlite`.
+    pub record_next_sequence: i64,
+    /// Unflushed canonical events (with streaming deltas coalesced) waiting
+    /// for item completion, turn completion, or periodic flush.
+    pub record_pending_events: Vec<Value>,
+    /// Periodic flush timer for coalesced streaming deltas.
+    pub record_flush_timer: Option<JoinHandle<()>>,
 }
 
 /// `session`: shared by every coordinator; identity is the allocation
@@ -214,6 +232,12 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             lease_owner: None,
             active_turn_artifact_snapshot: None,
             sandboxed: false,
+            record_backed: false,
+            record_warning_emitted: false,
+            record_dirty: false,
+            record_next_sequence: 1,
+            record_pending_events: Vec::new(),
+            record_flush_timer: None,
         }),
     }))
 }

@@ -18,6 +18,7 @@ use crate::agent::runtime::sender::Sender;
 use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
 use crate::agent::storage::agent_conversation_catalog::{AgentConversationCatalog, CatalogOptions};
 use crate::agent::storage::agent_session_repository::AgentSessionRepository;
+use crate::agent::storage::chat_record_store::ChatRecordStore;
 use crate::agent::storage::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
 use crate::agent::tooling::connections::local_agent_inventory::{
     LocalAgentInventoryOptions, create_local_agent_inventory,
@@ -211,6 +212,8 @@ impl AgentHostHandle {
                                 });
                             }
                             Command::Shutdown { reply } => {
+                                // Drain any already-queued CloseWindow cleanup tasks before closing stores.
+                                tokio::task::yield_now().await;
                                 let closed = services.service.close_all().await;
                                 if let Some(store) = services.attachment_store.as_ref() {
                                     store.close().await;
@@ -414,6 +417,7 @@ fn production_services(
         file_path: runtime_data.join("conversations.json"),
         ..Default::default()
     })?;
+    let chat_records = ChatRecordStore::open(runtime_data.join("chats.sqlite"));
     let repository = AgentSessionRepository::new(event_cache, catalog.clone());
     // The Built-in Agent runs its kernel in process: the native harness
     // serves the bundled worker's protocol, and its leases come from this
@@ -505,6 +509,7 @@ fn production_services(
             runtime_registry: registry,
             session_cache: Rc::new(repository),
             conversation_catalog: Some(Rc::new(catalog)),
+            chat_records: Some(Rc::new(chat_records)),
             logger: None,
             attachment_store: Some(Rc::new(attachment_store.clone())),
             process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),

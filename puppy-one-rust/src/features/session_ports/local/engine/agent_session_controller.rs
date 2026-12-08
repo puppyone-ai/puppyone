@@ -1136,37 +1136,39 @@ impl Inner {
                     .await?;
             }
             let result: AgentResult<bool> = async {
-                let inspection = bridge
-                    .discover_runtimes(RuntimeQuery {
-                        root_path: Some(inner.workspace_root.clone()),
-                        runtime_id: Some(runtime_id.clone()),
-                        refresh: Some(refresh_discovery),
-                    })
-                    .await?;
-                let selected_model = choose_agent_model(Some(&inspection), None, None);
-                let entry = find_model(Some(&inspection), selected_model.as_deref());
-                inner.patch(
-                    StatePatch::new()
-                        .selected_runtime_id(inspection.selected_runtime_id.clone())
-                        .selected_provider_id(
-                            entry
-                                .as_ref()
-                                .and_then(agent_provider_id_for_model)
-                                .or_else(|| {
-                                    choose_agent_provider(
-                                        Some(&inspection),
-                                        None,
-                                        selected_model.as_deref(),
-                                    )
-                                }),
-                        )
-                        .selected_effort(choose_agent_effort(entry.as_ref(), None))
-                        .selected_mode(choose_agent_mode(Some(&inspection), None))
-                        .selected_model(selected_model)
-                        .inspection(Some(inspection))
-                        .initialized(true)
-                        .phase(AgentControllerPhase::Restoring),
-                );
+                if refresh_discovery {
+                    let inspection = bridge
+                        .discover_runtimes(RuntimeQuery {
+                            root_path: Some(inner.workspace_root.clone()),
+                            runtime_id: Some(runtime_id.clone()),
+                            refresh: Some(true),
+                        })
+                        .await?;
+                    let selected_model = choose_agent_model(Some(&inspection), None, None);
+                    let entry = find_model(Some(&inspection), selected_model.as_deref());
+                    inner.patch(
+                        StatePatch::new()
+                            .selected_runtime_id(inspection.selected_runtime_id.clone())
+                            .selected_provider_id(
+                                entry
+                                    .as_ref()
+                                    .and_then(agent_provider_id_for_model)
+                                    .or_else(|| {
+                                        choose_agent_provider(
+                                            Some(&inspection),
+                                            None,
+                                            selected_model.as_deref(),
+                                        )
+                                    }),
+                            )
+                            .selected_effort(choose_agent_effort(entry.as_ref(), None))
+                            .selected_mode(choose_agent_mode(Some(&inspection), None))
+                            .selected_model(selected_model)
+                            .inspection(Some(inspection))
+                            .initialized(true)
+                            .phase(AgentControllerPhase::Restoring),
+                    );
+                }
                 let result = bridge
                     .open_session(OpenSession {
                         root_path: inner.workspace_root.clone(),
@@ -1181,6 +1183,45 @@ impl Inner {
                         return Err(agent_session_open_error(&error));
                     }
                 };
+                let record_only = snapshot.control.connection.status == "exited"
+                    && snapshot.control.connection.reason.as_deref()
+                        == Some(AGENT_IDLE_DISCONNECT_REASON);
+                if !refresh_discovery
+                    && !record_only
+                    && inner.read(|state| state.inspection.is_none())
+                {
+                    let inspection = bridge
+                        .discover_runtimes(RuntimeQuery {
+                            root_path: Some(inner.workspace_root.clone()),
+                            runtime_id: Some(runtime_id.clone()),
+                            refresh: Some(false),
+                        })
+                        .await?;
+                    let selected_model = choose_agent_model(Some(&inspection), None, None);
+                    let entry = find_model(Some(&inspection), selected_model.as_deref());
+                    inner.patch(
+                        StatePatch::new()
+                            .selected_runtime_id(inspection.selected_runtime_id.clone())
+                            .selected_provider_id(
+                                entry
+                                    .as_ref()
+                                    .and_then(agent_provider_id_for_model)
+                                    .or_else(|| {
+                                        choose_agent_provider(
+                                            Some(&inspection),
+                                            None,
+                                            selected_model.as_deref(),
+                                        )
+                                    }),
+                            )
+                            .selected_effort(choose_agent_effort(entry.as_ref(), None))
+                            .selected_mode(choose_agent_mode(Some(&inspection), None))
+                            .selected_model(selected_model)
+                            .inspection(Some(inspection))
+                            .initialized(true)
+                            .phase(AgentControllerPhase::Restoring),
+                    );
+                }
                 let running = snapshot
                     .session
                     .active_turn_id
@@ -1189,6 +1230,7 @@ impl Inner {
                 inner.apply_snapshot(snapshot).await?;
                 inner.patch(
                     StatePatch::new()
+                        .initialized(true)
                         .phase(if running {
                             AgentControllerPhase::Running
                         } else {
@@ -1919,62 +1961,96 @@ impl Inner {
         let selected_runtime_id = snapshot_runtime_id
             .clone()
             .or(state.selected_runtime_id.clone());
-        let inspection = state.inspection.as_ref().map(|current| {
-            let mut inspection = current.clone();
-            let resolved_runtime = snapshot
-                .runtime
-                .clone()
-                .or_else(|| session.runtime.clone())
-                .or_else(|| current.runtime.clone());
-            inspection.runtime = resolved_runtime.clone();
-            if let Some(rt_id) = selected_runtime_id.as_deref() {
-                inspection.selected_runtime_id = Some(rt_id.to_string());
-                if let Some(entries) = inspection.runtimes.as_mut()
-                    && !entries.iter().any(|entry| entry.descriptor.id == rt_id)
-                    && let Some(descriptor) = resolved_runtime.filter(|d| d.id == rt_id)
-                {
-                    let readiness = inspection.readiness.clone().unwrap_or_else(|| {
-                        RuntimeReadiness {
-                            runtime_id: Some(rt_id.to_string()),
-                            provider: rt_id.to_string(),
-                            status: "ready".to_string(),
-                            code: "READY".to_string(),
-                            selectable: Some(true),
-                            ..Default::default()
-                        }
-                    });
-                    entries.push(RuntimeCatalogEntry {
-                        descriptor,
-                        readiness,
-                    });
+        let inspection = state
+            .inspection
+            .as_ref()
+            .map(|current| {
+                let mut inspection = current.clone();
+                let resolved_runtime = snapshot
+                    .runtime
+                    .clone()
+                    .or_else(|| session.runtime.clone())
+                    .or_else(|| current.runtime.clone());
+                inspection.runtime = resolved_runtime.clone();
+                if let Some(rt_id) = selected_runtime_id.as_deref() {
+                    inspection.selected_runtime_id = Some(rt_id.to_string());
+                    if let Some(entries) = inspection.runtimes.as_mut()
+                        && !entries.iter().any(|entry| entry.descriptor.id == rt_id)
+                        && let Some(descriptor) = resolved_runtime.filter(|d| d.id == rt_id)
+                    {
+                        let readiness = inspection.readiness.clone().unwrap_or_else(|| {
+                            RuntimeReadiness {
+                                runtime_id: Some(rt_id.to_string()),
+                                provider: rt_id.to_string(),
+                                status: "ready".to_string(),
+                                code: "READY".to_string(),
+                                selectable: Some(true),
+                                ..Default::default()
+                            }
+                        });
+                        entries.push(RuntimeCatalogEntry {
+                            descriptor,
+                            readiness,
+                        });
+                    }
                 }
-            }
-            inspection.account = snapshot.account.clone();
-            inspection.providers = Some(
-                snapshot
-                    .providers
-                    .clone()
-                    .or_else(|| current.providers.clone())
-                    .unwrap_or_default(),
-            );
-            inspection.modes = Some(
-                snapshot
-                    .modes
-                    .clone()
-                    .or_else(|| current.modes.clone())
-                    .unwrap_or_default(),
-            );
-            inspection.commands = Some(
-                snapshot
-                    .commands
-                    .clone()
-                    .or_else(|| current.commands.clone())
-                    .unwrap_or_default(),
-            );
-            inspection.models = models.clone();
-            inspection.capabilities = snapshot.capabilities.clone();
-            inspection
-        });
+                inspection.account = snapshot.account.clone();
+                inspection.providers = Some(
+                    snapshot
+                        .providers
+                        .clone()
+                        .or_else(|| current.providers.clone())
+                        .unwrap_or_default(),
+                );
+                inspection.modes = Some(
+                    snapshot
+                        .modes
+                        .clone()
+                        .or_else(|| current.modes.clone())
+                        .unwrap_or_default(),
+                );
+                inspection.commands = Some(
+                    snapshot
+                        .commands
+                        .clone()
+                        .or_else(|| current.commands.clone())
+                        .unwrap_or_default(),
+                );
+                inspection.models = models.clone();
+                inspection.capabilities = snapshot.capabilities.clone();
+                inspection
+            })
+            .or_else(|| {
+                let rt_id = selected_runtime_id.as_deref()?;
+                let resolved_runtime = snapshot.runtime.clone().or_else(|| session.runtime.clone());
+                let readiness = RuntimeReadiness {
+                    runtime_id: Some(rt_id.to_string()),
+                    provider: rt_id.to_string(),
+                    status: "ready".to_string(),
+                    code: "READY".to_string(),
+                    selectable: Some(true),
+                    ..Default::default()
+                };
+                let runtimes = resolved_runtime.clone().map(|descriptor| {
+                    vec![RuntimeCatalogEntry {
+                        descriptor,
+                        readiness: readiness.clone(),
+                    }]
+                });
+                Some(RuntimeInspection {
+                    selected_runtime_id: Some(rt_id.to_string()),
+                    runtime: resolved_runtime,
+                    readiness: Some(readiness),
+                    runtimes,
+                    account: snapshot.account.clone(),
+                    providers: snapshot.providers.clone(),
+                    models: models.clone(),
+                    modes: snapshot.modes.clone(),
+                    commands: snapshot.commands.clone(),
+                    capabilities: snapshot.capabilities.clone(),
+                    warnings: Vec::new(),
+                })
+            });
         let requested_model = truthy_str(&session.selected_model)
             .or(state.selected_model.clone())
             .or_else(|| choose_agent_model(inspection.as_ref(), None, None));

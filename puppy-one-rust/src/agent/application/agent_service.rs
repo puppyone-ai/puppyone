@@ -7,7 +7,9 @@ use super::agent_session_store::AgentSessionStore;
 use super::history::agent_history_queries::AgentHistoryQueries;
 use super::history::history_catalog_port::create_history_catalog_port;
 use super::history::native_conversation_indexer::NativeConversationIndexer;
-use super::ports::{AttachmentStore, ConsoleLogger, HistoryCatalog, Logger, SessionCache};
+use super::ports::{
+    AttachmentStore, ChatRecords, ConsoleLogger, HistoryCatalog, Logger, SessionCache,
+};
 use super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::runtime_resolution::runtime_resolution_coordinator::RuntimeResolutionCoordinator;
 use super::session::agent_session_commands::AgentSessionCommands;
@@ -30,6 +32,7 @@ pub struct AgentServiceOptions {
     pub runtime_registry: AgentRuntimeRegistry,
     pub session_cache: Rc<dyn SessionCache>,
     pub conversation_catalog: Option<Rc<dyn HistoryCatalog>>,
+    pub chat_records: Option<Rc<dyn ChatRecords>>,
     pub logger: Option<Rc<dyn Logger>>,
     pub attachment_store: Option<Rc<dyn AttachmentStore>>,
     pub process_supervisor: Option<AgentProcessSupervisor>,
@@ -78,7 +81,11 @@ impl AgentService {
             supervisor.clone(),
         );
         let history = AgentHistoryQueries::new(history_catalog, indexer.clone());
-        let journal = AgentEventJournal::new(options.session_cache.clone(), logger.clone());
+        let journal = AgentEventJournal::with_records(
+            options.session_cache.clone(),
+            options.chat_records,
+            logger.clone(),
+        );
         let feed = AgentSessionFeed::new(logger.clone());
         let runtime = AgentSessionRuntime::with_title_summarizer(
             options.runtime_registry,

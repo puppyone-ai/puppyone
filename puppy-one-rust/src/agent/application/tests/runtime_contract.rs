@@ -101,6 +101,7 @@ fn a_second_runtime_runs_through_the_service_without_name_branches() {
             runtime_registry: AgentRuntimeRegistry::new(vec![definition], None, None).unwrap(),
             session_cache: Rc::new(persistence.clone()),
             conversation_catalog: Some(Rc::new(persistence)),
+            chat_records: None,
             logger: Some(Rc::new(RecordingLogger::default())),
             attachment_store: None,
             process_supervisor: None,
