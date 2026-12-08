@@ -83,20 +83,14 @@ fn main() {
         return;
     }
     // PuppyOne Host: no windows, its own state and lock; it keeps sharing
-    // this computer's folders after the App quits, and serves Channel 1
-    // (`puppyone-agent-session`) backed by `po-agent`'s real `AgentHostHandle`.
+    // this computer's folders after the App quits. In Phase 1, Channel 1
+    // (`puppyone-agent-session`) is forwarded over the local agent bridge
+    // socket to the running Window process so only one Agent runtime exists
+    // per computer (`build_runtime_host_agent_executor` is retained for Phase 3).
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
         let data_dir = platform::data_dir();
         let version = platform::build_identity::current().version.clone();
-        let executor = features::hosts::build_runtime_host_agent_executor(
-            data_dir.clone(),
-            version.clone(),
-        );
-        std::process::exit(workspace::hosts::process::run_with_agent_executor(
-            &data_dir,
-            &version,
-            Some(executor),
-        ));
+        std::process::exit(workspace::hosts::process::run(&data_dir, &version));
     }
     let isolated = std::env::var_os("PUPPYONE_LAB").is_some()
         || std::env::var_os("PUPPYONE_SCREENSHOT").is_some();
@@ -223,6 +217,7 @@ fn main() {
                 platform::build_identity::current().packaged,
             );
             features::hosts::suspend_leftover(cx);
+            features::hosts::start_window_agent_bridge(cx);
         }
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]

@@ -46,4 +46,4 @@ pub use memory::{
     MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
 };
 #[allow(unused_imports)]
-pub use remote_host::RemoteAgentSessionPort;
+pub use remote_host::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};

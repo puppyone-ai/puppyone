@@ -21,24 +21,24 @@ const alias = {
   'react': path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'),
   // Only the tooltip layer imports the package root, for isTooltipSuppressed;
   // the full barrel would bundle every viewer. A missing export fails the build.
-  '@puppyone/shared-ui': source('src/shared-ui/primitives/Tooltip.tsx'),
-  '@puppyone/localization/core': source('src/lib/localization/core/index.ts'),
-  '@puppyone/localization/react': source('src/lib/localization/react/index.ts'),
-  '@puppyone/localization': source('src/lib/localization/index.ts'),
+  '@puppyone/shared-ui': source('web-ui/shared-ui/primitives/Tooltip.tsx'),
+  '@puppyone/localization/core': source('web-ui/lib/localization/core/index.ts'),
+  '@puppyone/localization/react': source('web-ui/lib/localization/react/index.ts'),
+  '@puppyone/localization': source('web-ui/lib/localization/index.ts'),
 };
 // The surface's own styles and the tokens they read. Colours are overlaid by
 // the native theme at runtime (src/editor/viewers/html_visual.rs).
 const STYLES = [
-  'src/styles/fallback-theme.generated.css',
-  'src/styles/tokens.css',
-  'src/styles/typography/foundations.css',
-  'src/styles/typography/locales.css',
-  'src/styles/typography/roles.css',
-  'src/shared-ui/styles/control-geometry.css',
-  'src/shared-ui/styles/loading-mark.css',
-  'src/shared-ui/styles/floating-notice.css',
-  'src/shared-ui/styles/editor/html-editor.css',
-  'src/styles/tooltip.css',
+  'web-ui/styles/fallback-theme.generated.css',
+  'web-ui/styles/tokens.css',
+  'web-ui/styles/typography/foundations.css',
+  'web-ui/styles/typography/locales.css',
+  'web-ui/styles/typography/roles.css',
+  'web-ui/shared-ui/styles/control-geometry.css',
+  'web-ui/shared-ui/styles/loading-mark.css',
+  'web-ui/shared-ui/styles/floating-notice.css',
+  'web-ui/shared-ui/styles/editor/html-editor.css',
+  'web-ui/styles/tooltip.css',
 ];
 const entry = await readFile(path.join(root, 'tools/html-visual-entry.tsx'), 'utf8');
 const script = await build({

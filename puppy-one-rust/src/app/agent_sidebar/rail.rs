@@ -79,6 +79,8 @@ impl AgentSidebar {
                 return;
             }
             self.sync_cloud_sessions_if_needed(project_id, cx);
+        } else if let Machine::Remote(ref device_id) = machine {
+            self.sync_remote_sessions(device_id, cx);
         }
         let next = Some(machine.clone());
         if self.rail_filter != next {
@@ -186,7 +188,8 @@ impl AgentSidebar {
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-                _ => MenuTarget::LocalMachine,
+                Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
+                Machine::Local => MenuTarget::LocalMachine,
             };
             Self::rail_tile(
                 format!("agent-sidebar-rail-machine-{}", m.key),
@@ -515,7 +518,8 @@ impl AgentSidebar {
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-                _ => MenuTarget::LocalMachine,
+                Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
+                Machine::Local => MenuTarget::LocalMachine,
             };
             let tile_group: SharedString = format!("agent-sidebar-grid-tile-{}", m.key).into();
             let selector = format!("agent-sidebar-grid-machine-{}", m.key);
@@ -673,7 +677,8 @@ impl AgentSidebar {
             ))
             .on_click(cx.listener(move |s, _, window, cx| match &new_machine {
                 Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
-                _ => s.new_local_chat(window, cx),
+                Machine::Remote(did) => s.new_remote_chat(did.clone(), window, cx),
+                Machine::Local => s.new_local_chat(window, cx),
             }))
             .child(
                 Icon::new("square-pen")

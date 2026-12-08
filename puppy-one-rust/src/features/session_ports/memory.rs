@@ -106,6 +106,9 @@ impl MemoryRunSink {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::QuestionsUpdated { questions } => {
+                    run.questions = questions.clone();
+                }
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_artifact(&mut run.artifacts, artifact.clone());
                 }

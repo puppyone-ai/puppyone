@@ -318,6 +318,7 @@ fn normalize_record(record: &Value) -> AgentResult<Value> {
         "selectedModel": non_empty(text("selectedModel", 300)),
         "selectedEffort": non_empty(text("selectedEffort", 160)),
         "selectedMode": non_empty(text("selectedMode", 160)),
+        "sandboxed": (record.get("sandboxed") == Some(&Value::Bool(true))).then_some(true),
         "lastSequence": normalize_sequence(record.get("lastSequence")),
         "partial": candidate_events.len() < source_events.len() || js::truthy_opt(record.get("partial")),
         "events": [],

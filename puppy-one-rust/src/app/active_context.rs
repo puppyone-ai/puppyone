@@ -18,20 +18,34 @@ use std::path::{Path, PathBuf};
 pub(in crate::app) enum WorkspaceTarget {
     Local(PathBuf),
     Cloud(String),
+    Remote {
+        device_id: String,
+        folder_id: String,
+    },
 }
 
 impl WorkspaceTarget {
     pub fn cloud_project(&self) -> Option<&str> {
         match self {
             Self::Cloud(id) => Some(id.as_str()),
-            Self::Local(_) => None,
+            Self::Local(_) | Self::Remote { .. } => None,
         }
     }
 
     pub fn local_root(&self) -> Option<&Path> {
         match self {
             Self::Local(path) => Some(path.as_path()),
-            Self::Cloud(_) => None,
+            Self::Cloud(_) | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn remote_target(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Remote {
+                device_id,
+                folder_id,
+            } => Some((device_id.as_str(), folder_id.as_str())),
+            Self::Local(_) | Self::Cloud(_) => None,
         }
     }
 
@@ -39,6 +53,7 @@ impl WorkspaceTarget {
         match self {
             Self::Local(_) => MachineId::Local,
             Self::Cloud(id) => MachineId::cloud(id.clone()),
+            Self::Remote { device_id, .. } => MachineId::remote(device_id.clone()),
         }
     }
 }
@@ -157,6 +172,14 @@ impl ActiveContext {
             .and_then(WorkspaceTarget::local_root)
             == Some(root)
     }
+
+    /// Whether the active context currently targets Remote Host `(device_id, folder_id)`.
+    pub fn matches_remote(&self, device_id: &str, folder_id: &str) -> bool {
+        self.workspace
+            .as_ref()
+            .and_then(WorkspaceTarget::remote_target)
+            == Some((device_id, folder_id))
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +212,18 @@ mod unit_tests {
         assert!(ctx.is_current(g3));
         assert!(ctx.matches_cloud("cloud-b"));
         assert_eq!(ctx.intent(), &ContextIntent::ShowCard("card-b".into()));
+
+        let g4 = ctx.activate_card(
+            "card-remote".into(),
+            WorkspaceTarget::Remote {
+                device_id: "dev-a".into(),
+                folder_id: "folder-a".into(),
+            },
+        );
+        assert!(g4 > g3);
+        assert_eq!(ctx.machine(), &MachineId::remote("dev-a"));
+        assert!(ctx.matches_remote("dev-a", "folder-a"));
+        assert!(!ctx.matches_cloud("cloud-b"));
     }
 
     #[test]

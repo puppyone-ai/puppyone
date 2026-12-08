@@ -224,7 +224,11 @@ impl AgentRuntimeAdapter for FakeAdapter {
     fn implements(&self, name: &str) -> bool {
         matches!(
             name,
-            "resolveApproval" | "steerTurn" | "referenceMentionDelivery" | "getSessionHistoryPort"
+            "resolveApproval"
+                | "resolveQuestion"
+                | "steerTurn"
+                | "referenceMentionDelivery"
+                | "getSessionHistoryPort"
         )
     }
     fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
@@ -232,6 +236,9 @@ impl AgentRuntimeAdapter for FakeAdapter {
     }
     fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
         self.call("resolveApproval", request, || Ok(Value::Null))
+    }
+    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
+        self.call("resolveQuestion", request, || Ok(Value::Null))
     }
     fn reference_mention_delivery(&self, _reference: &Value) -> Option<&'static str> {
         Some("path")

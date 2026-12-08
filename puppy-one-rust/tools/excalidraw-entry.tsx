@@ -17,12 +17,12 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LocalizationProvider } from "@puppyone/localization/react";
-import { EditableDocumentSourceProvider } from "./src/shared-ui/editor/document-session/EditableDocumentSourceContext";
+import { EditableDocumentSourceProvider } from "./web-ui/shared-ui/editor/document-session/EditableDocumentSourceContext";
 import { createWhiteboardBridge } from "@native/whiteboard-bridge";
-import type { DocumentNavigationPort, DocumentReference } from "./src/shared-ui/editor/navigation/documentNavigation";
-import { ExcalidrawViewer } from "./src/shared-ui/editor/viewers/excalidraw/ExcalidrawViewer";
-import { EditorAppearanceProvider } from "./src/shared-ui/core/appearance/EditorAppearanceContext";
-import { DesktopTooltipLayer } from "./src/components/DesktopTooltipLayer";
+import type { DocumentNavigationPort, DocumentReference } from "./web-ui/shared-ui/editor/navigation/documentNavigation";
+import { ExcalidrawViewer } from "./web-ui/shared-ui/editor/viewers/excalidraw/ExcalidrawViewer";
+import { EditorAppearanceProvider } from "./web-ui/shared-ui/core/appearance/EditorAppearanceContext";
+import { DesktopTooltipLayer } from "./web-ui/components/DesktopTooltipLayer";
 
 type Boot = Readonly<{
   generation: number; text: string; name: string; path: string; canEdit: boolean; workspaceRoot: string | null;

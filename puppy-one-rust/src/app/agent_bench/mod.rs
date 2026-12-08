@@ -2642,6 +2642,73 @@ impl AgentBenchLauncher {
 
     /// A saved tab of `root` reopens: a Cloud Machine session via `MachinePool`
     /// (by `thread` or saved receipts), a local Agent session
+    /// Opens a fresh or existing Remote Host (Other Computer) Agent chat tab
+    /// backed by Channel 1 (`LazyRemoteAgentSessionPort`).
+    pub(crate) fn open_remote_host_chat(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        session_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Id, String> {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return Err("Workbench is unavailable.".into());
+        };
+        let tab_root = MachineId::remote_tab_root(device_id, folder_id);
+        let Some((group, tab)) = workbench.update(cx, |w, cx| {
+            w.open_tab_for_project(tab_root.clone(), false, cx)
+        }) else {
+            return Err("Unable to open a tab for this remote session.".into());
+        };
+        let item =
+            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
+        workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
+        cx.notify();
+        Ok(tab)
+    }
+
+    fn remote_host_chat_for(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        tab_root: &std::path::Path,
+        session_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
+        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
+            return Err(crate::localization::t("hosts.folder.denied").to_string());
+        };
+        let device_name = crate::features::hosts::read(cx)
+            .and_then(|c| {
+                c.devices()
+                    .iter()
+                    .find(|d| d.id.eq_ignore_ascii_case(device_id))
+                    .map(|d| d.name.clone())
+            })
+            .or_else(|| {
+                crate::features::hosts::read_status_feed(cx)
+                    .and_then(|f| f.device(device_id))
+                    .map(|d| d.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+            })
+            .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_string());
+        let current_user =
+            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
+        let item = self.pool.remote_host_chat(
+            hosts,
+            folder_id,
+            &device_name,
+            tab_root,
+            session_id,
+            current_user,
+            window,
+            cx,
+        )?;
+        Ok(Rc::new(item))
+    }
+
     /// (`restoreAgentChatWorkbenchItem`), or a new shell.
     fn reopen(
         &mut self,
@@ -2651,6 +2718,19 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
+        if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(root) {
+            let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
+            if let RetainedItem::Chat { thread, .. } = item {
+                return self.remote_host_chat_for(
+                    &device_id,
+                    &folder_id,
+                    root,
+                    thread.as_deref(),
+                    window,
+                    cx,
+                );
+            }
+        }
         let cloud_project = MachineId::cloud_project_from_tab_root(root)
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());

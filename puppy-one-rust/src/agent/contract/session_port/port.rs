@@ -208,6 +208,9 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
                 | RunEventKind::ToolCompleted { tool } => {
                     upsert_tool(&mut run.tools, tool.clone());
                 }
+                RunEventKind::QuestionsUpdated { questions } => {
+                    run.questions = questions.clone();
+                }
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_artifact(&mut run.artifacts, artifact.clone());
                 }
@@ -255,7 +258,12 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
 
 fn run_phase(run: Option<&DurableRun>) -> &'static str {
     match run {
-        Some(run) if run.state == DurableRunState::WaitingApproval => "waiting",
+        Some(run)
+            if run.state == DurableRunState::WaitingApproval
+                || (run.state.is_active() && !run.questions.is_empty()) =>
+        {
+            "waiting"
+        }
         Some(run) if run.state.is_active() => "running",
         _ => "ready",
     }
@@ -509,6 +517,10 @@ pub fn project_durable_runs(
         }));
     }
 
+    let questions = current
+        .filter(|r| r.state.is_active())
+        .map(|r| serde_json::to_value(&r.questions).unwrap_or_else(|_| Value::Array(Vec::new())))
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     let full = runs.len() == 100;
     let value = json!({
         "schemaVersion": 1,
@@ -523,7 +535,7 @@ pub fn project_durable_runs(
         "messages": messages,
         "activities": activities,
         "approvals": approvals,
-        "questions": [],
+        "questions": questions,
         "turns": turns,
         "parts": [],
         "rows": [],

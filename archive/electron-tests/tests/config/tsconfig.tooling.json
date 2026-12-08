@@ -1,8 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "moduleResolution": "Bundler"
-  },
-  "include": ["./*.ts", "../../vite.config.ts"],
-  "exclude": []
-}

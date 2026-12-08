@@ -5,9 +5,8 @@ name: Rust desktop acceptance
 #      tooling tests, and shared release-infrastructure checks (fast fail).
 #   2. macos: full layered Rust/GPUI acceptance via tools/verify.py (with LLVM
 #      line/branch coverage and native-probes).
-# Electron tests are archived under archive/electron-tests/ and no longer run
-# in CI. `full` adds the release build and editor frame budgets back for
-# release rehearsal.
+# Legacy Electron code and tests were retired at git tag `archive/electron-eol-20261208`.
+# `full` adds the release build and editor frame budgets back for release rehearsal.
 on:
   pull_request:
   push:
@@ -36,6 +35,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
+          cache: npm
       - name: Install reviewed Rust toolchain for fmt and source-index
         working-directory: puppy-one-rust
         run: |
@@ -69,6 +69,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
+          cache: npm
       - name: Cache Cargo registry, tools, and workspace target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -99,6 +100,9 @@ jobs:
         run: |
           cargo test --locked --offline --workspace -- unit_tests::
           cargo test --locked --offline --workspace -- component_tests::
+      - name: Install WebView & release tooling dependencies
+        working-directory: .
+        run: npm ci
       - name: Install the pinned native engines
         run: |
           python3 tools/fetch-pdfium.py

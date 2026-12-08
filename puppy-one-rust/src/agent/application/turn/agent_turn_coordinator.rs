@@ -77,8 +77,14 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
+        if self.runtime.store().is_remote_guest(sender.id()) && !session.is_sandboxed() {
+            return Err(AgentError::coded(
+                "remote_unsandboxed_session_read_only",
+                "This session was started locally without a sandbox. Remote computers can view, approve, answer, or stop it, but cannot send new messages.",
+            ));
+        }
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
         let (model, effort, mode) = {
@@ -185,6 +191,12 @@ impl AgentTurnCoordinator {
             .runtime
             .require_owned_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
+        if self.runtime.store().is_remote_guest(sender.id()) && !session.is_sandboxed() {
+            return Err(AgentError::coded(
+                "remote_unsandboxed_session_read_only",
+                "This session was started locally without a sandbox. Remote computers can view, approve, answer, or stop it, but cannot send new messages.",
+            ));
+        }
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
         let turn_id = normalize_required_id(request.get("turnId"), "Turn id")?;
@@ -282,7 +294,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -385,7 +397,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -501,7 +513,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
@@ -598,7 +610,7 @@ impl AgentTurnCoordinator {
     ) -> AgentResult<Value> {
         let session = self
             .runtime
-            .require_owned_session(sender, request.get("sessionId"))?;
+            .require_accessible_session(sender, request.get("sessionId"))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         let after_sequence = normalize_sequence(request.get("afterSequence"));
         let session_events = session.events();
@@ -657,7 +669,7 @@ impl AgentTurnCoordinator {
         let id = normalize_required_id(session_id, "Agent session id")?;
         let session = self
             .runtime
-            .require_owned_session(sender, Some(&Value::from(id)))?;
+            .require_accessible_session(sender, Some(&Value::from(id)))?;
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         Ok(session
             .capabilities()

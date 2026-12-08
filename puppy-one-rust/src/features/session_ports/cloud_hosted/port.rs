@@ -626,6 +626,7 @@ pub(crate) fn map_run(run: CloudRun) -> DurableRun {
             .into_iter()
             .map(map_tool)
             .collect(),
+        questions: Vec::new(),
         artifacts: Vec::new(),
         sender_id: run.user_id,
         sender_name: run.sender_name,

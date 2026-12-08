@@ -9,14 +9,14 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LocalizationProvider } from "@puppyone/localization/react";
-import { AppPreviewViewer } from "./src/shared-ui/editor/viewers/app/AppPreviewViewer";
+import { AppPreviewViewer } from "./web-ui/shared-ui/editor/viewers/app/AppPreviewViewer";
 import {
   createAppPreviewManifestContentFromSetup,
   detectAppPreviewSetup,
-} from "./src/features/data-workspace/appPreviewCreation";
+} from "./web-ui/features/data-workspace/appPreviewCreation";
 import { parseAppPreviewManifest } from "./shared/appPreviewManifest.js";
-import type { AppPreviewController, AppPreviewResult, DataNode, FileContent } from "./src/shared-ui/core/types";
-import { DesktopTooltipLayer } from "./src/components/DesktopTooltipLayer";
+import type { AppPreviewController, AppPreviewResult, DataNode, FileContent } from "./web-ui/shared-ui/core/types";
+import { DesktopTooltipLayer } from "./web-ui/components/DesktopTooltipLayer";
 
 type Boot = Readonly<{
   text: string; name: string; path: string; available: boolean;

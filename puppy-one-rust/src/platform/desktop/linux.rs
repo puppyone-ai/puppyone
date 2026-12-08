@@ -60,3 +60,13 @@ pub(super) fn open_url(url: &str) -> Result<(), String> {
 }
 
 pub(super) fn show_about_panel() {}
+
+#[allow(dead_code)]
+pub(super) fn send_notification(title: &str, body: &str) {
+    let _ = std::process::Command::new("notify-send")
+        .args(["--", title, body])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}

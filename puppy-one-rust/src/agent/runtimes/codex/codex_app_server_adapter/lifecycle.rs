@@ -316,6 +316,13 @@ impl CodexAppServerAdapter {
         let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.started"));
+        let inner_sandbox = if self.0.outer_seatbelt() {
+            // macOS Seatbelt forbids nested `sandbox-exec`; the entire codex
+            // app-server tree is already confined by `exec::FolderSandbox` (S5d).
+            "danger-full-access"
+        } else {
+            "workspace-write"
+        };
         let result = self
             .0
             .require_connection()?
@@ -324,7 +331,7 @@ impl CodexAppServerAdapter {
                 Obj::new()
                     .set("cwd", self.0.workspace_root.as_str())
                     .set("approvalPolicy", "on-request")
-                    .set("sandbox", "workspace-write")
+                    .set("sandbox", inner_sandbox)
                     .set("ephemeral", false)
                     .set("threadSource", "puppyone-desktop")
                     .opt("model", model)
@@ -352,6 +359,11 @@ impl CodexAppServerAdapter {
         let model = request.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = request.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.resumed"));
+        let inner_sandbox = if self.0.outer_seatbelt() {
+            "danger-full-access"
+        } else {
+            "workspace-write"
+        };
         let result = async {
             let history = self.0.history_request()?;
             request_codex_metadata_only_thread(
@@ -361,7 +373,7 @@ impl CodexAppServerAdapter {
                     .opt("threadId", request.get("threadId").cloned())
                     .set("cwd", self.0.workspace_root.as_str())
                     .set("approvalPolicy", "on-request")
-                    .set("sandbox", "workspace-write")
+                    .set("sandbox", inner_sandbox)
                     .opt("model", model)
                     .build(),
             )

@@ -78,6 +78,9 @@ impl AgentSessionLifecycle {
             terminal_state: None,
         })?;
         session.set_lease_owner(lease_owner);
+        if store.is_remote_guest(owner_id) {
+            session.state_mut().sandboxed = true;
+        }
         store.add(&session)?;
         let result = async {
             let adapter = self
@@ -143,7 +146,7 @@ impl AgentSessionLifecycle {
         if let Some(live) = requested_live.filter(|s| !s.provider_exited()) {
             let owned = self
                 .runtime
-                .require_owned_session(sender, Some(&Value::from(live.id())))?;
+                .require_accessible_session(sender, Some(&Value::from(live.id())))?;
             require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
             if let Some(expected_runtime) = requested_runtime.as_deref()
                 && expected_runtime != owned.runtime_id().as_str()
@@ -222,7 +225,7 @@ impl AgentSessionLifecycle {
         if let Some(existing) = store.get(&session_id) {
             let owned = self
                 .runtime
-                .require_owned_session(sender, Some(&Value::from(existing.id())))?;
+                .require_accessible_session(sender, Some(&Value::from(existing.id())))?;
             if let Some(expected_runtime) = requested_runtime.as_deref()
                 && expected_runtime != owned.runtime_id().as_str()
             {
@@ -305,6 +308,11 @@ impl AgentSessionLifecycle {
                     .unwrap_or("default")
                     .to_string(),
             );
+            // A conversation started for another computer stays sandboxed for
+            // good, and anything reopened on another computer's behalf starts
+            // sandboxed: a native process outside the sandbox never takes its turns.
+            state.sandboxed =
+                persisted["sandboxed"] == Value::Bool(true) || store.is_remote_guest(owner_id);
         }
         store.add(&session)?;
         let thread_id = session.provider_session_id();
@@ -380,7 +388,7 @@ impl AgentSessionLifecycle {
             let opened = (|| {
                 let owned = self
                     .runtime
-                    .require_owned_session(sender, Some(&Value::from(live.id())))?;
+                    .require_accessible_session(sender, Some(&Value::from(live.id())))?;
                 require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
                 Ok::<_, AgentError>(owned)
             })();

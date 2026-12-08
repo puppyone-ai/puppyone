@@ -635,9 +635,18 @@ impl Broker {
         request: &ApiRequest,
         cancel: &super::Cancellation,
     ) -> Result<serde_json::Value> {
+        self.request_scoped_with_headers(binding, request, &[], cancel)
+    }
+    pub fn request_scoped_with_headers(
+        &self,
+        binding: &Binding,
+        request: &ApiRequest,
+        extra_headers: &[(String, String)],
+        cancel: &super::Cancellation,
+    ) -> Result<serde_json::Value> {
         let sign_ins = || self.state.lock().unwrap().sign_ins;
         let before = sign_ins();
-        match self.request_once(binding, request, cancel) {
+        match self.request_once(binding, request, extra_headers, cancel) {
             Err(error @ (Error::SessionChanged | Error::OutcomeUnknown))
                 if request.safe_session_retry() && sign_ins() > before =>
             {
@@ -649,7 +658,7 @@ impl Broker {
                         && current.environment == binding.environment
                 }) {
                     Some(current) if cancel.check().is_ok() => {
-                        self.request_once(&current, request, cancel)
+                        self.request_once(&current, request, extra_headers, cancel)
                     }
                     _ => Err(error),
                 }
@@ -661,6 +670,7 @@ impl Broker {
         &self,
         binding: &Binding,
         request: &ApiRequest,
+        extra_headers: &[(String, String)],
         cancel: &super::Cancellation,
     ) -> Result<serde_json::Value> {
         let mut fence = self.authorized(binding)?;
@@ -670,10 +680,14 @@ impl Broker {
         let session = self.session_for(binding, None)?;
         let _ = self.initialize(&session, &fence);
         fence.check()?;
-        let mut result = self.remote.request(&session, request, &fence);
+        let mut result = self
+            .remote
+            .request_with_headers(&session, request, extra_headers, &fence);
         if result.as_ref().err() == Some(&Error::InvalidCredentials) {
             let session = self.session_for(binding, Some(&session.access))?;
-            result = self.remote.request(&session, request, &fence);
+            result = self
+                .remote
+                .request_with_headers(&session, request, extra_headers, &fence);
         }
         let valid = fence.check();
         if matches!(result, Err(Error::Unavailable | Error::Timeout)) {
@@ -712,6 +726,16 @@ impl Broker {
         cancel: &super::Cancellation,
         sink: &mut super::transport::StreamSink<'_>,
     ) -> Result<()> {
+        self.stream_with_headers(binding, request, &[], cancel, sink)
+    }
+    pub fn stream_with_headers(
+        &self,
+        binding: &Binding,
+        request: &ApiRequest,
+        extra_headers: &[(String, String)],
+        cancel: &super::Cancellation,
+        sink: &mut super::transport::StreamSink<'_>,
+    ) -> Result<()> {
         if request.method != reqwest::Method::GET || request.body.is_some() {
             return Err(Error::Configuration);
         }
@@ -722,16 +746,22 @@ impl Broker {
         let mut retried_401 = false;
         loop {
             fence.check()?;
-            let result = self.remote.stream(&session, request, &fence, &mut |event| {
-                fence.check()?;
-                if matches!(event, super::StreamEvent::Connected) {
-                    self.update(&fence, |state| {
-                        state.status = Status::Authenticated;
-                        state.error = None;
-                    })?;
-                }
-                sink(event)
-            });
+            let result = self.remote.stream_with_headers(
+                &session,
+                request,
+                extra_headers,
+                &fence,
+                &mut |event| {
+                    fence.check()?;
+                    if matches!(event, super::StreamEvent::Connected) {
+                        self.update(&fence, |state| {
+                            state.status = Status::Authenticated;
+                            state.error = None;
+                        })?;
+                    }
+                    sink(event)
+                },
+            );
             fence.check()?;
             // Planned renewal is not a transport failure and must not consume
             // the Provider's bounded reconnect budget. Never cross bindings.
@@ -755,6 +785,15 @@ impl Broker {
         url: &url::Url,
         cancel: &super::Cancellation,
     ) -> Result<super::HostTunnel> {
+        self.host_tunnel_with_headers(binding, url, &[], cancel)
+    }
+    pub fn host_tunnel_with_headers(
+        &self,
+        binding: &Binding,
+        url: &url::Url,
+        extra_headers: &[(String, String)],
+        cancel: &super::Cancellation,
+    ) -> Result<super::HostTunnel> {
         let hosts = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::GET,
@@ -770,10 +809,14 @@ impl Broker {
         fence.cancel = Some(cancel.clone());
         fence.check()?;
         let session = self.session_for(binding, None)?;
-        let mut result = self.remote.host_tunnel(&session, url, &fence);
+        let mut result = self
+            .remote
+            .host_tunnel_with_headers(&session, url, extra_headers, &fence);
         if matches!(result, Err(Error::InvalidCredentials)) {
             let session = self.session_for(binding, Some(&session.access))?;
-            result = self.remote.host_tunnel(&session, url, &fence);
+            result = self
+                .remote
+                .host_tunnel_with_headers(&session, url, extra_headers, &fence);
         }
         fence.check()?;
         result

@@ -36,6 +36,8 @@ embedded! {
     "icons" / "arrow-up-right.svg",
     "icons" / "asterisk.svg",
     "icons" / "at-sign.svg",
+    "icons" / "bell.svg",
+    "icons" / "bell-off.svg",
     "icons" / "block-drag-grip.svg",
     "icons" / "bot.svg",
     "icons" / "brain.svg",

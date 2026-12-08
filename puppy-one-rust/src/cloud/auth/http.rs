@@ -32,6 +32,15 @@ pub(super) trait Remote: Send + Sync {
     ) -> Result<()>;
     fn initialize(&self, session: &Session, fence: &Fence) -> Result<()>;
     fn request(&self, session: &Session, request: &ApiRequest, fence: &Fence) -> Result<Value>;
+    fn request_with_headers(
+        &self,
+        session: &Session,
+        request: &ApiRequest,
+        _extra_headers: &[(String, String)],
+        fence: &Fence,
+    ) -> Result<Value> {
+        self.request(session, request, fence)
+    }
     /// `requestPublic`: a GET the service answers without an account.
     fn public(&self, _env: &Environment, _path: &str, _fence: &Fence) -> Result<Value> {
         Err(Error::Unsupported)
@@ -44,6 +53,16 @@ pub(super) trait Remote: Send + Sync {
         _sink: &mut StreamSink<'_>,
     ) -> Result<()> {
         Err(Error::Unsupported)
+    }
+    fn stream_with_headers(
+        &self,
+        session: &Session,
+        request: &ApiRequest,
+        _extra_headers: &[(String, String)],
+        fence: &Fence,
+        sink: &mut StreamSink<'_>,
+    ) -> Result<()> {
+        self.stream(session, request, fence, sink)
     }
     /// `requestTemplateDownload`: the template store's download POST, as
     /// the account, at the store's fixed origin.
@@ -65,6 +84,15 @@ pub(super) trait Remote: Send + Sync {
         _fence: &Fence,
     ) -> Result<super::HostTunnel> {
         Err(Error::Unsupported)
+    }
+    fn host_tunnel_with_headers(
+        &self,
+        session: &Session,
+        url: &url::Url,
+        _extra_headers: &[(String, String)],
+        fence: &Fence,
+    ) -> Result<super::HostTunnel> {
+        self.host_tunnel(session, url, fence)
     }
     /// `VncScreenViewer`: the WebSocket of a Cloud Computer's screen stream,
     /// admitted by a single-use ticket subprotocol without an access token.
@@ -442,6 +470,15 @@ impl Remote for Http {
         .map(|_| ())
     }
     fn request(&self, session: &Session, request: &ApiRequest, fence: &Fence) -> Result<Value> {
+        self.request_with_headers(session, request, &[], fence)
+    }
+    fn request_with_headers(
+        &self,
+        session: &Session,
+        request: &ApiRequest,
+        extra_headers: &[(String, String)],
+        fence: &Fence,
+    ) -> Result<Value> {
         let url = session
             .credential
             .environment
@@ -452,6 +489,9 @@ impl Remote for Http {
             .bearer_auth(&session.access.0)
             .header("X-PuppyOne-Repository-Contract", "2")
             .timeout(request.timeout());
+        for (name, value) in extra_headers {
+            http = http.header(name.as_str(), value.as_str());
+        }
         if let Some(body) = &request.body {
             http = http.json(body);
         }
@@ -471,8 +511,19 @@ impl Remote for Http {
         url: &url::Url,
         fence: &Fence,
     ) -> Result<super::HostTunnel> {
+        self.host_tunnel_with_headers(session, url, &[], fence)
+    }
+    fn host_tunnel_with_headers(
+        &self,
+        session: &Session,
+        url: &url::Url,
+        extra_headers: &[(String, String)],
+        fence: &Fence,
+    ) -> Result<super::HostTunnel> {
         use tokio_tungstenite::tungstenite::{
-            Error as Socket, client::IntoClientRequest, http::HeaderValue,
+            Error as Socket,
+            client::IntoClientRequest,
+            http::{HeaderName, HeaderValue},
         };
         let mut request = url
             .as_str()
@@ -484,6 +535,12 @@ impl Remote for Http {
         request
             .headers_mut()
             .insert("Sec-WebSocket-Protocol", protocols);
+        for (name, value) in extra_headers {
+            let header_name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::Configuration)?;
+            let header_value = HeaderValue::from_str(value).map_err(|_| Error::Configuration)?;
+            request.headers_mut().insert(header_name, header_value);
+        }
         runtime().block_on(async {
             fence.check()?;
             let connected = tokio::time::timeout(
@@ -683,6 +740,16 @@ impl Remote for Http {
         fence: &Fence,
         sink: &mut StreamSink<'_>,
     ) -> Result<()> {
+        self.stream_with_headers(session, request, &[], fence, sink)
+    }
+    fn stream_with_headers(
+        &self,
+        session: &Session,
+        request: &ApiRequest,
+        extra_headers: &[(String, String)],
+        fence: &Fence,
+        sink: &mut StreamSink<'_>,
+    ) -> Result<()> {
         let url = session
             .credential
             .environment
@@ -694,13 +761,16 @@ impl Remote for Http {
             .saturating_duration_since(Instant::now())
             .saturating_sub(Duration::from_secs(60))
             .clamp(Duration::from_secs(1), Duration::from_secs(3600));
-        let http = self
+        let mut http = self
             .client(&url)
             .get(url)
             .bearer_auth(&session.access.0)
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-store")
             .timeout(lifetime + Duration::from_secs(1));
+        for (name, value) in extra_headers {
+            http = http.header(name.as_str(), value.as_str());
+        }
         runtime().block_on(async {
             let mut changed = fence.control.changes.subscribe(); fence.check()?;
             let operation = async {

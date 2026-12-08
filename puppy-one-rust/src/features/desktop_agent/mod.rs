@@ -39,6 +39,7 @@ pub use fixtures::{JsonAgent, JsonAnswer, JsonPort};
 pub use fixtures::{JsonEdit, edit_projection, typed};
 #[cfg(feature = "dev-capture")]
 pub use infrastructure::host::window_runtime::WindowUiRuntime;
+pub use infrastructure::host::agent_host_global::agent_host;
 #[cfg(feature = "dev-capture")]
 pub use workbench::lab_history_browser;
 pub use workbench::{AgentChats, OpenFailure};
