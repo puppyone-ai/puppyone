@@ -76,7 +76,7 @@ pub fn default_cloud_byo_agent() -> CliAgentId {
 /// Canonical installation id for a Personal BYO CLI inside the Cloud Computer
 /// model picker (no `cloud-byo-` host prefix; host is a separate parameter).
 pub const fn cloud_byo_installation_id(cli: CliAgentId) -> &'static str {
-    cli.as_str()
+    cli.provider_id()
 }
 
 /// Parses a Cloud Computer picker agent id (canonical or legacy `cloud-byo-*`
@@ -104,7 +104,7 @@ pub fn cli_icon_key(cli: CliAgentId) -> String {
 
 /// The provider handle of a Personal BYO CLI.
 pub fn cli_runtime(cli: CliAgentId) -> Runtime {
-    Runtime::from_icon_key(cli.as_str()).expect("cloud CLIs are registered providers")
+    Runtime::from_icon_key(cli.provider_id()).expect("cloud CLIs are registered providers")
 }
 
 /// Synthetic [`Installation`] entry representing one Personal BYO CLI in a

@@ -36,11 +36,22 @@ pub enum CliAgentId {
 }
 
 impl CliAgentId {
+    /// The id the cloud API knows (URL paths, bodies, the agents it lists).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Copilot => "copilot",
+        }
+    }
+
+    /// PuppyOne's own provider id, for ids that never leave this computer
+    /// (picker installations, launcher rows, provider handles).
+    pub const fn provider_id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Copilot => "github-copilot",
         }
     }
 
