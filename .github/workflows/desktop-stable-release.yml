@@ -105,7 +105,7 @@ jobs:
       - name: Test shared release-infrastructure and Rust release tooling
         run: |
           npm run test:release-infra
-          python3 -B -m unittest discover -s puppy-one-rust/tools/release -p 'test_*.py'
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
 
       - name: Verify exact Internal promotion source
         id: promotion
@@ -128,10 +128,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            puppy-one-rust/target/package
-          key: macos-arm64-release-pkg-v2-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-${{ github.sha }}
+            target/package
+          key: macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            macos-arm64-release-pkg-v2-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-
+            macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-
             macos-arm64-release-pkg-v2-
 
       - name: Prepare release application without deployment secrets
@@ -142,9 +142,9 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
-          (cd puppy-one-rust && cargo fetch --locked)
-          python3 puppy-one-rust/tools/fetch-pdfium.py
-          python3 puppy-one-rust/tools/release/package-excalidraw-pack.py
+          cargo fetch --locked
+          python3 tools/fetch-pdfium.py
+          python3 tools/release/package-excalidraw-pack.py
           # Verify and consume the exact-commit cryptographic verification receipt from
           # Rust desktop acceptance instead of re-running verify.py a third time.
           CI_RUN_ID="$(
@@ -164,13 +164,13 @@ jobs:
             -R "${GITHUB_REPOSITORY}" \
             -n rust-macos-acceptance \
             -D "${RUNNER_TEMP}/rust-acceptance-evidence"
-          mkdir -p puppy-one-rust/artifacts/gpui-verification
+          mkdir -p artifacts/gpui-verification
           cp "${RUNNER_TEMP}/rust-acceptance-evidence/gpui-verification/result.json" \
-            puppy-one-rust/artifacts/gpui-verification/result.json
+            artifacts/gpui-verification/result.json
           CI_RUN_ID="${CI_RUN_ID}" python3 - <<'PY'
           import json, os, sys
           from pathlib import Path
-          root = Path('puppy-one-rust').resolve()
+          root = Path('.').resolve()
           sys.path.insert(0, str(root / 'tools'))
           from source_identity import verify_source_receipt
           receipt = json.loads((root / 'artifacts/gpui-verification/result.json').read_text())
@@ -181,8 +181,8 @@ jobs:
           verify_source_receipt(receipt, root)
           print(f"Verified Rust desktop acceptance receipt for {os.environ['GITHUB_SHA']} (run {os.environ['CI_RUN_ID']}).")
           PY
-          python3 puppy-one-rust/tools/release/verify-electron-to-gpui-ota.py
-          python3 puppy-one-rust/tools/release/package-excalidraw-pack.py --out artifacts/viewer-packs
+          python3 tools/release/verify-electron-to-gpui-ota.py
+          python3 tools/release/package-excalidraw-pack.py --out artifacts/viewer-packs
           node scripts/publish-viewer-packs-r2.mjs verify-local \
             --packs-dir artifacts/viewer-packs \
             --require-non-empty
@@ -192,7 +192,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: stable-verification-logs
-          path: puppy-one-rust/artifacts/gpui-verification/
+          path: artifacts/gpui-verification/
           retention-days: 14
 
       - name: Sign, notarize, and verify release package
@@ -219,7 +219,7 @@ jobs:
             export APPLE_API_KEY="${api_key_path}"
             trap 'rm -f "${api_key_path}"' EXIT
           fi
-          python3 puppy-one-rust/tools/release/package-macos.py \
+          python3 tools/release/package-macos.py \
             --channel stable \
             --build-number "${GITHUB_RUN_NUMBER}" \
             --out release \
@@ -227,7 +227,7 @@ jobs:
             --build-info-out generated/desktop-build-info.json \
             --expected-tag "${GITHUB_REF_NAME}" \
             --release
-          python3 puppy-one-rust/tools/release/verify-macos-release.py release --channel stable \
+          python3 tools/release/verify-macos-release.py release --channel stable \
             --release-tag "${GITHUB_REF_NAME}"
           node scripts/verify-packaged-desktop-build.mjs
 
@@ -407,10 +407,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            puppy-one-rust/target/package-win
-          key: windows-x64-stable-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-${{ github.sha }}
+            target/package-win
+          key: windows-x64-stable-pkg-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            windows-x64-stable-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock') }}-
+            windows-x64-stable-pkg-v1-${{ hashFiles('Cargo.lock') }}-
             windows-x64-stable-pkg-v1-
 
       - name: Locate makensis and signtool
@@ -444,9 +444,9 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
-          (cd puppy-one-rust && cargo fetch --locked)
-          python3 puppy-one-rust/tools/fetch-pdfium.py --target win-x64
-          python3 -B -m unittest discover -s puppy-one-rust/tools/release -p 'test_*.py'
+          cargo fetch --locked
+          python3 tools/fetch-pdfium.py --target win-x64
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
 
       - name: Sign and package Windows release
         if: ${{ inputs.windows_signing == 'authenticode' }}
@@ -477,7 +477,7 @@ jobs:
             }
             $env:WIN_CSC_LINK = $certificatePath
             $env:WIN_CSC_KEY_PASSWORD = $env:WINDOWS_CERTIFICATE_PASSWORD
-            python puppy-one-rust/tools/release/package.py `
+            python tools/release/package.py `
               --target windows `
               --channel stable `
               --release `
@@ -504,7 +504,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python puppy-one-rust/tools/release/package.py `
+          python tools/release/package.py `
             --target windows `
             --channel stable `
             --build-number "$env:GITHUB_RUN_NUMBER" `

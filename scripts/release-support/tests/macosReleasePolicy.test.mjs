@@ -187,7 +187,7 @@ describe("macOS internal release workflow", () => {
     const workflow = readFileSync(
       new URL("../../../.github/workflows/desktop-internal-build.yml", import.meta.url),
       "utf8",
-    ).replace("puppy-one-rust/tools/release/package.py", "npm run package:windows:internal");
+    ).replace("tools/release/package.py", "npm run package:windows:internal");
 
     expect(inspectInternalReleaseWorkflow(workflow)).toContain(
       "the Internal Windows build must package the Rust GPUI binary",
@@ -208,7 +208,7 @@ describe("cross-platform stable release workflow", () => {
     const workflow = readFileSync(
       new URL("../../../.github/workflows/desktop-stable-release.yml", import.meta.url),
       "utf8",
-    ).replaceAll("puppy-one-rust/tools/release/package.py", "npm run package:windows:release");
+    ).replaceAll("tools/release/package.py", "npm run package:windows:release");
 
     expect(inspectStableReleaseWorkflow(workflow)).toEqual(expect.arrayContaining([
       "Stable Windows builds must package the Rust GPUI binary",

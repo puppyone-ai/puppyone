@@ -3,24 +3,24 @@ name: Rust editor gates
 on:
   pull_request:
     paths:
-      - 'puppy-one-rust/src/file_bench/**'
-      - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-file-bench/**'
-      - 'puppy-one-rust/tools/bench-editor.py'
-      - 'puppy-one-rust/tools/editor-frame-budgets.json'
-      - 'puppy-one-rust/tools/check-editor-architecture.py'
-      - 'puppy-one-rust/tools/editor-architecture-baseline.json'
+      - 'desktop/file-bench/src/file_bench/**'
+      - 'desktop/file-bench/src/bench.rs'
+      - 'desktop/file-bench/**'
+      - 'tools/bench-editor.py'
+      - 'tools/editor-frame-budgets.json'
+      - 'tools/check-editor-architecture.py'
+      - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
   push:
     branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
     paths:
-      - 'puppy-one-rust/src/file_bench/**'
-      - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-file-bench/**'
-      - 'puppy-one-rust/tools/bench-editor.py'
-      - 'puppy-one-rust/tools/editor-frame-budgets.json'
-      - 'puppy-one-rust/tools/check-editor-architecture.py'
-      - 'puppy-one-rust/tools/editor-architecture-baseline.json'
+      - 'desktop/file-bench/src/file_bench/**'
+      - 'desktop/file-bench/src/bench.rs'
+      - 'desktop/file-bench/**'
+      - 'tools/bench-editor.py'
+      - 'tools/editor-frame-budgets.json'
+      - 'tools/check-editor-architecture.py'
+      - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
   workflow_dispatch:
     inputs:
@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -72,7 +72,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: editor-bench-result
-          path: rust/puppy-one-rust/artifacts/editor-bench/
+          path: rust/artifacts/editor-bench/
           retention-days: 14
 
   pipeline-fuzz:
@@ -85,7 +85,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -131,5 +131,5 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: editor-pipeline-fuzz-failure
-          path: rust/puppy-one-rust/artifacts/editor-fuzz/
+          path: rust/artifacts/editor-fuzz/
           retention-days: 14

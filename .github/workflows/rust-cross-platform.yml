@@ -3,12 +3,32 @@ name: Rust cross-platform CI
 on:
   pull_request:
     paths:
-      - 'puppy-one-rust/**'
+      - 'core/**'
+      - 'desktop/**'
+      - 'tools/**'
+      - 'assets/**'
+      - 'fixtures/**'
+      - 'contracts/**'
+      - 'vendor/**'
+      - 'tests/**'
+      - '.config/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/rust-cross-platform.yml'
   push:
     branches: [puppyone-rust, qubits, main]
     paths:
-      - 'puppy-one-rust/**'
+      - 'core/**'
+      - 'desktop/**'
+      - 'tools/**'
+      - 'assets/**'
+      - 'fixtures/**'
+      - 'contracts/**'
+      - 'vendor/**'
+      - 'tests/**'
+      - '.config/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/rust-cross-platform.yml'
   workflow_dispatch:
 
@@ -47,7 +67,7 @@ jobs:
             run_clippy: false
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -113,7 +133,7 @@ jobs:
       PYTHONUTF8: "1"
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -147,7 +167,7 @@ jobs:
       PYTHONUTF8: "1"
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -206,7 +226,7 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

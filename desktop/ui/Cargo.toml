@@ -1,0 +1,31 @@
+[package]
+name = "po-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+po-contracts = { path = "../../core/contracts" }
+po-platform = { path = "../../core/platform" }
+po-workspace = { path = "../../core/workspace" }
+anyhow = "1"
+gpui-kit = { version = "=0.8.0" }
+# Procedural Space livery textures (`src/ui/livery.rs`).
+image = { version = "=0.25.10", default-features = false }
+# Chat Apps: a link as a QR code to scan with a phone (src/ui/components/qr_code.rs).
+qrcodegen = "=1.8.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.8.0", features = ["test-support"] }
+tempfile = "3"
+
+[features]
+dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture"]
+test-support = ["po-platform/test-support", "po-workspace/test-support"]
+native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes"]
