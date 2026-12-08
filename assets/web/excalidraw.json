@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "ab95f836305b739adcf42352288d70a68b72e693",
+  "sourceCommit": "203c3f878e06a6e17b1e05c49346ee880b5f03b1",
   "entry": "tools/excalidraw-entry.tsx",
   "entryHash": "4425c814261b307ef6f74d398bec04c7a2d3ef642905a48264eb8a0ba66ef3de",
   "packages": {
@@ -11,10 +11,10 @@
   },
   "sourceHashes": {
     "locales/manifest.json": "89f4c41fb37190504c04f185cdfe5732f82342c4414f9daf33028cb9fe6898d8",
-    "native/tools/native-whiteboard-bridge.ts": "a8ed37e8fb86ed695fbc568366f029ef43bf1112068160cd35738770d25e10bb",
     "shared/fileFormats.json": "4121ae78dd4b9fa0b23a4a080b7aefe1169cd89648335ceed557fbeda7f737c5",
     "shared/presetViewerManifest.js": "6d4ae26b78bdf9129c8d74c6d48cd8de085ad032088bf24735160656de5e3987",
     "shared/presetViewerManifest.json": "cb8e72b15201cb670fe365a3c701dcdbb267493d4e2a48d5747a4ea96c12c53a",
+    "tools/native-whiteboard-bridge.ts": "a8ed37e8fb86ed695fbc568366f029ef43bf1112068160cd35738770d25e10bb",
     "web-ui/components/DesktopTooltipLayer.tsx": "7dcda870cc79c1fae1f76e46dfb502c4a67c0f253d3fa274ca8a02f665262c73",
     "web-ui/lib/localization/core/bidi.ts": "3188ceb523ef1bdbdd2af35b739652c69aacf273c7c6feeaa09651f85e3a5f4a",
     "web-ui/lib/localization/core/catalog.ts": "4f7d2a54e4557acb0c5a43e1660ff066eeb8a9b3a1e1dd69050ac15700a5d595",

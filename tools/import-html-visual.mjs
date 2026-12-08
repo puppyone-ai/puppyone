@@ -12,8 +12,8 @@ import {root} from './product-bundle.mjs';
 import {systemFonts} from './system-fonts.mjs';
 
 const check = process.argv.includes('--check');
-// The TS app lives in the repository that holds puppy-one-rust.
-const product = path.resolve(root, process.argv.slice(2).find(a => !a.startsWith('--')) ?? '..');
+// The TS app's packages (node_modules) live at the repository root, beside tools/.
+const product = path.resolve(root, process.argv.slice(2).find(a => !a.startsWith('--')) ?? '.');
 const modules = path.join(product, 'node_modules');
 const {build} = await import(pathToFileURL(path.join(modules, 'esbuild/lib/main.js')));
 const source = p => path.join(product, p);

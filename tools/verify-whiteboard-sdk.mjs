@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {root} from './product-bundle.mjs';
 import {hostPatcher, requireInstalledHostPatches} from './excalidraw-host-contract.mjs';
-const product = path.resolve(root, process.env.PUPPYONE_PRODUCT_ROOT ?? '..');
+const product = path.resolve(root, process.env.PUPPYONE_PRODUCT_ROOT ?? '.');
 const patcher = await hostPatcher(product);
 const checks = [];
 for (const build of ['dev', 'prod']) {

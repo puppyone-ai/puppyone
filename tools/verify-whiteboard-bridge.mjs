@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {root, importProductModule} from './product-bundle.mjs';
-const product = path.resolve(root, process.env.PUPPYONE_PRODUCT_ROOT ?? '..');
+const product = path.resolve(root, process.env.PUPPYONE_PRODUCT_ROOT ?? '.');
 const {ExcalidrawDocumentModel: Model, parseWhiteboard, createWhiteboardBridge} = await importProductModule(product, `
 export {ExcalidrawDocumentModel, parseWhiteboard} from './web-ui/shared-ui/editor/viewers/excalidraw/ExcalidrawDocumentModel';
 export {createWhiteboardBridge} from ${JSON.stringify(path.join(root,'tools/native-whiteboard-bridge.ts'))};

@@ -42,7 +42,7 @@ export async function bundleProductPage({name, entry, styles, workers = {}, base
   const explicitOutDir = outIdx >= 0 && cliArgs[outIdx + 1] ? path.resolve(cliArgs[outIdx + 1]) : null;
   if (exporting && !explicitOutDir) throw new Error('--export-verified requires --out-dir');
   const explicitRoot = cliArgs.find((a, i) => !a.startsWith('--') && (outIdx < 0 || i !== outIdx + 1));
-  const product = path.resolve(root, explicitRoot ?? process.env.PUPPYONE_PRODUCT_ROOT ?? '..');
+  const product = path.resolve(root, explicitRoot ?? process.env.PUPPYONE_PRODUCT_ROOT ?? '.');
   const modules = path.join(product, 'node_modules');
   const {build} = await import(pathToFileURL(path.join(modules, 'esbuild/lib/main.js')));
   const source = p => path.join(product, p);
@@ -110,7 +110,9 @@ export async function bundleProductPage({name, entry, styles, workers = {}, base
   const sourceHashes = Object.fromEntries(await Promise.all(sources.map(async p => {
     const file = path.resolve(product, p);
     const local = path.relative(root, file);
-    const key = !local.startsWith('..') && !path.isAbsolute(local) ? `native/${local.split(path.sep).join('/')}` : p;
+    // One checkout holds both now, so a product path is already a repo path.
+    const native = product !== root && !local.startsWith('..') && !path.isAbsolute(local);
+    const key = native ? `native/${local.split(path.sep).join('/')}` : p;
     return [key, hash(await readFile(file))];
   })));
   const versions = Object.fromEntries(await Promise.all(packages.map(async p =>
