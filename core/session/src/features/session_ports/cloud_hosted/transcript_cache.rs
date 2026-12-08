@@ -130,7 +130,7 @@ pub(crate) fn store(dir: &Path, storage: &str, session_id: &str, runs: &[Run]) {
 }
 
 /// Clears all in-memory cached transcripts (called on sign-out / account change).
-pub(crate) fn clear_memory() {
+pub fn clear_memory() {
     if let Ok(mut guard) = cache().lock() {
         guard.clear();
     }

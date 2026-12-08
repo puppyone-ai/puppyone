@@ -487,19 +487,54 @@ for path in (root / 'src').rglob('*.rs'):
 # mount nothing from another crate, except the app's frame benchmarks, which
 # build po-file-bench's `bench.rs` helpers too.
 MOD_ITEM = r'^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*'
+
+
+def braced(text, start):
+    """The end of the `{ … }` block whose `{` is just before `start`."""
+    depth = 1
+    while depth:
+        depth += {'{': 1, '}': -1}.get(text[start], 0)
+        start += 1
+    return start
+
+
+def outer(text):
+    """`text` without what any `{ … }` block holds: its own declarations."""
+    out, i = [], 0
+    while (j := text.find('{', i)) >= 0:
+        out.append(text[i:j + 1])
+        i = braced(text, j + 1) - 1
+    return ''.join(out) + text[i:]
+
+
+def inline_modules(text, folder=Path()):
+    """(folder, body) of every inline `mod name { … }`, nested ones included."""
+    i = 0
+    while (m := re.compile(MOD_ITEM + r'\{', re.M).search(text, i)):
+        end = braced(text, m.end())
+        body = text[m.end():end - 1]
+        yield folder / m.group(1), body
+        yield from inline_modules(body, folder / m.group(1))
+        i = end
+
+
+def declared_in(text):
+    return set(re.findall(MOD_ITEM + r'[;{]', outer(text), re.M))
+
+
 for crate in source_view.crate_dirs(real_root):
     src = crate / 'src'
     crate_root = src / 'main.rs' if (src / 'main.rs').is_file() else src / 'lib.rs'
-    text = crate_root.read_text(encoding="utf-8")
-    declared = set(re.findall(MOD_ITEM + r'[;{]', text, re.M))
+    text = re.sub(r'//[^\n]*', '', crate_root.read_text(encoding="utf-8"))
+    declared = declared_in(text)
     for entry in sorted(src.iterdir()):
         name = entry.stem if entry.suffix == '.rs' else entry.name
         if entry != crate_root and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
             errors.append(f'{entry.relative_to(real_root)}: declared by no crate root')
-    for folder, body in re.findall(MOD_ITEM + r'\{([^}]*)\}', text, re.M):
+    for folder, body in inline_modules(text):
         if not (src / folder).is_dir():
             continue  # an inline module of code (tests), not a folder
-        children = set(re.findall(MOD_ITEM + r';', body, re.M))
+        children = declared_in(body)
         for entry in sorted((src / folder).iterdir()):
             if (entry.suffix == '.rs' or entry.is_dir()) and (entry.stem if entry.suffix == '.rs' else entry.name) not in children:
                 errors.append(f'{entry.relative_to(real_root)}: not declared by {crate_root.relative_to(real_root)}')

@@ -9,7 +9,7 @@ use crate::agent::contract::session_port::SessionSummary;
 use crate::features::chat_session::{
     ConversationHistorySource, ConversationHistoryState, HistoryLoad, history_row, history_state,
 };
-use crate::features::cloud::agent_compute::{cli_icon_key, cli_label};
+use crate::features::session_ports::cloud_byo::{cli_icon_key, cli_label};
 use crate::wake::Wake;
 use std::sync::Arc;
 

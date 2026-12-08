@@ -43,39 +43,9 @@ pub struct RemoteByoTurnRequest {
     pub provider_session_id: Option<String>,
 }
 
-/// Live streaming update emitted during a remote Personal BYO Agent turn.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RemoteByoUpdate {
-    SessionReady {
-        provider_session_id: String,
-    },
-    AssistantDelta(String),
-    AssistantCompleted(String),
-    ToolStarted {
-        call_id: String,
-        name: String,
-        input: Value,
-    },
-    ToolCompleted {
-        call_id: String,
-        name: String,
-        output: Option<String>,
-        is_error: bool,
-    },
-    Completed {
-        text: String,
-        provider_session_id: Option<String>,
-    },
-    Stopped {
-        text: String,
-        provider_session_id: Option<String>,
-    },
-    Failed {
-        message: String,
-        partial_text: String,
-        provider_session_id: Option<String>,
-    },
-}
+// The update vocabulary is part of the Agent contract: the session port
+// that reads these updates (po-session) does not depend on po-agent.
+pub use crate::agent::contract::remote_byo::RemoteByoUpdate;
 
 /// Terminal outcome returned when [`run_remote_byo_turn_local`] finishes.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,12 +1,11 @@
 //! The personal cloud computer's port, its turns scripted: the shared
 //! conformance suite.
-use super::{ByoExecContext, CloudByoSessionPort};
+use super::{ByoExecContext, CloudByoSessionPort, PersonalByoStreamHandle};
+use crate::agent::contract::remote_byo::RemoteByoUpdate;
 use crate::agent::contract::session_port::AgentSessionPort;
 use crate::agent::contract::session_port::conformance::{Fixture, check_port};
-use crate::agent::runtimes::remote_byo_runner::RemoteByoUpdate;
 use crate::cloud::auth::Cancellation;
 use crate::cloud::auth::model::ApiRequest;
-use crate::features::cloud::agent_compute::PersonalByoStreamHandle;
 use crate::features::session_ports::cloud_hosted::Hub;
 use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, PersonalAgentRunRequest};
@@ -74,6 +73,7 @@ fn the_personal_computer_port_passes_the_conformance_suite() {
                     broker_and_binding: None,
                     client: None,
                     vm_known_running: true,
+                    start_turn: Arc::new(|_| unreachable!("the test scripts its turns")),
                 },
             )
             .expect("a personal chat");

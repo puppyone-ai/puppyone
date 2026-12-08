@@ -8,10 +8,11 @@ use super::*;
 use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::hosted_installation;
+use crate::features::session_ports::ByoTurn;
 use crate::localization::{Arg, t, tf};
 use crate::workspace::cloud::agent_compute_api::{
     Client, CloudCliAuthMethod, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentRunRequest,
-    PersonalAgentWorkbench,
+    PersonalAgentWorkbench, ReasoningEffort,
 };
 use crate::workspace::cloud::services::Error as ServiceError;
 use core::prelude::v1::test;
@@ -885,12 +886,12 @@ fn spawn_personal_byo_stream_turn_falls_back_cleanly_without_broker() {
         "exit_code": 0
     }))]);
     let client = Client::new(transport);
-    let mut handle = spawn_personal_byo_stream_turn(
-        None,
+    let mut handle = spawn_personal_byo_stream_turn(ByoTurn {
+        broker_and_binding: None,
         client,
-        "proj-legacy".into(),
-        true,
-        PersonalAgentRunRequest {
+        project_id: "proj-legacy".into(),
+        vm_known_running: true,
+        request: PersonalAgentRunRequest {
             agent_id: CliAgentId::Codex,
             prompt: "hello".into(),
             model: None,
@@ -899,8 +900,8 @@ fn spawn_personal_byo_stream_turn_falls_back_cleanly_without_broker() {
             session_id: None,
             run_id: Some("byo-legacy-1".into()),
         },
-        None,
-    );
+        provider_session_id: None,
+    });
     let update = handle.updates.recv_blocking().unwrap();
     assert_eq!(
         update,

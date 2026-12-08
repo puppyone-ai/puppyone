@@ -42,6 +42,10 @@ pub(super) fn capture_byo_exec_context(project_id: &str, cx: &App) -> ByoExecCon
         broker_and_binding: account::broker_and_binding(cx),
         client: personal_agent_client(cx),
         vm_known_running,
+        // po-agent's protocol adapters over the computer's execd socket.
+        start_turn: std::sync::Arc::new(
+            crate::features::cloud::agent_compute::spawn_personal_byo_stream_turn,
+        ),
     }
 }
 

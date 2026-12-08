@@ -14,9 +14,7 @@
 //!   at `0ms` without waking any Cloud sandbox or Personal Agent VM.
 //! - Bounded process-local LRU cache (`MAX_MEMORY_SESSIONS`) to avoid redundant
 //!   disk I/O while keeping every write atomic (`0600` temp file + rename).
-use crate::features::cloud::agent_compute::{
-    cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
-};
+use super::cli::{cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id};
 use crate::workspace::cloud::agent::Run;
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, PersonalAgentSessionRecordWire, PersonalAgentSessionSummaryWire, ReasoningEffort,

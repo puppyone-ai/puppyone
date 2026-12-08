@@ -13,6 +13,7 @@ path = "src/main.rs"
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace" }
+po-session = { path = "../../core/session" }
 po-agent = { path = "../agent" }
 po-ui = { path = "../ui" }
 po-file-bench = { path = "../file-bench" }
@@ -96,6 +97,7 @@ gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 po-platform = { path = "../../core/platform", features = ["test-support"] }
 po-agent = { path = "../agent", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-session = { path = "../../core/session", features = ["test-support"] }
 po-file-bench = { path = "../file-bench", features = ["test-support"] }
 po-ui = { path = "../ui", features = ["test-support"] }
 tempfile = "3"
@@ -111,6 +113,7 @@ dev-capture = [
     "gpui-kit/test-support",
     "po-platform/dev-capture",
     "po-workspace/dev-capture",
+    "po-session/dev-capture",
     "po-agent/dev-capture",
     "po-ui/dev-capture",
     "po-file-bench/dev-capture",

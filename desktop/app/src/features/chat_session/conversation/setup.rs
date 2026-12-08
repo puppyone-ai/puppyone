@@ -9,11 +9,11 @@ use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentControllerState, AgentSessionPreparation, ReplicaStatus,
     SessionCommand,
 };
-use crate::features::chat_session::compute_dock::{ComputeSnapshot, ManagedCompute};
 use crate::features::chat_session::{
     AgentChatRuntime, AgentRouting, ChatPolicy, SeededSubmission, derive_agent_chat_runtime,
     pending_preferences,
 };
+use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
 use gpui::{Context, SharedString, Task, Window};
 use std::path::PathBuf;
 

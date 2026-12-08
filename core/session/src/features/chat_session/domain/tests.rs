@@ -3,10 +3,14 @@ use super::prompt_mentions::{
     PromptPart, agent_prompt_mention_text, is_agent_media_reference,
     normalize_agent_prompt_mentions, split_agent_prompt_mentions,
 };
-use crate::features::session_ports::typed;
 use crate::text;
 use serde_json::json;
 use std::collections::HashSet;
+
+/// A contract type from its transport form.
+fn typed<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).expect("a well-formed fixture")
+}
 
 #[test]
 fn keeps_utf16_ranges_stable_and_presents_a_file_as_one_segment() {

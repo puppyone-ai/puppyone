@@ -12,15 +12,16 @@ mod port;
 mod projection;
 mod transcript_cache;
 
-#[cfg(test)]
-pub(crate) use controller::CloudAgentState;
 pub use controller::{Hub, INSTALLATION_ID, LABEL, storage_dir};
 pub use history::HostedHistory;
 pub(crate) use port::map_run;
-#[cfg(test)]
-pub(crate) use port::*;
+// Test doubles and probes the app's tests drive too.
+#[cfg(any(test, feature = "test-support"))]
+pub use controller::CloudAgentState;
+#[cfg(any(test, feature = "test-support"))]
+pub use port::{CloudAgentSessionPort, error_diagnostic_lines, error_label_key};
 #[allow(unused_imports)]
 pub use port::{CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID};
 #[allow(unused_imports)]
 pub use projection::project_cloud_agent_runs_with_context;
-pub(crate) use transcript_cache::clear_memory as clear_transcript_memory;
+pub use transcript_cache::clear_memory as clear_transcript_memory;

@@ -78,12 +78,13 @@ python3 tools/verify-ui-assets.py --binary /path/to/dev-capture/puppy-one-rust -
 | `po-contracts` | `core/contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
 | `po-platform` | `core/platform` | OS 适配（进程、文件、Git、存储、遥测、PDF、Office、主题、Agent CLI 活动）、本地化 | contracts |
 | `po-workspace` | `core/workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布） | platform |
+| `po-session` | `core/session` | 聊天逻辑：`chat_session/{domain,session}`（策略、时间线、展示模型、会话控制器）；Cloud hosted、Cloud BYO、远程主机与内存的会话端口；Agent 路由偏好 | workspace |
 | `po-agent` | `desktop/agent` | 本机 Agent 宿主：domain、application、provider runtime 与协议、transport、persistence、进程内 host | workspace |
 | `po-ui` | `desktop/ui` | 组件库、theme、typography、内置资产 | workspace |
 | `po-file-bench` | `desktop/file-bench` | 文档会话、编辑内核（Markdown / CSV / 代码 / 表格）、viewer、Web 内容宿主 | ui |
-| `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`、截图与 lab | 以上全部 |
+| `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`（含聊天界面与本机会话端口 `session_ports/local`）、截图与 lab | 以上全部 |
 
-下文的 `src/…` 路径是模块路径：每个模块的文件在它所属 crate 的 `src/` 下（例如 `src/features/…` 在 `desktop/app/src/features/…`，`src/platform/…` 在 `core/platform/src/platform/…`）。资源与测试数据（`assets/`、`fixtures/`）、工具（`tools/`）和打过补丁的第三方 crate（`vendor/`）在仓库根目录，各 crate 共用。
+下文的 `src/…` 路径是模块路径：每个模块的文件在它所属 crate 的 `src/` 下（例如 `src/features/…` 在 `desktop/app/src/features/…`，聊天逻辑 `src/features/chat_session/{domain,session}/` 与除 `local` 外的 `src/features/session_ports/` 在 `core/session/src/features/…`，`src/platform/…` 在 `core/platform/src/platform/…`）。资源与测试数据（`assets/`、`fixtures/`）、工具（`tools/`）和打过补丁的第三方 crate（`vendor/`）在仓库根目录，各 crate 共用。
 
 窗口测试用到的下层测试替身（Cloud 登录与发布 fake、模板商店、Agent harness、编辑器探针）在各 crate 的 `test-support` feature 下。`cargo run` / `cargo build` 默认是桌面 App（`default-members`）；`cargo test --workspace` / `cargo clippy --workspace` 覆盖全部 crate。`tools/check-ui-boundaries.py` 检查每个 crate 根声明了自己 `src/` 下的全部模块。改一个功能文件后的增量构建：debug 13s（拆分前 35s）、测试 19s（71s）、release 152s（440s）。
 
@@ -283,7 +284,7 @@ cargo test -p po-workspace --features test-support -- workspace::acceptance --ig
 
 - `src/features/source_control/`：Changes 分组、虚拟文件列表、Diff（含 Word 文档修订视图，GT-5）、最近 100 条提交历史、暂存/取消暂存、提交、Fetch/Pull/Push、发布没有上游的分支（GT-1）、合并 / 变基进行中的 Continue / Abort（GT-2）、按错误分类的 Git 错误对话框（GT-3）、没有远程时的备份到 Cloud 卡片（GT-4）。Git CLI 后台执行，使用 literal pathspec、NUL 状态解析、超时和 workspace epoch；文件夹在仓库子目录时与 TS 一样管理整个仓库，操作只作用于文件夹内（G-13）。不轮询状态：工作区与 Git 元数据的变更通知（防抖 250 ms；元数据快照每 2 s 对账一次，补漏掉的 OS 事件）、聚焦时超过 5 秒未读和每次操作触发重读；窗口聚焦时静默 fetch 同步目标的远程。Discard 与 Abort 前用系统确认框询问，Pull、Push 与产品一样不确认。
 - `src/features/workbench/`：中立的项目级标签/分组/分屏模型；每次 `+` 产生独立 New tab；拖动重排/跨组/边缘分屏、调整分屏、溢出列表、Header 左右/Home/End 导航。隐藏或切换项目保留实例；关闭最后标签显示 launcher；运行中的标签及应用退出先确认停止。
-- `src/features/chat_session/`：全应用唯一 Chat UI 与纯展示领域层（`UnifiedChatConversation` / `UnifiedChatItem` / Provider 驱动的 `compute_dock.rs` / 无 GPUI `domain/` / GPUI 组件 `ui/`），统一服务 Local、Remote Host（`russh`）、Cloud Hosted 与 Cloud Personal BYO：界面只经唯一的会话客户端（`chat_session/session/`）和 `AgentSessionPort` 接口说话，每种机器一个实现，放在 `src/features/session_ports/{local,remote_host,cloud_hosted,cloud_byo}`，全部通过同一套一致性测试（`session_port::conformance`）；`src/features/desktop_agent/` 只剩本机对话标签页（`workbench/`），详见 [src/features/chat_session/README.md](src/features/chat_session/README.md) 与 [src/app/ARCHITECTURE.md](src/app/ARCHITECTURE.md)。
+- `src/features/chat_session/`：全应用唯一 Chat UI 与纯展示领域层（`UnifiedChatConversation` / `UnifiedChatItem` / Provider 驱动的 `compute_dock.rs` / 无 GPUI `domain/` / GPUI 组件 `ui/`；`domain/` 与 `session/` 在 po-session，界面在 po-app），统一服务 Local、Remote Host（`russh`）、Cloud Hosted 与 Cloud Personal BYO：界面只经唯一的会话客户端（`chat_session/session/`）和 `AgentSessionPort` 接口说话，每种机器一个实现，放在 `src/features/session_ports/{local,remote_host,cloud_hosted,cloud_byo}`，全部通过同一套一致性测试（`session_port::conformance`）；`src/features/desktop_agent/` 只剩本机对话标签页（`workbench/`），详见 [src/features/chat_session/README.md](src/features/chat_session/README.md) 与 [src/app/ARCHITECTURE.md](src/app/ARCHITECTURE.md)。
 - `src/agent/`：独立 native runtime port、composition root、Codex/Claude adapters、共享 ACP 与 Pi RPC、不可变引用、会话 catalog、有界 JSONL transport。Codex 支持 fork/steer/rename/compact/archive；其他运行时按实际协商能力显示控件。每项目最多 8 个、应用最多 32 个 Agent owner，隐藏不释放租约。
 - `src/agent/model_connections/` 与 `src/features/model_connections/`：独立的 Rust 模型配置服务和 GPUI 设置；新增/刷新/删除确认、配置代次检查、删除后防复活与 Keychain 引用；成功写入后清理无引用旧密钥。Settings 和 Agent 页面共用服务。Local Agents 设置显示实际安装位置与缺失状态。
 - `src/agent/runtimes/puppyone_agent/`：产品内置的 Rust HTTP/tool loop；从 **Settings → Model Connections** 或 Agent 页的 **Model connections…** 配置 OpenAI-compatible endpoint/model。支持本地兼容服务；远端使用 HTTPS、禁止自动重定向，密钥仅进入 macOS Keychain；JSON 只存版本化 credential reference，密钥值不进入 JSON/argv/env。具备 read/ls/find/grep/write/edit/bash、显式写入/命令审批、Plan 模式、停止、持久历史、分叉、重命名、上下文压缩和模型绑定代次检查。没有自动导入 Electron 凭证，也没有把外部 Pi CLI 改名冒充内置运行时。

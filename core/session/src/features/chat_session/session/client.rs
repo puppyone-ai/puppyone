@@ -267,7 +267,7 @@ impl UnifiedSessionController {
         self.core.current_display(&self.core.current_port())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn can_release(&self) -> bool {
         self.snapshot().can_release
     }

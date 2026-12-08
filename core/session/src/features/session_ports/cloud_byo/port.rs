@@ -1,20 +1,18 @@
 //! Cloud Personal BYO Channel 1 driver (`CloudByoSessionPort`) implementing
-//! [`AgentSessionPort`] directly over `byo_store` + `po-agent::host::remote_byo`
-//! (`spawn_personal_byo_stream_turn`), with zero GPUI dependencies and zero
-//! Hosted Control Plane calls.
+//! [`AgentSessionPort`] directly over `byo_store` and the host's
+//! [`ByoTurnStarter`](super::ByoTurnStarter), with zero GPUI dependencies and
+//! zero Hosted Control Plane calls.
+use super::cli::{cli_icon_key, cli_label, cloud_byo_installation_id, reasoning_effort_from_str};
 use super::store::{self as byo_store, ByoSessionRecord};
+use super::turn::{ByoTurn, ByoTurnStarter, PersonalByoStreamHandle};
+use crate::agent::contract::remote_byo::RemoteByoUpdate;
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DisplayRead, DurableRun, DurableRunState,
     MachineCapabilities, ProviderCapability, SessionBindingMode, SessionControlAction,
     SessionDiagnostic, SessionPortError, SessionStatus, SessionSummary, SnapshotDisplayFeed,
     SubmitTurn, TeamSessionMeta,
 };
-use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::{Broker, model::Binding};
-use crate::features::cloud::agent_compute::{
-    self, PersonalByoStreamHandle, cli_icon_key, cli_label, cloud_byo_installation_id,
-    reasoning_effort_from_str,
-};
 use crate::features::session_ports::cloud_hosted::Hub;
 use crate::features::session_ports::project_cloud_agent_runs_with_context;
 use crate::workspace::cloud::agent::{Run, RunSnapshot, Tool, ToolResult};
@@ -31,12 +29,13 @@ use std::sync::{
 type Listeners = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
 
 /// Credentials & VM-state snapshot captured on the foreground thread before a
-/// Personal BYO turn executes in the background.
+/// Personal BYO turn executes in the background, and how the host starts it.
 #[derive(Clone)]
 pub struct ByoExecContext {
     pub broker_and_binding: Option<(Arc<Broker>, Binding)>,
     pub client: Option<PersonalAgentClient>,
     pub vm_known_running: bool,
+    pub start_turn: ByoTurnStarter,
 }
 
 struct ByoState {
@@ -506,14 +505,14 @@ impl AgentSessionPort for CloudByoSessionPort {
         };
         let handle = match (scripted, client) {
             (Some(start), _) => start(request),
-            (None, Some(client)) => agent_compute::spawn_personal_byo_stream_turn(
-                exec_ctx.broker_and_binding,
+            (None, Some(client)) => (exec_ctx.start_turn)(ByoTurn {
+                broker_and_binding: exec_ctx.broker_and_binding,
                 client,
                 project_id,
-                exec_ctx.vm_known_running,
+                vm_known_running: exec_ctx.vm_known_running,
                 request,
                 provider_session_id,
-            ),
+            }),
             (None, None) => unreachable!("checked above"),
         };
         let updates_rx = handle.updates.clone();
@@ -757,7 +756,7 @@ impl AgentSessionPort for CloudByoSessionPort {
 /// Projects one live [`RemoteByoUpdate`] into a synthetic Cloud [`Run`] so
 /// streaming deltas, structured tool cards, errors, and provider session ids
 /// render incrementally inside the unified transcript.
-pub(crate) fn apply_byo_stream_update(
+pub fn apply_byo_stream_update(
     run: &mut Run,
     byo_error: &mut Option<String>,
     update: RemoteByoUpdate,

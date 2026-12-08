@@ -22,6 +22,7 @@ use crate::features::chat_session::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
 use crate::features::cloud::clients::personal_agent_client;
+use crate::features::session_ports::{ByoTurn, PersonalByoStreamHandle};
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, Client, DiscoveredCloudCliAgent, PersonalAgentExecTicket, PersonalAgentRunRequest,
@@ -631,43 +632,6 @@ pub fn run_personal_byo_turn(
     }
 }
 
-/// Live handle to an active Personal BYO Agent streaming turn.
-pub struct PersonalByoStreamHandle {
-    pub updates: async_channel::Receiver<RemoteByoUpdate>,
-    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
-    cancel: Cancellation,
-    used_legacy_http: Arc<AtomicBool>,
-}
-
-impl PersonalByoStreamHandle {
-    /// Tests: a turn whose updates a script sends; `stop` hears the Stop.
-    #[cfg(test)]
-    pub(crate) fn scripted(
-        updates: async_channel::Receiver<RemoteByoUpdate>,
-        stop: tokio::sync::oneshot::Sender<()>,
-    ) -> Self {
-        Self {
-            updates,
-            stop_tx: Some(stop),
-            cancel: Cancellation::default(),
-            used_legacy_http: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    /// Signals cancellation for this turn.
-    ///
-    /// Returns `true` when the turn fell back to the legacy blocking HTTP
-    /// `/personal-agent/runs` path (so the caller should also POST `/runs/{id}/stop`);
-    /// returns `false` when native `execd` WebSocket streaming handled the stop directly.
-    pub fn request_stop(&mut self) -> bool {
-        if let Some(tx) = self.stop_tx.take() {
-            let _ = tx.send(());
-        }
-        self.cancel.cancel();
-        self.used_legacy_http.load(Ordering::SeqCst)
-    }
-}
-
 /// Issues a single-use `execd` WebSocket ticket, automatically waking a paused
 /// Personal Agent VM if the first attempt returns `409`.
 pub fn issue_exec_ticket_with_wake(
@@ -756,14 +720,15 @@ fn emit_legacy_turn_result(
 /// transparent `proc.attach { from_seq }` reconnect and automatic graceful
 /// fallback to legacy HTTP `/personal-agent/runs` if the backend or VM does
 /// not advertise `thin_executor: 1` yet.
-pub fn spawn_personal_byo_stream_turn(
-    broker_and_binding: Option<(Arc<Broker>, Binding)>,
-    client: Client,
-    project_id: String,
-    vm_known_running: bool,
-    request: PersonalAgentRunRequest,
-    provider_session_id: Option<String>,
-) -> PersonalByoStreamHandle {
+pub fn spawn_personal_byo_stream_turn(turn: ByoTurn) -> PersonalByoStreamHandle {
+    let ByoTurn {
+        broker_and_binding,
+        client,
+        project_id,
+        vm_known_running,
+        request,
+        provider_session_id,
+    } = turn;
     let (tx, rx) = async_channel::unbounded::<RemoteByoUpdate>();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let cancel = Cancellation::default();
@@ -932,12 +897,7 @@ pub fn spawn_personal_byo_stream_turn(
             });
         });
 
-    PersonalByoStreamHandle {
-        updates: rx,
-        stop_tx: Some(stop_tx),
-        cancel,
-        used_legacy_http,
-    }
+    PersonalByoStreamHandle::new(rx, stop_tx, cancel, used_legacy_http)
 }
 
 impl PersonalAgentStore {

@@ -89,7 +89,7 @@ pub struct Hub {
 }
 impl Hub {
     /// Tests and dev captures: a hub with no signed-in user.
-    #[cfg(any(test, feature = "dev-capture"))]
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
     pub fn new(
         client: Client,
         storage: String,
@@ -466,16 +466,16 @@ impl Hub {
         &self.client.project
     }
     /// Local persistence root for this Hub (`<data_dir>/cloud-agent`).
-    pub(crate) fn dir(&self) -> &std::path::Path {
+    pub fn dir(&self) -> &std::path::Path {
         &self.dir
     }
     /// Deterministic persistence namespace (`(api, user, project, root)`).
-    pub(crate) fn storage(&self) -> &str {
+    pub fn storage(&self) -> &str {
         &self.storage
     }
     /// Signals watchers (e.g. History browsers & `Sessions`) that locally
     /// catalogued Personal BYO sessions for this Hub changed.
-    pub(crate) fn notify_history_changed(&self) {
+    pub fn notify_history_changed(&self) {
         {
             let mut history = self.history.lock().unwrap();
             history.revision += 1;

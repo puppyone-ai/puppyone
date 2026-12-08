@@ -10,16 +10,18 @@
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
 mod conversation;
-mod domain;
 #[cfg(feature = "dev-capture")]
 mod fixture;
 mod item;
 mod presentation;
-mod session;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod integration_tests;
 mod ui;
+
+// The chat's logic (domain, session controller) lives in po-session; the
+// views here render it.
+use po_session::features::chat_session::{domain, session};
 
 use gpui::{App, KeyBinding, actions};
 
@@ -53,8 +55,8 @@ pub const DOCK_TOP_PADDING: f32 = 8.;
 pub const DOCK_BOTTOM_PADDING: f32 = 20.;
 
 // Provider-scoped compute / billing dock & snapshot helpers
-pub(crate) use compute_dock::{ComputeSnapshot, ManagedCompute};
 pub use compute_dock::filter_launcher_inspection;
+pub(crate) use domain::chat_policy::{ComputeSnapshot, ManagedCompute};
 
 // Unified Session Controller, Conversation Shell & Workbench Item
 #[allow(unused_imports)]

@@ -7,9 +7,37 @@ use super::view_model::{
     derive_agent_chat_view_model,
 };
 use crate::agent::contract::dto::Model;
-use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
 use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::settings::AgentRoutePreference;
+use std::collections::HashMap;
+
+/// `snapshot.managed`: PuppyOne compute wallet state for the signed-in account.
+/// The desktop projects its wallet into it (`compute_dock`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManagedCompute {
+    pub signed_in: bool,
+    pub available: bool,
+    /// `"ready"`, `"loading"`, `"gateway-unavailable"`,
+    /// `"sign-in-required"` or `"insufficient-credit"`.
+    pub reason: &'static str,
+    /// `errorCode`: why the last refresh failed.
+    pub error_code: Option<&'static str>,
+    /// `trialCreditMicroUsd`: the server's one-time credit per account.
+    pub trial_credit_micro_usd: i64,
+    /// A refresh is in flight (`state.pending.managed`).
+    pub pending: bool,
+    /// The last browser sign-in could not start (`AUTHENTICATION_FAILED`).
+    pub sign_in_failed: bool,
+}
+
+/// Model-connections snapshot read by Chat (`useModelConnections`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComputeSnapshot {
+    pub revision: String,
+    /// Each ready connection's source kind (`managed`, `api` or `local`).
+    pub sources: HashMap<String, &'static str>,
+    pub managed: Option<ManagedCompute>,
+}
 
 /// What the Workbench item passes in (`preferredRuntimeId`, `preferredRoute`).
 #[derive(Clone, Debug, Default, PartialEq)]

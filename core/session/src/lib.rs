@@ -1,0 +1,54 @@
+//! PuppyOne Session: one chat's logic without any UI — the chat domain
+//! (policy, timeline, presentation models), the session controller that
+//! drives a port, and the session ports for the Cloud's hosted Agent, the
+//! user's own CLI on a cloud computer (BYO), a remote host and memory.
+//! Desktop renders it with GPUI; a phone app can drive the same code.
+//!
+//! The folders keep the module paths the app has always used
+//! (`crate::features::chat_session::domain`, `…::session_ports::cloud_hosted`),
+//! so each module path still names one file. The app's local-host port
+//! (`session_ports::local`) stays in desktop: it drives po-agent.
+
+/// `crate::features::…` (`src/features`).
+pub mod features {
+    /// `crate::features::chat_session` (`src/features/chat_session`): the
+    /// logic half; the views stay in desktop.
+    pub mod chat_session {
+        pub mod domain;
+        pub mod session;
+
+        // The names this crate reads from the chat_session facade.
+        pub use domain::chat_policy::{ComputeSnapshot, ManagedCompute};
+        pub use domain::history_source::{ConversationHistorySource, ConversationHistoryState};
+        pub use domain::session_controls::QuestionResolution;
+        pub use session::{HistoryLoad, PortHistory, history_row, history_state};
+    }
+
+    /// `crate::features::session_ports` (`src/features/session_ports`).
+    pub mod session_ports {
+        pub mod cloud_byo;
+        pub mod cloud_hosted;
+        pub mod memory;
+        pub mod remote_host;
+
+        // The names this crate reads from the session_ports facade.
+        pub use cloud_byo::list as list_byo_sessions;
+        pub use cloud_hosted::project_cloud_agent_runs_with_context;
+        pub use memory::{
+            MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
+        };
+    }
+
+    /// `crate::features::settings` (`src/features/settings`): the
+    /// preferences the chat reads.
+    pub mod settings {
+        pub mod agent_routing_preferences;
+
+        pub use agent_routing_preferences::AgentRoutePreference;
+    }
+}
+
+// The modules below this crate, under the names the sources use.
+pub(crate) use po_contracts::{agent, clock, text, wake};
+pub(crate) use po_platform::{localization, platform};
+pub(crate) use po_workspace::{cloud, workspace};

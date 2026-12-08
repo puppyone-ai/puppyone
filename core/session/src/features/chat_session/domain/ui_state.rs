@@ -6,9 +6,9 @@
 /// Product views keep their own scroll position; the anchors are the ported
 /// model, exercised by its tests.
 pub enum AgentTimelineScrollAnchor {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Row { row_id: String, offset: f64 },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Absolute { scroll_top: f64 },
 }
 

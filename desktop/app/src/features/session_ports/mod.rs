@@ -15,20 +15,19 @@
 //! The contract's `session_port::conformance` suite runs against `memory`,
 //! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`);
 //! the two Cloud ports join it next, over a scripted Cloud.
-mod cloud_byo;
-mod cloud_hosted;
+// The Cloud, remote-host and memory ports live in po-session; the local
+// host's port drives po-agent and stays here.
 mod local;
-mod memory;
-mod remote_host;
+use po_session::features::session_ports::{cloud_byo, cloud_hosted, memory, remote_host};
 
 #[cfg(test)]
 pub(crate) use cloud_byo::apply_byo_stream_update;
 #[allow(unused_imports)]
 pub use cloud_byo::{
-    BYO_SESSION_PREFIX, ByoExecContext, ByoSessionRecord, ByoSessionSummary, CloudByoSessionPort,
-    clear_memory as clear_byo_memory, is_byo_retained, is_byo_session_id,
-    list as list_byo_sessions, load as load_byo_session, remove as remove_byo_session,
-    remove_storage as remove_byo_storage, save as save_byo_session,
+    BYO_SESSION_PREFIX, ByoExecContext, ByoSessionRecord, ByoSessionSummary, ByoTurn,
+    CloudByoSessionPort, PersonalByoStreamHandle, clear_memory as clear_byo_memory,
+    is_byo_retained, is_byo_session_id, list as list_byo_sessions, load as load_byo_session,
+    remove as remove_byo_session, remove_storage as remove_byo_storage, save as save_byo_session,
     summary_for as byo_session_summary,
 };
 pub(crate) use cloud_hosted::clear_transcript_memory;

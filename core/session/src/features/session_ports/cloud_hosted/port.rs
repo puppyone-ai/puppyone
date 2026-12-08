@@ -14,14 +14,14 @@ use crate::agent::contract::session_port::{
     SessionDiagnostic, SessionPortError, SessionStatus, SessionSummary, SessionVisibility,
     SnapshotDisplayFeed, SubmitTurn, TeamSessionMeta,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::agent::contract::session_port::{
     RunEvent, RunEventKind, RunSessions, RunSource, SessionPortErrorCode,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::cloud::auth::Cancellation;
 use crate::wake::Wake;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::workspace::cloud::agent::{
     Client, Error as CloudError, Event as CloudEvent, Submission,
 };
@@ -45,7 +45,7 @@ pub const HOSTED_ICON_KEY: &str = "puppyone-agent";
 /// Classify a hosted Agent refusal strictly by `(status, allowlisted code)` so
 /// an unrelated HTTP 409 (e.g. unconfigured model, unready project, stale
 /// workbench) is never mislabeled as `cloud.agent.busy`.
-pub(crate) fn error_label_key(status: Option<u16>, code: Option<&str>) -> &'static str {
+pub fn error_label_key(status: Option<u16>, code: Option<&str>) -> &'static str {
     match (status, code) {
         (Some(401), _) => "cloud.auth.signInRequired",
         (Some(403), _) => "cloud.agent.permissionDenied",
@@ -72,7 +72,7 @@ pub(crate) fn error_label_key(status: Option<u16>, code: Option<&str>) -> &'stat
     }
 }
 
-pub(crate) fn error_diagnostic_lines(chat: &CloudAgentState, error: String) -> Vec<String> {
+pub fn error_diagnostic_lines(chat: &CloudAgentState, error: String) -> Vec<String> {
     let mut lines = Vec::new();
     match (chat.error_status, chat.error_code) {
         (Some(status), Some(code)) => lines.push(format!("HTTP {status} · {code}")),
@@ -211,8 +211,8 @@ impl CloudHostedSessionPort {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn hosted_state_for_test(&self) -> CloudAgentState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hosted_state_for_test(&self) -> CloudAgentState {
         self.bridge.controller.snapshot()
     }
 }
@@ -484,7 +484,7 @@ impl AgentSessionPort for CloudHostedSessionPort {
 
 /// Tests: the Cloud's durable HTTP/SSE Agent API behind the contract, its
 /// runs read as they come ([`RunSessions`]).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone)]
 pub struct CloudAgentSessionPort {
     client: Client,
@@ -492,7 +492,7 @@ pub struct CloudAgentSessionPort {
     sessions: Arc<RunSessions>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl CloudAgentSessionPort {
     pub fn new(client: Client, agent_id: Option<String>) -> Self {
         Self {
@@ -503,7 +503,7 @@ impl CloudAgentSessionPort {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl RunSource for CloudAgentSessionPort {
     fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let runs = self.client.runs(session_id).map_err(map_cloud_error)?;
@@ -523,7 +523,7 @@ impl RunSource for CloudAgentSessionPort {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl AgentSessionPort for CloudAgentSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
         MachineCapabilities::cloud_hosted()
@@ -759,7 +759,7 @@ fn map_tool(tool: CloudTool) -> DurableToolCall {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn map_event(run_id: &str, event: CloudEvent) -> Option<RunEvent> {
     let kind = match event.event.as_str() {
         "text" => {
@@ -806,7 +806,7 @@ fn map_event(run_id: &str, event: CloudEvent) -> Option<RunEvent> {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn map_cloud_error(err: CloudError) -> SessionPortError {
     if err.unknown {
         return SessionPortError::outcome_unknown(err.message);

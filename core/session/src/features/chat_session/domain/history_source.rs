@@ -31,7 +31,7 @@ pub struct ConversationHistoryState {
 
 impl ConversationHistoryState {
     /// `state.nextCursors[runtimeId]`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn next_cursor(&self, runtime_id: &str) -> Option<&NativeScanContinuation> {
         self.next_cursors
             .iter()

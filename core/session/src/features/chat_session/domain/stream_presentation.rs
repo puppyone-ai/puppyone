@@ -991,7 +991,7 @@ fn strip_up_to_3_spaces(line: &str) -> &str {
 /// `splitStreamingMarkdown(text)`: `{ stable, tail }`. A validated GFM table
 /// is the one exception to keeping incomplete blocks in the tail: once its
 /// header contract is complete, newline-terminated body rows become stable.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn split_streaming_markdown(text: &str) -> (String, String) {
     let normalized = normalize_newlines(text);
     let mut open_fence: Option<OpenMarkdownFence> = None;
@@ -1063,7 +1063,7 @@ pub fn split_streaming_markdown(text: &str) -> (String, String) {
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
