@@ -576,7 +576,9 @@ baseline_path = root / 'tools/ui-boundary-baseline.json'
 
 
 def baseline_key(error):
-    return re.sub(r'^([^\s:]+):\d+:', r'\1:', error)
+    # Windows prints `src\ui\x.rs`; the baseline is written with `/`.
+    path, sep, rest = error.partition(':')
+    return re.sub(r'^([^\s:]+):\d+:', r'\1:', path.replace('\\', '/') + sep + rest)
 
 
 counts = collections.Counter(baseline_key(e) for e in errors if '\n' not in e)
