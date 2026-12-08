@@ -1176,9 +1176,13 @@ fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
 /// Slack install failures (`taken`, `cancelled`, `expired`, `slack_error`) stop
 /// the waiting spinner immediately, render the reason card and the exact button
 /// set for each failure, and clicking the action restarts OAuth via `renew`.
+/// One failure: its reason, the team it names, the button that restarts
+/// OAuth, and the buttons that must and must not show.
+type FailureCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a [&'a str], &'a [&'a str]);
+
 #[gpui::test]
 fn slack_install_failure_stops_waiting_and_shows_reason_and_buttons(cx: &mut TestAppContext) {
-    let cases: [(&str, Option<&str>, &str, &[&str], &[&str]); 4] = [
+    let cases: [FailureCase; 4] = [
         (
             "taken",
             Some("Acme"),

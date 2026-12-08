@@ -61,8 +61,8 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
         };
         let runtime = RuntimeDescriptor {
             id: byo.runtime_id,
-            display_name: cli_label(byo.cli).into(),
-            icon_key: Some(cli_icon_key(byo.cli).into()),
+            display_name: cli_label(byo.cli),
+            icon_key: Some(cli_icon_key(byo.cli)),
             ..RuntimeDescriptor::default()
         };
         let mut row = history_row(&summary, runtime);
