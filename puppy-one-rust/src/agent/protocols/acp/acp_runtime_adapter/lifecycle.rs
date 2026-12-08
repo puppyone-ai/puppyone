@@ -1,5 +1,7 @@
 //! ACP adapter connection lifecycle, inspection, session bootstrap, and disposal.
 use super::*;
+use crate::agent::protocols::acp::acp_client::BACKGROUND_AUTHENTICATE_TIMEOUT_MS;
+use crate::agent::transports::jsonl_rpc_connection::rpc_error_code;
 
 impl AcpRuntimeAdapter {
     /// Returns `true` only when metadata inspection launches the exact same
@@ -25,7 +27,12 @@ impl AcpRuntimeAdapter {
                 .ok_or_else(|| AgentError::new("ACP client is closed."))?;
             let response = client
                 .new_session(json!({ "cwd": inner.workspace_root, "mcpServers": [] }))
-                .await?;
+                .await
+                .map_err(|error| match rpc_error_code(&error) {
+                    // ACP's `auth_required`: a signed-out Agent refuses sessions.
+                    Some(AUTH_REQUIRED_RPC_CODE) => sign_in_required(&inner.display_name()),
+                    _ => error,
+                })?;
             let current = inner.session().map(Value::from);
             let id = required_id(
                 present(response.get("sessionId"), current.as_ref()),
@@ -448,13 +455,29 @@ impl AcpRuntimeAdapter {
                 )));
             }
             let already = match inner.is_already_authenticated.as_ref() {
-                Some(check) => check(client.clone(), method_id.clone()).await?,
-                None => false,
+                Some(check) => Some(check(client.clone(), method_id.clone()).await?),
+                None => None,
             };
-            if !already {
-                client
-                    .authenticate(json!({ "methodId": method_id }))
-                    .await?;
+            if already != Some(true) {
+                if background_connection(mode) {
+                    // Nobody is waiting on this connection, so it must never
+                    // start a sign-in: an Agent whose stored login is unusable
+                    // opens a browser from `authenticate` (Cursor does).
+                    if already == Some(false) {
+                        return Err(sign_in_required(&name));
+                    }
+                    client
+                        .authenticate_within(
+                            json!({ "methodId": method_id }),
+                            BACKGROUND_AUTHENTICATE_TIMEOUT_MS,
+                        )
+                        .await
+                        .map_err(|error| background_sign_in_error(&name, error))?;
+                } else {
+                    client
+                        .authenticate(json!({ "methodId": method_id }))
+                        .await?;
+                }
             }
             *inner.authenticated_method_id.borrow_mut() = Some(method_id);
         }
@@ -594,4 +617,33 @@ impl AcpRuntimeAdapter {
         }
         Ok(())
     }
+}
+
+/// ACP's `auth_required` JSON-RPC error code.
+const AUTH_REQUIRED_RPC_CODE: i64 = -32000;
+
+/// Connections nobody waits on: the model check behind the session menu and
+/// History. They report a missing sign-in instead of starting one.
+fn background_connection(mode: &str) -> bool {
+    matches!(mode, "metadata" | "history")
+}
+
+/// The Agent needs the person to sign in before it can be used.
+pub(super) fn sign_in_required(name: &str) -> AgentError {
+    AgentError::coded(
+        "AUTHENTICATION_REQUIRED",
+        format!("{name} needs you to sign in again."),
+    )
+}
+
+/// A background `authenticate` that failed or ran past its bound: the stored
+/// sign-in is not usable without the person.
+fn background_sign_in_error(name: &str, error: AgentError) -> AgentError {
+    let mut required = sign_in_required(name);
+    required.retryable = Some(false);
+    let detail = redact_secret_text(&error.message);
+    if !detail.is_empty() {
+        required.message = format!("{} ({detail})", required.message);
+    }
+    required
 }

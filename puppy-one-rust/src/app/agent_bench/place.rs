@@ -450,8 +450,7 @@ impl AgentBenchLauncher {
         self.follow_root(root, cx);
     }
 
-    /// The launcher now works for `root`: the Agent host may use it and the
-    /// composer's pickers inspect the Agent there.
+    /// The launcher now works for `root`: the Agent host may use it.
     fn follow_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
@@ -464,7 +463,6 @@ impl AgentBenchLauncher {
         self.shown.root = Some(root);
         self.sync_local_roots(roots);
         self.ensure_recent_watch(cx);
-        self.ensure_active_inspection(cx);
     }
 
     /// Records `root` in recent folders (if it is a subfolder of an already

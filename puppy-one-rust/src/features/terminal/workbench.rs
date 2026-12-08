@@ -63,12 +63,23 @@ impl TerminalItem {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        Self::launch_with(root, installation, &[], window, cx)
+    }
+
+    /// [`Self::launch`], running the CLI with `args` (its sign-in).
+    pub fn launch_with(
+        root: PathBuf,
+        installation: Option<Installation>,
+        args: &'static [&'static str],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let title = path_label(&root);
         let runtime = installation.as_ref().map(|i| i.runtime);
         let launcher = installation.as_ref().map_or("shell", |i| i.id);
         let ordinal = next_ordinal(&root);
         let location = root.to_string_lossy().into_owned();
-        let view = cx.new(|cx| TerminalView::new(root, launcher, window, cx));
+        let view = cx.new(|cx| TerminalView::new(root, launcher, args, window, cx));
         Self {
             view,
             title,

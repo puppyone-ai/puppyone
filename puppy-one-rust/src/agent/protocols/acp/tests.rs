@@ -642,3 +642,86 @@ fn turns_acp_refusal_and_unrequested_cancel_into_non_completed_turn_events() {
         }
     });
 }
+
+/// A model check is a connection nobody waits on, so it never starts a
+/// sign-in: an Agent known to be signed out is reported at once, a stored
+/// sign-in that `authenticate` cannot use within the short bound (Cursor opens
+/// a browser there) is reported as a needed sign-in instead of being waited on
+/// for minutes, and so is ACP's `auth_required` refusal of `session/new`.
+#[test]
+fn a_model_check_reports_a_needed_sign_in_instead_of_starting_one() {
+    use super::acp_runtime_adapter::{AcpAdapterOptions, AcpRuntimeAdapter};
+    use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
+
+    fn adapter(
+        connection: &Rc<FakeConnection>,
+        method: Option<&str>,
+        configure: impl FnOnce(&mut AcpAdapterOptions),
+    ) -> AcpRuntimeAdapter {
+        let auth_methods: Vec<Value> = method.map(|id| json!({ "id": id })).into_iter().collect();
+        connection.result(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "agentInfo": { "name": "Fixture ACP", "version": "1.0.0" },
+                "agentCapabilities": {},
+                "authMethods": auth_methods,
+            }),
+        );
+        let mut options = AcpAdapterOptions::new(
+            json!({ "executablePath": "/tools/fixture", "environment": {} }),
+            "/workspace",
+            json!({ "id": "fixture", "displayName": "Fixture ACP" }),
+        );
+        options.authentication_method_id = method.map(str::to_owned);
+        let fake = connection.clone();
+        options.connection_factory =
+            Some(Rc::new(move |_| Ok(fake.clone() as Rc<dyn RpcConnection>)));
+        options.project_instruction_loader = Some(Rc::new(|_| Ok(None)));
+        configure(&mut options);
+        AcpRuntimeAdapter::new(options).unwrap()
+    }
+
+    run_local(async {
+        // A stored sign-in `authenticate` cannot use in time.
+        let connection = FakeConnection::new();
+        connection.failure("authenticate", AgentError::new("Request timed out."));
+        let checked = adapter(&connection, Some("cursor_login"), |_| {});
+        let error = checked.inspect_now().await.unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("AUTHENTICATION_REQUIRED"));
+        assert_eq!(error.retryable, Some(false));
+        let authenticate = connection.requests_of("authenticate");
+        assert_eq!(authenticate, [json!({ "methodId": "cursor_login" })]);
+        let bound = connection
+            .requests
+            .borrow()
+            .iter()
+            .find(|r| r["method"] == "authenticate")
+            .map(|r| r["timeoutMs"].clone());
+        assert_eq!(bound, Some(json!(15_000)), "bounded, not the 180 s sign-in");
+        assert!(!methods(&connection).iter().any(|m| m == "session/new"));
+        checked.dispose().await.unwrap();
+
+        // An Agent that says it is signed out is never asked to sign in.
+        let connection = FakeConnection::new();
+        let checked = adapter(&connection, Some("cursor_login"), |options| {
+            options.is_already_authenticated =
+                Some(Rc::new(|_, _| Box::pin(async { Ok(false) })));
+        });
+        let error = checked.inspect_now().await.unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("AUTHENTICATION_REQUIRED"));
+        assert!(connection.requests_of("authenticate").is_empty());
+        checked.dispose().await.unwrap();
+
+        // ACP's `auth_required` refusal of a session.
+        let connection = FakeConnection::new();
+        connection.failure(
+            "session/new",
+            jsonl_rpc_error_response("session/new", -32000, "Authentication required", None),
+        );
+        let checked = adapter(&connection, None, |_| {});
+        let error = checked.inspect_now().await.unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("AUTHENTICATION_REQUIRED"));
+        checked.dispose().await.unwrap();
+    });
+}

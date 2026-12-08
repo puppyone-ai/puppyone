@@ -64,7 +64,7 @@ impl AgentBenchLauncher {
             }
             "terminal-activity" => {
                 let view = cx.new(|cx| {
-                    let mut view = TerminalView::new(std::env::temp_dir(), "shell", window, cx);
+                    let mut view = TerminalView::new(std::env::temp_dir(), "shell", &[], window, cx);
                     view.lab_busy_agent();
                     view
                 });
@@ -108,7 +108,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Rc<dyn AgentBenchItem> {
-        let view = cx.new(|cx| TerminalView::new(std::env::temp_dir(), "shell", window, cx));
+        let view = cx.new(|cx| TerminalView::new(std::env::temp_dir(), "shell", &[], window, cx));
         Rc::new(TerminalItem::of(
             view,
             crate::localization::t("terminal.title").into(),

@@ -466,7 +466,6 @@ impl AgentBenchLauncher {
         let LauncherContext {
             group, tab, width, ..
         } = context;
-        self.keep_chat_ready(context.root.clone(), context.can_chat, window, cx);
         let slot = LauncherSlot::of(group, tab);
         let key_id = slot.element_key();
         let t = cx.palette();

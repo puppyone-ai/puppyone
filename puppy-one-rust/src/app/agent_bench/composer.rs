@@ -6,8 +6,7 @@ use crate::features::chat_session::{
 };
 use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::{session_menu::{
-    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, loading_session_trigger,
-    session_trigger,
+    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, marked_session_trigger,
 }};
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
@@ -107,35 +106,22 @@ impl AgentBenchLauncher {
             Some(plus_btn.into_any_element())
         };
 
-        // `[mark] Model  Effort ⌄`, or `[spinner] Loading models… ⌄` while
-        // local Agents or models are still loading, opening the shared session
-        // menu.
-        let discovering = !cloud && self.discovery_label().is_some();
-        let loading_models = !cloud
-            && (discovering
-                || (self.is_inspecting_active() && self.active_controls(cx).is_empty()));
-        let trigger = if loading_models {
-            loading_session_trigger(
-                ("launcher-agent-picker", key_id),
-                "launcher-agent-picker",
-                ElementId::NamedInteger("launcher-scanning".into(), key_id),
-                discovering.then_some("launcher-discovery"),
-                picker_open,
-                false,
-                cx,
-            )
-        } else {
-            let summary = self.trigger_summary(active, cloud_project, cx);
-            session_trigger(
-                ("launcher-agent-picker", key_id),
-                "launcher-agent-picker",
-                active.map(|inst| inst.runtime.icon_key()),
-                summary,
-                picker_open,
-                false,
-                cx,
-            )
-        };
+        // `[mark] Model  Effort ⌄` from what the Agent offered last time. It
+        // never spins: an Agent's models are read only once its menu opens.
+        // An Agent whose last check needed a sign-in wears a "!".
+        let summary = self.trigger_summary(active, cloud_project, cx);
+        let attention = !cloud
+            && active.is_some_and(|inst| self.needs_sign_in(&agent_chat_runtime_id(inst), cx));
+        let trigger = marked_session_trigger(
+            ("launcher-agent-picker", key_id),
+            "launcher-agent-picker",
+            active.map(|inst| inst.runtime.icon_key()),
+            summary,
+            picker_open,
+            false,
+            attention,
+            cx,
+        );
 
         let host_toggle = cx.weak_entity();
         let host_content = cx.weak_entity();
@@ -158,6 +144,8 @@ impl AgentBenchLauncher {
                 let menu = match host_content.update(cx, |s, cx| {
                     s.session_menu(
                         slot,
+                        group,
+                        tab,
                         active_cloned.as_ref(),
                         &visible_cloned,
                         chats,

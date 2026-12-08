@@ -58,10 +58,13 @@ pub struct TerminalView {
     agent: bool,
 }
 impl TerminalView {
-    /// `launcher`: `shell`, or the local Agent id whose CLI `executable` is.
+    /// `launcher`: `shell`, or the local Agent id whose CLI `executable` is,
+    /// run with `args` after its own (its sign-in: `cursor-agent login`); the
+    /// shell ignores them.
     pub fn new(
         root: PathBuf,
         launcher: &'static str,
+        args: &'static [&'static str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -73,11 +76,10 @@ impl TerminalView {
                 let agent = if launcher == "shell" {
                     None
                 } else {
-                    Some(
-                        crate::agent::host::resolve_terminal_launch_now(launcher)
-                            .map_err(|error| error.message)?
-                            .into_shell_agent(),
-                    )
+                    let mut launch = crate::agent::host::resolve_terminal_launch_now(launcher)
+                        .map_err(|error| error.message)?;
+                    launch.args.extend(args.iter().map(|arg| (*arg).to_owned()));
+                    Some(launch.into_shell_agent())
                 };
                 crate::platform::terminal::shell::ShellHost::system(agent.as_ref())
                     .map(|host| host.with_colors(colors))

@@ -218,6 +218,7 @@ pub fn cloud_session_menu(
             icon_key: inst.runtime.icon_key().to_owned(),
             available: true,
             focus: row_focus(inst.id, cx),
+            attention: false,
         })
         .collect();
 
