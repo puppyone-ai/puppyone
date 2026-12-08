@@ -70,6 +70,7 @@ pub fn agent_tool_step_kind(activity: &Part) -> AgentToolStepKind {
 }
 
 /// `isExplorationStep(kind)`.
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub fn is_exploration_step(kind: AgentToolStepKind) -> bool {
     matches!(
         kind,

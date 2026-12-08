@@ -58,7 +58,7 @@ pub fn copilot_acp_adapter(mut options: AcpAdapterOptions) -> AgentResult<AcpRun
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

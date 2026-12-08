@@ -15,6 +15,8 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
+type OpenHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
 const STRIP_CARD_WIDTH: f32 = 276.;
 const ICON_TILE_SIZE: f32 = 34.;
 
@@ -117,7 +119,7 @@ fn claude_html_strip_card(
     tip: String,
     palette: Theme,
     a: &AgentTheme,
-    on_open: Box<dyn Fn(&mut Window, &mut App) + 'static>,
+    on_open: OpenHandler,
 ) -> AnyElement {
     let title_size = (theme::ty().left.content - 1.).max(12.5);
     let sub_size = theme::ty().right.caption;

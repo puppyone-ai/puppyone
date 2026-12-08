@@ -502,11 +502,10 @@ impl Transport for BrokerTransport {
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned);
             let pending = row.pointer("/operation/pending").and_then(Value::as_bool) == Some(true);
-            if state == "running" && !pending {
-                if let Some(id) = id {
+            if state == "running" && !pending
+                && let Some(id) = id {
                     return Snapshot::Running(id);
                 }
-            }
             if pending
                 || matches!(
                     state,
@@ -1367,8 +1366,9 @@ mod unit_tests {
 
     #[test]
     fn project_agents_filters_surface_kinds_and_falls_back_to_global_surfaces() {
+        type RequestLog = Mutex<Vec<(String, Vec<(String, String)>)>>;
         struct SurfaceFallbackTransport {
-            paths: Mutex<Vec<(String, Vec<(String, String)>)>>,
+            paths: RequestLog,
         }
         impl Transport for SurfaceFallbackTransport {
             fn request(&self, request: ApiRequest) -> Result<Value> {

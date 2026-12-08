@@ -162,6 +162,7 @@ typed_calls! {
     fn resolve_workspace_references(ResolveWorkspaceReferences) -> Vec<DraftReference> = ResolveWorkspaceReferences
         => |response| match response { AgentResponse::References(r) => Some(r), _ => None };
     /// `pickAgentWorkspaceReferences(request)`.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     fn pick_workspace_references(WorkspaceTarget) -> Vec<DraftReference> = PickWorkspaceReferences
         => |response| match response { AgentResponse::References(r) => Some(r), _ => None };
     /// `startAgentTurn(request)`.

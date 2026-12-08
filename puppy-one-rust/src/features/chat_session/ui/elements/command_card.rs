@@ -16,6 +16,8 @@ use crate::ui::rich_text::{DocumentSelection, RichText};
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 
+type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 /// Renders a borderless mini-terminal surface indented beneath a command step.
 #[allow(clippy::too_many_arguments)]
 pub fn command_card(
@@ -25,7 +27,7 @@ pub fn command_card(
     on_toggle_lines: ToggleLines,
     selection: Option<(DocumentSelection, usize, Rgba)>,
     copied_key: Option<&str>,
-    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    on_copy: Option<CopyHandler>,
     a: &AgentTheme,
 ) -> AnyElement {
     let a = *a;
@@ -100,7 +102,7 @@ fn command_header(
     command: &str,
     selection: Option<(DocumentSelection, usize, Rgba)>,
     copied_key: Option<&str>,
-    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    on_copy: Option<CopyHandler>,
     a: &AgentTheme,
 ) -> Div {
     let font = detail_mono_font();

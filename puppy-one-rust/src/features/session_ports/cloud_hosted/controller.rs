@@ -49,6 +49,7 @@ pub fn storage_dir() -> PathBuf {
 const IDLE_SHARED_POLL_MS: u64 = 2_000;
 /// Maximum time `take_over` waits for an active run to transition out of an
 /// active state after requesting Stop.
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 const TAKEOVER_WAIT_MS: u64 = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1126,6 +1127,7 @@ impl Core {
     /// Stops the active run (including a teammate's run in a shared team
     /// channel), waits for it to settle, and optionally submits `prompt` right
     /// afterward so takeover feels single-step and never drops user text.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     fn take_over(self: &Arc<Self>, prompt: Option<String>) {
         let prompt = prompt.filter(|p| !p.trim().is_empty());
         let (active_run, revision) = {
@@ -1598,6 +1600,7 @@ impl Core {
 
 /// Coarse lifecycle badge for a Cloud task's top bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub enum CloudTaskStatus {
     #[default]
     Draft,
@@ -1712,6 +1715,7 @@ impl CloudAgentState {
             })
     }
     /// Task status shown next to the title in the task header bar.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn task_status(&self) -> CloudTaskStatus {
         if self.runs.is_empty() && !self.submitting {
             return CloudTaskStatus::Draft;
@@ -1729,6 +1733,7 @@ impl CloudAgentState {
     }
     /// Whether the currently active run was started by a teammate rather than
     /// the signed-in user.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn active_run_is_teammate(&self) -> bool {
         let Some(run) = self.runs.last().filter(|r| r.active()) else {
             return false;
@@ -1742,6 +1747,7 @@ impl CloudAgentState {
             .is_some_and(|uid| uid != me)
     }
     /// Display name of the person who owns the currently active run, if any.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn active_sender_name(&self) -> Option<String> {
         let run = self.runs.last().filter(|r| r.active())?;
         run.sender_name
@@ -1762,6 +1768,7 @@ impl CloudAgentController {
     /// `key` names this tab's persisted receipts within the target; a
     /// History `session` opens it (`prepare(id, session)`), unless another
     /// tab has it open.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn new(
         hub: Arc<Hub>,
         key: &str,
@@ -1962,6 +1969,7 @@ impl CloudAgentController {
 
     /// Stops the active run (including a teammate's run) and optionally sends
     /// `prompt` as soon as the stopped run settles.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn take_over(&self, prompt: Option<String>) {
         if prompt.as_ref().is_some_and(|p| !p.trim().is_empty()) {
             self.core.patch(|s| s.sending = true);

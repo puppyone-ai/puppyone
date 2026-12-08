@@ -10,6 +10,7 @@ mod capabilities;
 mod port;
 mod snapshot;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 pub use port::LocalHostSessionPort;

@@ -210,7 +210,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
     let account = Arc::new(Account::sign_in());
     step("signed in", started);
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("accept-notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("accept-notes");
     std::fs::create_dir(&folder).unwrap();
     let image: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
     std::fs::write(folder.join("note.md"), "hello from A\n").unwrap();
@@ -523,7 +523,7 @@ fn a_folder_this_host_shares_opens_from_typescript() {
     let script = std::env::var("ACCEPT_TS_ACCESS").expect("the TypeScript access script");
     let account = Arc::new(Account::sign_in());
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("interop");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("interop");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("note.md"), "shared by the Rust host\n").unwrap();
     let host = HostService::new(

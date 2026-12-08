@@ -820,10 +820,11 @@ mod unit_tests {
             })
         }
 
+        // A single-threaded test fake: one reader awaits its queue at a time.
+        #[allow(clippy::await_holding_refcell_ref)]
         fn recv_text(&self) -> RemoteExecFuture<Option<String>> {
             let rx = self.in_rx.clone();
             Box::pin(async move {
-                #[allow(clippy::await_holding_refcell_ref)]
                 let mut guard = rx.borrow_mut();
                 match guard.recv().await {
                     Some(item) => Ok(item),

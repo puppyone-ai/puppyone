@@ -61,12 +61,15 @@ fn spawn_writer<W: AsyncWrite + Unpin + Send + 'static>(
     tx
 }
 
+/// Replies awaited by request id.
+type PendingReplies =
+    Arc<Mutex<HashMap<u64, oneshot::Sender<Result<AgentSessionResponse, SessionPortError>>>>>;
+
 /// Async multiplexed client over one `puppyone-agent-session` SSH subsystem stream.
 #[derive(Clone)]
 pub struct RemoteAgentSessionClient {
     send: mpsc::UnboundedSender<String>,
-    pending:
-        Arc<Mutex<HashMap<u64, oneshot::Sender<Result<AgentSessionResponse, SessionPortError>>>>>,
+    pending: PendingReplies,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }

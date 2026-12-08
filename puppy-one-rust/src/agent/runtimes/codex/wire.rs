@@ -100,7 +100,7 @@ impl CodexFileChangeKind {
         match self {
             Self::Name(name) => Value::from(name),
             Self::Tagged { kind } => kind
-                .filter(|value| js::truthy(value))
+                .filter(js::truthy)
                 .unwrap_or_else(|| Value::from("update")),
             Self::Other(_) => Value::from("update"),
         }

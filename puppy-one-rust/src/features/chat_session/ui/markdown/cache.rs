@@ -19,6 +19,9 @@ use crate::file_bench::viewers::code::highlight::SyntaxColors;
 use gpui::{Font, FontWeight, Rgba, SharedString, TextRun};
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, sync::Arc};
 
+/// Parsed blocks by (source hash, width bucket).
+type ParsedCache = BoundedLru<(blake3::Hash, usize), Arc<Vec<Block>>>;
+
 const PARSED_CACHE_CAP: usize = 512;
 const TABLE_METRICS_CACHE_CAP: usize = 256;
 const PREPARED_CODE_CACHE_CAP: usize = 256;
@@ -106,7 +109,7 @@ pub(super) struct PreparedInline {
 }
 
 thread_local! {
-    static PARSED_CACHE: RefCell<BoundedLru<(blake3::Hash, usize), Arc<Vec<Block>>>> =
+    static PARSED_CACHE: RefCell<ParsedCache> =
         RefCell::new(BoundedLru::new(PARSED_CACHE_CAP));
     static STREAMING_TAIL_PARSE_SLOT: RefCell<Option<((blake3::Hash, usize), CachedMarkdown)>> =
         const { RefCell::new(None) };

@@ -24,15 +24,6 @@ pub use transport::{
     BILLING_DISABLED, Cancellation, HostTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
     ScreenSender, ScreenSocket, ServiceCode, StreamEvent,
 };
-#[cfg(test)]
-#[path = "."]
-mod integration_tests {
-    #[allow(unused_imports)]
-    use super::*;
-
-    mod http_tests;
-    mod tests;
-}
 
 /// "Return to PuppyOne Desktop" on the sign-in result page: the app comes
 /// forward (`onReturnToApp`). The UI listens once, for the whole process.
@@ -46,4 +37,14 @@ pub(crate) fn reveal_app() {
 }
 pub fn reveal_requests() -> async_channel::Receiver<()> {
     reveal().1.clone()
+}
+
+#[cfg(test)]
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    mod http_tests;
+    mod tests;
 }

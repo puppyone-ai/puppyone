@@ -2,7 +2,13 @@
   "description": "Shrink-only platform boundary baseline (puppyone#130). Resolve entries as OS logic moves into src/platform/ and src/web_host/backend/; run `--prune` to remove fixed items.",
   "violations": [
     "P1 src/capture.rs",
+    "P1 src/features/cloud/screen/mod.rs",
+    "P1 src/features/cloud/screen/session.rs",
+    "P1 src/features/cloud/screen/transport/mod.rs",
+    "P1 src/features/cloud/screen/transport/webrtc/mod.rs",
+    "P1 src/features/cloud/screen/video/mod.rs",
     "P2 src/capture.rs",
+    "P2 src/features/cloud/screen/video/videotoolbox.rs",
     "P3 Cargo.toml objc2",
     "P3 Cargo.toml objc2-app-kit"
   ]

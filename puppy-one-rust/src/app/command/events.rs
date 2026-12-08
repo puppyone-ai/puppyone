@@ -1875,7 +1875,7 @@ impl Shell {
                 self.show_creating_cloud_machine_status(window, cx);
             }
             LauncherEvent::OpenSpaceLivery { space_id } => {
-                return self.open_space_livery_settings(space_id.clone(), window, cx);
+                self.open_space_livery_settings(space_id.clone(), window, cx)
             }
         }
     }

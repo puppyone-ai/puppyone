@@ -55,6 +55,8 @@ impl Converter {
     }
 }
 
+// macOS converts with textutil; LibreOffice is the Windows/Linux path.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn find_libreoffice() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {

@@ -55,6 +55,8 @@ pub struct AcpContentBlock {
 
 /// Polymorphic ACP `content` wire value: either a structured content block or
 /// a raw string fallback.
+// Blocks are the usual case; boxing them would allocate for every message.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum AcpContentWire {

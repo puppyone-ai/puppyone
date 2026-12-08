@@ -139,6 +139,7 @@ fn tool_status(tool: &Tool) -> &'static str {
 }
 
 /// `projectCloudAgentRuns(runs)`.
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub fn project_cloud_agent_runs(runs: &[Run]) -> AgentProjection {
     project_cloud_agent_runs_with_context(runs, None, false)
 }

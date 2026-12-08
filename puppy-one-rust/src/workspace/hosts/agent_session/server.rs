@@ -247,7 +247,7 @@ impl HostRunSink {
             Ok(out) if out.state == DurableRunState::Succeeded
         );
         let is_terminal =
-            matches!(&outcome, Err(_)) || matches!(&outcome, Ok(out) if out.state.is_terminal());
+            outcome.is_err() || matches!(&outcome, Ok(out) if out.state.is_terminal());
         let pending_scan = if is_terminal {
             let mut folders = self.folders.lock().unwrap();
             let before = folders

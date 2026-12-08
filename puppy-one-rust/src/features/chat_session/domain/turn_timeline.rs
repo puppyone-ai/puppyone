@@ -1071,7 +1071,7 @@ mod unit_tests {
                 json!({"tool": "edit", "path": "src/page.js", "startedAtMs": 16_600, "completedAtMs": 16_900}),
             ),
             activity_part(
-                "cmd-1",
+                "command-1",
                 "command",
                 3,
                 "failed",
@@ -1166,14 +1166,14 @@ mod unit_tests {
         // Two overlapping Run commands spanning 8.0s..19.5s (11.5s union, 19.2s raw sum).
         let parts = vec![
             activity_part(
-                "cmd-1",
+                "command-1",
                 "command",
                 1,
                 "completed",
                 json!({"command": "rex session rename", "startedAtMs": 18_000, "completedAtMs": 29_500}),
             ),
             activity_part(
-                "cmd-2",
+                "command-2",
                 "command",
                 2,
                 "completed",
@@ -1233,7 +1233,7 @@ mod unit_tests {
         let parts = vec![
             // Command requested at +2.0s, paused awaiting approval +2.0s..+9.0s, executed +9.0s..+12.0s.
             activity_part(
-                "cmd-1",
+                "command-1",
                 "command",
                 1,
                 "completed",

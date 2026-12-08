@@ -851,7 +851,7 @@ impl AgentBenchLauncher {
                     .global_tabs(cx)
                     .into_iter()
                     .filter(|t| {
-                        MachineId::cloud_project_from_tab_root(&t.root).as_deref()
+                        MachineId::cloud_project_from_tab_root(&t.root)
                             == Some(project_id)
                     })
                     .map(|t| (t.tab, t.launcher))
@@ -2817,7 +2817,7 @@ impl AgentBenchLauncher {
                     let fallback_cli = runtime_id
                         .as_deref()
                         .and_then(crate::features::cloud::cloud_byo_agent_from_installation_id)
-                        .or_else(|| match runtime {
+                        .or(match runtime {
                             Runtime::Codex => Some(CliAgentId::Codex),
                             Runtime::Claude => Some(CliAgentId::Claude),
                             Runtime::Copilot => Some(CliAgentId::Copilot),

@@ -26,6 +26,7 @@ fn meaningful_language(raw: &str) -> Option<String> {
 
 /// Renders a diff code fence with whisper-soft green/red line washes and
 /// syntax-toned hunk/file headers.
+#[allow(clippy::too_many_arguments)]
 fn diff_body(
     source: &str,
     font: Font,

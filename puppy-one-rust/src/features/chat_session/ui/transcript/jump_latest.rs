@@ -19,10 +19,12 @@ use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
+type Handler = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub(super) struct JumpLatestOverlay {
     list: ListState,
     scroll: ScrollBridge,
-    on_jump: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_jump: Handler,
 }
 
 impl JumpLatestOverlay {

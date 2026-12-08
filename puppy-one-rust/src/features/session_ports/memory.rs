@@ -702,7 +702,7 @@ mod unit_tests {
 }
 
 #[cfg(test)]
-mod conformance_tests {
+mod integration_tests {
     use super::{
         MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
     };

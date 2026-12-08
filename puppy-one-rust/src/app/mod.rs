@@ -733,9 +733,7 @@ impl Render for Shell {
             layout: self.frame.layout,
             panes: &panes,
         };
-        let folder_notices = (!home && !opening)
-            .then(|| self.folder_notices(cx))
-            .unwrap_or_default();
+        let folder_notices = if !home && !opening { self.folder_notices(cx) } else { Default::default() };
         let layers = if is_agent {
             let preview_open = self.right_shows(Surface::Preview, cx);
             let (layers, has_header) = views::render_ade_shell(

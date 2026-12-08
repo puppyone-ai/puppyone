@@ -34,6 +34,7 @@ pub struct AgentChatViewOptions {
     /// True when the tab was created for an explicit runtime/session via
     /// `AgentBenchLauncher` (`BoundNew` / `BoundSaved`). A runtime-locked tab
     /// never falls back to the legacy in-panel `"Start with an Agent"` chooser.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub runtime_locked: bool,
 }
 

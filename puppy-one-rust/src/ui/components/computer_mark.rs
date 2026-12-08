@@ -648,6 +648,7 @@ fn map_pt(origin: Point<Pixels>, scale: f32, x: f32, y: f32) -> Point<Pixels> {
     point(origin.x + px(x * scale), origin.y + px(y * scale))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_rounded_rect(
     pb: &mut PathBuilder,
     origin: Point<Pixels>,
@@ -770,6 +771,8 @@ fn push_cylinder_wall(
 /// Builds the flat silhouette layers for `shape` with true transparent
 /// (`FillRule::EvenOdd`) cutouts for every screen, floppy slot, keyboard row,
 /// stripe, flute, TrackPoint and vent so the mark adapts to any surface.
+// Path coordinates such as `3.14` are drawing points, not π.
+#[allow(clippy::approx_constant)]
 fn build_shape_layers(
     shape: ComputerShape,
     origin: Point<Pixels>,

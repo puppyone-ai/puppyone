@@ -31,6 +31,7 @@ pub struct ActiveOAuthFlow {
 impl PersonalAgentStore {
     /// Starts browser PKCE OAuth for `cli` inside the caller's own Personal
     /// Agent VM via [`Self::start_oauth_login_with_method`].
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn start_oauth_login(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
         self.start_oauth_login_with_method(project_id, cli, CloudCliAuthMethod::Loopback, cx);
     }

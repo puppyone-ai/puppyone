@@ -12,14 +12,16 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::rc::Rc;
 
+type Handler = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Pure presentation footer card for read-only teammate sessions.
 #[derive(IntoElement)]
 pub struct ReadOnlyTaskDock {
     owner_name: Option<String>,
     owner_tone_key: String,
     taking_over: bool,
-    on_fork: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_takeover: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_fork: Handler,
+    on_takeover: Handler,
 }
 
 impl ReadOnlyTaskDock {

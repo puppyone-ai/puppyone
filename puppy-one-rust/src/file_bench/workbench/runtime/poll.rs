@@ -4,6 +4,13 @@ use super::{Documents, Host, Input, Runtime, Workbench, in_cloud, resource_key};
 use crate::{documents::Intent, model::Node, wake::Wake};
 use std::collections::BTreeMap;
 
+/// A prewarmed project: its authority, workspace, and first tree rows.
+type PrewarmedTree = (
+    crate::documents::AuthorityKey,
+    std::sync::Arc<crate::workspace::Workspace>,
+    Vec<Node>,
+);
+
 impl Runtime {
     pub fn poll(&mut self, wake: &Wake) {
         if self.abandoned {
@@ -82,13 +89,8 @@ impl Runtime {
         if !self.prewarming.is_empty() {
             let projects: Vec<String> = self.prewarming.keys().cloned().collect();
             for project in projects {
-                let mut finished: Option<
-                    Option<(
-                        crate::documents::AuthorityKey,
-                        std::sync::Arc<crate::workspace::Workspace>,
-                        Vec<Node>,
-                    )>,
-                > = None;
+                // `Some(None)`: the prewarm failed; `Some(Some(..))`: its first tree.
+                let mut finished: Option<Option<PrewarmedTree>> = None;
                 if let Some((authority, docs)) = self.prewarming.get_mut(&project) {
                     docs.poll(wake);
                     if docs.error.take().is_some() {

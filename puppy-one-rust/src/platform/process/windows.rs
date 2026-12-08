@@ -293,7 +293,7 @@ pub(super) fn terminate_descendants(root_pid: u32) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     #[test]

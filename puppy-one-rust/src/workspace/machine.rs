@@ -99,11 +99,7 @@ impl MachineId {
             Some(Self::Local)
         } else if let Some(id) = raw.strip_prefix("cloud:").filter(|id| !id.is_empty()) {
             Some(Self::Cloud(id.to_owned()))
-        } else if let Some(id) = raw.strip_prefix("remote:").filter(|id| !id.is_empty()) {
-            Some(Self::Remote(id.to_owned()))
-        } else {
-            None
-        }
+        } else { raw.strip_prefix("remote:").filter(|id| !id.is_empty()).map(|id| Self::Remote(id.to_owned())) }
     }
 
     /// Canonical synthetic tab root identifying a Cloud Machine (`project_id`)

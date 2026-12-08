@@ -575,7 +575,7 @@ impl UnifiedSessionController {
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let snap = self.snapshot();
-        let visibility = snap.capabilities.collaboration.team_visibility.then(|| {
+        let visibility = snap.capabilities.collaboration.team_visibility.then_some({
             if snap.shared {
                 SessionVisibility::Project
             } else {

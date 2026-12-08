@@ -308,6 +308,7 @@ impl CloudMachines {
     /// Optimistically update one Cloud Machine's livery locally and in disk
     /// cache so every Header, ADE tray, `MachineMark`, and Place menu chip
     /// reflects the choice on the very next frame.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn set_machine_livery(
         &mut self,
         org_id: &str,

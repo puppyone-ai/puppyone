@@ -128,6 +128,7 @@ impl LoopbackOAuthRelay {
         })
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -135,6 +136,7 @@ impl LoopbackOAuthRelay {
     /// Block until a valid OAuth callback arrives, `timeout` expires, or
     /// `cancel` is triggered. Returns the normalized `http://localhost:<port><target>`
     /// URL suitable for `Client::complete_auth`.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn wait_for_callback(
         self,
         timeout: Duration,
@@ -146,6 +148,7 @@ impl LoopbackOAuthRelay {
     /// Like [`wait_for_callback`](Self::wait_for_callback), optionally filtering
     /// to an exact `expected_path` (e.g. `"/auth/callback"`). Non-matching paths
     /// receive `404` / `204` without aborting the listener.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn wait_for_callback_on_path(
         self,
         expected_path: Option<&str>,

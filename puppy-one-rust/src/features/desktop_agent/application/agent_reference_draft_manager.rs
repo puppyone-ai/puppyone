@@ -208,6 +208,7 @@ impl AgentReferenceDraftManager {
         })
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     fn pick_workspace_references_future(&self) -> Count {
         let inner = self.0.clone();
         let bridge = match require_bridge(
@@ -402,6 +403,7 @@ impl AgentReferenceDraftManager {
         )
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn pick_workspace_references(&self) -> Task<AgentResult<usize>> {
         start(
             &self.0.options.runtime,

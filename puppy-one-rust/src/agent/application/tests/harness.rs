@@ -587,7 +587,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
             if let Some(title) = default_provider_title.clone() {
                 let create_title = title.clone();
                 adapter.always.borrow_mut().insert(
-                    "createSession".into(),
+                    "createSession",
                     Rc::new(move |_| {
                         let create_title = create_title.clone();
                         Box::pin(async move {
@@ -603,7 +603,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
                 );
                 let resume_title = title;
                 adapter.always.borrow_mut().insert(
-                    "resumeSession".into(),
+                    "resumeSession",
                     Rc::new(move |req| {
                         let resume_title = resume_title.clone();
                         let thread = req["threadId"].clone();

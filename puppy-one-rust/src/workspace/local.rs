@@ -166,8 +166,8 @@ pub struct WriteOutcome {
 /// Returns `None` if the directory cannot be opened.
 fn dir_is_empty(parent: &Dir, name: &std::ffi::OsStr) -> Option<bool> {
     let sub = parent.open_dir(name).ok()?;
-    let mut entries = sub.entries().ok()?;
-    while let Some(entry) = entries.next() {
+    let entries = sub.entries().ok()?;
+    for entry in entries {
         let Ok(entry) = entry else {
             return Some(false);
         };

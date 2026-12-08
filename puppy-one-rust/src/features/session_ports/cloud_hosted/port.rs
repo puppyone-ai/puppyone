@@ -26,6 +26,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+/// Change listeners by subscription id.
+type Listeners = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
+
 /// The hosted runtime's id (`CloudAgentHistory`'s `cloud-pi`).
 pub const HOSTED_RUNTIME_ID: &str = "cloud-pi";
 /// `iconKey: "puppyone-agent"`.
@@ -98,7 +101,7 @@ fn hosted_title_hint(chat: &CloudAgentState, history: &CloudHistory) -> String {
 
 struct HostedBridge {
     controller: CloudAgentController,
-    listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>>,
+    listeners: Arc<Mutex<Listeners>>,
     next_listener: AtomicU64,
     closed: Arc<AtomicBool>,
 }
@@ -126,7 +129,7 @@ impl CloudHostedSessionPort {
     ) -> Result<Self, String> {
         let (wake, rx) = Wake::channel();
         let controller = CloudAgentController::new_with_shared(hub, key, session, shared, wake)?;
-        let listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>> = Arc::default();
+        let listeners: Arc<Mutex<Listeners>> = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
         let listeners_bg = listeners.clone();
         let closed_bg = closed.clone();

@@ -235,10 +235,9 @@ fn strip_shadow_ellipse(svg: &str) -> String {
 pub fn file_tile_svg(path: &str) -> Option<Vec<u8>> {
     let (body_only, rest) = if let Some(rest) = path.strip_prefix("file-tiles/") {
         (false, rest)
-    } else if let Some(rest) = path.strip_prefix("file-tiles-body/") {
-        (true, rest)
     } else {
-        return None;
+        let rest = path.strip_prefix("file-tiles-body/")?;
+        (true, rest)
     };
     let mut parts = rest.split('/');
     let kind = parts.next()?;

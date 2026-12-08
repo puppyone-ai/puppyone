@@ -16,6 +16,9 @@ use gpui_kit::base::v_flex;
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
+type CopyHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Output/file previews longer than 8 lines clip with a soft bottom fade until
 /// expanded via "Show all N lines".
 pub const MAX_COLLAPSED_DETAIL_LINES: usize = 8;
@@ -23,7 +26,7 @@ pub const MAX_COLLAPSED_DETAIL_LINES: usize = 8;
 const EXPANDED_DETAIL_MAX_HEIGHT: f32 = 340.;
 
 /// Toggles between the 8-line clipped preview and the full detail output.
-pub type ToggleLines = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ToggleLines = Handler;
 
 /// Shared monospace `Font` for all tool details (`Command`, `Read`, `Edit`,
 /// `Search`, `Generic`).
@@ -58,7 +61,7 @@ pub fn detail_copy_button(
     text_to_copy: String,
     tooltip_key: &'static str,
     copied: bool,
-    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    on_copy: Option<CopyHandler>,
     a: &AgentTheme,
 ) -> gpui_kit::base::Button {
     let a = *a;

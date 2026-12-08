@@ -46,12 +46,15 @@ struct GatedSummarizer {
     gate: RefCell<Option<oneshot::Receiver<Option<String>>>>,
 }
 
+/// The summarizer, the inputs it saw, and the gate that releases its answer.
+type GatedParts = (
+    Rc<GatedSummarizer>,
+    Rc<RefCell<Vec<TitleSummaryInput>>>,
+    oneshot::Sender<Option<String>>,
+);
+
 impl GatedSummarizer {
-    fn new() -> (
-        Rc<Self>,
-        Rc<RefCell<Vec<TitleSummaryInput>>>,
-        oneshot::Sender<Option<String>>,
-    ) {
+    fn new() -> GatedParts {
         let inputs = Rc::new(RefCell::new(Vec::new()));
         let (tx, rx) = oneshot::channel();
         let summarizer = Rc::new(Self {

@@ -13,6 +13,8 @@ use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
+type ToggleHandler = std::rc::Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 /// Compact segmented control (`团队可见 | 只有我`) sized to [`COMPOSER_ACTION`].
 #[derive(IntoElement)]
 pub struct VisibilityToggle {
@@ -21,7 +23,7 @@ pub struct VisibilityToggle {
     team_selector: SharedString,
     private_selector: SharedString,
     is_shared: bool,
-    on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_change: ToggleHandler,
 }
 
 impl VisibilityToggle {

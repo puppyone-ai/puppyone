@@ -258,12 +258,11 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     assert_eq!(sandbox_puts.load(std::sync::atomic::Ordering::Acquire), 0);
 }
 
-/// The hidden settings under a Cloud project's space: a desktop chosen
-/// there is saved before the project first opens, so its first Cloud
-/// Computer has one. A failed save keeps the dialog; Create again hands back
-/// the same project and saves it then.
+/// Every Cloud Computer comes with a desktop (44d5f599c), so a Cloud
+/// project's dialog has no desktop choice and Create saves nothing beyond
+/// the project itself.
 #[gpui::test]
-fn a_cloud_project_saves_its_desktop_before_it_first_opens(cx: &mut TestAppContext) {
+fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppContext) {
     use super::home::create_project::Audience;
     use std::sync::{Arc, Mutex};
     let temp = tempfile::tempdir().unwrap();
@@ -343,39 +342,9 @@ fn a_cloud_project_saves_its_desktop_before_it_first_opens(cx: &mut TestAppConte
         })
     });
     draw(cx);
-    // Under the space, hidden until asked for; off until chosen.
-    assert!(cx.debug_bounds("create-project-advanced").is_some());
+    // Nor does one kept in a team space.
+    assert!(cx.debug_bounds("create-project-advanced").is_none());
     assert!(cx.debug_bounds("create-project-cloud-desktop").is_none());
-    let advanced = cx.debug_bounds("create-project-advanced").unwrap();
-    cx.simulate_click(advanced.center(), Modifiers::none());
-    draw(cx);
-    assert!(cx.debug_bounds("create-project-cloud-desktop").is_some());
-    view.read_with(cx, |s, cx| {
-        assert!(!s.home.read(cx).create.as_ref().unwrap().cloud_desktop);
-    });
-    view.update(cx, |s, cx| {
-        s.home.update(cx, |h, cx| h.choose_cloud_desktop(true, cx))
-    });
-    view.update_in(cx, |s, w, cx| {
-        s.home.update(cx, |h, cx| h.submit_create_project(w, cx))
-    });
-    settle_cloud(&view, cx, "the failed save", &|s, cx| {
-        s.home
-            .read(cx)
-            .create
-            .as_ref()
-            .is_some_and(|c| !c.submitting && c.error.is_some())
-    });
-    view.read_with(cx, |s, cx| {
-        assert_eq!(
-            s.home.read(cx).create.as_ref().unwrap().error.as_deref(),
-            Some(crate::localization::t("cloud.settings.computer.failed"))
-        );
-        assert_ne!(
-            s.session.project.read(cx).record.cloud.as_deref(),
-            Some("p-new")
-        );
-    });
     view.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| h.submit_create_project(w, cx))
     });
@@ -385,10 +354,11 @@ fn a_cloud_project_saves_its_desktop_before_it_first_opens(cx: &mut TestAppConte
     });
     let log = log.lock().unwrap();
     let create = r#"POST /projects/ {"name":"Plans","org_id":"team-1"}"#;
-    let save = r#"PUT /projects/p-new/workbench/sandbox {"desktop":true}"#;
-    // Made once per Create, saved after each, and nothing about the project
-    // before the choice is saved.
-    assert_eq!(log[..4], [create, save, create, save]);
+    assert_eq!(log.first().map(String::as_str), Some(create));
+    assert!(
+        !log.iter().any(|line| line.contains("/workbench/sandbox")),
+        "no desktop setting is saved: {log:?}"
+    );
 }
 
 /// `onManageSpace`: a space's "Members & plan" opens Settings on that one

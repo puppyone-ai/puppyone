@@ -67,6 +67,7 @@ impl BrowserPane {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn url(&self) -> Option<&str> {
         self.url.as_deref()
     }

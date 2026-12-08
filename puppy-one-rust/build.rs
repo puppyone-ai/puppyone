@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PUPPYONE_RELEASE_CHANNEL");
@@ -14,6 +12,8 @@ fn main() {
 
 #[cfg(windows)]
 fn embed_windows_icon() {
+    use std::path::PathBuf;
+
     let channel = std::env::var("PUPPYONE_RELEASE_CHANNEL")
         .unwrap_or_default()
         .trim()

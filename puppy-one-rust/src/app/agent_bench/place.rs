@@ -559,7 +559,7 @@ impl AgentBenchLauncher {
             return Vec::new();
         };
         let mut recent = store.read(cx).state.recent_projects.clone();
-        recent.sort_by(|a, b| b.opened_at.cmp(&a.opened_at));
+        recent.sort_by_key(|b| std::cmp::Reverse(b.opened_at));
         recent
             .into_iter()
             .filter(|p| p.path != home && p.path.is_dir())

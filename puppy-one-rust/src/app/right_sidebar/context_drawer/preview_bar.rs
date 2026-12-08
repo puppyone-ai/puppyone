@@ -239,9 +239,6 @@ impl ContextDrawer {
             .into_any_element()
     }
 
-    /// Inline `Settings` tab (`v3.html` Design B): calm utility-first overview of
-
-
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty();

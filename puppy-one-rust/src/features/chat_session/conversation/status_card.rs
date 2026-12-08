@@ -10,6 +10,8 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Semantic emphasis tone for a [`StatusCard`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StatusTone {
@@ -30,7 +32,7 @@ pub struct DiagnosticsBlock {
     pub selector: Option<SharedString>,
     pub open: bool,
     pub lines: Vec<String>,
-    pub on_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_toggle: Handler,
 }
 
 /// Unified chat status / error card rendered inside [`super::ChatSessionShell`].

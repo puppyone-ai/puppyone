@@ -474,6 +474,7 @@ impl Sessions {
 
     /// Whether a hosted Cloud Machine is currently active (live or silently
     /// connecting) on the focused tab/composer in this window.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn hosted_open(&self, cx: &App) -> bool {
         self.launcher.read(cx).is_cloud_target()
     }

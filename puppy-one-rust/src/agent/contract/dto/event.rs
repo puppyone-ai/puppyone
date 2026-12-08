@@ -454,7 +454,8 @@ pub enum EventPayload {
     ToolCompleted(ToolActivityPayload),
     CommandOutputDelta(CommandOutputPayload),
     FileChangeUpdated(FileChangePayload),
-    UsageUpdated(UsageMetrics),
+    /// Boxed: usage is by far the largest payload and keeps the enum small.
+    UsageUpdated(Box<UsageMetrics>),
     ApprovalRequested(ApprovalRequestedPayload),
     ApprovalResolved(ApprovalResolvedPayload),
     QuestionRequested(QuestionRequestedPayload),
@@ -651,7 +652,7 @@ impl EventPayload {
                 status: opt_non_empty_str(&raw, "status"),
                 raw,
             }),
-            AgentEventKind::UsageUpdated => Self::UsageUpdated(UsageMetrics::from_payload(&raw)),
+            AgentEventKind::UsageUpdated => Self::UsageUpdated(Box::new(UsageMetrics::from_payload(&raw))),
             AgentEventKind::ApprovalRequested => {
                 let policy_change_requested =
                     js::truthy_opt(raw.get("proposedExecpolicyAmendment"))

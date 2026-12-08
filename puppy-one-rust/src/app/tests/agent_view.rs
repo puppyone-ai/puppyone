@@ -1162,10 +1162,11 @@ fn a_scrolled_computers_heading_stays_on_top(cx: &mut TestAppContext) {
     let pinned = cx
         .debug_bounds("agent-sidebar-pinned")
         .expect("This Mac's heading stays on top");
-    let sidebar = cx.debug_bounds("agent-sidebar").unwrap();
+    // The list sits under the New chat row; the heading pins to the list's top.
+    let list = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
     assert!(
-        (pinned.top() - sidebar.top()).abs() < px(8.),
-        "pinned at the top of the sidebar list: {pinned:?} vs {sidebar:?}"
+        (pinned.top() - list.top()).abs() < px(8.),
+        "pinned at the top of the sidebar list: {pinned:?} vs {list:?}"
     );
 }
 
@@ -4203,7 +4204,7 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
             })
         ));
         // Per-computer isolation: local `This Mac` was never mutated by editing `project-a`.
-        assert!(lib.computer_identities.get("local").is_none());
+        assert!(!lib.computer_identities.contains_key("local"));
     });
 
     // 5. Returning to This Mac restores its independent Neutral banner.

@@ -209,7 +209,7 @@ pub(crate) fn transcode_to_png_in_process(path: &Path, max_px: u32) -> Result<Ve
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     fn sample_png_bytes(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {

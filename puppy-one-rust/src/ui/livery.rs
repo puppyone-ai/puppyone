@@ -118,6 +118,7 @@ fn quantized_width(w: f32) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cache_key(
     spec: LiverySpec,
     w: u32,
@@ -162,6 +163,7 @@ fn cache_key(
     key
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_cached(
     spec: LiverySpec,
     logical_w: u32,

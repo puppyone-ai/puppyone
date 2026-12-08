@@ -518,7 +518,7 @@ pub fn get_workspace_text(
         if let Ok(mut guard) = workspace_text_cache().lock() {
             let _ = guard.insert(key_for_task, next_state, bytes);
         }
-        let _ = cx.update(|cx| cx.refresh_windows());
+        cx.update(|cx| cx.refresh_windows());
     })
     .detach();
 
@@ -568,7 +568,7 @@ pub fn get_workspace_image(
         } else {
             Vec::new()
         };
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             for state in evicted {
                 if let Some(img) = state.into_render_image() {
                     cx.drop_image(img, None);

@@ -18,13 +18,14 @@ pub use application::agent_controller_state::{
     AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy,
     AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus,
 };
-#[cfg(any(test, feature = "dev-capture"))]
-pub use application::agent_controller_state::{
-    AgentDisplayRecovery, AgentDisplayRecoveryCause, StatePatch,
-};
-pub use application::agent_error::ErrorDescriptor;
-#[cfg(any(test, feature = "dev-capture"))]
+// What the chat panel tests set up and assert against.
+#[cfg(test)]
+pub use application::agent_controller_state::{AgentDisplayRecovery, AgentDisplayRecoveryCause};
+#[cfg(all(test, feature = "dev-capture"))]
+pub use application::agent_controller_state::StatePatch;
+#[cfg(test)]
 pub use application::agent_error::create_agent_error;
+pub use application::agent_error::ErrorDescriptor;
 pub use application::agent_reference_preview_store::{
     AgentReferenceVisualPreview, create_agent_file_visual_preview, object_url_bytes,
 };

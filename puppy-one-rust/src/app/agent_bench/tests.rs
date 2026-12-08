@@ -2561,8 +2561,8 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
     let prefs = cx.update(|_, cx| {
         cx.new(|_| {
             let mut store = PreferencesStore::memory();
-            store.state.add_recent_projects(&[downloads.clone()], 100);
-            store.state.add_recent_projects(&[repo.clone()], 200);
+            store.state.add_recent_projects(std::slice::from_ref(&downloads), 100);
+            store.state.add_recent_projects(std::slice::from_ref(&repo), 200);
             store
         })
     });

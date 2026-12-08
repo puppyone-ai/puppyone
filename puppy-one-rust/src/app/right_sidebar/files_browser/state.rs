@@ -105,6 +105,7 @@ impl BrowserNav {
 
     /// Toolbar heading: root name in `Tree` mode or at root, otherwise the
     /// active subfolder's display name.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn folder_title(&self, root_name: &str, tree_mode: bool) -> String {
         if tree_mode || self.current.as_os_str().is_empty() {
             return root_name.to_owned();

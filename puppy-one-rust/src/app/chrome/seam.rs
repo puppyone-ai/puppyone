@@ -357,6 +357,7 @@ impl<'a> PaneChrome<'a> {
 /// - IDE View (`!is_agent`): covers `editor_body` on the main canvas.
 /// - ADE View (`is_agent`): lives inside the right `ContextDrawer` body only
 ///   while the right drawer is visible on `Surface::Screen`.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn screen_stage(
     is_agent: bool,
     screen_in_drawer: bool,

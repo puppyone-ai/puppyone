@@ -343,11 +343,7 @@ where
                     let secs = rx_window.elapsed().as_secs_f64().max(0.1);
                     let recv_kbps = ((rx_bytes as f64 * 8.0) / (secs * 1000.0)).round() as u32;
                     let total = rx_pkts + rx_lost;
-                    let loss_permille = if total > 0 {
-                        ((rx_lost * 1000) / total) as u32
-                    } else {
-                        0
-                    };
+                    let loss_permille = (rx_lost * 1000).checked_div(total).unwrap_or(0) as u32;
                     let mut cur = track_slot.stats();
                     if cur.bitrate_kbps == 0 {
                         cur.bitrate_kbps = recv_kbps;

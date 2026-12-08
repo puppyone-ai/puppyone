@@ -330,7 +330,7 @@ mod unit_tests {
     use core::prelude::v1::test;
 
     fn tabs(id: &str) -> Option<Id> {
-        id.bytes().next().map(|b| Id::from(b))
+        id.bytes().next().map(Id::from)
     }
 
     /// Each split as `axis[part share …]`, panes by name, for asserting.
