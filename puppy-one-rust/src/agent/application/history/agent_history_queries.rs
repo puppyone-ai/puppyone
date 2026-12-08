@@ -1,7 +1,7 @@
 //! `application/history/agent-history-queries.mjs`: History queries
 //! receive only catalog and native discovery capabilities.
 use super::super::agent_input_policy::{normalize_runtime_id, require_workspace_root};
-use super::super::ports::HistoryCatalog;
+use super::super::ports::{ChatRecords, ChatSessionRecord, HistoryCatalog, ListChatSessionsQuery};
 use super::history_operation::{history_failure, observe_history_operation};
 use super::native_conversation_indexer::NativeConversationIndexer;
 use crate::agent::domain::agent_error::AgentResult;
@@ -11,6 +11,7 @@ use crate::agent::storage::legacy_session_format::resolve_persisted_runtime_id;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::{Canceller, spawn_after};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,11 +19,45 @@ use std::time::Duration;
 pub struct AgentHistoryQueries {
     catalog: Rc<dyn HistoryCatalog>,
     indexer: NativeConversationIndexer,
+    records: Option<Rc<dyn ChatRecords>>,
 }
 
 impl AgentHistoryQueries {
     pub fn new(catalog: Rc<dyn HistoryCatalog>, indexer: NativeConversationIndexer) -> Self {
-        Self { catalog, indexer }
+        Self {
+            catalog,
+            indexer,
+            records: None,
+        }
+    }
+
+    /// History also lists the conversations recorded in `chats.sqlite`; an
+    /// archived catalog or native entry for the same conversation is hidden.
+    pub fn with_chat_records(mut self, records: Option<Rc<dyn ChatRecords>>) -> Self {
+        self.records = records;
+        self
+    }
+
+    /// Recorded conversations of `workspace_root`. An unreadable store lists
+    /// none, so the archived catalog still shows.
+    async fn recorded(
+        &self,
+        workspace_root: &str,
+        runtime_id: Option<String>,
+        include_archived: bool,
+    ) -> Vec<ChatSessionRecord> {
+        let Some(records) = &self.records else {
+            return Vec::new();
+        };
+        records
+            .list_sessions(ListChatSessionsQuery {
+                workspace_root: Some(workspace_root.to_string()),
+                provider_id: runtime_id,
+                include_archived,
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_default()
     }
 
     /// `history.listSessions(sender, request, workspaceRoot)`.
@@ -113,6 +148,38 @@ impl AgentHistoryQueries {
                 .cloned()
                 .collect();
         }
+        // One conversation, one entry: the record hides an archived catalog or
+        // native entry of the same conversation, and the recorded rows lead
+        // the first catalog page.
+        let recorded = self
+            .recorded(
+                workspace_root,
+                if discover { None } else { runtime_id.clone() },
+                include_archived,
+            )
+            .await;
+        let recorded_ids: HashSet<&str> = recorded.iter().map(|r| r.id.as_str()).collect();
+        let recorded_natives: HashSet<(&str, &str)> = recorded
+            .iter()
+            .filter_map(|r| Some((r.provider_id.as_str(), r.provider_session_id.as_deref()?)))
+            .collect();
+        sessions.retain(|record| {
+            let id = record["sessionId"].as_str().unwrap_or("");
+            let native = record["providerSessionId"].as_str().map(|native| {
+                let runtime = resolve_persisted_runtime_id(record, runtime_id.as_deref());
+                recorded_natives.contains(&(runtime.as_str(), native))
+            });
+            !recorded_ids.contains(id) && native != Some(true)
+        });
+        let first_catalog_page = !discover
+            && request
+                .get("catalogCursor")
+                .is_none_or(|cursor| !js::truthy(cursor));
+        if first_catalog_page {
+            let mut merged: Vec<Value> = recorded.iter().map(history_record_from_row).collect();
+            merged.append(&mut sessions);
+            sessions = merged;
+        }
         let mut public_discovery = discovery.clone();
         js::delete(&mut public_discovery, "sessions");
         let sessions = sessions
@@ -142,4 +209,28 @@ impl AgentHistoryQueries {
             .set("discovery", public_discovery)
             .build())
     }
+}
+
+/// A `chats.sqlite` row in the catalog record shape the history list reads.
+fn history_record_from_row(row: &ChatSessionRecord) -> Value {
+    let selection = |key: &str| row.selection[key].as_str().map(str::to_string);
+    Obj::new()
+        .set("sessionId", row.id.as_str())
+        .set("workspaceRoot", row.workspace_root.as_str())
+        .set("runtimeId", row.provider_id.as_str())
+        .set("providerSessionId", row.provider_session_id.clone())
+        .set("sourceScopeId", row.source_scope_id.clone())
+        .set("title", row.title.as_str())
+        .set("titleSource", row.title_source.as_str())
+        .set("createdAt", row.created_at.as_str())
+        .set("updatedAt", row.updated_at.as_str())
+        .opt("archivedAt", row.archived_at.clone())
+        .set("terminalState", row.last_state.as_str())
+        .set("selectedModel", row.model.clone())
+        .set("selectedEffort", selection("selectedEffort"))
+        .set("selectedMode", selection("selectedMode"))
+        .set("lastSequence", row.last_sequence)
+        .set("origin", "puppyone")
+        .set("availability", "available")
+        .build()
 }

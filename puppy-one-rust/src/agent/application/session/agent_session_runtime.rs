@@ -76,6 +76,28 @@ struct Inner {
     title_grace_override: Option<Duration>,
 }
 
+/// Names the conversation by its prompt right away (a cleaned, sidebar-sized
+/// provisional title) while a native or AI summary may still replace it. A
+/// low-signal first prompt ("?", "hi") is upgraded by the next substantive one.
+/// Runs whichever way `turn.started` arrives (from the adapter, or emitted by
+/// the start transaction), so the recorded title never stays a placeholder.
+pub(crate) fn apply_provisional_title(session: &SessionRef, prompt: &str) {
+    let Some(title) = clean_provisional_title(prompt) else {
+        return;
+    };
+    let low_signal = is_low_signal_prompt(prompt);
+    let mut state = session.state_mut();
+    let accept_provisional = state.title_source == TitleSource::Placeholder
+        || (state.title_source == TitleSource::ProvisionalPrompt
+            && state.title_needs_refinement
+            && !low_signal);
+    if accept_provisional {
+        state.title = title;
+        state.title_source = TitleSource::ProvisionalPrompt;
+        state.title_needs_refinement = low_signal;
+    }
+}
+
 /// `createAgentSessionRuntime(...)`.
 #[derive(Clone)]
 pub struct AgentSessionRuntime(Rc<Inner>);
@@ -372,7 +394,12 @@ impl AgentSessionRuntime {
             ));
         }
         apply_provider_session(session, &provider_session);
-        if session.provider_session_id().is_some() && self.0.cache.supports("bindNative") {
+        // A recorded conversation is identified by its `chats.sqlite` row; it
+        // never registers in the metadata catalog.
+        if session.provider_session_id().is_some()
+            && !session.state().record_backed
+            && self.0.cache.supports("bindNative")
+        {
             let bound = self
                 .0
                 .cache
@@ -547,24 +574,8 @@ impl AgentSessionRuntime {
                     }
                 }
                 let pending_prompt = session.pending_prompt();
-                // Name the conversation immediately with a cleaned, sidebar-sized
-                // provisional title while waiting for native or async AI summary.
-                // If Turn 1 was low-signal (e.g. "?" / "hi"), upgrade the
-                // provisional title as soon as a substantive prompt arrives.
-                if let Some(prompt) = pending_prompt.as_deref()
-                    && let Some(title) = clean_provisional_title(prompt)
-                {
-                    let low_signal = is_low_signal_prompt(prompt);
-                    let mut state = session.state_mut();
-                    let accept_provisional = state.title_source == TitleSource::Placeholder
-                        || (state.title_source == TitleSource::ProvisionalPrompt
-                            && state.title_needs_refinement
-                            && !low_signal);
-                    if accept_provisional {
-                        state.title = title;
-                        state.title_source = TitleSource::ProvisionalPrompt;
-                        state.title_needs_refinement = low_signal;
-                    }
+                if let Some(prompt) = pending_prompt.as_deref() {
+                    apply_provisional_title(session, prompt);
                 }
                 let pending_references = session.pending_reference_displays();
                 if pending_prompt.as_deref().is_some_and(|p| !p.is_empty())
@@ -1095,7 +1106,9 @@ impl AgentSessionRuntime {
                 }
                 revoke_active_agent_references(&target, runtime.0.attachments.as_ref()).await;
                 if remove_persistence {
-                    runtime.0.cache.remove(target.id()).await?;
+                    if !target.state().record_backed {
+                        runtime.0.cache.remove(target.id()).await?;
+                    }
                     if target.state().record_backed
                         && let Some(records) = runtime.0.journal.chat_records()
                         && let Err(error) = records.purge_session(target.id()).await
@@ -1216,9 +1229,7 @@ impl AgentSessionRuntime {
         &self.0.journal
     }
 
-    pub fn chat_records(
-        &self,
-    ) -> Option<&Rc<dyn crate::agent::application::ports::ChatRecords>> {
+    pub fn chat_records(&self) -> Option<&Rc<dyn crate::agent::application::ports::ChatRecords>> {
         self.0.journal.chat_records()
     }
 

@@ -105,6 +105,10 @@ pub struct SessionState {
     /// The row metadata last written to `chats.sqlite`; a flush rewrites the
     /// row whenever the live metadata (title, routing, sandbox…) differs.
     pub record_written_meta: Option<Value>,
+    /// Flushes of one session run one after another: the first writes the
+    /// row and then appends, and a later flush (on close, say) must not run
+    /// in between and find "no row yet".
+    pub record_flush_gate: Rc<tokio::sync::Mutex<()>>,
     /// Next 1-based contiguous record `sequence` to assign in `chats.sqlite`.
     pub record_next_sequence: i64,
     /// Unflushed canonical events (with streaming deltas coalesced) waiting
@@ -240,6 +244,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             record_warning_emitted: false,
             record_row_written: false,
             record_written_meta: None,
+            record_flush_gate: Rc::default(),
             record_next_sequence: 1,
             record_pending_events: Vec::new(),
             record_flush_timer: None,

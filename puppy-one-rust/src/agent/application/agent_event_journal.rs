@@ -64,24 +64,27 @@ impl AgentEventJournal {
         self.records.as_ref()
     }
 
-    /// Marks a newly started conversation as recorded in `chats.sqlite`. The
-    /// `sessions` row itself is written by the first flush that carries a
-    /// prompt, so a tab that never gets one leaves nothing behind. Never blocks
-    /// chat if the database is unavailable or read-only.
+    /// Marks a newly started conversation as recorded in `chats.sqlite`; from
+    /// then on it never enters the metadata catalog (`conversations.json`).
+    /// The `sessions` row itself is written by the first flush that carries a
+    /// prompt, so a tab that never gets one leaves nothing behind.
+    ///
+    /// When the database is unavailable or read-only the conversation stays
+    /// on the catalog path instead: chat is never blocked and its metadata is
+    /// still saved there.
     pub fn register_session(&self, session: &SessionRef) {
         let Some(records) = self.records.clone() else {
             return;
         };
-        {
-            let mut state = session.state_mut();
-            state.record_backed = true;
-            if state.record_next_sequence < 1 {
-                state.record_next_sequence = 1;
-            }
-        }
         let health = records.health();
         if !health.is_ready() {
             self.warn_records_unavailable(session, &health, None);
+            return;
+        }
+        let mut state = session.state_mut();
+        state.record_backed = true;
+        if state.record_next_sequence < 1 {
+            state.record_next_sequence = 1;
         }
     }
 
@@ -321,6 +324,8 @@ impl AgentEventJournal {
         if let Some(timer) = session.state_mut().record_flush_timer.take() {
             timer.abort();
         }
+        let gate = session.state().record_flush_gate.clone();
+        let _serialized = gate.lock().await;
         let meta = record_row_metadata(session);
         let (row_written, has_prompt, nothing_new) = {
             let state = session.state();
@@ -405,6 +410,10 @@ impl AgentEventJournal {
     /// `journal.persistNow(session)`.
     pub async fn persist_now(&self, session: &SessionRef) {
         self.flush_records(session).await;
+        // A recorded conversation lives only in `chats.sqlite` (ADR-026).
+        if session.state().record_backed {
+            return;
+        }
         let Some(provider_session_id) = session.provider_session_id() else {
             return;
         };

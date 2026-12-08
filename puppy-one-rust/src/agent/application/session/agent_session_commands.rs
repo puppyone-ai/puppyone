@@ -4,6 +4,7 @@ use super::super::agent_input_policy::{
     normalize_optional_id, normalize_required_id, require_matching_workspace,
     require_workspace_root,
 };
+use super::super::ports::ChatRecords;
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_runtime::AgentSessionRuntime;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
@@ -16,6 +17,7 @@ use crate::agent::runtime::agent_runtime_port::AdapterCapability;
 use crate::agent::runtime::sender::Sender;
 use crate::clock;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct AgentSessionCommands {
@@ -95,6 +97,9 @@ impl AgentSessionCommands {
         })?;
         session.state_mut().source_scope_id = source.state().source_scope_id.clone();
         self.runtime.store().add(&session)?;
+        // Before the native bootstrap: a recorded fork never binds its native
+        // identity into the metadata catalog.
+        self.runtime.journal().register_session(&session);
         let thread_id = forked["providerSessionId"].as_str().map(str::to_string);
         let result = async {
             let adapter = self.runtime.create_adapter_for_session(&session, &selected.readiness)?;
@@ -104,7 +109,6 @@ impl AgentSessionCommands {
                 .bootstrap_native_session(&session, &selected, "resume", thread_id)
                 .await?;
             apply_provider_session(&session, &booted.provider_session);
-            self.runtime.journal().register_session(&session);
             self.runtime.coordinator().record_operation_success(
                 &session.runtime_id(),
                 &session.workspace_root(),
@@ -178,21 +182,11 @@ impl AgentSessionCommands {
             .cache()
             .archive(session_id.clone(), archived_at.clone())
             .await?;
-        if let Some(records) = self.runtime.chat_records()
-            && records
-                .get_session(session_id.clone(), Some(workspace_root.to_string()))
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-            && let Err(error) = records
+        // A recorded conversation is archived in its record, or not at all.
+        if let Some(records) = self.recorded(&session_id, workspace_root).await {
+            records
                 .archive_session(session_id.clone(), archived_at)
-                .await
-        {
-            self.runtime.logger().warn(
-                &format!("Unable to archive chat record: {}", error.message),
-                Value::Null,
-            );
+                .await?;
         }
         Ok(json!({ "sessionId": session_id, "archived": true }))
     }
@@ -237,21 +231,11 @@ impl AgentSessionCommands {
             }
         }
         self.runtime.cache().remove(session_id.clone()).await?;
-        if let Some(records) = self.runtime.chat_records()
-            && records
-                .get_session(session_id.clone(), Some(workspace_root.to_string()))
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-            && let Err(error) = records
+        // A recorded conversation is deleted in its record, or not at all.
+        if let Some(records) = self.recorded(&session_id, workspace_root).await {
+            records
                 .soft_delete_session(session_id.clone(), clock::now_iso())
-                .await
-        {
-            self.runtime.logger().warn(
-                &format!("Unable to delete chat record: {}", error.message),
-                Value::Null,
-            );
+                .await?;
         }
         Ok(
             json!({ "sessionId": session_id, "deleted": true, "nativeDeleted": delete_native && active.is_some() }),
@@ -287,19 +271,28 @@ impl AgentSessionCommands {
         Ok(json!({ "sessionId": session.id(), "compacted": true }))
     }
 
+    /// The chat-records store when `session_id` is recorded in it for
+    /// `workspace_root`.
+    async fn recorded(
+        &self,
+        session_id: &str,
+        workspace_root: &str,
+    ) -> Option<Rc<dyn ChatRecords>> {
+        let records = self.runtime.chat_records()?.clone();
+        records
+            .get_session(session_id.to_string(), Some(workspace_root.to_string()))
+            .await
+            .ok()
+            .flatten()
+            .map(|_| records)
+    }
+
     async fn require_persisted_session_in_workspace(
         &self,
         session_id: &str,
         workspace_root: &str,
     ) -> AgentResult<()> {
-        if let Some(records) = self.runtime.chat_records()
-            && records
-                .get_session(session_id.to_string(), Some(workspace_root.to_string()))
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-        {
+        if self.recorded(session_id, workspace_root).await.is_some() {
             return Ok(());
         }
         let persisted = self

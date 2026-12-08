@@ -951,7 +951,10 @@ fn db_list_sessions(
     conn: &Connection,
     query: &ListChatSessionsQuery,
 ) -> AgentResult<Vec<ChatSessionRecord>> {
-    let mut sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE deleted_at IS NULL");
+    let mut sql = format!(
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE ({} OR deleted_at IS NULL)",
+        if query.include_deleted { 1 } else { 0 }
+    );
     let mut owned_params: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(root) = query.workspace_root.as_deref().filter(|r| !r.is_empty()) {
         owned_params.push(rusqlite::types::Value::Text(root.to_string()));

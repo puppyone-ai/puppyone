@@ -200,6 +200,9 @@ pub struct ListChatSessionsQuery {
     pub workspace_root: Option<String>,
     pub provider_id: Option<String>,
     pub include_archived: bool,
+    /// Also return soft-deleted rows (native discovery must not resurrect a
+    /// conversation the user deleted).
+    pub include_deleted: bool,
     pub limit: Option<usize>,
     pub offset: usize,
 }

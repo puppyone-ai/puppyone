@@ -1,6 +1,6 @@
 //! `application/history/native-conversation-indexer.mjs`: bounded History
 //! scans own their query resources and a metadata-only catalog port.
-use super::super::ports::{Guard, HistoryCatalog};
+use super::super::ports::{ChatRecords, Guard, HistoryCatalog, ListChatSessionsQuery};
 use super::super::processes::agent_process_supervisor::AgentProcessSupervisor;
 use super::super::runtime_resolution::runtime_resolution_coordinator::RuntimeResolutionCoordinator;
 use super::history_operation::{history_failure, observe_history_operation};
@@ -69,6 +69,9 @@ struct State {
     registry: AgentRuntimeRegistry,
     coordinator: RuntimeResolutionCoordinator,
     catalog: Rc<dyn HistoryCatalog>,
+    /// Conversations recorded in `chats.sqlite` are never indexed into the
+    /// catalog: they already have their one record (ADR-026).
+    records: Option<Rc<dyn ChatRecords>>,
     supervisor: AgentProcessSupervisor,
     discovery_timeout_ms: i64,
     scan_timeout_ms: i64,
@@ -106,10 +109,23 @@ impl NativeConversationIndexer {
         catalog: Rc<dyn HistoryCatalog>,
         supervisor: AgentProcessSupervisor,
     ) -> Self {
+        Self::with_chat_records(registry, coordinator, catalog, supervisor, None)
+    }
+
+    /// [`Self::new`] that skips native conversations already recorded in
+    /// `records`.
+    pub fn with_chat_records(
+        registry: AgentRuntimeRegistry,
+        coordinator: RuntimeResolutionCoordinator,
+        catalog: Rc<dyn HistoryCatalog>,
+        supervisor: AgentProcessSupervisor,
+        records: Option<Rc<dyn ChatRecords>>,
+    ) -> Self {
         Self(Rc::new(State {
             registry,
             coordinator,
             catalog,
+            records,
             supervisor,
             discovery_timeout_ms: DEFAULT_NATIVE_CONVERSATION_DISCOVERY_TIMEOUT_MS,
             scan_timeout_ms: 10 * 60_000,
@@ -537,10 +553,16 @@ impl NativeConversationIndexer {
                                 seen.insert(id.to_string());
                             }
                         }
+                        let recorded = self.recorded_native_ids(&scan.runtime_id).await;
                         guard()?;
                         commit_pending.set(true);
                         let entries: Vec<Value> = locators
                             .iter()
+                            .filter(|locator| {
+                                locator["providerSessionId"]
+                                    .as_str()
+                                    .is_none_or(|id| !recorded.contains(id))
+                            })
                             .map(|locator| {
                                 Obj::from(locator)
                                     .set("workspaceRoot", scan.workspace_root.as_str())
@@ -583,6 +605,29 @@ impl NativeConversationIndexer {
                 .await
             })
             .await
+    }
+
+    /// Native ids of `runtime_id` conversations recorded in `chats.sqlite`,
+    /// archived and deleted ones included. An unreadable store yields none:
+    /// the scan then behaves as before records existed.
+    async fn recorded_native_ids(&self, runtime_id: &str) -> HashSet<String> {
+        let Some(records) = self.0.records.clone() else {
+            return HashSet::new();
+        };
+        records
+            .list_sessions(ListChatSessionsQuery {
+                provider_id: Some(runtime_id.to_string()),
+                include_archived: true,
+                include_deleted: true,
+                ..Default::default()
+            })
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .filter_map(|row| row.provider_session_id)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn dispose_resource(&self, resource: &Rc<Resource>) -> SharedTask<AgentResult<()>> {

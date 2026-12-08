@@ -74,13 +74,15 @@ impl AgentService {
                 .conversation_catalog
                 .or_else(|| options.session_cache.history_catalog()),
         );
-        let indexer = NativeConversationIndexer::new(
+        let indexer = NativeConversationIndexer::with_chat_records(
             options.runtime_registry.clone(),
             coordinator.clone(),
             history_catalog.clone(),
             supervisor.clone(),
+            options.chat_records.clone(),
         );
-        let history = AgentHistoryQueries::new(history_catalog, indexer.clone());
+        let history = AgentHistoryQueries::new(history_catalog, indexer.clone())
+            .with_chat_records(options.chat_records.clone());
         let journal = AgentEventJournal::with_records(
             options.session_cache.clone(),
             options.chat_records,

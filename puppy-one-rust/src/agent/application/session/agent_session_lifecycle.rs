@@ -4,7 +4,7 @@ use super::super::agent_input_policy::{
     normalize_optional_id, normalize_optional_string, normalize_required_id, normalize_runtime_id,
     require_matching_workspace, require_sender_id, require_workspace_root,
 };
-use super::super::ports::LoadedChatRecord;
+use super::super::ports::{ListChatSessionsQuery, LoadedChatRecord};
 use super::super::runtime_resolution::runtime_resolution_coordinator::ResolvedRuntime;
 use super::agent_history_hydration::hydrate_agent_session;
 use super::agent_session_open_errors::{classify_session_open_failure, session_open_failure};
@@ -12,6 +12,7 @@ use super::agent_session_runtime::AgentSessionRuntime;
 use crate::agent::contract::constants::AGENT_IDLE_DISCONNECT_REASON;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_model::{
     SessionRecordInput, SessionRef, apply_provider_session, create_agent_session_record,
     persisted_record_from_session, session_metadata, session_snapshot,
@@ -85,6 +86,9 @@ impl AgentSessionLifecycle {
             session.state_mut().sandboxed = true;
         }
         store.add(&session)?;
+        // Before the native bootstrap: a recorded conversation never binds
+        // its native identity into the metadata catalog.
+        self.runtime.journal().register_session(&session);
         let result = async {
             let adapter = self
                 .runtime
@@ -95,7 +99,6 @@ impl AgentSessionLifecycle {
                 .bootstrap_native_session(&session, &selected, "create", None)
                 .await?;
             apply_provider_session(&session, &booted.provider_session);
-            self.runtime.journal().register_session(&session);
             self.runtime.finish_native_session(&session)?;
             self.record_runtime_success(&session, &selected, &booted.inspection);
             if !session.state().lifecycle_event_seen {
@@ -224,48 +227,48 @@ impl AgentSessionLifecycle {
                 }
                 Some(persisted_record_from_session(&retired))
             }
-            None => match &requested_session_id {
-                Some(id) => {
-                    let from_records = if let Some(records) = self.runtime.chat_records() {
-                        match records
-                            .load_session_with_events(id.clone(), Some(workspace_root.to_string()))
-                            .await
-                        {
-                            Ok(found) => found,
-                            Err(error) => {
-                                self.runtime.logger().warn(
-                                    &format!(
-                                        "Unable to read chat records during resume: {}",
-                                        error.message
-                                    ),
-                                    Value::Null,
-                                );
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(loaded) = from_records {
-                        record_backed = true;
-                        record_row_written = true;
-                        record_next_sequence = loaded.session.last_sequence + 1;
-                        Some(persisted_value_from_chat_record(
-                            &loaded,
-                            self.static_runtime_descriptor(&loaded.session.provider_id),
-                        ))
-                    } else {
+            None => {
+                let from_catalog = match &requested_session_id {
+                    Some(_) => None,
+                    None => {
                         cache
-                            .find_by_id(id.clone(), Some(workspace_root.to_string()))
+                            .find_latest(workspace_root.to_string(), requested_runtime.clone())
                             .await?
                     }
-                }
-                None => {
+                };
+                // By id: the record wins. Latest: the newer of the newest
+                // recorded conversation and the catalog's latest.
+                let recorded_id = match &requested_session_id {
+                    Some(id) => Some(id.clone()),
+                    None => {
+                        self.latest_recorded_id(
+                            workspace_root,
+                            requested_runtime.as_deref(),
+                            from_catalog.as_ref(),
+                        )
+                        .await
+                    }
+                };
+                let from_records = match recorded_id {
+                    Some(id) => self.load_recorded(&id, workspace_root).await,
+                    None => None,
+                };
+                if let Some(loaded) = from_records {
+                    record_backed = true;
+                    record_row_written = true;
+                    record_next_sequence = loaded.session.last_sequence + 1;
+                    Some(persisted_value_from_chat_record(
+                        &loaded,
+                        self.static_runtime_descriptor(&loaded.session.provider_id),
+                    ))
+                } else if let Some(id) = &requested_session_id {
                     cache
-                        .find_latest(workspace_root.to_string(), requested_runtime.clone())
+                        .find_by_id(id.clone(), Some(workspace_root.to_string()))
                         .await?
+                } else {
+                    from_catalog
                 }
-            },
+            }
         };
         let Some(persisted) = persisted else {
             return Ok(Value::Null);
@@ -419,7 +422,7 @@ impl AgentSessionLifecycle {
                     .runtime
                     .close_session_record(&session, false, false)
                     .await;
-                if is_agent_provider_session_unavailable_error(&error) {
+                if is_agent_provider_session_unavailable_error(&error) && !record_backed {
                     if cache.supports("markUnavailable") {
                         cache.mark_unavailable(session_id.clone()).await?;
                     } else {
@@ -686,6 +689,58 @@ impl AgentSessionLifecycle {
         self.runtime
             .coordinator()
             .record_operation_failure(&session.runtime_id(), &session.workspace_root());
+    }
+
+    /// Reads one recorded conversation. A read failure is logged and treated
+    /// as "not recorded" so the catalog path still works.
+    async fn load_recorded(
+        &self,
+        session_id: &str,
+        workspace_root: &str,
+    ) -> Option<LoadedChatRecord> {
+        let records = self.runtime.chat_records()?;
+        match records
+            .load_session_with_events(session_id.to_string(), Some(workspace_root.to_string()))
+            .await
+        {
+            Ok(found) => found,
+            Err(error) => {
+                self.runtime.logger().warn(
+                    &format!(
+                        "Unable to read chat records during resume: {}",
+                        redact_secret_text(&error.message)
+                    ),
+                    Value::Null,
+                );
+                None
+            }
+        }
+    }
+
+    /// The newest recorded conversation in `workspace_root` (for `runtime_id`)
+    /// when it is newer than the catalog's latest.
+    async fn latest_recorded_id(
+        &self,
+        workspace_root: &str,
+        runtime_id: Option<&str>,
+        catalog_latest: Option<&Value>,
+    ) -> Option<String> {
+        let records = self.runtime.chat_records()?;
+        let newest = records
+            .list_sessions(ListChatSessionsQuery {
+                workspace_root: Some(workspace_root.to_string()),
+                provider_id: runtime_id.map(str::to_string),
+                limit: Some(1),
+                ..Default::default()
+            })
+            .await
+            .ok()?
+            .into_iter()
+            .next()?;
+        let catalog_updated = catalog_latest
+            .and_then(|latest| latest["updatedAt"].as_str())
+            .unwrap_or("");
+        (newest.updated_at.as_str() > catalog_updated).then_some(newest.id)
     }
 
     fn static_runtime_descriptor(&self, provider_id: &str) -> Value {

@@ -4,7 +4,7 @@ use super::super::agent_reference_policy::{
     OperationIdentity, PreparedInput, abandon_agent_turn_references, accept_agent_turn_references,
     begin_agent_turn_references, release_agent_reference_lease, revoke_agent_operation_references,
 };
-use super::super::session::agent_session_runtime::AgentSessionRuntime;
+use super::super::session::agent_session_runtime::{AgentSessionRuntime, apply_provisional_title};
 use super::agent_command_outcome_policy::{
     agent_delivery_outcome_unknown_error, is_agent_delivery_outcome_unknown,
 };
@@ -104,6 +104,9 @@ pub async fn execute_agent_start_transaction(
             ));
         }
         let turn_id = result["turnId"].as_str().unwrap_or("").to_string();
+        // The adapter's own `turn.started` names the conversation; one emitted
+        // here never reaches that handler, so name it for both paths.
+        apply_provisional_title(&session, &prepared.display_prompt);
         let terminal_outcome = session.actor.read(|actor| actor.terminal_outcome(&turn_id).map(str::to_string));
         if terminal_outcome.is_none() && session.last_started_turn_id().as_deref() != Some(turn_id.as_str()) {
             runtime.journal().emit(

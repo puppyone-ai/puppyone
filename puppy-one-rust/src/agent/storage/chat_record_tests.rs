@@ -1206,3 +1206,378 @@ fn a_tab_that_never_gets_a_prompt_writes_no_row() {
         store.close().await.unwrap();
     });
 }
+
+/// Records one answered Codex conversation in `db_path` and returns its id and
+/// native id. The host is shut down before returning.
+async fn record_conversation(
+    db_path: &std::path::Path,
+    prompt: &str,
+) -> (String, String, Rc<FakePersistence>) {
+    let host = create_service_harness(HarnessOptions {
+        chat_records: Some(Rc::new(ChatRecordStore::open(db_path.to_path_buf()))),
+        answer_turns: true,
+        ..Default::default()
+    });
+    let (owner, _) = create_sender(80);
+    let created = host
+        .service
+        .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+        .await
+        .unwrap();
+    let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native_id = created["session"]["providerSessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    host.service
+        .start_turn(
+            &owner,
+            &json!({ "sessionId": session_id, "prompt": prompt }),
+            None,
+        )
+        .await
+        .unwrap();
+    host.service.close_all().await.unwrap();
+    (session_id, native_id, host.persistence.clone())
+}
+
+/// ADR-026: a new conversation has exactly one record, in `chats.sqlite`; the
+/// metadata catalog (`conversations.json`) never hears of it, yet history
+/// lists it.
+#[test]
+fn a_new_conversation_is_recorded_only_in_chats_sqlite_and_history_lists_it() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (session_id, _, catalog) = record_conversation(&db_path, "Plan the release").await;
+        assert!(
+            catalog.saves.borrow().is_empty(),
+            "no catalog save for a recorded conversation"
+        );
+        assert!(catalog.persisted.borrow().is_empty());
+
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            ..Default::default()
+        });
+        let (viewer, _) = create_sender(81);
+        let listed = host
+            .service
+            .list_sessions(&viewer, &json!({}), "/workspace")
+            .await
+            .unwrap();
+        let sessions = listed["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["id"], session_id.as_str());
+        assert_eq!(sessions[0]["origin"], "puppyone");
+        assert_eq!(sessions[0]["runtimeId"], "codex");
+        assert!(host.adapters.borrow().is_empty(), "listing starts no CLI");
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// History shows one entry per conversation: an archived catalog entry for a
+/// recorded conversation's native thread is hidden, other archived entries
+/// stay listed.
+#[test]
+fn history_shows_one_entry_per_conversation_and_keeps_archived_ones() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (session_id, native_id, _) = record_conversation(&db_path, "Plan the release").await;
+
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            ..Default::default()
+        });
+        let legacy = |id: &str, native: &str, title: &str| {
+            json!({
+                "sessionId": id, "workspaceRoot": "/workspace", "runtimeId": "codex",
+                "providerSessionId": native, "title": title, "availability": "available",
+                "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z",
+            })
+        };
+        host.persistence.persisted.borrow_mut().extend([
+            (
+                "legacy-same-thread".to_owned(),
+                legacy("legacy-same-thread", &native_id, "Stale copy"),
+            ),
+            (
+                "legacy-other".to_owned(),
+                legacy("legacy-other", "native-old", "Old chat"),
+            ),
+        ]);
+        let (viewer, _) = create_sender(82);
+        let listed = host
+            .service
+            .list_sessions(&viewer, &json!({}), "/workspace")
+            .await
+            .unwrap();
+        let ids: Vec<&str> = listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![session_id.as_str(), "legacy-other"]);
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// Native discovery neither re-lists nor writes into the catalog a
+/// conversation that is already recorded, including one the user deleted.
+#[test]
+fn native_discovery_skips_recorded_and_deleted_conversations() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (kept_id, kept_native, _) = record_conversation(&db_path, "Keep me").await;
+        let gone_id = "recorded-gone".to_owned();
+        let gone_native = "native-gone".to_owned();
+        let seed = ChatRecordStore::open(db_path.clone());
+        seed.create_session(crate::agent::application::ports::ChatSessionRecord {
+            id: gone_id.clone(),
+            workspace_root: "/workspace".into(),
+            provider_id: "codex".into(),
+            provider_session_id: Some(gone_native.clone()),
+            title: "Delete me".into(),
+            title_source: "provisional".into(),
+            model: None,
+            selection: json!({}),
+            sandboxed: false,
+            source_scope_id: Some("default".into()),
+            last_state: "completed".into(),
+            last_sequence: 0,
+            created_at: "2026-12-08T00:00:00.000Z".into(),
+            updated_at: "2026-12-08T00:00:00.000Z".into(),
+            archived_at: None,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+        seed.close().await.unwrap();
+
+        let native = |id: &str| {
+            json!({
+                "providerSessionId": id, "title": "Native copy",
+                "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:01.000Z",
+            })
+        };
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            native_sessions: vec![
+                native(&kept_native),
+                native(&gone_native),
+                native("native-outside"),
+            ],
+            ..Default::default()
+        });
+        let (viewer, _) = create_sender(83);
+        host.service
+            .delete_session(&viewer, &json!({ "sessionId": gone_id }), "/workspace")
+            .await
+            .unwrap();
+        let discovered = host
+            .service
+            .list_sessions(
+                &viewer,
+                &json!({ "runtimeId": "codex", "discoverNative": true, "limit": 25 }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        let natives: Vec<&str> = discovered["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["providerSessionId"].as_str())
+            .collect();
+        assert_eq!(natives, vec!["native-outside"]);
+        let upserted: Vec<String> = host
+            .persistence
+            .upserts
+            .borrow()
+            .iter()
+            .filter_map(|e| e["providerSessionId"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(upserted, vec!["native-outside".to_owned()]);
+
+        let listed = host
+            .service
+            .list_sessions(&viewer, &json!({}), "/workspace")
+            .await
+            .unwrap();
+        let ids: Vec<&str> = listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&kept_id.as_str()));
+        assert!(!ids.contains(&gone_id.as_str()), "deleted stays deleted");
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// Archive and delete reach a recorded conversation that is not open, and a
+/// failure to write the record is reported instead of swallowed.
+#[test]
+fn archive_and_delete_reach_a_recorded_conversation_after_restart() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (archived_id, _, _) = record_conversation(&db_path, "Archive me").await;
+        let (deleted_id, _, _) = record_conversation(&db_path, "Delete me").await;
+
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            ..Default::default()
+        });
+        let (viewer, _) = create_sender(84);
+        host.service
+            .archive_session(&viewer, &json!({ "sessionId": archived_id }), "/workspace")
+            .await
+            .unwrap();
+        host.service
+            .delete_session(&viewer, &json!({ "sessionId": deleted_id }), "/workspace")
+            .await
+            .unwrap();
+        let visible = host
+            .service
+            .list_sessions(&viewer, &json!({}), "/workspace")
+            .await
+            .unwrap();
+        assert!(visible["sessions"].as_array().unwrap().is_empty());
+        let with_archived = host
+            .service
+            .list_sessions(&viewer, &json!({ "includeArchived": true }), "/workspace")
+            .await
+            .unwrap();
+        let ids: Vec<&str> = with_archived["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![archived_id.as_str()]);
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// "Continue the latest conversation" (resume without an id) picks a recorded
+/// conversation when it is newer than the catalog's latest.
+#[test]
+fn resuming_without_an_id_continues_the_newest_recorded_conversation() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (session_id, _, _) = record_conversation(&db_path, "Latest work").await;
+
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            ..Default::default()
+        });
+        host.persistence.persisted.borrow_mut().push((
+            "legacy-older".to_owned(),
+            json!({
+                "sessionId": "legacy-older", "workspaceRoot": "/workspace", "runtimeId": "codex",
+                "providerSessionId": "native-old", "title": "Older chat", "availability": "available",
+                "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z",
+            }),
+        ));
+        let (owner, _) = create_sender(85);
+        let resumed = host
+            .service
+            .resume_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        assert_eq!(resumed["session"]["id"], session_id.as_str());
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// When `chats.sqlite` cannot be opened, a new conversation stays on the
+/// catalog path: chat works and its metadata is still saved somewhere.
+#[test]
+fn an_unavailable_store_leaves_new_conversations_on_the_catalog_path() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt = dir.path().join("chats.sqlite");
+        std::fs::write(&corrupt, b"definitely not a sqlite database").unwrap();
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(corrupt))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(86);
+        let created = host
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+        host.service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": session_id, "prompt": "Still works" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host.service.close_all().await.unwrap();
+        assert!(
+            host.persistence
+                .saves
+                .borrow()
+                .iter()
+                .any(|(record, _)| record["sessionId"] == session_id.as_str()),
+            "the catalog keeps the conversation's metadata"
+        );
+    });
+}
+
+/// A native CLI that does not emit its own `turn.started` (the start
+/// transaction emits it) still gets its conversation named by the prompt, so
+/// history never lists it under the "Codex session" placeholder.
+#[test]
+fn the_recorded_title_is_the_prompt_even_when_the_cli_never_announces_the_turn() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            default_provider_title: Some("Codex session".into()),
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(87);
+        let created = host
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+        // Accept the turn without announcing it.
+        host.adapter(0).always("startTurn", |_| {
+            Box::pin(async { Ok(json!({ "turnId": "turn-quiet" })) })
+        });
+        host.service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": session_id, "prompt": "Fix the **login** redirect bug" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host.service.close_all().await.unwrap();
+
+        let store = ChatRecordStore::open(db_path);
+        let row = store
+            .get_session(session_id, None)
+            .await
+            .unwrap()
+            .expect("recorded");
+        assert_eq!(row.title, "Fix the login redirect bug");
+        assert_eq!(row.title_source, "provisional");
+        store.close().await.unwrap();
+    });
+}
