@@ -5,7 +5,6 @@
 //! read the session ([`ChatRead`]), drive what it asks of the chat
 //! (`setup`), sync the composer and views, render. What differs between
 //! machines is said by their capabilities and status, never by their kind.
-#![allow(dead_code)]
 mod banners;
 mod composer_slots;
 mod events;
@@ -261,6 +260,7 @@ impl UnifiedChatConversation {
         &self.session
     }
 
+    #[cfg(test)]
     pub fn media_source(&self) -> Option<&WorkspaceMediaSource> {
         self.media_source.as_ref()
     }
@@ -305,10 +305,12 @@ impl UnifiedChatConversation {
         }
     }
 
+    #[cfg(test)]
     pub fn staged_image_count(&self) -> usize {
         self.session.inline_image_count()
     }
 
+    #[cfg(test)]
     pub fn drop_notice(&self) -> Option<&SharedString> {
         self.drop_notice.as_ref()
     }
@@ -383,7 +385,7 @@ impl UnifiedChatConversation {
         let view = chat_view(
             &session,
             &agent,
-            &self.chat_policy(session.binding_locked()),
+            &self.chat_policy(),
             self.loading_reveal_ready,
         );
         ChatRead {

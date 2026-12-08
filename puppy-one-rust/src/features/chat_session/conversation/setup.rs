@@ -192,10 +192,7 @@ impl UnifiedChatConversation {
 
     /// The person's preferences and PuppyOne compute, as the view model
     /// takes them.
-    pub(in crate::features::chat_session) fn chat_policy(
-        &self,
-        runtime_locked: bool,
-    ) -> ChatPolicy<'_> {
+    pub(in crate::features::chat_session) fn chat_policy(&self) -> ChatPolicy<'_> {
         let setup = &self.setup;
         ChatPolicy {
             hidden_runtime_ids: &setup.hidden_runtime_ids,
@@ -205,7 +202,6 @@ impl UnifiedChatConversation {
             payments: setup.payments,
             compute_access_prompt: setup.compute_access_prompt,
             routing: &setup.routing,
-            runtime_locked,
         }
     }
 

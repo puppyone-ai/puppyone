@@ -198,7 +198,6 @@ pub struct ChatPolicy<'a> {
     pub payments: bool,
     pub compute_access_prompt: bool,
     pub routing: &'a AgentRouting,
-    pub runtime_locked: bool,
 }
 
 pub fn chat_view_model(
@@ -224,7 +223,6 @@ pub fn chat_view_model(
             compute_ready: compute.ready,
             compute_access_required: compute.access_required.map(str::to_string),
             preferences_ready,
-            runtime_locked: policy.runtime_locked,
         },
     )
 }

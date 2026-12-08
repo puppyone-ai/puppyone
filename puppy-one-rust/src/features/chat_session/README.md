@@ -49,7 +49,7 @@ Single canonical provider registry: `po-contracts::agent::contract::provider_cat
 
 ## 2. One Path for Every Chat: Ports and Adapters
 
-Every chat, whichever machine runs it, goes **UI → session client → `AgentSessionPort` → one adapter per kind of machine**. The UI and the session client never ask which machine they talk to; what a machine can and cannot do is declared in `MachineCapabilities` and the UI renders by that declaration.
+Every chat, whichever machine runs it, goes **UI → session client → `AgentSessionPort` → one adapter per kind of machine**. The UI and the session client never ask which machine they talk to; what a machine can and cannot do is declared in `MachineCapabilities` and its `SessionStatus`, and the UI renders by that declaration.
 
 ```text
 ================================================================================
@@ -67,50 +67,50 @@ Layer 2: Contribution-Neutral Workbench & Launcher
                                       ▼
 ================================================================================
 Layer 3: The chat (src/features/chat_session/)
-  ├── conversation/        UnifiedChatConversation: one view for every chat
-  │   └── engine/          the chat for sessions whose machine reports its whole
-  │                        state (runtime readiness, routing, prepared session,
-  │                        staged references, recovery cards) — data-driven by
-  │                        `reports_session_state`, never "if local"
-  ├── session/             THE session client: UnifiedSessionController
-  │                        client.rs   follow events by sequence, fold them into
-  │                                    the display, drafts, session commands
-  │                        turn.rs     send (request id; a lost receipt is looked
-  │                                    up before sending again), stop, approvals,
-  │                                    questions, retry, take over
-  │                        references.rs  the draft's files, images, workspace
-  │                                    entries (kept here, or staged by the
-  │                                    machine when it declares `staging`)
-  │                        history.rs  what every History shares + PortHistory
-  │                        state.rs    UnifiedSessionState
-  ├── presentation.rs / compute_dock.rs / domain/ / ui/ / item.rs
+  conversation/  UnifiedChatConversation: ONE flow for every machine —
+                 read_chat() → ChatRead {session, agent, view}
+                 → drive_setup → sync views → render
+                 setup.rs    ChatSetup: routing, PuppyOne compute, launcher
+                             prompt; discovery + prepared session only when
+                             the machine reports its Agent state
+                 status.rs / banners.rs   every status card / dock banner,
+                             shown when its state is there
+                 routing.rs / seeded.rs / events.rs / views.rs / ingestion.rs
+  session/       THE session client: UnifiedSessionController
+                 client.rs   status + display, merged into one state
+                 display.rs  follows the display feed (patches / reset)
+                 turn.rs     send (fresh request id), stop, approvals,
+                             questions, retry, take over
+                 references.rs  the draft's files, images, workspace entries
+                 history.rs  what every History shares + PortHistory
+  presentation.rs  agent_state · chat_view · tab_presentation
+  compute_dock.rs / domain/ (pure) / ui/ / item.rs
 ================================================================================
                                       │ only Arc<dyn AgentSessionPort>
                                       ▼
 ================================================================================
 Layer 4: The interface (src/agent/contract/session_port/, crate po-contracts)
-  AgentSessionPort · MachineCapabilities · RunEvent · SessionCommand ·
-  SessionBackendSnapshot (+ the whole session state for engines that report it)
+  AgentSessionPort: capabilities · list_sessions · submit (its run is the
+    receipt) · control · status (SessionStatus) · read_display (DisplayRead)
+    + optional wake, draft sync, session commands
+  display_feed.rs: SnapshotDisplayFeed (displays → revisioned patches),
+    FollowedDisplay (the reader), RunSessions + RunSource (a display built
+    from runs, for machines that speak runs on the wire)
   conformance.rs — ONE behaviour suite every adapter must pass
 ================================================================================
                                       │ one adapter per kind of machine
                                       ▼
 ================================================================================
 Layer 5: Adapters (src/features/session_ports/) — the way there and back only
-  local/         this computer: the in-process po-agent engine (engine/: the
-                 engine controller, submission, references, its History);
-                 calls on the window thread go straight in, others queue for
-                 it; runs.rs reads each turn from the engine's display as
-                 RunEvents
-  remote_host/   another computer over SSH, over the Channel 1 wire client
-                 that stays with the SSH link (workspace/hosts/agent_session),
-                 as the Cloud's HTTP client stays in workspace/cloud
+  local/         this computer: the in-process po-agent engine (engine/);
+                 serves the engine's display and status (snapshot.rs)
+  remote_host/   another computer over SSH (Channel 1 wire client in
+                 workspace/hosts/agent_session); runs → RunSessions
   cloud_hosted/  PuppyOne Cloud's hosted Agent (`cloud-pi`): Hub, controller,
-                 transcript cache, the Cloud's History, Cloud runs as the
-                 shared display
+                 transcript cache, History; Cloud runs → projection.rs → feed
   cloud_byo/     a personal cloud computer running the user's own CLI Agent,
-                 with its BYO session store
-  memory.rs      in-memory reference adapter for tests
+                 with its BYO session store; same projection → feed
+  memory.rs      in-memory reference adapter (RunSource) for tests
 ================================================================================
                                       │
                                       ▼
@@ -124,13 +124,14 @@ Layer 6: Engines and machines
 
 Machine-specific features stay machine-specific without leaking into the UI:
 - **Capabilities** say what a machine offers (`attachments.staging`, `reports_session_state`, `supports_steer`, `close_policy`, …).
-- **`SessionCommand`s** carry session-level work outside a run (discover runtimes, prepare a session, stage references, retry the display, start a model connection); a machine that offers none answers `Unsupported`.
-- **`SessionBackendSnapshot::engine`** carries the whole session state for engines that report it; the chat renders it through the same view model as every other session.
+- **`SessionStatus`** says how the session stands (loading, running, pending prompt, team, diagnostic, a draft the machine wrote — `draft_override`); a machine that reports its Agent state also fills `agent` (runtimes and readiness, controls, preparation, staged references, display recovery, stop request). The chat lays the status over one view model (`presentation::chat_view`); the only switch is `reports_session_state`.
+- **`SessionCommand`s** carry session-level work outside a turn (discover runtimes, prepare a session, stage references, retry the display, start a model connection); a machine that offers none answers `Unsupported`.
 
-- **One event vocabulary**: every adapter reports a turn as `RunEvent`s followed by sequence. Machines that report whole snapshots (the Cloud's runs, a personal Agent's transcript) turn each change into a `Reset` / `Terminal` event through `SnapshotRunFeed`; this computer's adapter reads each turn from the engine's display with `IncrementalRunProjector`.
-- **One behaviour suite**: `session_port::conformance` runs against all five adapters (local, remote host over a real `russh` loopback, Cloud hosted, Cloud BYO, memory): stable capabilities, idempotent submit by request id, receipts, events by sequence that fold into the run, Stop, history through `list_sessions` / `get_runs`.
+- **One display channel**: every adapter serves the session's display through `read_display(session, after_revision)` → `Unchanged` / `Patches` / `Reset` (a reader too far behind gets the whole display). Machines that hold whole displays publish them to a `SnapshotDisplayFeed`, which diffs consecutive displays; machines that speak runs (another computer, the memory port) implement `RunSource` and `RunSessions` builds their display with `project_durable_runs`. The client folds the feed into one `FollowedDisplay` and never keeps run copies.
+- **Runs are receipts**: `submit` answers with the turn's run (idempotent by `request_id`), and `control` aims at a run; how the turn goes is read from the display.
+- **One behaviour suite**: `session_port::conformance` runs against all five adapters (local, remote host over a real `russh` loopback, Cloud hosted, Cloud BYO, memory): stable capabilities, idempotent submit by request id, the display follows a turn to its end (prompt shown, answered, completed, nothing new after, a late reader reads the same display), the session is listed, Stop ends a running turn.
 - **History through the interface**: each machine keeps its conversations where it likes — this computer in its runtimes' own stores (`local/engine/conversation_history_controller.rs`), the Cloud in its hosted catalog plus the BYO session files (`cloud_hosted/history.rs`), another computer behind its port (`PortHistory`). All of them build their rows and state with `session/history.rs`.
-- There is **one path**: no legacy arm, no environment switch.
+- There is **one path**: no legacy arm, no environment switch, no "if local".
 
 ---
 
@@ -169,19 +170,25 @@ src/ui/rich_text/ (L3 TextLayout Cache — 1024 LRU via StyledText::with_layout)
 ```text
 src/
 ├── agent/contract/session_port/          ← the interface (po-contracts)
-│   ├── port.rs                           ← AgentSessionPort, SessionBackendSnapshot, DraftOverride
-│   ├── types.rs                          ← SubmitTurn, RunEvent, SessionControlAction, SessionCommand
-│   ├── session_state.rs                  ← AgentControllerState: a session's whole state
+│   ├── port.rs                           ← AgentSessionPort, SessionStatus, DraftOverride
+│   ├── display_feed.rs                   ← DisplayRead, SnapshotDisplayFeed, FollowedDisplay,
+│   │                                        RunSessions, RunSource
+│   ├── types.rs                          ← SubmitTurn, DurableRun, RunEvent, SessionControlAction,
+│   │                                        SessionCommand
+│   ├── session_state.rs                  ← AgentControllerState: the Agent state a machine reports
 │   ├── capabilities.rs                   ← MachineCapabilities
+│   ├── stream.rs                         ← IncrementalRunProjector (another computer's server side)
 │   └── conformance.rs                    ← the suite every adapter passes
 │
 └── features/
     ├── chat_session/                     ← the chat
     │   ├── session/                      ← the one session client
-    │   │   ├── client.rs / turn.rs / references.rs / history.rs / state.rs
-    │   ├── conversation/                 ← UnifiedChatConversation + shell + status + task_bar …
-    │   │   └── engine/                   ← sessions that report their whole state
-    │   │       ├── routing.rs / seeded.rs / status.rs
+    │   │   ├── client.rs / display.rs / turn.rs / references.rs / history.rs / state.rs
+    │   ├── conversation/                 ← UnifiedChatConversation, one flow
+    │   │   ├── mod.rs                    ← ChatRead, read_chat, on_state_change, Render
+    │   │   ├── setup.rs / routing.rs / seeded.rs
+    │   │   ├── status.rs / banners.rs / readonly_dock.rs / status_card.rs / task_bar.rs
+    │   │   ├── events.rs / views.rs / ingestion.rs / shell.rs / composer_slots/
     │   ├── presentation.rs / compute_dock.rs / item.rs / fixture.rs
     │   ├── domain/                       ← pure Rust (ZERO gpui)
     │   ├── ui/                           ← reusable GPUI chat primitives
@@ -189,12 +196,13 @@ src/
     │
     ├── session_ports/                    ← one adapter per kind of machine (private modules,
     │   ├── local/                        ←   items exported from mod.rs)
-    │   │   ├── port.rs / runs.rs / snapshot.rs / capabilities.rs
+    │   │   ├── port.rs / snapshot.rs / capabilities.rs
     │   │   ├── engine/                   ← the engine controller, submission, references, History
     │   │   ├── domain/ / infrastructure/host/
     │   ├── remote_host/                  ← port.rs, lazy.rs (names the computer when PuppyOne
     │   │                                    is not open there)
-    │   ├── cloud_hosted/                 ← Hub, controller, port, History, transcript cache, projection
+    │   ├── cloud_hosted/                 ← Hub + controller, port, projection, History,
+    │   │                                    transcript cache
     │   ├── cloud_byo/                    ← port, BYO session store
     │   └── memory.rs
     │

@@ -56,12 +56,18 @@ to every machine exclusively across **two parallel logical channels**
 
 ### Architectural Invariants Across Both Channels
 1. **One Logical Protocol, Multiple Transports**:
-   - **Channel 1 (`po-contracts::agent::contract::session_port`)** combines the
-     **Durable Run + `request_id` idempotency + `after_seq` cursor streaming**
-     skeleton (survives reconnects, tab closes, and device switches) with rich
-     **multimodal `InputPart` payloads** (`Text`, `WorkspaceMention`,
-     `Attachment`), **structured tool-output `MediaBlock` images**, and explicit
-     **`MachineCapabilities`**.
+   - **Channel 1 (`po-contracts::agent::contract::session_port`)** is one
+     contract for every machine: `submit` (idempotent by `request_id`; the
+     turn's durable run is the receipt), `control` on that run, `status`
+     (`SessionStatus`), and a **revisioned display feed**
+     (`read_display(session, after_revision)` → patches, or the whole display
+     when the reader is behind; survives reconnects, tab closes, and device
+     switches), with rich **multimodal `InputPart` payloads** (`Text`,
+     `WorkspaceMention`, `Attachment`), **structured tool-output `MediaBlock`
+     images**, and explicit **`MachineCapabilities`**. Machines that speak
+     runs on the wire (another computer: durable runs + `after_seq` cursor
+     events) implement `RunSource`; their adapter builds the display from
+     them (`RunSessions`).
    - Local execution runs over an **in-process transport** (zero localhost HTTP
      overhead), remote hosts multiplex over the existing encrypted **`russh`
      channel** (`puppyone-agent-session` subsystem in `src/workspace/hosts/`),
@@ -102,12 +108,14 @@ to every machine exclusively across **two parallel logical channels**
        emits incremental deltas straight into `HostRunSink`, and sends
        `AcknowledgeFeed` per frame — reserving one-shot `ResumeSession` strictly
        for `ResyncRequired` / revision-gap recovery.
-     - `HostAgentSessionService` and `LocalAgentSessionPort` return immediately
-       from `Submit` / `ResolveApproval` in `HostExecutionMode::Streaming` /
-       `LocalExecutionMode::Streaming` and wake long-polling `PollEvents` clients
-       via lost-wakeup-free `Condvar` epochs (re-checking `Capability::Agent` and
-       connection liveness during wait), while `Control(Stop)` interrupts
-       mid-stream and ignores stale late worker writes.
+     - `HostAgentSessionService` returns immediately from `Submit` /
+       `ResolveApproval` in `HostExecutionMode::Streaming` and wakes
+       long-polling `PollEvents` clients via lost-wakeup-free `Condvar` epochs
+       (re-checking `Capability::Agent` and connection liveness during wait),
+       while `Control(Stop)` interrupts mid-stream and ignores stale late
+       worker writes. `LocalAgentSessionPort` hands a turn to the engine and
+       returns at once; the chat is woken (`subscribe_wake`) whenever the
+       engine's display or status changes and reads the feed.
    - **Unified 5-Layer Chat Artifact Architecture (Policy + Turn FS-Diff + Sandboxed Preview)**:
      - **Layer 1 — Single-Source-of-Truth Policy (`po-contracts::agent::contract::session_port::artifact_policy`)**:
        `ArtifactPolicy` (`ArtifactCategory`, `ChatBlockPresentation`, `ClickTargetSurface`,

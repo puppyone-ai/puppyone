@@ -681,7 +681,6 @@ fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetchin
         payments: false,
         compute_access_prompt: false,
         routing: &routing,
-        runtime_locked: false,
     };
 
     // Before 150ms reveal threshold: zero loading flash, zero false empty-state, composer enabled!

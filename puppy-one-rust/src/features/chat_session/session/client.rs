@@ -9,9 +9,9 @@
 //! a turn going out, a stop asked for) is the client's own.
 use crate::agent::contract::dto::{AgentProjection, PromptMention};
 use crate::agent::contract::session_port::{
-    AgentSessionPort, CommandReply, FollowedDisplay, MachineCapabilities, SessionClosePolicy,
-    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
-    SessionStatus, SessionVisibility,
+    AgentSessionPort, CommandReply, FollowedDisplay, MachineCapabilities, SessionCommand,
+    SessionCommandOutcome, SessionControlAction, SessionPortError, SessionStatus,
+    SessionVisibility,
 };
 use crate::wake::Wake;
 use std::sync::{
@@ -204,10 +204,6 @@ impl UnifiedSessionController {
         Self { core }
     }
 
-    pub fn port(&self) -> Arc<dyn AgentSessionPort> {
-        self.core.current_port()
-    }
-
     /// Moves an unstarted chat to another machine's port (a personal Agent
     /// picked on a blank Cloud draft): its capabilities, status and display
     /// are read from the new port from now on.
@@ -271,12 +267,9 @@ impl UnifiedSessionController {
         self.core.current_display(&self.core.current_port())
     }
 
+    #[cfg(test)]
     pub fn can_release(&self) -> bool {
         self.snapshot().can_release
-    }
-
-    pub fn close_policy(&self) -> SessionClosePolicy {
-        self.capabilities().close_policy
     }
 
     pub fn set_draft(&self, draft: String) {

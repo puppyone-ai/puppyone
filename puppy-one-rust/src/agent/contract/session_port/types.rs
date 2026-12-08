@@ -431,8 +431,9 @@ pub struct RunArtifact {
     pub content_revision: Option<String>,
 }
 
-/// Unified durable run snapshot returned by `get_runs`, `submit`, `receipt`,
-/// and `Reset` / `Terminal` events across all three machines.
+/// A turn's durable run: the receipt `submit` answers with, what `control`
+/// answers, and what a machine that speaks runs reports
+/// ([`super::RunSource`]: its runs, `Reset` / `Terminal` events).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DurableRun {

@@ -50,7 +50,6 @@ fn options() -> AgentChatViewOptions {
         compute_ready: false,
         compute_access_required: None,
         preferences_ready: true,
-        runtime_locked: false,
     }
 }
 
@@ -785,7 +784,7 @@ fn a_conversation_under_way_keeps_its_provider() {
 }
 
 #[test]
-fn active_session_or_runtime_locked_tab_never_shows_legacy_runtime_launcher() {
+fn an_active_session_or_unstarted_tab_never_shows_the_legacy_runtime_launcher() {
     // 1. Even if inspection.runtimes was scoped to only `[codex]`, an active
     //    bound Claude session stays selected and NEVER degrades into the old
     //    "Start with an Agent" launcher screen.
@@ -805,21 +804,12 @@ fn active_session_or_runtime_locked_tab_never_shows_legacy_runtime_launcher() {
         "an active session must never render the legacy runtime launcher"
     );
 
-    // 2. A runtime-locked workbench tab (BoundNew / BoundSaved) never renders
-    //    the legacy in-panel runtime launcher even before a session exists.
-    let mut locked_state = ready_state();
-    locked_state.selected_runtime_id = Some("codex".into());
-    locked_state.session = None;
-    let locked_model = view_with(
-        &locked_state,
-        AgentChatViewOptions {
-            runtime_locked: true,
-            ..options()
-        },
-        &[],
-    );
+    // 2. Nor does a tab before its session exists.
+    let mut unstarted = ready_state();
+    unstarted.selected_runtime_id = Some("codex".into());
+    unstarted.session = None;
     assert!(
-        !locked_model.show_runtime_launcher,
-        "a runtime-locked workbench tab must never fall back to legacy in-panel launcher"
+        !view(&unstarted).show_runtime_launcher,
+        "a tab without a session never falls back to the legacy in-panel launcher"
     );
 }

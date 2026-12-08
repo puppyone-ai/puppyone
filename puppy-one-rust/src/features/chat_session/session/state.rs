@@ -78,11 +78,6 @@ impl UnifiedSessionState {
         self.is_waiting_question
     }
 
-    /// The session is bound to one runtime or saved session.
-    pub fn binding_locked(&self) -> bool {
-        self.binding_mode != SessionBindingMode::Unbound
-    }
-
     pub fn is_empty_conversation(&self) -> bool {
         self.runs_empty
     }
