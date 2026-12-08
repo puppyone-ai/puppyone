@@ -168,13 +168,7 @@ impl UnifiedChatConversation {
             .as_ref()
             .map(|p| p.title.clone())
             .filter(|t| !t.trim().is_empty())
-            .or_else(|| {
-                snapshot
-                    .runs
-                    .first()
-                    .map(|r| r.prompt.chars().take(80).collect::<String>())
-                    .filter(|t| !t.trim().is_empty())
-            })
+            .or_else(|| snapshot.title_hint.clone().filter(|t| !t.trim().is_empty()))
             .unwrap_or_else(|| t("agent.header.newChat").to_owned());
         let fork_owner = owner_name.clone();
         let weak_fork = cx.weak_entity();

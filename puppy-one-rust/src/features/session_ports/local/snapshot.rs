@@ -1,16 +1,17 @@
-//! The engine's state as the session port reports it: the whole state for the
-//! chat, plus the run-level view every machine shares.
+//! The engine's state as the session port reports it: the session's status
+//! (with the engine's whole state), plus the run-level view every machine
+//! shares. Its display goes out through the port's display feed.
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentControllerState, DraftOverride, DurableRun, DurableRunState,
-    SessionBackendSnapshot, SessionBindingMode, SessionSummary,
+    SessionBindingMode, SessionStatus, SessionSummary,
 };
 
-/// The snapshot the port hands the session client for `state`.
-pub(super) fn backend_snapshot(
+/// The status the port hands the session client for `state`.
+pub(super) fn session_status(
     state: AgentControllerState,
     draft_override: Option<DraftOverride>,
     reference_previews: Vec<(String, String)>,
-) -> SessionBackendSnapshot {
+) -> SessionStatus {
     let runtime_id = state
         .session
         .as_ref()
@@ -35,7 +36,7 @@ pub(super) fn backend_snapshot(
             state.phase,
             AgentControllerPhase::Running | AgentControllerPhase::Waiting
         );
-    SessionBackendSnapshot {
+    SessionStatus {
         session_id: state.session.as_ref().map(|s| s.id.clone()),
         title_hint: state
             .session
@@ -46,7 +47,6 @@ pub(super) fn backend_snapshot(
         runtime_label: runtime.as_ref().map(|r| r.display_name.clone()),
         runtime_icon_key: runtime.as_ref().and_then(|r| r.icon_key.clone()),
         binding_mode,
-        projection: state.projection.clone(),
         runs_empty: !state.conversation_started(),
         loading: state.phase == AgentControllerPhase::Restoring,
         submitting: state.submitting,
@@ -58,7 +58,7 @@ pub(super) fn backend_snapshot(
         waiting_question: interaction.is_some_and(|i| !i.questions.is_empty()),
         reference_previews,
         engine: Some(Box::new(state)),
-        ..SessionBackendSnapshot::default()
+        ..SessionStatus::default()
     }
 }
 

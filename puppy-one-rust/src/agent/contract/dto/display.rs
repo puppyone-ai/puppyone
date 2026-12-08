@@ -615,6 +615,10 @@ impl AgentProjection {
         super::super::display_schema::assert_display(&next).map_err(|error| error.0)?;
         Self::project(&next, Some(self))
     }
+    /// The display this projection types, in its transport form.
+    pub fn display(&self) -> &AgentDisplay {
+        &self.display
+    }
     /// `projection.runningTurnId` when non-empty.
     pub fn running_turn(&self) -> Option<&str> {
         self.running_turn_id.as_deref().filter(|id| !id.is_empty())

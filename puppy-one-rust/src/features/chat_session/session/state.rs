@@ -1,13 +1,15 @@
 //! [`UnifiedSessionState`]: what the session client shows the chat at one
-//! moment.
+//! moment, beside the conversation itself (the display).
 use crate::agent::contract::dto::{DraftReference, PromptMention};
 use crate::agent::contract::session_port::{
-    AgentControllerState, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
-    ProviderCapability, SessionBindingMode, SessionControlSpec, SessionDiagnostic,
-    SessionPortError, SlashCommandSpec, TeamSessionMeta,
+    AgentControllerState, ComputeWakeState, MachineCapabilities, ProviderCapability,
+    SessionBindingMode, SessionControlSpec, SessionDiagnostic, SessionPortError,
+    SlashCommandSpec, TeamSessionMeta,
 };
 
-/// Immutable UI snapshot projected from [`UnifiedSessionController`].
+/// The session at one moment: the client's own state (draft, references,
+/// the person's choices, what is going out) with the machine's status laid
+/// over it.
 #[derive(Clone, Debug, Default)]
 pub struct UnifiedSessionState {
     pub capabilities: MachineCapabilities,
@@ -20,7 +22,7 @@ pub struct UnifiedSessionState {
     pub selected_model_id: Option<String>,
     pub selected_effort: Option<String>,
     pub selected_mode_id: Option<String>,
-    pub runs: Vec<DurableRun>,
+    /// The session has no turn yet, by its status and its display.
     pub runs_empty: bool,
     pub draft: String,
     /// Reference spans inside [`Self::draft`], in UTF-16 units.
@@ -34,24 +36,27 @@ pub struct UnifiedSessionState {
     pub team: TeamSessionMeta,
     pub submitting: bool,
     pub loading: bool,
-    pub running_live: bool,
+    /// A turn runs, by the machine's status or the display.
+    pub is_running: bool,
     pub stopping: bool,
     pub resolving: bool,
     pub taking_over: bool,
     pub reconnecting: bool,
     pub wake_state: ComputeWakeState,
     pub can_release: bool,
-    pub waiting_approval_live: bool,
-    pub waiting_question_live: bool,
+    pub is_waiting_approval: bool,
+    pub is_waiting_question: bool,
     pub controls: Vec<SessionControlSpec>,
     pub commands: Vec<SlashCommandSpec>,
     pub diagnostic: Option<SessionDiagnostic>,
     pub exceptional_state: Option<String>,
     pub exceptional_code: Option<String>,
     pub error: Option<SessionPortError>,
-    pub has_live_snapshot: bool,
     /// The whole session state, when the machine's Agent engine reports it
-    /// (see [`SessionBackendSnapshot::engine`]); its draft is this client's.
+    /// (see [`SessionStatus::engine`]); its draft is this client's and its
+    /// display the one the client follows.
+    ///
+    /// [`SessionStatus::engine`]: crate::agent::contract::session_port::SessionStatus::engine
     pub engine: Option<Box<AgentControllerState>>,
     /// The draft's references: the machine's own when it stages them,
     /// otherwise the ones this client keeps for the turn.
@@ -62,31 +67,15 @@ pub struct UnifiedSessionState {
 
 impl UnifiedSessionState {
     pub fn running(&self) -> bool {
-        if self.has_live_snapshot {
-            self.running_live
-        } else {
-            self.runs.last().is_some_and(|r| r.state.is_active())
-        }
+        self.is_running
     }
 
     pub fn waiting_approval(&self) -> bool {
-        if self.has_live_snapshot {
-            self.waiting_approval_live
-        } else {
-            self.runs
-                .last()
-                .is_some_and(|r| r.state == DurableRunState::WaitingApproval)
-        }
+        self.is_waiting_approval
     }
 
     pub fn waiting_question(&self) -> bool {
-        if self.has_live_snapshot {
-            self.waiting_question_live
-        } else {
-            self.runs
-                .last()
-                .is_some_and(|r| r.state.is_active() && !r.questions.is_empty())
-        }
+        self.is_waiting_question
     }
 
     /// The session is bound to one runtime or saved session.
@@ -95,11 +84,7 @@ impl UnifiedSessionState {
     }
 
     pub fn is_empty_conversation(&self) -> bool {
-        if self.has_live_snapshot {
-            self.runs_empty
-        } else {
-            self.runs.is_empty()
-        }
+        self.runs_empty
     }
 
     /// True only when the target machine supports collaborative takeover and
@@ -124,14 +109,8 @@ impl UnifiedSessionState {
 
     /// True when this session participates in a Team machine or shared channel.
     pub fn is_team_context(&self) -> bool {
-        if !self.capabilities.collaboration.team_visibility {
-            return false;
-        }
-        if self.has_live_snapshot {
-            self.team.is_team_context(self.current_user_id.as_deref())
-        } else {
-            true
-        }
+        self.capabilities.collaboration.team_visibility
+            && self.team.is_team_context(self.current_user_id.as_deref())
     }
 
     /// Active provider descriptor from `capabilities.providers`.

@@ -2,12 +2,13 @@
 //! pass, whichever machine it reaches. A port joins by handing [`check_port`]
 //! a fixture that builds fresh ports and says how its Agent runs turns.
 //!
-//! Every port is followed the same way: by the cursor-ordered events of its
-//! runs ([`AgentSessionPort::poll_events`]), whatever richer live state it
-//! also offers.
+//! A turn's runs are followed by their cursor-ordered events
+//! ([`AgentSessionPort::poll_events`]); the conversation the chat shows is
+//! followed by the session's display feed ([`AgentSessionPort::read_display`]),
+//! and every port serves it the same way.
 use super::{
-    AgentSessionPort, DurableRun, DurableRunState, InputPart, MachineCapabilities, RunEvent,
-    SessionControlAction, SubmitTurn, apply_run_event,
+    AgentSessionPort, DisplayRead, DurableRun, DurableRunState, FollowedDisplay, InputPart,
+    MachineCapabilities, RunEvent, SessionControlAction, SubmitTurn, apply_run_event,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,6 +36,7 @@ pub fn check_port(fixture: &Fixture) {
     a_quick_turn_finishes_and_its_events_come_in_order(fixture);
     a_finished_turn_is_listed_with_its_session(fixture);
     stop_settles_a_running_turn(fixture);
+    the_display_follows_a_turn_to_its_end(fixture);
 }
 
 fn turn(request_id: &str, prompt: &str) -> SubmitTurn {
@@ -201,5 +203,75 @@ fn stop_settles_a_running_turn(f: &Fixture) {
         "{}: a stopped turn ends without succeeding, got {:?}",
         f.name,
         run.state
+    );
+}
+
+/// Reads the display of `session_id` into `followed` until `done` holds
+/// (or [`SETTLE`] passes).
+fn follow_display(
+    port: &dyn AgentSessionPort,
+    session_id: Option<&str>,
+    followed: &mut FollowedDisplay,
+    done: impl Fn(&FollowedDisplay) -> bool,
+) {
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let read = port
+            .read_display(session_id, followed.revision)
+            .expect("read_display");
+        let changed = followed.apply(read);
+        if done(followed) || Instant::now() >= deadline {
+            break;
+        }
+        if !changed {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn the_display_follows_a_turn_to_its_end(f: &Fixture) {
+    let port = (f.make)();
+    let run = port
+        .submit(turn("req-display", f.quick_prompt))
+        .expect("submit");
+    let session_id = Some(run.session_id.as_str()).filter(|id| !id.is_empty());
+    let mut followed = FollowedDisplay::default();
+    follow_display(port.as_ref(), session_id, &mut followed, |followed| {
+        let display = &followed.display;
+        display.running_turn().is_none()
+            && display
+                .messages
+                .iter()
+                .any(|m| m.role == "assistant" && !m.text.is_empty())
+    });
+    let display = &followed.display;
+    assert!(
+        display
+            .messages
+            .iter()
+            .any(|m| m.role == "user" && m.text.contains(f.quick_prompt)),
+        "{}: the display shows the prompt that was sent",
+        f.name
+    );
+    assert!(
+        display.running_turn().is_none(),
+        "{}: the display shows the turn finished",
+        f.name
+    );
+    assert!(
+        matches!(
+            port.read_display(session_id, followed.revision)
+                .expect("read_display"),
+            DisplayRead::Unchanged
+        ),
+        "{}: nothing new after the display's revision once the turn is over",
+        f.name
+    );
+    let mut fresh = FollowedDisplay::default();
+    fresh.apply(port.read_display(session_id, 0).expect("read_display"));
+    assert_eq!(
+        fresh.display, followed.display,
+        "{}: a reader starting late reads the same display",
+        f.name
     );
 }

@@ -9,16 +9,16 @@
 //! changes.
 use super::capabilities::derive_local_machine_capabilities;
 use super::runs::RunLog;
-use super::snapshot::{backend_snapshot, durable_runs, session_summary};
+use super::snapshot::{durable_runs, session_status, session_summary};
 use super::{
     AgentFile, AgentFileSource, AgentSessionController, UiRuntime, create_agent_file_visual_preview,
 };
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::protocol::{ApprovalDecision, StageFile};
 use crate::agent::contract::session_port::{
-    AgentSessionPort, CommandReply, DraftOverride, DurableRun, DurableRunState,
-    MachineCapabilities, RunEvent, SessionBackendSnapshot, SessionCommand, SessionCommandOutcome,
-    SessionControlAction, SessionPortError, SessionSummary, SubmitTurn,
+    AgentSessionPort, CommandReply, DisplayRead, DraftOverride, DurableRun, DurableRunState,
+    MachineCapabilities, RunEvent, SessionCommand, SessionCommandOutcome, SessionControlAction,
+    SessionPortError, SessionStatus, SessionSummary, SnapshotDisplayFeed, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
 use std::cell::{Cell, RefCell};
@@ -57,12 +57,14 @@ struct Shared {
     /// Turns sent through [`AgentSessionPort::submit`], as runs with their
     /// events.
     runs: Mutex<RunLog>,
+    /// The engine's display, revision by revision.
+    display: SnapshotDisplayFeed,
 }
 
 /// The engine's state at its last change.
 #[derive(Default)]
 struct Latest {
-    snapshot: SessionBackendSnapshot,
+    status: SessionStatus,
     capabilities: MachineCapabilities,
     runs: Vec<DurableRun>,
     sessions: Vec<SessionSummary>,
@@ -131,11 +133,12 @@ impl Engine {
                 Some((r.id.clone(), self.portable_preview(url, r.mime.as_deref())))
             })
             .collect();
+        shared.display.publish(&state.projection);
         let latest = Latest {
             capabilities: derive_local_machine_capabilities(&state),
             runs,
             sessions: session_summary(&state).into_iter().collect(),
-            snapshot: backend_snapshot(state, self.draft_override.borrow().clone(), previews),
+            status: session_status(state, self.draft_override.borrow().clone(), previews),
         };
         *shared.latest.lock().unwrap() = latest;
         let listeners: Vec<Listener> = shared
@@ -287,6 +290,7 @@ impl LocalHostSessionPort {
             listeners: Mutex::default(),
             next_listener: AtomicU64::new(1),
             runs: Mutex::default(),
+            display: SnapshotDisplayFeed::default(),
         });
         let engine = Rc::new(Engine {
             controller: controller.clone(),
@@ -440,8 +444,8 @@ impl AgentSessionPort for LocalHostSessionPort {
             return Ok(run);
         }
         let text = turn.prompt_text();
-        let (session_id, baseline) =
-            self.latest(|l| (l.snapshot.session_id.clone(), l.snapshot.projection.clone()));
+        let session_id = self.latest(|l| l.status.session_id.clone());
+        let baseline = self.shared.display.current();
         let mut run = accepted_run(session_id, turn.request_id.clone());
         run.prompt = text.clone();
         run.provider_id = turn.provider_id.clone();
@@ -474,7 +478,7 @@ impl AgentSessionPort for LocalHostSessionPort {
     }
 
     /// The run's events, read from the engine's display. The chat itself
-    /// follows the richer display in the live snapshot.
+    /// follows the display feed ([`AgentSessionPort::read_display`]).
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
         self.shared
             .runs
@@ -543,8 +547,16 @@ impl AgentSessionPort for LocalHostSessionPort {
         Ok(DurableRun::default())
     }
 
-    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
-        Some(self.latest(|l| l.snapshot.clone()))
+    fn status(&self, _session_id: Option<&str>) -> SessionStatus {
+        self.latest(|l| l.status.clone())
+    }
+
+    fn read_display(
+        &self,
+        _session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        Ok(self.shared.display.read(after_revision))
     }
 
     fn subscribe_wake(&self, wake: Listener) -> Option<Box<dyn FnOnce() + Send>> {

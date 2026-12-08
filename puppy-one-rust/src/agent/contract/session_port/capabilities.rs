@@ -140,7 +140,7 @@ pub struct MachineCapabilities {
     #[serde(default)]
     pub close_policy: SessionClosePolicy,
     /// The machine reports the whole session state
-    /// ([`super::SessionBackendSnapshot::engine`]) and takes
+    /// ([`super::SessionStatus::engine`]) and takes
     /// [`super::SessionCommand`]s.
     #[serde(default)]
     pub reports_session_state: bool,

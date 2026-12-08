@@ -669,7 +669,6 @@ fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetchin
         capabilities: MachineCapabilities::cloud_hosted(),
         loading: true,
         runs_empty: true,
-        has_live_snapshot: true,
         ..UnifiedSessionState::default()
     };
     let state = controller_state_from_snapshot(&snapshot, Default::default());

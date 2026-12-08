@@ -4,10 +4,10 @@
 //! Hosted Control Plane calls.
 use super::store::{self as byo_store, ByoSessionRecord};
 use crate::agent::contract::session_port::{
-    AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
-    SnapshotRunFeed,
-    ProviderCapability, RunEvent, SessionBackendSnapshot, SessionBindingMode, SessionControlAction,
-    SessionDiagnostic, SessionPortError, SessionSummary, SubmitTurn, TeamSessionMeta,
+    AgentSessionPort, ComputeWakeState, DisplayRead, DurableRun, DurableRunState,
+    MachineCapabilities, ProviderCapability, RunEvent, SessionBindingMode, SessionControlAction,
+    SessionDiagnostic, SessionPortError, SessionStatus, SessionSummary, SnapshotDisplayFeed,
+    SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
 };
 use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::{Broker, model::Binding};
@@ -62,6 +62,8 @@ struct ByoCore {
     hub: Arc<Hub>,
     /// Feeds the runs' events, read back as snapshots.
     feed: SnapshotRunFeed,
+    /// The chat's display, built from its runs when read.
+    display: SnapshotDisplayFeed,
     #[cfg(test)]
     scripted: Mutex<Option<ScriptedTurns>>,
     actor: u64,
@@ -203,6 +205,7 @@ impl CloudByoSessionPort {
             core: Arc::new(ByoCore {
                 hub,
                 feed: SnapshotRunFeed::default(),
+                display: SnapshotDisplayFeed::default(),
                 #[cfg(test)]
                 scripted: Mutex::default(),
                 actor,
@@ -257,6 +260,7 @@ impl CloudByoSessionPort {
             core: Arc::new(ByoCore {
                 hub,
                 feed: SnapshotRunFeed::default(),
+                display: SnapshotDisplayFeed::default(),
                 #[cfg(test)]
                 scripted: Mutex::default(),
                 actor,
@@ -686,10 +690,8 @@ impl AgentSessionPort for CloudByoSessionPort {
         }
     }
 
-    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
+    fn status(&self, _session_id: Option<&str>) -> SessionStatus {
         let s = self.core.state.lock().unwrap();
-        let current_user = self.core.hub.current_user();
-        let projection = project_cloud_agent_runs_with_context(&s.runs, current_user, false);
         let running = s.active_run_id.is_some();
         let diagnostic = s.error.clone().map(|msg| SessionDiagnostic {
             label_key: None,
@@ -701,7 +703,7 @@ impl AgentSessionPort for CloudByoSessionPort {
             retryable: false,
             blocking: true,
         });
-        Some(SessionBackendSnapshot {
+        SessionStatus {
             session_id: Some(s.session_id.clone()),
             title_hint: Some(ByoCore::title_from(&s)),
             runtime_id: Some(cloud_byo_installation_id(s.cli).to_owned()),
@@ -710,7 +712,6 @@ impl AgentSessionPort for CloudByoSessionPort {
             binding_mode: SessionBindingMode::BoundNew {
                 runtime_id: cloud_byo_installation_id(s.cli).to_owned(),
             },
-            projection,
             runs_empty: s.runs.is_empty(),
             loading: s.hydrating,
             submitting: false,
@@ -734,7 +735,20 @@ impl AgentSessionPort for CloudByoSessionPort {
             waiting_question: false,
             engine: None,
             reference_previews: Vec::new(),
-        })
+        }
+    }
+
+    fn read_display(
+        &self,
+        _session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        let display = {
+            let s = self.core.state.lock().unwrap();
+            project_cloud_agent_runs_with_context(&s.runs, self.core.hub.current_user(), false)
+        };
+        self.core.display.publish(&display);
+        Ok(self.core.display.read(after_revision))
     }
 
     fn subscribe_wake(

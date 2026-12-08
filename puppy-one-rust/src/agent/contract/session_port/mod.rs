@@ -11,6 +11,7 @@ mod capabilities;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 mod controls;
+mod display_feed;
 mod feed;
 mod interaction;
 mod port;
@@ -41,10 +42,14 @@ pub use controls::{
     SessionBindingMode, SessionClosePolicy, SessionControlChoice, SessionControlKind,
     SessionControlSpec, SessionRouteSelection, SlashCommandSpec,
 };
+pub use display_feed::{
+    DisplayRead, FollowedDisplay, KEPT_DISPLAY_PATCHES, RunSessions, SnapshotDisplayFeed,
+};
 pub use feed::SnapshotRunFeed;
 pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
 pub use port::{
-    AgentSessionPort, CommandReply, DraftOverride, SessionBackendSnapshot, apply_run_event, project_durable_runs,
+    AgentSessionPort, CommandReply, DraftOverride, SessionStatus, apply_run_event,
+    project_durable_runs,
 };
 pub use session_state::{
     AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause,

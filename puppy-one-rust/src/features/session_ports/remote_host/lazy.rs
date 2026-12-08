@@ -2,8 +2,9 @@
 //! before the computer answers, reaching it through the shared host pool.
 use super::port::RemoteAgentSessionPort;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DurableRun, MachineCapabilities, RunEvent, SessionControlAction,
-    SessionPortError, SessionPortErrorCode, SessionSummary, SubmitTurn,
+    AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSessions,
+    SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
+    SubmitTurn,
 };
 use crate::workspace::hosts::remote::{Hosts, runtime};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,8 @@ pub struct LazyRemoteAgentSessionPort {
     folder_id: String,
     device_name: String,
     cached: Mutex<Option<Arc<RemoteAgentSessionPort>>>,
+    /// The chat's sessions, kept across reconnects.
+    sessions: RunSessions,
 }
 
 impl LazyRemoteAgentSessionPort {
@@ -29,6 +32,7 @@ impl LazyRemoteAgentSessionPort {
             folder_id,
             device_name,
             cached: Mutex::new(None),
+            sessions: RunSessions::new(None),
         }
     }
 
@@ -141,7 +145,9 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        self.with_port(|p| p.submit(turn))
+        let run = self.with_port(|p| p.submit(turn))?;
+        self.sessions.track(&run);
+        Ok(run)
     }
 
     fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -157,6 +163,20 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
-        self.with_port(|p| p.control(run_id, action))
+        let run = self.with_port(|p| p.control(run_id, action))?;
+        self.sessions.track(&run);
+        Ok(run)
+    }
+
+    fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        self.sessions.status(session_id)
+    }
+
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        self.sessions.read_display(self, session_id, after_revision)
     }
 }

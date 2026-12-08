@@ -4,6 +4,7 @@ use super::capabilities::MachineCapabilities;
 use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
 use super::interaction::SessionDiagnostic;
 use super::session_state::AgentControllerState;
+use super::display_feed::DisplayRead;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
     RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome, SessionControlAction,
@@ -15,22 +16,22 @@ use crate::agent::contract::dto::{AgentProjection, PromptMention};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Optional rich live snapshot supplied by production Channel 1 drivers
-/// (`CloudHostedSessionPort`, `CloudByoSessionPort`, `LocalHostSessionPort`).
+/// The session as its machine reports it, beside its display: which session
+/// and runtime it is, whether a turn is going out, running, stopping or
+/// waiting for the person, the machine's own controls and commands, team
+/// ownership, the compute's wake state and what went wrong.
 ///
-/// Backends that only implement the 7 core [`AgentSessionPort`] methods return
-/// `None` from [`AgentSessionPort::live_snapshot`], in which case
-/// `UnifiedSessionController` projects everything automatically from
-/// [`DurableRun`]s via [`project_durable_runs`].
+/// The conversation itself is not here: it comes only through the display
+/// feed ([`AgentSessionPort::read_display`]).
 #[derive(Clone, Debug, Default)]
-pub struct SessionBackendSnapshot {
+pub struct SessionStatus {
     pub session_id: Option<String>,
     pub title_hint: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_label: Option<String>,
     pub runtime_icon_key: Option<String>,
     pub binding_mode: SessionBindingMode,
-    pub projection: AgentProjection,
+    /// The session has no turn yet.
     pub runs_empty: bool,
     pub loading: bool,
     pub submitting: bool,
@@ -56,8 +57,8 @@ pub struct SessionBackendSnapshot {
     pub waiting_question: bool,
     /// The whole session state, when the machine's Agent engine reports it
     /// (runtimes and their readiness, the session's controls, staged
-    /// references, display recovery). The chat then renders from it instead
-    /// of the fields above.
+    /// references, display recovery). Its display is not read: the chat's
+    /// display is the feed's.
     pub engine: Option<Box<AgentControllerState>>,
     /// Preview URLs of the draft's staged references, by reference id.
     pub reference_previews: Vec<(String, String)>,
@@ -68,7 +69,7 @@ pub type CommandReply =
     Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
 
 /// A draft written by the machine rather than the person (see
-/// [`SessionBackendSnapshot::draft_override`]).
+/// [`SessionStatus::draft_override`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DraftOverride {
     /// Grows with every draft the machine writes.
@@ -107,14 +108,24 @@ pub trait AgentSessionPort: Send + Sync {
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError>;
 
-    /// Optional rich live snapshot for reactive production drivers (Cloud Hub,
-    /// Cloud Personal BYO, Local AgentHost). Simple ports return `None`.
-    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
-        None
-    }
+    /// The session's status. `session_id` names the session for a machine
+    /// that serves several through one port; a port bound to one chat
+    /// answers for its own. Answers at once from what the port holds.
+    fn status(&self, session_id: Option<&str>) -> SessionStatus;
 
-    /// Optional push-based wake subscription for reactive production drivers.
-    /// Returns an unsubscribe closure called on drop.
+    /// The session's display after `after_revision` (see [`DisplayRead`]),
+    /// the one way the conversation reaches the chat. A port that wakes its
+    /// subscribers ([`Self::subscribe_wake`]) answers at once; any other may
+    /// wait a while for changes and is read on a worker thread.
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError>;
+
+    /// Calls `wake` whenever the session's status or display changes, for a
+    /// port that knows when they do; returns the unsubscribe. `None`: the
+    /// client follows the display by reading it.
     fn subscribe_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
         None
     }
@@ -341,7 +352,7 @@ pub fn project_durable_runs(
             "role": "user",
             "text": run.prompt,
             "streaming": false,
-            "deliveryStatus": "delivered",
+            "deliveryStatus": "accepted",
             "sequence": base_seq,
             "updatedSequence": base_seq,
         });

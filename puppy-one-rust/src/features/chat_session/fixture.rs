@@ -833,8 +833,9 @@ impl UnifiedChatConversation {
         cx: &mut Context<Self>,
     ) -> Self {
         use crate::agent::contract::session_port::{
-            AgentSessionPort, DurableRun, DurableRunState, MachineCapabilities, RunEvent,
-            SessionControlAction, SessionPortError, SessionSummary, SessionVisibility, SubmitTurn,
+            AgentSessionPort, DisplayRead, DurableRun, DurableRunState, MachineCapabilities,
+            RunEvent, RunSessions, SessionControlAction, SessionPortError, SessionStatus,
+            SessionSummary, SessionVisibility, SubmitTurn,
         };
         use crate::features::chat_session::{
             ChatMessageOrigin, ChatSyncState, UnifiedSessionController,
@@ -843,7 +844,9 @@ impl UnifiedChatConversation {
         use std::collections::HashMap;
         use std::sync::Arc;
 
-        struct ChatSyncLabPort;
+        struct ChatSyncLabPort {
+            sessions: RunSessions,
+        }
         impl AgentSessionPort for ChatSyncLabPort {
             fn capabilities(&self) -> MachineCapabilities {
                 MachineCapabilities::cloud_hosted()
@@ -891,11 +894,23 @@ impl UnifiedChatConversation {
             ) -> Result<DurableRun, SessionPortError> {
                 Err(SessionPortError::unsupported("lab fixture"))
             }
+            fn status(&self, session_id: Option<&str>) -> SessionStatus {
+                self.sessions.status(session_id)
+            }
+            fn read_display(
+                &self,
+                session_id: Option<&str>,
+                after_revision: u64,
+            ) -> Result<DisplayRead, SessionPortError> {
+                self.sessions.read_display(self, session_id, after_revision)
+            }
         }
 
         let (wake, rx) = po_contracts::wake::Wake::channel();
         let controller = UnifiedSessionController::new(
-            Arc::new(ChatSyncLabPort),
+            Arc::new(ChatSyncLabPort {
+                sessions: RunSessions::new(Some("user-alex".into())),
+            }),
             Some("sess-slack-1".into()),
             Some("user-alex".into()),
             wake,

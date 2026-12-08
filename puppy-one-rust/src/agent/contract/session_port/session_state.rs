@@ -4,7 +4,7 @@
 //! ([`AgentProjection`]).
 //!
 //! A machine whose Agent engine reports this state hands it over in
-//! [`super::SessionBackendSnapshot::engine`]; the chat renders every session
+//! [`super::SessionStatus::engine`]; the chat renders every session
 //! from it.
 use crate::agent::contract::dto::{
     AgentProjection, Capability, DraftReference, ErrorParams, OperationFailure, PromptMention,

@@ -246,6 +246,39 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     ]
 }
 
+/// One turn as the chat shows it: its prompt, its answer and how it stands
+/// (`running`, `completed`, `interrupted`, `failed`).
+#[derive(Debug)]
+struct ShownTurn {
+    prompt: String,
+    answer: String,
+    status: String,
+}
+
+fn shown_turns(ctrl: &UnifiedSessionController) -> Vec<ShownTurn> {
+    let display = ctrl.projection();
+    display
+        .turns
+        .iter()
+        .map(|turn| {
+            let text = |role: &str| {
+                display
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == role && m.turn_id.as_deref() == Some(turn.id.as_str()))
+                    .map(|m| m.text.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            };
+            ShownTurn {
+                prompt: text("user"),
+                answer: text("assistant"),
+                status: turn.status.clone(),
+            }
+        })
+        .collect()
+}
+
 fn wait_for_settled(ctrl: &UnifiedSessionController) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -253,14 +286,20 @@ fn wait_for_settled(ctrl: &UnifiedSessionController) {
         if let Some(err) = &snap.error {
             panic!("UnifiedSessionController errored: {err:?}");
         }
-        if !snap.submitting && snap.runs.last().is_some_and(|r| r.state.is_terminal()) {
+        if !snap.submitting
+            && !snap.running()
+            && shown_turns(ctrl)
+                .last()
+                .is_some_and(|turn| turn.status != "running")
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(15));
     }
     panic!(
-        "UnifiedSessionController did not settle in time: {:?}",
-        ctrl.snapshot()
+        "UnifiedSessionController did not settle in time: {:?} {:?}",
+        ctrl.snapshot(),
+        shown_turns(ctrl)
     );
 }
 
@@ -300,14 +339,13 @@ fn unified_controller_parity_across_local_remote_russh_and_cloud() {
         assert!(!req_id.is_empty());
         wait_for_settled(&ctrl);
 
-        let snap = ctrl.snapshot();
-        assert_eq!(snap.runs.len(), 1, "{label}: 1 durable run");
-        assert_eq!(snap.runs[0].state, DurableRunState::Succeeded, "{label}");
+        let turns = shown_turns(&ctrl);
+        assert_eq!(turns.len(), 1, "{label}: one turn shown");
+        assert_eq!(turns[0].status, "completed", "{label}");
         assert!(
-            snap.runs[0].assistant_text.contains("Check layout")
-                && snap.runs[0].assistant_text.contains("imgs=1"),
+            turns[0].answer.contains("Check layout") && turns[0].answer.contains("imgs=1"),
             "{label}: reply echoed prompt & image count: {:?}",
-            snap.runs[0].assistant_text
+            turns[0].answer
         );
         let projection = ctrl.projection();
         assert!(
@@ -561,17 +599,17 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         // MUST observe "Chunk1 " WHILE the run is still Running (proving true streaming)!
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let snap = ctrl.snapshot();
-            if let Some(run) = snap.runs.last()
-                && run.assistant_text == "Chunk1 "
-                && run.state == DurableRunState::Running
+            let turns = shown_turns(&ctrl);
+            if let Some(turn) = turns.last()
+                && turn.answer == "Chunk1 "
+                && turn.status == "running"
             {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "{label}: timed out waiting for mid-stream Chunk1: {:?}",
-                snap.runs
+                "{label}: timed out waiting for mid-stream Chunk1: {turns:?} {:?}",
+                ctrl.snapshot()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -583,9 +621,9 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
             cvar.notify_all();
         }
         wait_for_settled(&ctrl);
-        let final_run = ctrl.snapshot().runs.pop().unwrap();
-        assert_eq!(final_run.assistant_text, "Chunk1 Chunk2", "{label}");
-        assert_eq!(final_run.state, DurableRunState::Succeeded, "{label}");
+        let last = shown_turns(&ctrl).pop().unwrap();
+        assert_eq!(last.answer, "Chunk1 Chunk2", "{label}");
+        assert_eq!(last.status, "completed", "{label}");
 
         // Second turn interrupted mid-stream via `ctrl.stop()`.
         ctrl.submit(vec![InputPart::Text {
@@ -594,11 +632,9 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         .expect("submit interruptible");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let snap = ctrl.snapshot();
-            if snap
-                .runs
+            if shown_turns(&ctrl)
                 .last()
-                .is_some_and(|r| r.prompt.contains("cancel-now") && r.assistant_text == "Running...")
+                .is_some_and(|t| t.prompt.contains("cancel-now") && t.answer == "Running...")
             {
                 break;
             }
@@ -607,8 +643,8 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         }
         ctrl.stop();
         wait_for_settled(&ctrl);
-        let stopped = ctrl.snapshot().runs.pop().unwrap();
-        assert_eq!(stopped.state, DurableRunState::Stopped, "{label}");
+        let stopped = shown_turns(&ctrl).pop().unwrap();
+        assert_eq!(stopped.status, "interrupted", "{label}");
     }
     drop(hosts);
 }
@@ -618,7 +654,8 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     cx: &mut TestAppContext,
 ) {
     use crate::agent::contract::session_port::{
-        DurableRun, RunEvent, SessionControlAction, SessionSummary, SessionVisibility, SubmitTurn,
+        DisplayRead, DurableRun, RunEvent, RunSessions, SessionControlAction, SessionStatus,
+        SessionSummary, SessionVisibility, SubmitTurn,
     };
     use crate::features::agent_bench::{AgentBench, AgentBenchEvent, RetainedItem};
     use gpui::AppContext as _;
@@ -630,6 +667,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         approved_calls: Mutex<Vec<(String, bool)>>,
         taken_over: AtomicBool,
         submitted_visibility: Mutex<Option<SessionVisibility>>,
+        sessions: RunSessions,
     }
 
     impl AgentSessionPort for CollaborativeCloudPort {
@@ -669,6 +707,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
                 ..Default::default()
             };
             self.runs.lock().unwrap().push(run.clone());
+            self.sessions.track(&run);
             Ok(run)
         }
         fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -691,19 +730,20 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
                     run.sequence += 1;
                     run.tools[0].state = "completed".into();
                     run.assistant_text.push_str(" — done");
+                    self.sessions.track(run);
                     Ok(run.clone())
                 }
                 SessionControlAction::Takeover => {
                     self.taken_over.store(true, Ordering::SeqCst);
-                    Ok(DurableRun {
-                        id: "run-teammate".into(),
-                        session_id: run_id.to_owned(),
-                        sender_id: Some("user-me".into()),
-                        sender_name: Some("Me".into()),
-                        visibility: SessionVisibility::Project,
-                        state: DurableRunState::Succeeded,
-                        ..Default::default()
-                    })
+                    // The session is mine from now on.
+                    let mut runs = self.runs.lock().unwrap();
+                    for run in runs.iter_mut() {
+                        run.sender_id = Some("user-me".into());
+                        run.sender_name = Some("Me".into());
+                        run.sequence += 1;
+                        self.sessions.track(run);
+                    }
+                    Ok(runs.last().cloned().unwrap_or_default())
                 }
                 SessionControlAction::SetVisibility { visibility } => Ok(DurableRun {
                     session_id: run_id.to_owned(),
@@ -712,6 +752,16 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
                 }),
                 _ => Err(SessionPortError::unsupported("unsupported")),
             }
+        }
+        fn status(&self, session_id: Option<&str>) -> SessionStatus {
+            self.sessions.status(session_id)
+        }
+        fn read_display(
+            &self,
+            session_id: Option<&str>,
+            after_revision: u64,
+        ) -> Result<DisplayRead, SessionPortError> {
+            self.sessions.read_display(self, session_id, after_revision)
         }
     }
 
@@ -726,6 +776,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         approved_calls: Mutex::new(Vec::new()),
         taken_over: AtomicBool::new(false),
         submitted_visibility: Mutex::new(None),
+        sessions: RunSessions::new(Some("user-me".into())),
     });
     let (wake, rx) = Wake::channel();
     let ctrl = UnifiedSessionController::new(port.clone(), None, Some("user-me".into()), wake);
@@ -777,7 +828,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         port.approved_calls.lock().unwrap().as_slice(),
         &[("call-1".to_owned(), true)]
     );
-    assert!(ctrl.snapshot().runs[0].assistant_text.ends_with("done"));
+    assert!(shown_turns(&ctrl)[0].answer.ends_with("done"));
 
     // Dynamic Channel 2 media upgrade after cold mount.
     let ws = crate::workspace::Workspace::open_with(&root, false).expect("open local workspace");
@@ -845,6 +896,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         approved_calls: Mutex::new(Vec::new()),
         taken_over: AtomicBool::new(false),
         submitted_visibility: Mutex::new(None),
+        sessions: RunSessions::new(Some("user-me".into())),
     });
     let (wake2, rx2) = Wake::channel();
     let ctrl2 = UnifiedSessionController::new(
@@ -853,7 +905,6 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         Some("user-me".into()),
         wake2,
     );
-    ctrl2.hydrate();
     wait_for_settled(&ctrl2);
     assert!(ctrl2.snapshot().is_teammate_readonly());
     let (_conv2, vcx2) = cx.add_window_view(|window, cx| {

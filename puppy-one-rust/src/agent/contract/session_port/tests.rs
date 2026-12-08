@@ -827,3 +827,148 @@ fn submit_turn_rejects_team_visibility_on_local_and_accepts_on_cloud() {
     assert_eq!(err.code, SessionPortErrorCode::Unsupported);
     assert!(shared_turn.validate_for(&cloud_caps).is_ok());
 }
+
+/// A small deterministic random source for the display-feed checks.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One random change to a session's runs: a new turn, more text, a tool
+/// starting or finishing, a question, the turn ending.
+fn change_runs(runs: &mut Vec<DurableRun>, rng: &mut Lcg) {
+    let active = runs.last().is_some_and(|r| r.state.is_active());
+    match (active, rng.below(6)) {
+        (false, _) | (true, 0) if !active || runs.is_empty() => {
+            let n = runs.len() + 1;
+            runs.push(DurableRun {
+                id: format!("run-{n}"),
+                session_id: "sess".into(),
+                prompt: format!("prompt {n}"),
+                state: DurableRunState::Running,
+                sequence: 1,
+                ..Default::default()
+            });
+        }
+        (true, 1) => {
+            let run = runs.last_mut().unwrap();
+            let n = run.tools.len() + 1;
+            run.tools.push(DurableToolCall {
+                call_id: format!("{}-call-{n}", run.id),
+                name: "bash".into(),
+                input: json!({ "command": format!("ls {n}") }),
+                // A tool waiting for the person shows as an approval.
+                state: if rng.below(4) == 0 { "waiting" } else { "running" }.into(),
+                ..Default::default()
+            });
+        }
+        (true, 2) => {
+            if let Some(tool) = runs.last_mut().unwrap().tools.last_mut() {
+                tool.state = "completed".into();
+                tool.output_text = "done".repeat(rng.below(80) as usize);
+            }
+        }
+        (true, 3) => {
+            let run = runs.last_mut().unwrap();
+            run.state = [
+                DurableRunState::Succeeded,
+                DurableRunState::Stopped,
+                DurableRunState::Failed,
+            ][rng.below(3) as usize];
+        }
+        _ => {
+            let run = runs.last_mut().unwrap();
+            let words = rng.below(40) as usize + 1;
+            run.assistant_text.push_str(&"word ".repeat(words));
+        }
+    }
+    if let Some(run) = runs.last_mut() {
+        run.sequence += 1;
+    }
+}
+
+/// Differential check of the display feed: a display built whole after
+/// every random change, and readers that catch up at random moments (some
+/// rarely enough to fall behind what the feed keeps), must all end with
+/// exactly that display.
+#[test]
+fn readers_of_a_display_feed_always_fold_to_the_machines_display() {
+    for seed in 1..=8u64 {
+        let mut rng = Lcg(seed);
+        let feed = SnapshotDisplayFeed::default();
+        let mut runs = Vec::new();
+        let mut readers = vec![FollowedDisplay::default(); 4];
+        // How often each reader catches up: every change, now and then,
+        // rarely, and more rarely than the feed keeps patches.
+        let pace = [1, 5, 40, KEPT_DISPLAY_PATCHES as u64 * 2];
+        let steps = 280 + rng.below(240);
+        for step in 0..steps {
+            change_runs(&mut runs, &mut rng);
+            feed.publish(&project_durable_runs(&runs, None));
+            for (reader, every) in readers.iter_mut().zip(pace) {
+                if step % every == 0 || rng.below(every * 3) == 0 {
+                    reader.apply(feed.read(reader.revision));
+                    assert_eq!(
+                        reader.display,
+                        feed.current(),
+                        "seed {seed}, step {step}: a reader that caught up holds the display"
+                    );
+                }
+            }
+        }
+        for reader in &mut readers {
+            reader.apply(feed.read(reader.revision));
+            assert_eq!(reader.display, feed.current(), "seed {seed}: final display");
+            assert_eq!(reader.revision, feed.revision());
+            assert!(matches!(feed.read(reader.revision), DisplayRead::Unchanged));
+        }
+        assert_eq!(
+            feed.current(),
+            project_durable_runs(&runs, None),
+            "seed {seed}: the feed holds the last display published"
+        );
+    }
+}
+
+#[test]
+fn a_display_feed_counts_only_real_changes_and_resets_lost_readers() {
+    let feed = SnapshotDisplayFeed::default();
+    let run = DurableRun {
+        id: "run-1".into(),
+        session_id: "sess".into(),
+        prompt: "hello".into(),
+        state: DurableRunState::Succeeded,
+        assistant_text: "hi".into(),
+        sequence: 2,
+        ..Default::default()
+    };
+    let display = project_durable_runs(std::slice::from_ref(&run), None);
+    assert!(feed.publish(&display));
+    assert!(
+        !feed.publish(&project_durable_runs(&[run], None)),
+        "the same display again is no change"
+    );
+    assert_eq!(feed.revision(), 1);
+    assert!(matches!(feed.read(1), DisplayRead::Unchanged));
+    assert!(matches!(feed.read(0), DisplayRead::Patches { revision: 1, .. }));
+    // A reader ahead of the feed (another feed's revision) starts over.
+    let mut lost = FollowedDisplay {
+        revision: 9,
+        ..Default::default()
+    };
+    assert!(matches!(feed.read(lost.revision), DisplayRead::Reset { revision: 1, .. }));
+    lost.apply(feed.read(lost.revision));
+    assert_eq!(lost.display, display);
+}
+

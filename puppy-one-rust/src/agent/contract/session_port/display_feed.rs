@@ -1,0 +1,346 @@
+//! The session's display as one feed: the only way a conversation reaches
+//! the chat, whichever machine runs it.
+//!
+//! A machine keeps its session's display ([`AgentProjection`]) and hands it
+//! out by revision: the changes since the reader's revision as display
+//! patches, or the whole display when the reader is further behind than the
+//! machine remembers. The reader ([`FollowedDisplay`]) folds what it reads
+//! into its copy. Display patches carry everything the chat shows (messages,
+//! tools, reasoning, plans, questions, approvals, usage), so nothing is lost
+//! on the way.
+//!
+//! - [`SnapshotDisplayFeed`]: for a machine that builds whole displays; it
+//!   diffs each new display against the last and keeps the patches.
+//! - [`RunSessions`]: for a machine that reports runs rather than a display
+//!   (another computer's session server, the memory port); it follows each
+//!   session's runs by sequence and builds their display
+//!   ([`project_durable_runs`]).
+use super::port::{AgentSessionPort, SessionStatus, apply_run_event, project_durable_runs};
+use super::types::{DurableRun, DurableRunState, SessionPortError, SessionVisibility};
+use super::wake::TeamSessionMeta;
+use crate::agent::contract::display_state::create_agent_display_patch;
+use crate::agent::contract::dto::{AgentProjection, DisplayPatch};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+/// How many patches a feed keeps for readers that fell behind; a reader
+/// further behind gets the whole display.
+pub const KEPT_DISPLAY_PATCHES: usize = 256;
+
+/// What reading a session's display after a revision returned.
+#[derive(Clone, Debug)]
+pub enum DisplayRead {
+    /// Nothing changed after the reader's revision.
+    Unchanged,
+    /// Every change after the reader's revision, oldest first; `revision` is
+    /// the display's revision after the last of them.
+    Patches {
+        revision: u64,
+        patches: Vec<DisplayPatch>,
+    },
+    /// The whole display at `revision`: the reader read for the first time,
+    /// lost its place, or is further behind than the machine remembers.
+    Reset {
+        revision: u64,
+        display: AgentProjection,
+    },
+}
+
+/// A reader's copy of a session's display and the revision it reflects.
+#[derive(Clone, Debug, Default)]
+pub struct FollowedDisplay {
+    pub revision: u64,
+    pub display: AgentProjection,
+}
+
+impl FollowedDisplay {
+    /// Folds `read` into the copy; `false` when nothing changed. A patch
+    /// that does not apply drops the copy, so the next read is the whole
+    /// display.
+    pub fn apply(&mut self, read: DisplayRead) -> bool {
+        match read {
+            DisplayRead::Unchanged => false,
+            DisplayRead::Reset { revision, display } => {
+                self.revision = revision;
+                self.display = display;
+                true
+            }
+            DisplayRead::Patches { revision, patches } => {
+                let mut display = self.display.clone();
+                for patch in &patches {
+                    match display.apply(patch) {
+                        Ok(next) => display = next,
+                        Err(_) => {
+                            *self = Self::default();
+                            return true;
+                        }
+                    }
+                }
+                self.revision = revision;
+                self.display = display;
+                true
+            }
+        }
+    }
+}
+
+/// The display of a machine that builds it whole: each display published
+/// becomes one patch against the one before.
+#[derive(Default)]
+pub struct SnapshotDisplayFeed {
+    state: Mutex<FeedState>,
+}
+
+#[derive(Default)]
+struct FeedState {
+    revision: u64,
+    current: AgentProjection,
+    /// The last patches; the last one leads to `revision`.
+    kept: VecDeque<DisplayPatch>,
+}
+
+impl SnapshotDisplayFeed {
+    /// Makes `next` the display; `false` when it equals the current one.
+    pub fn publish(&self, next: &AgentProjection) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let patch = create_agent_display_patch(state.current.display(), next.display());
+        let empty = |key: &str| {
+            patch
+                .get(key)
+                .and_then(serde_json::Value::as_object)
+                .is_none_or(|map| map.is_empty())
+        };
+        if empty("values") && empty("collections") {
+            return false;
+        }
+        state.kept.push_back(DisplayPatch::from_validated_value(patch));
+        if state.kept.len() > KEPT_DISPLAY_PATCHES {
+            state.kept.pop_front();
+        }
+        state.revision += 1;
+        state.current = next.clone();
+        true
+    }
+
+    /// The changes after `after_revision`.
+    pub fn read(&self, after_revision: u64) -> DisplayRead {
+        let state = self.state.lock().unwrap();
+        if after_revision == state.revision {
+            return DisplayRead::Unchanged;
+        }
+        let oldest = state.revision - state.kept.len() as u64;
+        if after_revision > state.revision || after_revision < oldest {
+            return DisplayRead::Reset {
+                revision: state.revision,
+                display: state.current.clone(),
+            };
+        }
+        DisplayRead::Patches {
+            revision: state.revision,
+            patches: state
+                .kept
+                .iter()
+                .skip((after_revision - oldest) as usize)
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The current display.
+    pub fn current(&self) -> AgentProjection {
+        self.state.lock().unwrap().current.clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.state.lock().unwrap().revision
+    }
+}
+
+/// Sessions of a machine that reports runs rather than a display: each
+/// session's runs, followed by sequence, and the display built from them.
+pub struct RunSessions {
+    /// The person reading, so their own messages show as theirs.
+    current_user: Option<String>,
+    sessions: Mutex<HashMap<String, RunSession>>,
+}
+
+#[derive(Default)]
+struct RunSession {
+    runs: Vec<DurableRun>,
+    /// The machine's list of the session's runs was read.
+    listed: bool,
+    feed: Arc<SnapshotDisplayFeed>,
+}
+
+impl RunSession {
+    fn upsert(&mut self, run: &DurableRun) {
+        match self.runs.iter_mut().find(|r| r.id == run.id) {
+            Some(known) if run.sequence >= known.sequence || run.state.is_terminal() => {
+                *known = run.clone()
+            }
+            Some(_) => {}
+            None => self.runs.push(run.clone()),
+        }
+    }
+
+    /// The run whose events are still coming.
+    fn followed(&self) -> Option<(String, u64)> {
+        self.runs
+            .iter()
+            .rev()
+            .find(|r| r.state.is_active() && r.state != DurableRunState::WaitingApproval)
+            .map(|r| (r.id.clone(), r.sequence))
+    }
+}
+
+impl RunSessions {
+    pub fn new(current_user: Option<String>) -> Self {
+        Self {
+            current_user,
+            sessions: Mutex::default(),
+        }
+    }
+
+    fn publish(&self, session: &RunSession) {
+        session.feed.publish(&project_durable_runs(
+            &session.runs,
+            self.current_user.as_deref(),
+        ));
+    }
+
+    /// A run the machine answered with (sent, looked up, controlled): it
+    /// joins its session, or replaces its older copy there.
+    pub fn track(&self, run: &DurableRun) {
+        if run.id.is_empty() || run.session_id.is_empty() {
+            return;
+        }
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(run.session_id.clone()).or_default();
+        session.upsert(run);
+        self.publish(session);
+    }
+
+    /// The runs of `session_id` as followed so far.
+    pub fn runs(&self, session_id: &str) -> Vec<DurableRun> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|s| s.runs.clone())
+            .unwrap_or_default()
+    }
+
+    /// Reads what changed in `session_id` from `port` (its runs the first
+    /// time, then the events of the run still going; that read may wait
+    /// for them) and answers the display's changes after `after_revision`.
+    /// A reader behind the display gets what it missed without waiting.
+    pub fn read_display(
+        &self,
+        port: &dyn AgentSessionPort,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
+            return Ok(DisplayRead::Unchanged);
+        };
+        let listed = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|s| s.listed);
+        if !listed {
+            let runs = port.get_runs(session_id)?;
+            let mut sessions = self.sessions.lock().unwrap();
+            let session = sessions.entry(session_id.to_owned()).or_default();
+            session.listed = true;
+            for run in &runs {
+                session.upsert(run);
+            }
+            self.publish(session);
+        }
+        // What the reader has not seen yet goes out at once; only a reader
+        // that is up to date waits for the running turn's next events.
+        let (behind, followed) = {
+            let sessions = self.sessions.lock().unwrap();
+            let session = sessions.get(session_id);
+            (
+                session.is_some_and(|s| s.feed.revision() != after_revision),
+                session.and_then(RunSession::followed),
+            )
+        };
+        if !behind && let Some((run_id, after_seq)) = followed {
+            let events = port.poll_events(&run_id, after_seq)?;
+            let mut sessions = self.sessions.lock().unwrap();
+            if let Some(session) = sessions.get_mut(session_id) {
+                if let Some(run) = session.runs.iter_mut().find(|r| r.id == run_id) {
+                    for event in &events {
+                        apply_run_event(run, event);
+                    }
+                }
+                self.publish(session);
+            }
+        }
+        let sessions = self.sessions.lock().unwrap();
+        Ok(sessions
+            .get(session_id)
+            .map(|s| s.feed.read(after_revision))
+            .unwrap_or(DisplayRead::Unchanged))
+    }
+
+    /// The status of `session_id` as its runs tell it.
+    pub fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
+            return SessionStatus {
+                runs_empty: true,
+                can_release: true,
+                ..SessionStatus::default()
+            };
+        };
+        let sessions = self.sessions.lock().unwrap();
+        let runs = sessions
+            .get(session_id)
+            .map(|s| s.runs.as_slice())
+            .unwrap_or_default();
+        let last = runs.last();
+        let first = runs.first();
+        let active = last.is_some_and(|r| r.state.is_active());
+        SessionStatus {
+            session_id: Some(session_id.to_owned()),
+            // A session is named by its first prompt.
+            title_hint: first
+                .map(|r| r.prompt.chars().take(80).collect::<String>())
+                .filter(|title| !title.trim().is_empty()),
+            runs_empty: runs.is_empty(),
+            running: active,
+            stopping: active && last.is_some_and(|r| r.stop_requested),
+            waiting_approval: last.is_some_and(|r| r.state == DurableRunState::WaitingApproval),
+            waiting_question: active && last.is_some_and(|r| !r.questions.is_empty()),
+            can_release: true,
+            exceptional_state: last
+                .filter(|r| {
+                    matches!(
+                        r.state,
+                        DurableRunState::Failed
+                            | DurableRunState::Conflict
+                            | DurableRunState::OutcomeUnknown
+                    )
+                })
+                .map(|r| r.state.as_str().to_owned()),
+            exceptional_code: last
+                .filter(|r| !r.state.is_active())
+                .and_then(|r| r.error_code.clone()),
+            team: TeamSessionMeta {
+                visibility: if runs.iter().any(|r| r.visibility == SessionVisibility::Project) {
+                    SessionVisibility::Project
+                } else {
+                    SessionVisibility::Private
+                },
+                owner_user_id: first.and_then(|r| r.sender_id.clone()),
+                owner_name: first.and_then(|r| r.sender_name.clone()),
+                ..TeamSessionMeta::default()
+            },
+            ..SessionStatus::default()
+        }
+    }
+}

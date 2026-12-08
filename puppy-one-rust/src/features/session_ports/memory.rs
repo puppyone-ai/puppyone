@@ -5,9 +5,9 @@
 //! port against, and the backend chat tests drive.
 #![allow(dead_code)]
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DurableRun, DurableRunState, DurableToolCall, InlineAttachment, InputPart,
-    MachineCapabilities, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
-    SessionPortError, SessionSummary, SubmitTurn,
+    AgentSessionPort, DisplayRead, DurableRun, DurableRunState, DurableToolCall, InlineAttachment,
+    InputPart, MachineCapabilities, RunArtifact, RunEvent, RunEventKind, RunSessions,
+    SessionControlAction, SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -270,6 +270,8 @@ pub struct MemorySessionPort {
     backend: Arc<dyn MemoryBackend>,
     store: Arc<Mutex<MemoryStore>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
+    /// The sessions' displays, built from their runs.
+    sessions: RunSessions,
 }
 
 impl MemorySessionPort {
@@ -279,6 +281,7 @@ impl MemorySessionPort {
             backend,
             store: Arc::new(Mutex::default()),
             signal: Arc::new((Mutex::new(0), Condvar::new())),
+            sessions: RunSessions::new(None),
         }
     }
 
@@ -384,12 +387,16 @@ impl AgentSessionPort for MemorySessionPort {
             sink.fail(err);
         }
 
-        let store = self.store.lock().unwrap();
-        Ok(store
+        let run = self
+            .store
+            .lock()
+            .unwrap()
             .runs_by_id
             .get(&run_id)
             .cloned()
-            .expect("local run present after start_turn"))
+            .expect("local run present after start_turn");
+        self.sessions.track(&run);
+        Ok(run)
     }
 
     fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -465,6 +472,7 @@ impl AgentSessionPort for MemorySessionPort {
                     store.runs_by_id.get(run_id).cloned().unwrap()
                 };
                 notify_signal(&self.signal);
+                self.sessions.track(&run);
                 Ok(run)
             }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
@@ -481,6 +489,18 @@ impl AgentSessionPort for MemorySessionPort {
                     .ok_or_else(|| SessionPortError::not_found("Run not found."))
             }
         }
+    }
+
+    fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        self.sessions.status(session_id)
+    }
+
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        self.sessions.read_display(self, session_id, after_revision)
     }
 }
 

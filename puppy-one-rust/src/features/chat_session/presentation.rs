@@ -10,7 +10,7 @@ use crate::agent::contract::dto::{
     AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
     RuntimeReadiness, SessionMetadata,
 };
-use crate::agent::contract::session_port::{ComputeWakeState, DurableRunState};
+use crate::agent::contract::session_port::ComputeWakeState;
 use crate::features::chat_session::AgentChatViewModel;
 use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, ReplicaStatus};
 use crate::localization::t;
@@ -125,7 +125,7 @@ pub(crate) fn controller_state_from_snapshot(
         references: snapshot.references.clone(),
         pending_prompt: snapshot.pending_prompt.clone(),
         submitting: snapshot.submitting,
-        stopping: snapshot.stopping || snapshot.runs.last().is_some_and(|r| r.stop_requested),
+        stopping: snapshot.stopping,
         ..Default::default()
     }
 }
@@ -203,16 +203,7 @@ pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElemen
         TaskBarStatus::WaitingApproval
     } else if snapshot.running() || snapshot.submitting {
         TaskBarStatus::Running
-    } else if snapshot.exceptional_state.is_some()
-        || matches!(
-            snapshot.runs.last().map(|r| r.state),
-            Some(
-                DurableRunState::Failed
-                    | DurableRunState::Conflict
-                    | DurableRunState::OutcomeUnknown
-            )
-        )
-    {
+    } else if snapshot.exceptional_state.is_some() {
         TaskBarStatus::Failed
     } else {
         TaskBarStatus::Done
@@ -255,13 +246,6 @@ pub(super) fn build_presentation(snapshot: &UnifiedSessionState) -> AgentChatTab
         .title_hint
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            snapshot
-                .runs
-                .first()
-                .map(|r| r.prompt.chars().take(80).collect::<String>())
-                .filter(|s| !s.trim().is_empty())
-        })
         .or_else(|| runtime_label.clone())
         .unwrap_or_else(|| t("agent.header.newChat").to_owned());
     let status = if snapshot.error.is_some() || snapshot.diagnostic.is_some() {

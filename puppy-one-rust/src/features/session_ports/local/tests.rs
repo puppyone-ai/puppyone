@@ -42,8 +42,8 @@ fn local_port(host: &crate::agent::host::agent_host::AgentHostHandle) -> Arc<dyn
     let port: Arc<dyn AgentSessionPort> = received.recv().expect("a port");
     // The chat discovers the runtime and prepares a session first.
     let ready = |port: &Arc<dyn AgentSessionPort>| {
-        port.live_snapshot()
-            .and_then(|live| live.engine)
+        port.status(None)
+            .engine
             .is_some_and(|state| {
                 state.initialized
                     && state.phase == AgentControllerPhase::Ready
@@ -62,7 +62,7 @@ fn local_port(host: &crate::agent::host::agent_host::AgentHostHandle) -> Arc<dyn
         SessionCommandOutcome::Accepted(true)
     );
     for _ in 0..400 {
-        let live = port.live_snapshot().and_then(|l| l.engine);
+        let live = port.status(None).engine;
         if live.is_some_and(|s| s.replica_status == ReplicaStatus::Live) {
             break;
         }
@@ -92,8 +92,8 @@ fn drafts_reach_the_engine_and_its_own_drafts_come_back_once() {
     let port = local_port(&host);
     port.sync_draft("Hello there", &[]);
     let engine_draft = || {
-        port.live_snapshot()
-            .and_then(|l| l.engine)
+        port.status(None)
+            .engine
             .map(|s| s.draft)
             .unwrap_or_default()
     };
@@ -105,14 +105,14 @@ fn drafts_reach_the_engine_and_its_own_drafts_come_back_once() {
     }
     assert_eq!(engine_draft(), "Hello there");
     assert!(
-        port.live_snapshot().unwrap().draft_override.is_none(),
+        port.status(None).draft_override.is_none(),
         "the chat's own draft is no override"
     );
     port.command(SessionCommand::AddPathText {
         text: "/tmp/folder".into(),
     })
     .expect("add a path as text");
-    let over = port.live_snapshot().unwrap().draft_override;
+    let over = port.status(None).draft_override;
     assert!(
         over.as_ref()
             .is_some_and(|o| o.text.contains("/tmp/folder")),

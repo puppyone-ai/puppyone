@@ -1,11 +1,13 @@
 //! One turn of the conversation: sending it (with a fresh request id the
 //! machine dedupes on), stopping it, answering its approvals and questions,
 //! retrying and taking it over. Every operation reaches the machine only
-//! through its [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort).
+//! through its [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
+//! what it changed shows through the display the client follows.
 use super::client::UnifiedSessionController;
+use super::state::UnifiedSessionState;
 use crate::agent::contract::session_port::{
-    DurableRunState, InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError,
-    SessionVisibility, SubmitTurn,
+    InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionVisibility,
+    SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
 
@@ -51,16 +53,14 @@ impl UnifiedSessionController {
         let port = self.core.current_port();
         let core = self.core.clone();
         self.dispatch(move || {
-            if let Err(err) = port.retry() {
-                core.patch(|s| s.error = Some(err));
-            } else {
-                core.patch(|s| s.error = None);
-            }
+            let retried = port.retry();
+            core.patch(|s| s.error = retried.err());
+            core.follow();
         });
     }
 
-    /// Validates and submits a multimodal [`SubmitTurn`] with a fresh
-    /// idempotency UUID, then streams cursor-ordered events until settled.
+    /// Sends `parts` as the next turn, with a fresh request id the machine
+    /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let snap = self.snapshot();
@@ -92,62 +92,74 @@ impl UnifiedSessionController {
         });
         port.sync_draft("", &[]);
         let core = self.core.clone();
-        let reactive = port.live_snapshot().is_some();
-        self.dispatch(move || match port.submit(turn) {
-            Ok(run) => {
-                if reactive {
-                    core.patch(|s| s.submitting = false);
-                    return;
+        self.dispatch(move || {
+            let sent = port.submit(turn);
+            core.patch(|s| {
+                s.submitting = false;
+                match sent {
+                    Ok(run) => {
+                        if s.session_id.is_none() && !run.session_id.is_empty() {
+                            s.session_id = Some(run.session_id);
+                        }
+                    }
+                    Err(err) => s.error = Some(err),
                 }
-                let run_id = run.id.clone();
-                let should_poll =
-                    run.state.is_active() && run.state != DurableRunState::WaitingApproval;
-                core.upsert_run(run);
-                core.patch(|s| s.submitting = false);
-                if should_poll {
-                    core.poll_until_settled(port, &run_id);
-                }
-            }
-            Err(err) => {
-                core.patch(|s| {
-                    s.submitting = false;
-                    s.error = Some(err);
-                });
-            }
+            });
+            core.follow();
         });
         Ok(request_id)
     }
 
-    pub fn stop(&self) {
+    /// The run a control is aimed at: the turn running (or the last one)
+    /// in the display, else the session.
+    fn control_target(&self, snap: &UnifiedSessionState) -> String {
+        let display = self.projection();
+        display
+            .running_turn()
+            .map(str::to_owned)
+            .or_else(|| display.turns.last().map(|turn| turn.id.clone()))
+            .or_else(|| snap.session_id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sends `action` for `target`; `busy` marks the client while it goes
+    /// out. The display is read again afterwards.
+    fn send_control(
+        &self,
+        target: String,
+        action: SessionControlAction,
+        busy: Option<fn(&mut UnifiedSessionState, bool)>,
+    ) {
+        if let Some(busy) = busy {
+            self.core.patch(|s| busy(s, true));
+        }
         let port = self.core.current_port();
-        let snap = self.snapshot();
-        let run_id = if snap.has_live_snapshot {
-            if !snap.running() {
-                return;
-            }
-            snap.session_id.unwrap_or_default()
-        } else {
-            let Some(id) = snap
-                .runs
-                .last()
-                .filter(|r| r.state.is_active())
-                .map(|r| r.id.clone())
-            else {
-                return;
-            };
-            id
-        };
-        self.core.patch(|s| s.stopping = true);
         let core = self.core.clone();
-        let reactive = snap.has_live_snapshot;
         self.dispatch(move || {
-            match port.control(&run_id, SessionControlAction::Stop) {
-                Ok(run) if !reactive => core.upsert_run(run),
-                Ok(_) => {}
-                Err(err) => core.patch(|s| s.error = Some(err)),
-            }
-            core.patch(|s| s.stopping = false);
+            let sent = port.control(&target, action);
+            core.patch(|s| {
+                if let Some(busy) = busy {
+                    busy(s, false);
+                }
+                if let Err(err) = sent {
+                    s.error = Some(err);
+                }
+            });
+            core.follow();
         });
+    }
+
+    pub fn stop(&self) {
+        let snap = self.snapshot();
+        if !snap.running() {
+            return;
+        }
+        let target = self.control_target(&snap);
+        self.send_control(
+            target,
+            SessionControlAction::Stop,
+            Some(|s, busy| s.stopping = busy),
+        );
     }
 
     /// Answers the pending approval. `decision` names it (`accept`,
@@ -160,51 +172,21 @@ impl UnifiedSessionController {
         allow: bool,
         decision: Option<String>,
     ) {
-        let port = self.core.current_port();
         let snap = self.snapshot();
         if !snap.capabilities.supports_approvals {
             return;
         }
-        let run_id = if snap.has_live_snapshot {
-            snap.session_id.unwrap_or_default()
-        } else {
-            let Some(id) = snap.runs.last().map(|r| r.id.clone()) else {
-                return;
-            };
-            id
-        };
-        self.core.patch(|s| s.resolving = true);
-        let core = self.core.clone();
-        let reactive = snap.has_live_snapshot;
-        self.dispatch(move || {
-            let res = port.control(
-                &run_id,
-                SessionControlAction::ResolveApproval {
-                    call_id,
-                    decision_id,
-                    allow,
-                    decision,
-                },
-            );
-            match res {
-                Ok(run) if !reactive => {
-                    let should_poll =
-                        run.state.is_active() && run.state != DurableRunState::WaitingApproval;
-                    core.upsert_run(run);
-                    core.patch(|s| s.resolving = false);
-                    if should_poll {
-                        core.poll_until_settled(port, &run_id);
-                    }
-                }
-                Ok(_) => core.patch(|s| s.resolving = false),
-                Err(err) => {
-                    core.patch(|s| {
-                        s.resolving = false;
-                        s.error = Some(err);
-                    });
-                }
-            }
-        });
+        let target = self.control_target(&snap);
+        self.send_control(
+            target,
+            SessionControlAction::ResolveApproval {
+                call_id,
+                decision_id,
+                allow,
+                decision,
+            },
+            Some(|s, busy| s.resolving = busy),
+        );
     }
 
     /// Answers the pending question; `rejected` declines it.
@@ -214,71 +196,35 @@ impl UnifiedSessionController {
         answers: Vec<QuestionAnswerEntry>,
         rejected: bool,
     ) {
-        let port = self.core.current_port();
         let snap = self.snapshot();
         if !snap.capabilities.supports_questions {
             return;
         }
-        let run_id = if snap.has_live_snapshot {
-            snap.session_id.unwrap_or_default()
-        } else {
-            let Some(id) = snap.runs.last().map(|r| r.id.clone()) else {
-                return;
-            };
-            id
-        };
-        let core = self.core.clone();
-        let reactive = snap.has_live_snapshot;
-        self.dispatch(move || {
-            match port.control(
-                &run_id,
-                SessionControlAction::ResolveQuestion {
-                    request_id,
-                    answers,
-                    rejected,
-                },
-            ) {
-                Ok(run) if !reactive => core.upsert_run(run),
-                Ok(_) => {}
-                Err(err) => core.patch(|s| s.error = Some(err)),
-            }
-        });
+        let target = self.control_target(&snap);
+        self.send_control(
+            target,
+            SessionControlAction::ResolveQuestion {
+                request_id,
+                answers,
+                rejected,
+            },
+            None,
+        );
     }
 
+    /// Takes over a teammate's session, on machines where teams share them.
     pub fn takeover(&self) {
-        let port = self.core.current_port();
         let snap = self.snapshot();
-        let Some(sid) = snap
+        let Some(session_id) = snap
             .session_id
             .filter(|_| snap.capabilities.collaboration.takeover)
         else {
             return;
         };
-        self.core.patch(|s| s.taking_over = true);
-        let core = self.core.clone();
-        let reactive = snap.has_live_snapshot;
-        self.dispatch(
-            move || match port.control(&sid, SessionControlAction::Takeover) {
-                Ok(updated) => {
-                    core.patch(|s| {
-                        s.taking_over = false;
-                        if !reactive {
-                            let next_owner =
-                                updated.sender_id.or_else(|| s.current_user_id.clone());
-                            s.owner_user_id = next_owner.clone();
-                            s.owner_name = updated.sender_name.clone();
-                            s.team.owner_user_id = next_owner;
-                            s.team.owner_name = updated.sender_name;
-                        }
-                    });
-                }
-                Err(err) => {
-                    core.patch(|s| {
-                        s.taking_over = false;
-                        s.error = Some(err);
-                    });
-                }
-            },
+        self.send_control(
+            session_id,
+            SessionControlAction::Takeover,
+            Some(|s, busy| s.taking_over = busy),
         );
     }
 }

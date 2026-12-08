@@ -1,9 +1,10 @@
 //! [`RemoteAgentSessionPort`]: another computer's Agent sessions over its
 //! SSH channel (`puppyone-agent-session`), the wire client
-//! [`RemoteAgentSessionClient`] driven synchronously.
+//! [`RemoteAgentSessionClient`] driven synchronously. The other computer
+//! reports runs; their display is built here ([`RunSessions`]).
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DurableRun, MachineCapabilities, RunEvent, SessionControlAction,
-    SessionPortError, SessionSummary, SubmitTurn,
+    AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSessions,
+    SessionControlAction, SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::workspace::hosts::agent_session::RemoteAgentSessionClient;
 use crate::workspace::hosts::remote::runtime;
@@ -16,6 +17,7 @@ use std::sync::{Arc, Mutex};
 pub struct RemoteAgentSessionPort {
     client: RemoteAgentSessionClient,
     cached_capabilities: Arc<Mutex<Option<MachineCapabilities>>>,
+    sessions: Arc<RunSessions>,
 }
 
 impl RemoteAgentSessionPort {
@@ -23,6 +25,7 @@ impl RemoteAgentSessionPort {
         Self {
             client,
             cached_capabilities: Arc::default(),
+            sessions: Arc::new(RunSessions::new(None)),
         }
     }
 
@@ -60,7 +63,9 @@ impl AgentSessionPort for RemoteAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        self.run_async(self.client.submit(turn))
+        let run = self.run_async(self.client.submit(turn))?;
+        self.sessions.track(&run);
+        Ok(run)
     }
 
     fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -76,6 +81,20 @@ impl AgentSessionPort for RemoteAgentSessionPort {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
-        self.run_async(self.client.control(run_id.to_owned(), action))
+        let run = self.run_async(self.client.control(run_id.to_owned(), action))?;
+        self.sessions.track(&run);
+        Ok(run)
+    }
+
+    fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        self.sessions.status(session_id)
+    }
+
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        self.sessions.read_display(self, session_id, after_revision)
     }
 }

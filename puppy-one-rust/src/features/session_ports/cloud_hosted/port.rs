@@ -10,10 +10,11 @@ use super::controller::{CloudAgentController, CloudAgentState, CloudHistory, Hub
 use super::projection::project_cloud_agent_runs_with_context;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, DurableToolCall,
-    MachineCapabilities, RunEvent, RunEventKind, SessionBackendSnapshot, SessionBindingMode,
-    SessionControlAction, SessionDiagnostic, SessionPortError, SessionPortErrorCode,
-    SessionSummary, SessionVisibility, SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
+    AgentSessionPort, ComputeWakeState, DisplayRead, DurableRun, DurableRunState,
+    DurableToolCall, MachineCapabilities, RunEvent, RunEventKind, RunSessions,
+    SessionBindingMode, SessionControlAction, SessionDiagnostic, SessionPortError,
+    SessionPortErrorCode, SessionStatus, SessionSummary, SessionVisibility, SnapshotDisplayFeed,
+    SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
 };
 use crate::cloud::auth::Cancellation;
 use crate::wake::Wake;
@@ -103,9 +104,33 @@ struct HostedBridge {
     /// their runs.
     sent: Mutex<HashMap<String, DurableRun>>,
     feed: SnapshotRunFeed,
+    /// The chat's display, built from the Cloud's runs when read.
+    display: SnapshotDisplayFeed,
     listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>>,
     next_listener: AtomicU64,
     closed: Arc<AtomicBool>,
+}
+
+impl HostedBridge {
+    /// Builds the display from the chat's runs as they are now.
+    fn refresh_display(&self) {
+        let chat = self.controller.snapshot();
+        let is_team_context = chat.team_machine
+            || chat.is_shared()
+            || chat.is_teammate_task()
+            || chat.runs.iter().any(|r| {
+                r.user_id.as_deref().is_some_and(|uid| {
+                    chat.current_user
+                        .as_deref()
+                        .is_some_and(|me| !me.is_empty() && uid != me)
+                })
+            });
+        self.display.publish(&project_cloud_agent_runs_with_context(
+            &chat.runs,
+            chat.current_user.as_deref(),
+            is_team_context,
+        ));
+    }
 }
 
 impl Drop for HostedBridge {
@@ -157,6 +182,7 @@ impl CloudHostedSessionPort {
                 controller,
                 sent: Mutex::default(),
                 feed: SnapshotRunFeed::default(),
+                display: SnapshotDisplayFeed::default(),
                 listeners,
                 next_listener: AtomicU64::new(1),
                 closed,
@@ -359,26 +385,12 @@ impl AgentSessionPort for CloudHostedSessionPort {
         }
     }
 
-    fn live_snapshot(&self) -> Option<SessionBackendSnapshot> {
+    /// The chat's status; a run waiting for an approval shows as one in the
+    /// display.
+    fn status(&self, _session_id: Option<&str>) -> SessionStatus {
         let chat = self.bridge.controller.snapshot();
         let hub = self.bridge.controller.hub();
         let history = hub.history();
-        let is_team_context = chat.team_machine
-            || chat.is_shared()
-            || chat.is_teammate_task()
-            || chat.runs.iter().any(|r| {
-                r.user_id.as_deref().is_some_and(|uid| {
-                    chat.current_user
-                        .as_deref()
-                        .is_some_and(|me| !me.is_empty() && uid != me)
-                })
-            });
-        let projection = project_cloud_agent_runs_with_context(
-            &chat.runs,
-            chat.current_user.as_deref(),
-            is_team_context,
-        );
-        let waiting_approval = !projection.approvals.is_empty();
         let exceptional_state = chat
             .runs
             .last()
@@ -436,14 +448,13 @@ impl AgentSessionPort for CloudHostedSessionPort {
             taken_over_notice: chat.taken_over_notice.clone(),
         };
         let run = chat.runs.last();
-        Some(SessionBackendSnapshot {
+        SessionStatus {
             session_id: chat.session_id.clone(),
             title_hint: Some(hosted_title_hint(&chat, &history)),
             runtime_id: Some(HOSTED_RUNTIME_ID.into()),
             runtime_label: Some(LABEL.into()),
             runtime_icon_key: Some(HOSTED_ICON_KEY.into()),
             binding_mode: SessionBindingMode::Unbound,
-            projection,
             runs_empty: chat.runs.is_empty(),
             loading: chat.loading,
             submitting: chat.submitting,
@@ -468,11 +479,20 @@ impl AgentSessionPort for CloudHostedSessionPort {
             exceptional_code,
             controls: Vec::new(),
             commands: Vec::new(),
-            waiting_approval,
+            waiting_approval: false,
             waiting_question: false,
             engine: None,
             reference_previews: Vec::new(),
-        })
+        }
+    }
+
+    fn read_display(
+        &self,
+        _session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        self.bridge.refresh_display();
+        Ok(self.bridge.display.read(after_revision))
     }
 
     fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
@@ -508,11 +528,16 @@ impl AgentSessionPort for CloudHostedSessionPort {
 pub struct CloudAgentSessionPort {
     client: Client,
     agent_id: Option<String>,
+    sessions: Arc<RunSessions>,
 }
 
 impl CloudAgentSessionPort {
     pub fn new(client: Client, agent_id: Option<String>) -> Self {
-        Self { client, agent_id }
+        Self {
+            client,
+            agent_id,
+            sessions: Arc::new(RunSessions::new(None)),
+        }
     }
 
     #[allow(dead_code)]
@@ -585,8 +610,9 @@ impl AgentSessionPort for CloudAgentSessionPort {
             session_visibility,
             attachments,
         };
-        let run = self.client.submit(&submission).map_err(map_cloud_error)?;
-        Ok(map_run(run))
+        let run = map_run(self.client.submit(&submission).map_err(map_cloud_error)?);
+        self.sessions.track(&run);
+        Ok(run)
     }
 
     fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
@@ -616,8 +642,9 @@ impl AgentSessionPort for CloudAgentSessionPort {
     ) -> Result<DurableRun, SessionPortError> {
         match action {
             SessionControlAction::Stop => {
-                let run = self.client.stop(run_id).map_err(map_cloud_error)?;
-                Ok(map_run(run))
+                let run = map_run(self.client.stop(run_id).map_err(map_cloud_error)?);
+                self.sessions.track(&run);
+                Ok(run)
             }
             SessionControlAction::ResolveApproval {
                 call_id,
@@ -625,11 +652,13 @@ impl AgentSessionPort for CloudAgentSessionPort {
                 allow,
                 ..
             } => {
-                let run = self
-                    .client
-                    .approve(run_id, &call_id, &decision_id, allow)
-                    .map_err(map_cloud_error)?;
-                Ok(map_run(run))
+                let run = map_run(
+                    self.client
+                        .approve(run_id, &call_id, &decision_id, allow)
+                        .map_err(map_cloud_error)?,
+                );
+                self.sessions.track(&run);
+                Ok(run)
             }
             SessionControlAction::SetVisibility { visibility } => {
                 let updated = self
@@ -665,6 +694,18 @@ impl AgentSessionPort for CloudAgentSessionPort {
                 ))
             }
         }
+    }
+
+    fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        self.sessions.status(session_id)
+    }
+
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        self.sessions.read_display(self, session_id, after_revision)
     }
 }
 
