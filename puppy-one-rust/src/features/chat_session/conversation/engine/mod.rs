@@ -2,34 +2,26 @@
 //! (`MachineCapabilities::reports_session_state`; this computer's Agent
 //! engine today): runtime readiness, routing preferences, a session prepared
 //! ahead of the first prompt, seeded prompts, staged references and the
-//! engine's status cards. Everything reads that state and acts through
-//! [`EngineLink`].
-mod link;
+//! engine's status cards. Everything reads that state from the session
+//! client and acts through it.
 mod routing;
-mod staging;
+mod seeded;
 mod status;
 
-pub use link::legacy_local_chat;
-pub(in crate::features::chat_session) use link::EngineLink;
-
-use super::{ConversationBackend, UnifiedChatConversation, UnifiedChatEvent};
-use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::agent::contract::dto::PromptMention;
+use super::{UnifiedChatConversation, UnifiedChatEvent};
 use crate::agent::contract::session_port::{AgentControllerState, SessionCommand};
 use crate::features::chat_session::compute_dock::{ComputeSnapshot, ManagedCompute};
 use crate::features::chat_session::presentation::AgentChatTabPresentation;
 use crate::features::chat_session::{
-    AgentChatRuntime, AgentChatViewModel, AgentRouting, ChatPolicy,
-    ComposerEvent, ComposerInput, DockEvent, DocksInput, QuestionResolution, SeededSubmission,
-    TranscriptInput, WorkspaceMediaSource, can_submit, chat_view_model, derive_agent_chat_runtime,
-    pending_preferences,
+    AgentChatRuntime, AgentChatViewModel, AgentRouting, ChatPolicy, ComposerInput, DocksInput,
+    SeededSubmission, TranscriptInput, WorkspaceMediaSource, chat_view_model,
+    derive_agent_chat_runtime, pending_preferences,
 };
-use crate::features::desktop_agent::{
-    AgentControllerPhase, AgentSessionController, AgentSessionPreparation, ReplicaStatus,
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentSessionPreparation, ReplicaStatus,
 };
 use gpui::{Context, SharedString, Task, Window};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 /// What the chat keeps beside an engine session: the person's preferences
 /// for it, PuppyOne compute, and the chat's own one-shot work.
@@ -70,49 +62,7 @@ pub(in crate::features::chat_session) struct EngineChat {
     pub lab: Option<crate::features::chat_session::fixture::LabState>,
 }
 
-/// Legacy: the chat drives this computer's engine directly
-/// (`PUPPYONE_LEGACY_LOCAL_CHAT=1`).
-pub(in crate::features::chat_session) struct LocalHostState {
-    pub(in crate::features::chat_session) controller: AgentSessionController,
-    pub(in crate::features::chat_session) _store: Box<dyn FnOnce()>,
-}
-
 impl UnifiedChatConversation {
-    /// Legacy: a chat driving `controller` (this computer's engine) directly.
-    pub fn new_local(
-        controller: AgentSessionController,
-        hidden_runtime_ids: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let (notify, mut changes) = tokio::sync::mpsc::unbounded_channel::<()>();
-        let unsubscribe = controller.subscribe(Rc::new(move || {
-            let _ = notify.send(());
-        }));
-        cx.spawn_in(window, async move |this, cx| {
-            while changes.recv().await.is_some() {
-                while changes.try_recv().is_ok() {}
-                if this
-                    .update_in(cx, |s, window, cx| s.on_engine_state_change(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let local = LocalHostState {
-            controller,
-            _store: Box::new(unsubscribe),
-        };
-        let mut view =
-            Self::with_backend(ConversationBackend::Local(Box::new(local)), None, window, cx);
-        view.engine.hidden_runtime_ids = hidden_runtime_ids;
-        view.start_engine_watchers(cx);
-        view.on_engine_state_change(window, cx);
-        view
-    }
-
     /// Watches PuppyOne compute and the model connections, which an engine
     /// session's models depend on.
     pub(in crate::features::chat_session) fn start_engine_watchers(
@@ -123,43 +73,26 @@ impl UnifiedChatConversation {
         self.watch_local_model_connections(cx);
     }
 
-    /// The way to the chat's engine session, when its machine reports one.
-    pub(in crate::features::chat_session) fn engine_link(&self) -> Option<EngineLink> {
-        match &self.backend {
-            ConversationBackend::Local(local) => {
-                Some(EngineLink::Direct(local.controller.clone()))
-            }
-            ConversationBackend::Port(client) => client
-                .capabilities()
-                .reports_session_state
-                .then(|| EngineLink::Port(client.clone())),
-        }
-    }
-
     /// Dev captures: sends `text` as the next prompt.
     #[cfg(feature = "dev-capture")]
     pub fn send_prompt(&self, text: &str) {
-        if let Some(link) = self.engine_link() {
-            link.submit(text);
-        }
+        self.session.set_draft(text.to_owned());
+        let _ = self.session.submit_draft();
     }
 
     /// The chat's session reports its whole state.
     pub fn has_engine(&self) -> bool {
-        self.engine_link().is_some()
+        self.session.capabilities().reports_session_state
     }
 
     /// The engine session's whole state (with the chat's draft).
     pub fn engine_state(&self) -> Option<AgentControllerState> {
-        self.engine_link()?.state()
+        self.session.snapshot().engine.map(|state| *state)
     }
 
-    /// Legacy: the engine this chat drives directly.
-    pub fn local_controller(&self) -> Option<&AgentSessionController> {
-        match &self.backend {
-            ConversationBackend::Local(local) => Some(&local.controller),
-            ConversationBackend::Port(_) => None,
-        }
+    /// Sends `command` to the session without waiting for it.
+    pub(in crate::features::chat_session) fn send_engine(&self, command: SessionCommand) {
+        drop(self.session.command(command));
     }
 
     /// A launcher prompt waits to be sent once the session settles.
@@ -187,15 +120,15 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.engine_link() else {
+        if !self.has_engine() {
             return;
-        };
+        }
         if submission.attachments.is_empty() {
             let trimmed = crate::text::trim(&submission.text);
             if trimmed.is_empty() {
                 return;
             }
-            link.set_draft(trimmed, &[]);
+            self.session.set_draft(trimmed.to_owned());
             self.engine.seed_armed = true;
         } else {
             self.engine.pending_seeded_submission = Some(submission);
@@ -269,9 +202,10 @@ impl UnifiedChatConversation {
     pub(in crate::features::chat_session) fn read_engine_state(
         &self,
     ) -> Option<(AgentControllerState, AgentChatViewModel)> {
-        let link = self.engine_link()?;
-        let state = link.state()?;
-        let view = self.engine_view_model(&state, link.binding_locked());
+        let snapshot = self.session.snapshot();
+        let locked = snapshot.binding_locked();
+        let state = *snapshot.engine?;
+        let view = self.engine_view_model(&state, locked);
         Some((state, view))
     }
 
@@ -296,34 +230,11 @@ impl UnifiedChatConversation {
         )
     }
 
-    pub(in crate::features::chat_session) fn engine_retained_info(
-        &self,
-    ) -> Option<(Option<String>, Runtime, Option<String>, String)> {
-        let state = self.engine_state()?;
-        let presentation = self.presentation().cloned();
-        let runtime_id = state
-            .session
-            .as_ref()
-            .and_then(|s| s.runtime_id.clone())
-            .or(state.selected_runtime_id);
-        let runtime = presentation
-            .as_ref()
-            .and_then(|p| p.runtime_icon_key.as_deref())
-            .and_then(Runtime::from_icon_key)
-            .unwrap_or(Runtime::PuppyOne);
-        let thread = presentation.as_ref().and_then(|p| p.session_id.clone());
-        let title = presentation.map(|p| p.title).unwrap_or_default();
-        Some((runtime_id, runtime, thread, title))
-    }
-
     pub(in crate::features::chat_session) fn on_engine_state_change(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.engine_link() else {
-            return;
-        };
         let Some((state, view)) = self.read_engine_state() else {
             return;
         };
@@ -332,7 +243,7 @@ impl UnifiedChatConversation {
             self.engine.discovery_sent = false;
         } else if self.engine.command_target && !self.engine.discovery_sent {
             self.engine.discovery_sent = true;
-            self.until_answered(&link, SessionCommand::Discover { refresh: false }, |e| {
+            self.until_answered(SessionCommand::Discover { refresh: false }, |e| {
                 &mut e.discovery_sent
             }, cx);
         }
@@ -372,14 +283,15 @@ impl UnifiedChatConversation {
         let consumed_prompt = seed_settled
             .then(|| self.consume_seeded_prompt(&state))
             .flatten();
-        if let Some(prompt) = consumed_prompt
+        // The armed prompt is the draft, which goes out as the turn.
+        if consumed_prompt.is_some()
             && view.routing_ready
             && state.phase == AgentControllerPhase::Ready
             && !view.unavailable
         {
             self.engine.compute_access_prompt = false;
             self.transcript.update(cx, |t, _| t.follow_latest());
-            link.submit(&prompt);
+            let _ = self.session.submit_draft();
         }
         if state.session.is_some() || state.session_preparation != AgentSessionPreparation::Idle {
             self.engine.prepare_sent = false;
@@ -393,7 +305,7 @@ impl UnifiedChatConversation {
             && state.phase == AgentControllerPhase::Ready
         {
             self.engine.prepare_sent = true;
-            self.until_answered(&link, SessionCommand::Prepare, |e| &mut e.prepare_sent, cx);
+            self.until_answered(SessionCommand::Prepare, |e| &mut e.prepare_sent, cx);
         }
         let presentation = AgentChatTabPresentation {
             title: view.presentation.title.clone(),
@@ -422,14 +334,13 @@ impl UnifiedChatConversation {
     /// until it can).
     fn until_answered(
         &mut self,
-        link: &EngineLink,
         command: SessionCommand,
         flag: fn(&mut EngineChat) -> &mut bool,
         cx: &mut Context<Self>,
     ) {
-        let answer = link.command(command);
+        let answer = self.session.command(command);
         cx.spawn(async move |this, cx| {
-            let _ = answer.await;
+            let _ = answer.recv().await;
             let _ = this.update(cx, |s, _| *flag(&mut s.engine) = false);
         })
         .detach();
@@ -442,10 +353,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.engine_link() else {
-            return;
-        };
-        let input = ComposerInput::of(state, view, |id| link.reference_preview(id));
+        let input = ComposerInput::of(state, view, |id| self.session.reference_preview(id));
         self.composer
             .update(cx, |c, cx| c.set_input(input, window, cx));
     }
@@ -458,8 +366,8 @@ impl UnifiedChatConversation {
     ) {
         let mut transcript = TranscriptInput::of(state, view);
         let root = self
-            .engine_link()
-            .map(|link| link.workspace_root())
+            .session
+            .workspace_root()
             .unwrap_or_default();
         if !root.is_empty() {
             let root_path = PathBuf::from(&root);
@@ -488,109 +396,5 @@ impl UnifiedChatConversation {
             .update(cx, |e, cx| e.set_runtime(icon, label, cx));
         self.notices
             .update(cx, |n, cx| n.set_projection(&state.projection, cx));
-    }
-
-    pub(in crate::features::chat_session) fn engine_submit(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .composer
-            .update(cx, |input, cx| input.composing(window, cx))
-        {
-            return;
-        }
-        let (Some(link), Some((state, view))) = (self.engine_link(), self.read_engine_state())
-        else {
-            return;
-        };
-        if !view.routing_ready && view.can_request_compute_access {
-            self.engine.compute_access_prompt = true;
-            cx.notify();
-            return;
-        }
-        if !can_submit(&state, &view) || !view.routing_ready {
-            return;
-        }
-        self.engine.compute_access_prompt = false;
-        self.transcript.update(cx, |t, _| t.follow_latest());
-        link.submit(&state.draft);
-        cx.notify();
-    }
-
-    /// Writes the composer's document into the session's draft; editing an
-    /// armed launcher prompt disarms it.
-    fn set_engine_draft(&mut self, link: &EngineLink, text: &str, mentions: &[PromptMention]) {
-        if self.engine.seed_armed
-            && link
-                .state()
-                .is_some_and(|s| s.draft != text || s.draft_mentions.as_slice() != mentions)
-        {
-            self.engine.seed_armed = false;
-        }
-        link.set_draft(text, mentions);
-    }
-
-    pub(in crate::features::chat_session) fn engine_composer_event(
-        &mut self,
-        event: &ComposerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.engine_link() else {
-            return;
-        };
-        match event {
-            ComposerEvent::DraftChanged {
-                text,
-                mentions,
-                removed,
-            } => {
-                for id in removed {
-                    link.send(SessionCommand::RemoveReference { id: id.clone() });
-                }
-                self.set_engine_draft(&link, text, mentions);
-            }
-            ComposerEvent::RemoveReference(id) => {
-                link.send(SessionCommand::RemoveReference { id: id.clone() })
-            }
-            ComposerEvent::RetryReference(id) => {
-                link.send(SessionCommand::RetryReference { id: id.clone() })
-            }
-            ComposerEvent::Submit => self.engine_submit(window, cx),
-            ComposerEvent::Stop => link.stop(),
-            ComposerEvent::Paste(pasted) => self.paste_staged_files(pasted, cx),
-            ComposerEvent::PickFiles => self.pick_staged_files(window, cx),
-            ComposerEvent::Command(name) => {
-                self.set_engine_draft(&link, &format!("/{name} "), &[])
-            }
-            ComposerEvent::SetShared(_) => {}
-        }
-        cx.notify();
-    }
-
-    pub(in crate::features::chat_session) fn engine_dock_event(
-        &mut self,
-        event: &DockEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.engine_link() else {
-            return;
-        };
-        match event {
-            DockEvent::Approve {
-                request_id,
-                decision,
-            } => link.resolve_approval(request_id, decision),
-            DockEvent::Answer(resolution) => {
-                let request_id = link
-                    .state()
-                    .and_then(|s| s.projection.questions.first().map(|q| q.request_id.clone()))
-                    .unwrap_or_default();
-                link.resolve_question(&request_id, QuestionResolution::clone(resolution));
-            }
-        }
-        cx.notify();
     }
 }

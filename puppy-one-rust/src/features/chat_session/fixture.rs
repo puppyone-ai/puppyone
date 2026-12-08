@@ -634,9 +634,6 @@ impl UnifiedChatConversation {
             runtime.clone(),
         );
         drop(controller.initialize(false));
-        if super::conversation::legacy_local_chat() {
-            return Self::new_local(controller, Vec::new(), window, cx);
-        }
         let port = crate::features::session_ports::LocalHostSessionPort::new(
             controller.clone(),
             runtime,
@@ -648,9 +645,7 @@ impl UnifiedChatConversation {
 
     /// Tests and captures: the engine behind this chat.
     pub(crate) fn fixture_engine(&self) -> Option<AgentSessionController> {
-        self.local_controller()
-            .cloned()
-            .or_else(|| self.fixture_engine.clone())
+        self.fixture_engine.clone()
     }
 
     /// A panel over the recorded conversation (`populated`) or a fresh chat.
@@ -720,10 +715,8 @@ impl UnifiedChatConversation {
         );
         let mut panel = panel;
         let trimmed = crate::text::trim(prompt);
-        if !trimmed.is_empty()
-            && let Some(link) = panel.engine_link()
-        {
-            link.set_draft(trimmed, &[]);
+        if !trimmed.is_empty() {
+            panel.session.set_draft(trimmed.to_owned());
             panel.engine.seed_armed = true;
         }
         (panel, asked)

@@ -34,10 +34,7 @@ impl UnifiedChatConversation {
         if !self.engine.command_target {
             return;
         }
-        let Some(link) = self.engine_link() else {
-            return;
-        };
-        let Some(state) = link.state() else {
+        let Some(state) = self.engine_state() else {
             return;
         };
         let routing = self.engine.routing.clone();
@@ -80,21 +77,21 @@ impl UnifiedChatConversation {
             && let Some(model) = pending.preferred_model_id.clone()
             && sent.0.as_ref() != Some(&model)
         {
-            link.select_model(&model);
+            self.session.set_controls(Some(model.clone()), None, None);
             self.engine.sent_route.0 = Some(model);
         }
         if pending.mode
             && let Some(mode) = routing.preferred_route.mode.clone()
             && sent.2.as_ref() != Some(&mode)
         {
-            link.select_mode(&mode);
+            self.session.set_controls(None, None, Some(mode.clone()));
             self.engine.sent_route.2 = Some(mode);
         }
         if pending.effort
             && let Some(effort) = pending.preferred_effort.clone()
             && sent.1.as_ref() != Some(&effort)
         {
-            link.select_effort(&effort);
+            self.session.set_controls(None, Some(effort.clone()), None);
             self.engine.sent_route.1 = Some(effort);
         }
         if state.initialized
@@ -128,16 +125,13 @@ impl UnifiedChatConversation {
         value: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.engine_link() else {
-            return;
-        };
-        let Some(state) = link.state() else {
+        let Some(state) = self.engine_state() else {
             return;
         };
         let preferred = self.engine.routing.preferred_route.clone();
         let route = match id {
             AgentSessionControlId::Model => {
-                link.select_model(&value);
+                self.session.set_controls(Some(value.clone()), None, None);
                 self.engine.sent_route.0 = Some(value.clone());
                 let runtime = self.engine_runtime_view(&state);
                 let selected = runtime.runtime_models.iter().find(|m| m.model == value);
@@ -166,7 +160,7 @@ impl UnifiedChatConversation {
                 }
             }
             AgentSessionControlId::Effort => {
-                link.select_effort(&value);
+                self.session.set_controls(None, Some(value.clone()), None);
                 self.engine.sent_route.1 = Some(value.clone());
                 AgentRoutePreference {
                     provider_id: state.selected_provider_id.clone(),
@@ -177,7 +171,7 @@ impl UnifiedChatConversation {
                 }
             }
             AgentSessionControlId::Mode => {
-                link.select_mode(&value);
+                self.session.set_controls(None, None, Some(value.clone()));
                 self.engine.sent_route.2 = Some(value.clone());
                 AgentRoutePreference {
                     provider_id: state.selected_provider_id.clone(),

@@ -6,7 +6,10 @@
 //! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
 //! the ports live in `features/session_ports`.
 mod client;
+mod references;
 mod state;
+mod turn;
 
 pub use client::UnifiedSessionController;
+pub use references::{Adding, ReferencesAdded, WorkspaceEntry};
 pub use state::UnifiedSessionState;

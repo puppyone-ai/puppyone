@@ -5,7 +5,8 @@ use super::{
     DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, UnifiedChatConversation,
     UnifiedChatEvent, reconnecting_notice,
 };
-use crate::agent::contract::session_port::{ComputeWakeState, QuestionAnswerEntry};
+use crate::agent::contract::dto::PromptMention;
+use crate::agent::contract::session_port::ComputeWakeState;
 use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, ComposerEvent, DockEvent, agent_button};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
@@ -24,9 +25,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ctrl) = self.port_controller().cloned() else {
-            return;
-        };
+        let ctrl = self.session.clone();
         let snap = ctrl.snapshot();
         if !snap.capabilities.supports_compute_wake {
             self.typing_wake_task = None;
@@ -54,9 +53,7 @@ impl UnifiedChatConversation {
             cx.background_executor().timer(TYPING_WAKE_DEBOUNCE).await;
             let _ = this.update(cx, |s, cx| {
                 s.typing_wake_task = None;
-                let Some(ctrl) = s.port_controller() else {
-                    return;
-                };
+                let ctrl = &s.session;
                 let draft = ctrl.snapshot().draft;
                 if !draft.trim().is_empty()
                     && ctrl.capabilities().supports_compute_wake
@@ -82,33 +79,43 @@ impl UnifiedChatConversation {
                 mentions,
                 removed,
             } => {
-                self.draft_mentions = mentions.clone();
-                if !removed.is_empty() {
-                    self.draft_references.retain(|r| !removed.contains(&r.id));
-                    for id in removed {
-                        self.draft_images.remove(id);
-                        self.draft_previews.remove(id);
-                    }
+                for id in removed {
+                    self.session.remove_reference(id);
                 }
                 self.drop_notice = None;
-                self.controller().set_draft(text.clone());
+                self.set_draft(text.clone(), mentions.clone());
                 self.schedule_typing_wake(text, window, cx);
             }
             ComposerEvent::RemoveReference(id) => {
-                self.draft_references.retain(|r| r.id != *id);
-                self.draft_images.remove(id);
-                self.draft_previews.remove(id);
+                self.session.remove_reference(id);
                 self.drop_notice = None;
                 self.on_state_change(window, cx);
             }
+            ComposerEvent::RetryReference(id) => self.session.retry_reference(id),
             ComposerEvent::Submit => self.submit(window, cx),
-            ComposerEvent::Stop => self.controller().stop(),
+            ComposerEvent::Stop => self.session.stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_images(window, cx),
-            ComposerEvent::SetShared(shared) => self.controller().set_shared(*shared),
-            ComposerEvent::Command(name) => self.controller().set_draft(format!("/{name} ")),
-            ComposerEvent::RetryReference(_) => {}
+            ComposerEvent::PickFiles => self.pick_files(window, cx),
+            ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
+            ComposerEvent::Command(name) => self.set_draft(format!("/{name} "), Vec::new()),
         }
+        cx.notify();
+    }
+
+    /// The person wrote the draft; a launcher prompt waiting to go out is
+    /// theirs now and no longer sent on its own.
+    pub(in crate::features::chat_session) fn set_draft(
+        &mut self,
+        text: String,
+        mentions: Vec<PromptMention>,
+    ) {
+        if self.engine.seed_armed {
+            let snapshot = self.session.snapshot();
+            if snapshot.draft != text || snapshot.draft_mentions != mentions {
+                self.engine.seed_armed = false;
+            }
+        }
+        self.session.set_draft_document(text, mentions);
     }
 
     pub(super) fn dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
@@ -116,34 +123,21 @@ impl UnifiedChatConversation {
             DockEvent::Approve {
                 request_id,
                 decision,
-            } => {
-                self.controller().resolve_approval(
-                    request_id.clone(),
-                    uuid::Uuid::new_v4().to_string(),
-                    *decision == "accept",
-                    Some(decision.to_string()),
-                );
-            }
+            } => self.session.resolve_approval(
+                request_id.clone(),
+                uuid::Uuid::new_v4().to_string(),
+                matches!(decision.as_ref(), "accept" | "acceptForSession"),
+                Some(decision.to_string()),
+            ),
             DockEvent::Answer(resolution) => {
-                let entries = resolution
-                    .answers
-                    .iter()
-                    .flatten()
-                    .enumerate()
-                    .map(|(idx, answers)| QuestionAnswerEntry {
-                        question_id: idx.to_string(),
-                        answers: answers.clone(),
-                    })
-                    .collect();
                 let request_id = self
-                    .controller()
+                    .session
                     .projection()
                     .questions
                     .first()
                     .map(|q| q.request_id.clone())
                     .unwrap_or_default();
-                let rejected = resolution.rejected == Some(true);
-                self.controller().resolve_question(request_id, entries, rejected);
+                self.session.resolve_question_with(request_id, resolution);
             }
         }
         cx.notify();
@@ -240,9 +234,7 @@ impl UnifiedChatConversation {
                     &a,
                 )
                 .on_click(cx.listener(|s, _, _, _| {
-                    if let Some(ctrl) = s.port_controller() {
-                        ctrl.retry();
-                    }
+                    s.session.retry();
                 }));
                 actions.push(retry.into_any_element());
             } else {
@@ -254,9 +246,7 @@ impl UnifiedChatConversation {
                     &a,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
-                    if let Some(ctrl) = s.port_controller() {
-                        ctrl.dismiss_error();
-                    }
+                    s.session.dismiss_error();
                     cx.notify();
                 }));
                 actions.push(dismiss.into_any_element());
@@ -279,9 +269,7 @@ impl UnifiedChatConversation {
                     &a,
                 )
                 .on_click(cx.listener(|s, _, _, _| {
-                    if let Some(ctrl) = s.port_controller() {
-                        ctrl.retry();
-                    }
+                    s.session.retry();
                 }));
                 card = card.actions(vec![retry.into_any_element()]);
             }

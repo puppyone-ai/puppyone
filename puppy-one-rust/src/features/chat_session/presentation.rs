@@ -121,6 +121,8 @@ pub(crate) fn controller_state_from_snapshot(
         replica_status: ReplicaStatus::Live,
         projection,
         draft: snapshot.draft.clone(),
+        draft_mentions: snapshot.draft_mentions.clone(),
+        references: snapshot.references.clone(),
         pending_prompt: snapshot.pending_prompt.clone(),
         submitting: snapshot.submitting,
         stopping: snapshot.stopping || snapshot.runs.last().is_some_and(|r| r.stop_requested),

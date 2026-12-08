@@ -987,7 +987,7 @@ fn cross_workspace_drags_are_refused_and_announced(cx: &mut TestAppContext) {
             .count()
     };
     let drop = |cx: &mut VisualTestContext, drag| {
-        panel.update(cx, |p, cx| p.drop_staged_resources(&drag, cx));
+        panel.update_in(cx, |p, window, cx| p.drop_resources(&drag, window, cx));
         draw(cx);
     };
     let other = crate::workspace::Workspace::open(theirs.path()).unwrap();
@@ -1132,7 +1132,7 @@ fn a_dropped_workspace_image_keeps_its_preview(cx: &mut TestAppContext) {
         workspace: Some(workspace.clone()),
         native: std::rc::Rc::new(std::cell::Cell::new(false)),
     };
-    panel.update(cx, |p, cx| p.drop_staged_resources(&drag, cx));
+    panel.update_in(cx, |p, window, cx| p.drop_resources(&drag, window, cx));
     draw(cx);
     let local = drag.local_paths().unwrap();
     let previews: Vec<(String, Option<String>)> = panel.read_with(cx, |p, _| {

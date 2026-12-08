@@ -8,7 +8,7 @@ use crate::agent::host::agent_host::AgentHostHandle;
 use crate::features::chat_session::{
     AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
-    UnifiedChatItem, legacy_local_chat, parse_agent_chat_history_target,
+    UnifiedChatItem, parse_agent_chat_history_target,
 };
 use crate::features::desktop_agent::application::agent_client_port::{
     AgentClient as _, AgentClientPort,
@@ -333,18 +333,16 @@ impl AgentChats {
     ) -> Entity<UnifiedChatConversation> {
         let hidden = hidden_agent_chat_runtime_ids(&self.hidden_agents);
         let (payments, routing) = (self.payments, self.panel_routing());
-        let runtime = self.window.as_ref().map(|agent| agent.runtime.clone());
+        let runtime = self
+            .window
+            .as_ref()
+            .expect("the window's Agent bridge is connected before its chats")
+            .runtime
+            .clone();
         let panel = cx.new(|cx| {
-            let mut panel = match runtime {
-                Some(runtime) if !legacy_local_chat() => {
-                    let port = LocalHostSessionPort::new(controller, runtime);
-                    let mut panel =
-                        UnifiedChatConversation::over_port(Arc::new(port), window, cx);
-                    panel.set_hidden_runtime_ids(hidden, cx);
-                    panel
-                }
-                _ => UnifiedChatConversation::new_local(controller, hidden, window, cx),
-            };
+            let port = LocalHostSessionPort::new(controller, runtime);
+            let mut panel = UnifiedChatConversation::over_port(Arc::new(port), window, cx);
+            panel.set_hidden_runtime_ids(hidden, cx);
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
             panel

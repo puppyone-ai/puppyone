@@ -52,7 +52,7 @@ pub use session_state::{
 };
 pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
-    ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
+    ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
     InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionCommand,
     SessionCommandOutcome, SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
 };

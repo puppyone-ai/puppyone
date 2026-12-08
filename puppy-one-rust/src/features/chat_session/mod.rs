@@ -64,8 +64,7 @@ pub use conversation::{
     BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, DiagnosticsBlock,
     DraftRuntimeOverride, PrimaryActionState, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
     TaskBarStatus, TaskOwner, TaskVisibility, UnifiedChatConversation, UnifiedChatEvent,
-    VisibilityToggle, composer_primary_button, composer_runtime_badge, legacy_local_chat,
-    reconnecting_notice,
+    VisibilityToggle, composer_primary_button, composer_runtime_badge, reconnecting_notice,
 };
 #[allow(unused_imports)]
 pub use item::{

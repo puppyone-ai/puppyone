@@ -19,13 +19,6 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 impl UnifiedChatConversation {
-    /// Sends `command` to the engine session without waiting for it.
-    pub(in crate::features::chat_session) fn send_engine(&self, command: SessionCommand) {
-        if let Some(link) = self.engine_link() {
-            link.send(command);
-        }
-    }
-
     pub(in crate::features::chat_session) fn build_engine_status_items(
         &mut self,
         state: &AgentControllerState,

@@ -190,9 +190,9 @@ impl UnifiedChatConversation {
         mut snapshot: ComputeSnapshot,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.engine_link() else {
+        if !self.has_engine() {
             return;
-        };
+        }
         let (wallet, prev_revision) = (
             self.engine.wallet.clone(),
             self.engine.compute_revision.clone(),
@@ -204,11 +204,11 @@ impl UnifiedChatConversation {
         let changed = prev_revision.is_some() && prev_revision != revision;
         let missing_models = prev_revision.is_none()
             && !snapshot.sources.is_empty()
-            && link.state().is_some_and(|state| {
+            && self.engine_state().is_some_and(|state| {
                 state.initialized && self.engine_runtime_view(&state).runtime_models.is_empty()
             });
         if changed || missing_models {
-            link.send(SessionCommand::RefreshModelConnections);
+            self.send_engine(SessionCommand::RefreshModelConnections);
         }
         self.engine.compute_revision = revision;
         self.engine.compute = Some(snapshot);

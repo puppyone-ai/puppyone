@@ -1,6 +1,6 @@
 //! [`UnifiedSessionState`]: what the session client shows the chat at one
 //! moment.
-use crate::agent::contract::dto::PromptMention;
+use crate::agent::contract::dto::{DraftReference, PromptMention};
 use crate::agent::contract::session_port::{
     AgentControllerState, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
     ProviderCapability, SessionBindingMode, SessionControlSpec, SessionDiagnostic,
@@ -53,7 +53,10 @@ pub struct UnifiedSessionState {
     /// The whole session state, when the machine's Agent engine reports it
     /// (see [`SessionBackendSnapshot::engine`]); its draft is this client's.
     pub engine: Option<Box<AgentControllerState>>,
-    /// Preview URLs of the draft's staged references, by reference id.
+    /// The draft's references: the machine's own when it stages them,
+    /// otherwise the ones this client keeps for the turn.
+    pub references: Vec<DraftReference>,
+    /// Preview URLs of the draft's references, by reference id.
     pub reference_previews: Vec<(String, String)>,
 }
 
@@ -84,6 +87,11 @@ impl UnifiedSessionState {
                 .last()
                 .is_some_and(|r| r.state.is_active() && !r.questions.is_empty())
         }
+    }
+
+    /// The session is bound to one runtime or saved session.
+    pub fn binding_locked(&self) -> bool {
+        self.binding_mode != SessionBindingMode::Unbound
     }
 
     pub fn is_empty_conversation(&self) -> bool {
