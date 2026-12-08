@@ -9,16 +9,16 @@
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
-mod controller;
 mod conversation;
 mod domain;
 #[cfg(feature = "dev-capture")]
 mod fixture;
 mod item;
-mod local_bridge;
 mod presentation;
+mod session;
 #[cfg(test)]
-mod tests;
+#[path = "tests/mod.rs"]
+mod integration_tests;
 mod ui;
 
 use gpui::{App, KeyBinding, actions};
@@ -58,14 +58,14 @@ pub use compute_dock::filter_launcher_inspection;
 
 // Unified Session Controller, Conversation Shell & Workbench Item
 #[allow(unused_imports)]
-pub use controller::{UnifiedSessionController, UnifiedSessionState};
+pub use session::{UnifiedSessionController, UnifiedSessionState};
 #[allow(unused_imports)]
 pub use conversation::{
     BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, ChatSyncProvider, ChatSyncState,
     ChatSyncToggle, ChatSyncToggleHook, DiagnosticsBlock, DraftRuntimeOverride,
     PrimaryActionState, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar, TaskBarStatus,
     TaskOwner, TaskVisibility, UnifiedChatConversation, UnifiedChatEvent, VisibilityToggle,
-    composer_primary_button, composer_runtime_badge, reconnecting_notice,
+    composer_primary_button, composer_runtime_badge, legacy_local_chat, reconnecting_notice,
 };
 #[allow(unused_imports)]
 pub use item::{

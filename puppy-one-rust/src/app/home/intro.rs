@@ -102,7 +102,7 @@ pub(super) fn curtain(radius: f32, w: f32, h: f32, dark: bool) -> Stateful<Div> 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

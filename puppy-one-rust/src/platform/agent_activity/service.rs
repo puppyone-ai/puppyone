@@ -230,7 +230,7 @@ fn correlation(event: &SourceEvent) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::platform::agent_activity::{Access, Operation, adapters::SourceTarget};
     use core::prelude::v1::test;

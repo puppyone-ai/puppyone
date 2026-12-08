@@ -11,8 +11,8 @@ use super::{
 };
 use crate::{
     file_bench::{
-        viewers::markdown::MarkdownExtension,
         engines::text::{selection::Selection, state::UserEvent},
+        viewers::markdown::MarkdownExtension,
     },
     typography::Scale,
 };

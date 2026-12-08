@@ -111,7 +111,7 @@ pub fn presence(online: bool, last_seen_at: Option<&str>, now: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::features::hosts::SharedFolder;
 

@@ -297,7 +297,7 @@ impl Folders for Shared {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     fn owner() -> Owner {

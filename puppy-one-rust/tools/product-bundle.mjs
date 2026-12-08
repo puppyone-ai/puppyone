@@ -5,10 +5,13 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveProductRoot } from './product-source.mjs';
 
 export const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+// Loaded on first use: product-source.mjs checks the pinned baseline checkout
+// as it loads, and importers that only need `root` (the Excalidraw pack reads
+// this repo's web-ui/) must run where that checkout is absent, as on CI.
 export async function productRoot(argument) {
+  const { resolveProductRoot } = await import('./product-source.mjs');
   return resolveProductRoot(argument);
 }
 export async function importProductModule(product, contents) {

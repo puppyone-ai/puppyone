@@ -18,7 +18,8 @@ mod setup_flow;
 pub mod status_row;
 pub mod store;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 #[allow(unused_imports)]
 pub use login::ActiveOAuthFlow;

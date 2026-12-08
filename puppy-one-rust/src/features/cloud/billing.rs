@@ -198,7 +198,7 @@ pub fn settle(
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::cloud::auth::model::ApiRequest;
     use core::prelude::v1::test;

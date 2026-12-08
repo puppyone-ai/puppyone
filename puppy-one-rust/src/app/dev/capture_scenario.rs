@@ -44,7 +44,8 @@
 //! chat on a fixture cloud computer, its own CLI at that state),
 //! `sidebar-search:<words>` (its search holds the words), `scroll-y:<by>,<x>,<y>` (a
 //! wheel at a window point), `scroll-x:<by>,<x>,<y>` (a
-//! horizontal wheel at a window point), and in a file window `file-menu:<view|settings>` (a
+//! horizontal wheel at a window point), `sidebar-layout:<layout>` (the ADE
+//! sidebar's experimental layout, e.g. `computer_grid`), and in a file window `file-menu:<view|settings>` (a
 //! title bar menu), `file-edit` (a space typed at the end of the first
 //! line) and `blur` (focus leaves the document). The capture waits
 //! for the homepage's project activity and an open diff. With
@@ -92,6 +93,7 @@ enum Step {
     Pack(String),
     /// The colour mode (`dark` or `light`), switched while the window runs.
     Mode(bool),
+    SidebarLayout(crate::features::settings::LeftSidebarLayout),
     /// `hidden-header`: the window without the Header (experimental).
     HiddenHeader,
     /// The pointer moved to a window point.
@@ -242,6 +244,11 @@ fn parse(text: &str) -> VecDeque<Step> {
                 }
                 "pack" => Step::Pack(arg.trim().to_owned()),
                 "mode" => Step::Mode(arg.trim() == "dark"),
+                // `sidebar-layout:<default|computer_rail|computer_grid|machine_sections|two_line>`.
+                "sidebar-layout" => Step::SidebarLayout(
+                    serde_json::from_value(serde_json::Value::String(arg.trim().to_owned()))
+                        .ok()?,
+                ),
                 "hidden-header" => Step::HiddenHeader,
                 "click" | "move" | "drag" | "press" | "release" => {
                     let n: Vec<f32> = arg
@@ -776,6 +783,12 @@ impl Shell {
                 self.prefs
                     .store
                     .update(cx, |p, cx| p.change(|p| p.theme_mode = mode, cx))
+            }
+            Step::SidebarLayout(layout) => {
+                let layout = *layout;
+                self.prefs.store.update(cx, |p, cx| {
+                    p.change(|p| p.experimental.left_sidebar_layout = layout, cx)
+                })
             }
             Step::HiddenHeader => self.prefs.store.update(cx, |p, cx| {
                 p.change(|p| p.experimental.hidden_header = true, cx)

@@ -13,6 +13,7 @@ use crate::agent::contract::runtime_schema::{
 use crate::agent::domain::agent_error::{AgentError, AgentErrorCode, AgentResult};
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// An adapter operation (`Promise<…>`).
@@ -225,6 +226,10 @@ pub struct AdapterOptions {
     pub on_exit: Rc<dyn Fn(Value)>,
     /// `onSessionPersisted(identity)`.
     pub on_session_persisted: Option<Rc<dyn Fn(Value)>>,
+    /// When `Some(root)`, this session was initiated remotely and MUST run its
+    /// native CLI inside `exec::FolderSandbox` confined to `root` ("there is no
+    /// unsandboxed tier"). Standby unsandboxed processes must never be claimed.
+    pub sandbox_folder_root: Option<PathBuf>,
 }
 
 impl AdapterOptions {
@@ -245,6 +250,7 @@ impl AdapterOptions {
                 Rc::new(move |raw: Value| callback(PersistedSessionIdentity::from_value(&raw)))
                     as Rc<dyn Fn(Value)>
             }),
+            sandbox_folder_root: None,
         }
     }
 
@@ -256,7 +262,14 @@ impl AdapterOptions {
             on_event: Rc::new(|_| {}),
             on_exit: Rc::new(|_| {}),
             on_session_persisted: None,
+            sandbox_folder_root: None,
         }
+    }
+
+    /// Confines the adapter's launched Agent process inside `exec::FolderSandbox`.
+    pub fn with_sandbox_folder_root(mut self, root: Option<PathBuf>) -> Self {
+        self.sandbox_folder_root = root;
+        self
     }
 }
 
@@ -302,10 +315,7 @@ pub trait AgentRuntimeAdapter {
             let raw = self.bootstrap_session(request.to_value()).await?;
             Ok(SessionBootstrapResult {
                 inspection: raw.get("inspection").cloned().unwrap_or(Value::Null),
-                provider_session: raw
-                    .get("providerSession")
-                    .filter(|p| !p.is_null())
-                    .cloned(),
+                provider_session: raw.get("providerSession").filter(|p| !p.is_null()).cloned(),
             })
         })
     }
@@ -384,7 +394,7 @@ pub fn assert_agent_runtime_inspection(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::dto::EventPayload;
     use core::prelude::v1::test;

@@ -23,7 +23,8 @@ pub mod runtime_schema;
 pub mod schema;
 pub mod session_port;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;
 pub mod types;
 pub mod validation;
 pub mod workspace_resource_reference;

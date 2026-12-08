@@ -5,8 +5,8 @@ use super::agent_conversation_catalog::{
     AgentConversationCatalog, CatalogFileSystem, CatalogOptions, ReconcileScope,
 };
 use super::agent_session_repository::AgentSessionRepository;
-use crate::agent::application::tests_support::run_local;
 use super::ephemeral_agent_session_cache::EphemeralAgentSessionCache;
+use crate::agent::application::tests_support::run_local;
 use crate::agent::contract::js;
 use core::prelude::v1::test;
 use futures_util::future::LocalBoxFuture;
@@ -749,11 +749,11 @@ fn uses_the_same_native_id_rules_through_persistence_and_the_event_envelope() {
         let Fixture { catalog, .. } = fixture();
         let native_id = format!("profile/{}", "a".repeat(500));
         catalog.upsert_native(&record(&native_id)).await.unwrap();
-        use crate::agent::domain::agent_error::AgentResult;
         use crate::agent::application::history::agent_history_queries::AgentHistoryQueries;
         use crate::agent::application::history::native_conversation_indexer::NativeConversationIndexer;
         use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
         use crate::agent::application::runtime_resolution::runtime_resolution_coordinator::RuntimeResolutionCoordinator;
+        use crate::agent::domain::agent_error::AgentResult;
         use crate::agent::runtime::agent_runtime_registry::{
             AgentRuntimeRegistry, RuntimeDefinition, RuntimeDiscovery,
         };
@@ -1185,4 +1185,20 @@ fn offloaded_catalog_writes_preserve_atomicity_and_clean_up_temp_files() {
             .collect();
         assert!(tmp_files.is_empty(), "leftover tmp files: {tmp_files:?}");
     });
+}
+
+#[test]
+fn a_conversation_started_for_another_computer_stays_marked_sandboxed() {
+    use super::agent_conversation_catalog::normalize_record;
+    let base = js::with(&record("native-thread"), "sessionId", "session-1");
+    let sandboxed = js::with(&base, "sandboxed", true);
+    assert_eq!(
+        normalize_record(&sandboxed).unwrap()["sandboxed"],
+        json!(true)
+    );
+    for not in [json!(false), json!("true"), json!(1)] {
+        let other = js::with(&base, "sandboxed", not);
+        assert!(normalize_record(&other).unwrap().get("sandboxed").is_none());
+    }
+    assert!(normalize_record(&base).unwrap().get("sandboxed").is_none());
 }

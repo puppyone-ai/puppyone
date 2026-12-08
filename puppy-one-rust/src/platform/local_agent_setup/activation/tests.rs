@@ -356,7 +356,7 @@ fn wait_for(mut done: impl FnMut() -> bool) {
 }
 #[test]
 fn every_registered_agent_reuses_an_existing_cli_without_installation_or_guides() {
-    for route in super::super::ROUTES {
+    for route in super::super::super::ROUTES {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake::default());
         ports.found.lock().unwrap().push(route.id.into());
@@ -380,7 +380,7 @@ fn every_registered_agent_reuses_an_existing_cli_without_installation_or_guides(
 }
 #[test]
 fn every_missing_agent_follows_its_declared_automatic_or_guided_recipe() {
-    for route in super::super::ROUTES {
+    for route in super::super::super::ROUTES {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake::default());
         let (service, _) = new_service(dir.path(), ports.clone());
@@ -418,7 +418,7 @@ fn every_missing_agent_follows_its_declared_automatic_or_guided_recipe() {
 }
 #[test]
 fn every_agent_refuses_installation_after_failed_discovery() {
-    for route in super::super::ROUTES {
+    for route in super::super::super::ROUTES {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake {
             resolver: Some(Arc::new(|| Err(ErrorCode::InstallationCheck))),
@@ -441,7 +441,7 @@ fn every_agent_refuses_installation_after_failed_discovery() {
 }
 #[test]
 fn every_agent_cancels_independently_and_discards_a_late_discovered_cli() {
-    for route in super::super::ROUTES {
+    for route in super::super::super::ROUTES {
         let dir = tempfile::tempdir().unwrap();
         let (entered, started) = mpsc::channel();
         let (release, wait) = mpsc::channel();
@@ -600,7 +600,7 @@ fn window_plans_are_read_only_owner_bound_bounded_and_revocable() {
     service.open_guide("closed", &first.plan_id).unwrap();
     assert_eq!(
         *ports.guides.lock().unwrap(),
-        [super::super::route("codex").unwrap().guide_url]
+        [super::super::super::route("codex").unwrap().guide_url]
     );
     let other = service.plan("other", "claude", Surface::Chat).unwrap();
     service.release("closed");
@@ -1051,18 +1051,18 @@ fn journal_writes_validate_before_replacing_private_receipts() {
 #[test]
 fn declared_recipes_and_surface_capabilities_drive_an_injected_catalog() {
     fn claude_recipe(platform: &str, arch: &str) -> Option<Recipe> {
-        let mut recipe = super::super::ROUTES[1].recipe(platform, arch)?;
+        let mut recipe = super::super::super::ROUTES[1].recipe(platform, arch)?;
         recipe.setup_id = "claude";
         Some(recipe)
     }
     static ROUTES: [Route; 2] = [
         Route {
             recipe: claude_recipe,
-            ..super::super::ROUTES[0]
+            ..super::super::super::ROUTES[0]
         },
         Route {
             chat: false,
-            ..super::super::ROUTES[1]
+            ..super::super::super::ROUTES[1]
         },
     ];
     let dir = tempfile::tempdir().unwrap();

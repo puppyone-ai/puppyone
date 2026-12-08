@@ -242,7 +242,7 @@ fn activity_grid(tab: u64, color: Rgba) -> AnyElement {
 }
 
 #[cfg(test)]
-mod launch_tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     struct FixtureWindow;

@@ -1,26 +1,30 @@
 //! The product's AgentService tests, over the same harness.
-#[cfg(test)]
-mod control;
 /// The Agent service over scripted runtimes, for this crate's tests and the
 /// window's (`test-support`).
 pub mod harness;
-#[cfg(test)]
-mod requests;
-#[cfg(test)]
-mod runtime_contract;
-#[cfg(test)]
-mod service;
 
 #[cfg(test)]
-mod resolution;
+#[path = "."]
+mod unit_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    mod concurrency;
+    mod control;
+    mod guest_access;
+    mod input_policy;
+    mod resolution;
+    mod runtime_contract;
+    mod session_title;
+}
 
 #[cfg(test)]
-mod concurrency;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-mod history_identity;
-
-#[cfg(test)]
-mod input_policy;
-#[cfg(test)]
-mod session_title;
+    mod history_identity;
+    mod requests;
+    mod service;
+}

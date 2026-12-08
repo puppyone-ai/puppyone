@@ -432,7 +432,10 @@ fn apply_legacy_agent_event(
                 .set("itemId", event.item_value())
                 .set("kind", req.display_kind())
                 .set("title", req.title.as_str())
-                .opt("titleCode", req.title.is_empty().then_some("approval-required"))
+                .opt(
+                    "titleCode",
+                    req.title.is_empty().then_some("approval-required"),
+                )
                 .set("command", req.command.clone())
                 .set("cwd", req.cwd.clone())
                 .set(
@@ -804,7 +807,12 @@ pub fn project_agent_user_submission(
     });
     upsert_user_message(&mut next, &event);
     let typed = EventPayload::from_kind_and_value(AgentEventKind::UserMessage, event.payload());
-    project_typed_part(&mut next, &event, Some(&typed), ProjectionOptions::default());
+    project_typed_part(
+        &mut next,
+        &event,
+        Some(&typed),
+        ProjectionOptions::default(),
+    );
     next.into_display()
 }
 

@@ -449,6 +449,22 @@ for path in (root / 'src').rglob('*.rs'):
                 f'{rel}:{idx + 1}: hardcoded typography literal in right_sidebar — '
                 'use theme::ty() roles instead'
             )
+        if (
+            (
+                rel.startswith('src/file_bench/viewers/markdown/')
+                or rel.startswith('src/features/chat_session/')
+            )
+            and not line.lstrip().startswith('//')
+            and '.overflow_x_scroll()' in line
+            and '.restrict_scroll_to_axis()' not in line
+        ):
+            next_window = "\n".join(lines[idx:min(len(lines), idx + 3)])
+            if '.restrict_scroll_to_axis()' not in next_window:
+                errors.append(
+                    f'{rel}:{idx + 1}: bare .overflow_x_scroll() inside vertical document/transcript — '
+                    'use ui::scroll_axis::HorizontalScrollState + horizontal_wheel_overlay '
+                    '(or .restrict_scroll_to_axis()) so vertical wheel never drifts wide blocks sideways'
+                )
 # Crates: every source module belongs to one crate. `crates/*/lib.rs`
 # mount theirs from src/ by `#[path]` (an inline module mounts a subtree's
 # children), the window (`main.rs`) declares the rest; `bench.rs` holds the

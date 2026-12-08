@@ -3,13 +3,15 @@
 //! History: this cache never writes transcripts or native session ids to
 //! disk and disappears with the process. The legacy durable journal is
 //! removed once during startup.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::domain::agent_events::{count_text_bytes, is_agent_event_envelope, redact_secrets};
 use crate::agent::application::ports::{Pending, SessionCache};
 use crate::agent::contract::js;
 use crate::agent::contract::native_session_id::native_session_id;
-use crate::agent::storage::legacy_session_format::canonical_runtime_id;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::{
+    count_text_bytes, is_agent_event_envelope, redact_secrets,
+};
 use crate::agent::runtime::tasks::{SharedTask, shared};
+use crate::agent::storage::legacy_session_format::canonical_runtime_id;
 use crate::clock;
 use crate::text;
 use regex::Regex;
@@ -316,6 +318,7 @@ fn normalize_record(record: &Value) -> AgentResult<Value> {
         "selectedModel": non_empty(text("selectedModel", 300)),
         "selectedEffort": non_empty(text("selectedEffort", 160)),
         "selectedMode": non_empty(text("selectedMode", 160)),
+        "sandboxed": (record.get("sandboxed") == Some(&Value::Bool(true))).then_some(true),
         "lastSequence": normalize_sequence(record.get("lastSequence")),
         "partial": candidate_events.len() < source_events.len() || js::truthy_opt(record.get("partial")),
         "events": [],

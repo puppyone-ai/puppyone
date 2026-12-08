@@ -14,6 +14,7 @@ use crate::{
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 
+#[path = "tests/external_consistency.rs"]
 mod external_consistency;
 
 fn setup<'a>(

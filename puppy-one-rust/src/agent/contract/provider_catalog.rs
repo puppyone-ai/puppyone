@@ -164,7 +164,7 @@ pub fn canonical_display_name(id_or_icon: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

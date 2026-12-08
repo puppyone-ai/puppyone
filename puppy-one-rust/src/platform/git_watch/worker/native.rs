@@ -223,7 +223,7 @@ pub(super) fn arm(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use std::sync::{atomic::AtomicU8, mpsc};
     fn listener(generation: u64) -> (Listener, mpsc::Receiver<super::super::Signal>) {

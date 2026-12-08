@@ -765,4 +765,5 @@ impl Drop for ProcessOwner {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

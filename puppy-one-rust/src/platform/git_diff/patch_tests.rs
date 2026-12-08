@@ -98,7 +98,7 @@ fn patch_header_looking_body_lines_are_counted_and_numbered_as_content() {
 #[cfg(unix)]
 #[test]
 fn quoted_word_renames_and_history_keep_the_real_paths_and_semantic_bodies() {
-    use super::super::docx_redline::{self, State};
+    use super::super::super::docx_redline::{self, State};
     let repo = Repo::new();
     let old = "old\n\"report.docx";
     let new = "new\t\"report.docx";
@@ -148,7 +148,7 @@ fn quoted_word_renames_and_history_keep_the_real_paths_and_semantic_bodies() {
 #[cfg(unix)]
 #[test]
 fn binary_word_paths_with_ambiguous_header_spacing_still_select_the_correct_model() {
-    use super::super::docx_redline::{self, SegmentKind};
+    use super::super::super::docx_redline::{self, SegmentKind};
     let repo = Repo::new();
     let paths = [
         "space b/report.docx",

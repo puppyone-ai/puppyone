@@ -165,7 +165,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     #[test]

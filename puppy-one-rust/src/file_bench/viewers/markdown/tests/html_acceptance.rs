@@ -4,6 +4,9 @@
 use super::{blocks, setup, setup_with_focus};
 use crate::{
     file_bench::{
+        engines::text::{selection::Selection, state::EditorState},
+        engines::view::{decoration::Block, extension::config_transaction},
+        registry::DocumentAssets,
         viewers::markdown::{
             MarkdownExtension, SetAssets,
             features::html::{
@@ -12,9 +15,6 @@ use crate::{
                 structure::{self, Parsed},
             },
         },
-        registry::DocumentAssets,
-        engines::text::{selection::Selection, state::EditorState},
-        engines::view::{decoration::Block, extension::config_transaction},
     },
     typography::Scale,
 };
@@ -622,11 +622,12 @@ fn details_disclosure_is_isolated_between_two_panes_showing_same_document(cx: &m
                         visual: &mut VisualTestContext| {
         f32::from(block_bounds(view, visual).size.height)
     };
-    let summary_click_point = |view: &gpui::Entity<crate::file_bench::engines::view::EditorView>,
-                               visual: &mut VisualTestContext| {
-        let b = block_bounds(view, visual);
-        gpui::point(b.origin.x + gpui::px(24.), b.origin.y + gpui::px(12.))
-    };
+    let summary_click_point =
+        |view: &gpui::Entity<crate::file_bench::engines::view::EditorView>,
+         visual: &mut VisualTestContext| {
+            let b = block_bounds(view, visual);
+            gpui::point(b.origin.x + gpui::px(24.), b.origin.y + gpui::px(12.))
+        };
     let block_id_of = |view: &gpui::Entity<crate::file_bench::engines::view::EditorView>,
                        visual: &mut VisualTestContext| {
         view.read_with(visual, |v, _| {
@@ -697,11 +698,11 @@ fn details_disclosure_is_isolated_between_two_documents_with_same_block_offset(
     cx: &mut TestAppContext,
 ) {
     use crate::file_bench::{
-        viewers::markdown::platform::sessions::disclosure,
         engines::text::{
             change::ChangeSet,
             state::{Transaction, UserEvent},
         },
+        viewers::markdown::platform::sessions::disclosure,
     };
 
     let doc_a = "<details>\n<summary>Doc A</summary>\n\nAlpha 1\n\nAlpha 2\n\n</details>\n";
@@ -792,8 +793,8 @@ fn details_disclosure_is_isolated_between_two_documents_with_same_block_offset(
 
 #[gpui::test]
 fn an_html_block_renders_until_its_source_is_shown(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::features::html::{ID, ShowSource};
     use crate::file_bench::engines::view::command::Command;
+    use crate::file_bench::viewers::markdown::features::html::{ID, ShowSource};
     let text = "<div align=\"center\">\n<b>hi</b>\n</div>\n\nafter";
     let (view, cx) = setup(cx, text);
     view.update_in(cx, |v, _, cx| {

@@ -368,7 +368,7 @@ impl ChangeSet {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     struct Rng(u64);

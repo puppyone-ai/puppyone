@@ -197,7 +197,7 @@ pub(super) fn snapshot_with(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     fn fixture() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();

@@ -130,9 +130,9 @@ pub fn verify_with_service(
 }
 
 #[cfg(test)]
-mod catalog_tests {
+mod unit_tests {
     use super::*;
-    use crate::agent::model_connections::drivers::{metadata_client, ollama_detail};
+    use crate::agent::model_connections::drivers::ollama_detail;
     use serde_json::json;
 
     #[test]
@@ -193,6 +193,85 @@ mod catalog_tests {
         assert_eq!(ids, ["gpt-4.1", "o3"]);
     }
 
+    #[test]
+    fn the_context_budget_fills_unreported_windows_within_the_maximum() {
+        let connection = ModelConnection {
+            manual_context_window: Some(32768),
+            ..Default::default()
+        };
+        let models = project(
+            &connection,
+            vec![
+                CatalogModel {
+                    context: Some(8192),
+                    ..CatalogModel::named("loaded".into())
+                },
+                CatalogModel {
+                    max_context: Some(4096),
+                    ..CatalogModel::named("small".into())
+                },
+                CatalogModel::named("open".into()),
+            ],
+        );
+        assert_eq!(
+            models.iter().map(|m| m.context).collect::<Vec<_>>(),
+            [Some(8192), Some(4096), Some(32768)]
+        );
+        let mut detail = CatalogModel::named("qwen3".into());
+        ollama_detail(
+            &mut detail,
+            &json!({"capabilities": ["completion", "tools"], "model_info": {"qwen3.context_length": 40960}}),
+        );
+        assert_eq!(
+            (detail.tools, detail.images, detail.max_context),
+            (Some(true), Some(false), Some(40960))
+        );
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use crate::agent::model_connections::drivers::metadata_client;
+
+    fn list(connection: &ModelConnection, key: Option<&str>) -> Result<Vec<CatalogModel>, String> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { list_models(&metadata_client()?, connection, key).await })
+    }
+
+    /// `providerDrivers.test.mjs`: "supports an explicit model ID when
+    /// /models is absent, without inventing capabilities".
+    #[test]
+    fn a_manual_model_is_served_when_the_service_lists_none() {
+        let (port, server) = serve("404 Not Found", "{}");
+        let connection = ModelConnection {
+            endpoint: format!("http://127.0.0.1:{port}/proxy/v1"),
+            manual_model_id: Some("manual".into()),
+            manual_context_window: Some(4096),
+            ..Default::default()
+        };
+        let models = list(&connection, None).unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            models,
+            [CatalogModel {
+                context: Some(4096),
+                ..CatalogModel::named("manual".into())
+            }]
+        );
+        // Without a manual model a missing catalog is an error.
+        let (port, server) = serve("404 Not Found", "{}");
+        let bare = ModelConnection {
+            endpoint: format!("http://127.0.0.1:{port}/v1"),
+            ..Default::default()
+        };
+        assert_eq!(list(&bare, None).unwrap_err(), "ENDPOINT_NOT_FOUND");
+        server.join().unwrap();
+    }
+
     /// One HTTP exchange on a loopback port: the request head, answered
     /// with `status` and `body`.
     fn serve(status: &'static str, body: &'static str) -> (u16, std::thread::JoinHandle<String>) {
@@ -213,13 +292,6 @@ mod catalog_tests {
             head
         });
         (port, server)
-    }
-    fn list(connection: &ModelConnection, key: Option<&str>) -> Result<Vec<CatalogModel>, String> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async { list_models(&metadata_client()?, connection, key).await })
     }
 
     #[test]
@@ -281,71 +353,6 @@ mod catalog_tests {
         assert_eq!(
             target.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
-        );
-    }
-
-    /// `providerDrivers.test.mjs`: "supports an explicit model ID when
-    /// /models is absent, without inventing capabilities".
-    #[test]
-    fn a_manual_model_is_served_when_the_service_lists_none() {
-        let (port, server) = serve("404 Not Found", "{}");
-        let connection = ModelConnection {
-            endpoint: format!("http://127.0.0.1:{port}/proxy/v1"),
-            manual_model_id: Some("manual".into()),
-            manual_context_window: Some(4096),
-            ..Default::default()
-        };
-        let models = list(&connection, None).unwrap();
-        server.join().unwrap();
-        assert_eq!(
-            models,
-            [CatalogModel {
-                context: Some(4096),
-                ..CatalogModel::named("manual".into())
-            }]
-        );
-        // Without a manual model a missing catalog is an error.
-        let (port, server) = serve("404 Not Found", "{}");
-        let bare = ModelConnection {
-            endpoint: format!("http://127.0.0.1:{port}/v1"),
-            ..Default::default()
-        };
-        assert_eq!(list(&bare, None).unwrap_err(), "ENDPOINT_NOT_FOUND");
-        server.join().unwrap();
-    }
-
-    #[test]
-    fn the_context_budget_fills_unreported_windows_within_the_maximum() {
-        let connection = ModelConnection {
-            manual_context_window: Some(32768),
-            ..Default::default()
-        };
-        let models = project(
-            &connection,
-            vec![
-                CatalogModel {
-                    context: Some(8192),
-                    ..CatalogModel::named("loaded".into())
-                },
-                CatalogModel {
-                    max_context: Some(4096),
-                    ..CatalogModel::named("small".into())
-                },
-                CatalogModel::named("open".into()),
-            ],
-        );
-        assert_eq!(
-            models.iter().map(|m| m.context).collect::<Vec<_>>(),
-            [Some(8192), Some(4096), Some(32768)]
-        );
-        let mut detail = CatalogModel::named("qwen3".into());
-        ollama_detail(
-            &mut detail,
-            &json!({"capabilities": ["completion", "tools"], "model_info": {"qwen3.context_length": 40960}}),
-        );
-        assert_eq!(
-            (detail.tools, detail.images, detail.max_context),
-            (Some(true), Some(false), Some(40960))
         );
     }
 }

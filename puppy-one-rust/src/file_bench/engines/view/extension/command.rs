@@ -66,7 +66,7 @@ impl fmt::Debug for Command {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::Command;
 
     #[test]

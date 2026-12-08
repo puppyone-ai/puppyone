@@ -527,7 +527,7 @@ impl Drop for Terminal {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     /// Input and resizes reach the session in the order they were made; a
     /// paste over 1 MiB is refused before anything is sent, and input a
@@ -841,9 +841,13 @@ mod tests {
         assert!(output.contains(expected), "{output}");
         assert!(!dir.path().join("must-not-exist").exists());
     }
-    #[cfg(unix)]
+}
+
+#[cfg(all(test, unix, feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
+
     #[test]
-    #[ignore = "real PTY integration; run explicitly on a desktop host"]
     fn real_pty_input_resize_and_cleanup() {
         let _exclusive = PTY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();

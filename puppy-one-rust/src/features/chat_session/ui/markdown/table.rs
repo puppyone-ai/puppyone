@@ -25,10 +25,10 @@ pub(super) fn column_widths(maxima: &[f32], available: f32) -> Vec<f32> {
 /// The arrows scroll a focused table this far (Chromium's line step).
 const ARROW_STEP: f32 = 40.;
 
-/// The viewport's own keyboard focus and scroll position, kept across frames.
+/// The viewport's own keyboard focus and axis-locked horizontal scroll state.
 struct Viewport {
     focus: FocusHandle,
-    scroll: ScrollHandle,
+    scroll: crate::ui::scroll_axis::HorizontalScrollState,
 }
 
 /// `style="text-align: …"` of a column.
@@ -240,37 +240,70 @@ pub(super) fn table(
         .window
         .use_keyed_state(id.clone(), cx.app, |_, cx| Viewport {
             focus: cx.focus_handle().tab_stop(true),
-            scroll: ScrollHandle::new(),
+            scroll: crate::ui::scroll_axis::HorizontalScrollState::new(),
         })
         .read(cx.app);
     let (focus, scroll) = (viewport.focus.clone(), viewport.scroll.clone());
-    let scrolled = scroll.clone();
-    // Only wide overflowing tables participate in keyboard horizontal scroll;
-    // normal tables never steal focus or flash a highlight box when clicked,
-    // and we never paint a `BoxShadow` ring over a transparent viewport (in
-    // GPUI a shadow fills the full element interior behind transparent cells).
+    scroll.set_known_widths(cx.width, total_width);
+    let offset_x = if overflows {
+        scroll.offset_x()
+    } else {
+        scroll.reset();
+        0.
+    };
+    let scroll_for_keys = scroll.clone();
+    let on_hscroll_keys = cx.on_horizontal_scroll.clone();
+    let on_hscroll_wheel = cx.on_horizontal_scroll.clone();
+    let scroll_latch = cx.scroll_latch.clone();
+    let scrollbar = overflows
+        .then(|| {
+            crate::ui::scroll_axis::horizontal_scrollbar_overlay(
+                SharedString::from(format!("{}:{path}:table-scrollbar", cx.key)),
+                scroll.clone(),
+            )
+        })
+        .flatten();
+
+    // Only wide overflowing tables participate in keyboard + axis-locked
+    // horizontal scroll; vertical gestures stay 100% with the transcript.
     div()
         .id(id)
         .debug_selector(|| "agent-markdown-table-scroll".into())
+        .relative()
         .w_full()
+        .overflow_hidden()
         .when(overflows, |d| {
             d.track_focus(&focus)
-                .track_scroll(&scroll)
-                .overflow_x_scroll()
                 .on_key_down(move |e: &KeyDownEvent, window, cx| {
-                    let by = match e.keystroke.key.as_str() {
-                        "left" => ARROW_STEP,
-                        "right" => -ARROW_STEP,
+                    let delta = match e.keystroke.key.as_str() {
+                        "left" => -ARROW_STEP,
+                        "right" => ARROW_STEP,
                         _ => return,
                     };
                     cx.stop_propagation();
-                    let offset = scrolled.offset();
-                    let max = scrolled.max_offset();
-                    let x = (f32::from(offset.x) + by).clamp(-f32::from(max.x), 0.);
-                    scrolled.set_offset(point(px(x), offset.y));
-                    window.refresh();
+                    if scroll_for_keys.set_offset_x(scroll_for_keys.offset_x() + delta) {
+                        if let Some(cb) = &on_hscroll_keys {
+                            cb(window, cx);
+                        } else {
+                            window.refresh();
+                        }
+                    }
                 })
         })
-        .child(grid)
+        .child(div().relative().left(px(-offset_x)).child(grid))
+        .when(overflows, |d| {
+            d.child(crate::ui::scroll_axis::horizontal_wheel_overlay(
+                scroll,
+                scroll_latch,
+                move |window, cx| {
+                    if let Some(cb) = &on_hscroll_wheel {
+                        cb(window, cx);
+                    } else {
+                        window.refresh();
+                    }
+                },
+            ))
+        })
+        .children(scrollbar)
         .into_any_element()
 }

@@ -102,7 +102,7 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     #[test]
     fn state_roundtrip_and_oversize_rejection() {

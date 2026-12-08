@@ -15,7 +15,7 @@ import subprocess
 from source_identity import source_hashes
 from test_runner import ROOT, CARGO, execute, run_gate
 
-PREFIX = 'workspace::hosts::acceptance::'
+PREFIX = 'workspace::hosts::e2e_live_tests::'
 SCRIPT = ROOT / 'tools/cloud-interop.mjs'
 
 
@@ -72,6 +72,7 @@ def main():
     passed = True
     if 'rust-host' in scope:
         result = run_gate('cloud-interop-rust-host', [dict(package='po-workspace',
+            features=['live-tests'],
             test=PREFIX + 'a_folder_this_host_shares_opens_from_typescript', timeout=600)],
             env=env, metadata=metadata)
         unchanged = reference_unchanged(ts, reference['commit'], tree)
@@ -86,7 +87,7 @@ def main():
         receipt.unlink(missing_ok=True)
         before = source_hashes()
         code, output = execute([CARGO, 'test', '--locked', '--offline', '--no-run',
-                                '-p', 'po-workspace', '--message-format=json'], env=env, timeout=1200)
+                                '-p', 'po-workspace', '--features', 'live-tests', '--message-format=json'], env=env, timeout=1200)
         (out / 'build.log').write_text(output)
         binary_hash = None
         error = None

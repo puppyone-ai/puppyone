@@ -326,4 +326,4 @@ fn palettes(themes: &[Theme]) -> Vec<crate::theme::InstalledPack> {
 
 #[cfg(test)]
 #[path = "sub_theme_catalog_tests.rs"]
-mod tests;
+mod component_tests;

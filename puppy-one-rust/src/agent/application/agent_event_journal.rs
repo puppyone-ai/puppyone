@@ -168,6 +168,8 @@ impl AgentEventJournal {
                 .set("selectedModel", state.selected_model.clone())
                 .set("selectedEffort", state.selected_effort.clone())
                 .set("selectedMode", state.selected_mode.clone())
+                // Once started for another computer, always started in the sandbox.
+                .opt("sandboxed", state.sandboxed.then_some(true))
                 .set(
                     "capabilityRevision",
                     state

@@ -7,7 +7,6 @@ use core::prelude::v1::test;
 use std::time::Instant;
 
 #[test]
-#[ignore = "benchmark: run in release through tools/bench-editor.py"]
 fn window_frame_cost() {
     let temp = tempfile::tempdir().unwrap();
     let text = bench::markdown(bench::sections());
@@ -83,7 +82,6 @@ fn window_frame_cost() {
 /// how often the Explorer itself renders meanwhile (`PUPPYONE_BENCH_FILE`
 /// benchmarks a document of your own).
 #[test]
-#[ignore = "benchmark: run in release"]
 fn pane_motion_frame_cost() {
     let temp = tempfile::tempdir().unwrap();
     let text = match std::env::var("PUPPYONE_BENCH_FILE") {
@@ -193,7 +191,6 @@ fn pane_motion_frame_cost() {
 /// main pane) and in the ADE View (the editor is the right Context
 /// Drawer's preview): window resizes and edge drags, frame by frame.
 #[test]
-#[ignore = "benchmark: compare ADE and IDE resize frames"]
 fn ade_and_ide_resize_frame_cost() {
     use crate::app::explorer::ExplorerEvent;
     let temp = tempfile::tempdir().unwrap();

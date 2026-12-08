@@ -77,7 +77,7 @@ impl MarkdownTheme {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::view::style::{Align, Edges};
 

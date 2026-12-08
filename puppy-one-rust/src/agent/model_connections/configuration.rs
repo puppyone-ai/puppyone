@@ -689,7 +689,7 @@ pub fn record_verification_at(
     Ok(updated)
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     fn local() -> ModelConnection {
         ModelConnection {

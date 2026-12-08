@@ -173,30 +173,48 @@ pub(super) fn render_inline_artifact_card(
     .child(crate::localization::t("puppytwo.inspector.preview"));
 
     let copy_src = source.to_owned();
-    let copy_label = crate::localization::t("common.action.copy");
-    let copy_btn = gpui_kit::base::Button::new(SharedString::from(format!(
-        "{}:{path}:artifact-copy",
-        cx.key
-    )))
-    .accessibility_label(copy_label)
-    .debug_selector(|| "agent-artifact-copy".into())
-    .flex()
-    .flex_row()
-    .items_center()
-    .justify_center()
-    .size(px(22.))
-    .rounded(px(5.))
-    .cursor(CursorStyle::PointingHand)
-    .hover(move |s| s.bg(hover_bg))
-    .on_click(move |_, _, app| {
-        app.write_to_clipboard(ClipboardItem::new_string(copy_src.clone()));
-    })
-    .child(
-        Icon::new("copy")
-            .with_size(px(12.))
-            .stroke(1.8)
-            .color(a.text_muted),
-    );
+    let copy_key = format!("{}:{path}:artifact-copy", cx.key);
+    let copied = cx.copied_key.as_deref() == Some(copy_key.as_str());
+    let copy_label = crate::localization::t(if copied {
+        "agent.message.copied"
+    } else {
+        "common.action.copy"
+    });
+    let on_copy = cx.on_copy.clone();
+    let copy_key_for_click = copy_key.clone();
+    let copy_btn = gpui_kit::base::Button::new(SharedString::from(copy_key))
+        .focusable(false)
+        .accessibility_label(copy_label)
+        .debug_selector(|| "agent-artifact-copy".into())
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .size(px(22.))
+        .rounded(px(5.))
+        .cursor(CursorStyle::PointingHand)
+        .hover(move |s| s.bg(hover_bg))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, app| {
+            app.stop_propagation();
+            app.write_to_clipboard(ClipboardItem::new_string(copy_src.clone()));
+            if let Some(cb) = &on_copy {
+                cb(copy_key_for_click.clone(), window, app);
+            }
+        })
+        .child(if copied {
+            Icon::new("check")
+                .with_size(px(12.))
+                .stroke(2.0)
+                .color(t.success)
+        } else {
+            Icon::new("copy")
+                .with_size(px(12.))
+                .stroke(1.8)
+                .color(a.text_muted)
+        });
 
     let header = h_flex()
         .w_full()

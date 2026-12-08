@@ -4,6 +4,7 @@
 //! through [`ChatSessionShell`] — with zero legacy in-panel launcher.
 #![allow(dead_code)]
 mod composer_slots;
+mod engine;
 mod ingestion;
 mod readonly_dock;
 mod shell;
@@ -11,6 +12,7 @@ mod status;
 mod status_card;
 mod task_bar;
 
+pub use engine::legacy_local_chat;
 pub use composer_slots::{
     ChatSyncState, ChatSyncToggle, PrimaryActionState, VisibilityToggle, composer_primary_button,
     composer_runtime_badge,
@@ -21,8 +23,8 @@ pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_not
 pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 
 use super::SubmitPrompt;
-use super::controller::{UnifiedSessionController, UnifiedSessionState};
-use super::local_bridge::LocalHostState;
+use super::session::{UnifiedSessionController, UnifiedSessionState};
+use engine::{EngineChat, LocalHostState as DirectEngine};
 use super::presentation::{
     AgentChatTabPresentation, apply_capabilities_to_view_model, build_presentation, build_task_bar,
     controller_state_from_snapshot,
@@ -95,11 +97,12 @@ impl EventEmitter<UnifiedChatEvent> for UnifiedChatConversation {}
 
 /// Active session backend driving [`UnifiedChatConversation`].
 pub(in crate::features::chat_session) enum ConversationBackend {
-    /// Channel 1 `AgentSessionPort` drivers: Cloud Hosted, Cloud Personal BYO,
-    /// Remote Host (`russh`), and generic tests.
+    /// The session client over the machine's `AgentSessionPort`: this
+    /// computer, Cloud Hosted, Cloud Personal BYO, Remote Host, tests.
     Port(UnifiedSessionController),
-    /// Local host foreground-executor `po-agent` driver (`desktop_agent`).
-    Local(Box<LocalHostState>),
+    /// Legacy: this computer's engine driven directly, behind
+    /// `PUPPYONE_LEGACY_LOCAL_CHAT=1` until the port path has been compared.
+    Local(Box<DirectEngine>),
 }
 
 /// Single GPUI chat conversation view for every PuppyOne machine and runtime.
@@ -127,6 +130,15 @@ pub struct UnifiedChatConversation {
     loading_reveal_ready: bool,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
+    /// What the chat keeps beside a session that reports its whole state.
+    pub(in crate::features::chat_session) engine: EngineChat,
+    /// Asks for the composer and views to be synced again on the next turn
+    /// of the loop.
+    pub(in crate::features::chat_session) refresh: tokio::sync::mpsc::UnboundedSender<()>,
+    /// Tests and captures: the engine behind a port-backed local chat.
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub(in crate::features::chat_session) fixture_engine:
+        Option<crate::features::desktop_agent::AgentSessionController>,
     chat_sync_provider: Option<ChatSyncProvider>,
     pub(in crate::features::chat_session) chat_sync_toggle: Option<ChatSyncToggleHook>,
 }
@@ -159,8 +171,22 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
+        if view.has_engine() {
+            view.start_engine_watchers(cx);
+        }
         view.on_state_change(window, cx);
         view
+    }
+
+    /// A chat over `port` (with no saved session to restore).
+    pub fn over_port(
+        port: Arc<dyn AgentSessionPort>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (wake, changes) = crate::wake::Wake::channel();
+        let controller = UnifiedSessionController::new(port, None, None, wake);
+        Self::new(controller, changes, None, window, cx)
     }
 
     pub(in crate::features::chat_session) fn with_backend(
@@ -169,6 +195,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let refresh = Self::engine_refresh_loop(window, cx);
         let transcript = cx.new(TranscriptView::new);
         cx.subscribe(&transcript, |_, _, event, cx| match event {
             TranscriptEvent::OpenFile(path) => cx.emit(UnifiedChatEvent::OpenFile(path.clone())),
@@ -178,8 +205,8 @@ impl UnifiedChatConversation {
         let pickers = cx.new(|cx| SessionPickers::new(window, cx));
         cx.subscribe(&pickers, |s: &mut Self, _, event, cx| match event {
             PickerEvent::Select { id, value } => {
-                if s.is_local() {
-                    s.select_local_session_control(*id, value.clone(), cx);
+                if s.has_engine() {
+                    s.select_engine_session_control(*id, value.clone(), cx);
                 } else if let Some(ctrl) = s.port_controller() {
                     match id {
                         AgentSessionControlId::Model => {
@@ -200,8 +227,8 @@ impl UnifiedChatConversation {
         cx.observe(&pickers, |_, _, cx| cx.notify()).detach();
         let composer = cx.new(|cx| ComposerView::new(pickers.clone(), window, cx));
         cx.subscribe_in(&composer, window, |s, _, event, window, cx| {
-            if s.is_local() {
-                s.local_composer_event(event, window, cx);
+            if s.has_engine() {
+                s.engine_composer_event(event, window, cx);
             } else {
                 s.composer_event(event, window, cx);
             }
@@ -209,8 +236,8 @@ impl UnifiedChatConversation {
         .detach();
         let docks = cx.new(|_| DocksView::default());
         cx.subscribe(&docks, |s: &mut Self, _, event, cx| {
-            if s.is_local() {
-                s.local_dock_event(event, cx);
+            if s.has_engine() {
+                s.engine_dock_event(event, cx);
             } else {
                 s.dock_event(event, cx);
             }
@@ -240,13 +267,30 @@ impl UnifiedChatConversation {
             loading_reveal_ready: false,
             before_submit: None,
             draft_runtime_override: None,
+            engine: EngineChat {
+                command_target: true,
+                ..EngineChat::default()
+            },
+            refresh,
+            #[cfg(any(test, feature = "dev-capture"))]
+            fixture_engine: None,
             chat_sync_provider: None,
             chat_sync_toggle: None,
         }
     }
 
+    /// Legacy: the chat drives this computer's engine directly.
     pub fn is_local(&self) -> bool {
         matches!(self.backend, ConversationBackend::Local(_))
+    }
+
+    /// The machine stages the draft's files itself
+    /// (`AttachmentCapabilities::staging`).
+    pub(in crate::features::chat_session) fn stages_references(&self) -> bool {
+        match &self.backend {
+            ConversationBackend::Local(_) => true,
+            ConversationBackend::Port(client) => client.capabilities().attachments.staging,
+        }
     }
 
     pub fn set_chat_sync_hooks(
@@ -288,7 +332,7 @@ impl UnifiedChatConversation {
     }
 
     pub fn retained_info(&self) -> (Option<String>, Runtime, Option<String>, String) {
-        if let Some(info) = self.local_retained_info() {
+        if let Some(info) = self.engine_retained_info() {
             return info;
         }
         let presentation = self.presentation().cloned();
@@ -306,7 +350,7 @@ impl UnifiedChatConversation {
     }
 
     pub fn close_decision(&self) -> CloseDecision {
-        if self.is_local() {
+        if self.has_engine() {
             let running = self.presentation().is_some_and(|p| p.running);
             return if running {
                 CloseDecision::Confirm
@@ -360,11 +404,7 @@ impl UnifiedChatConversation {
     }
 
     pub fn refresh_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_local() {
-            self.on_local_state_change(window, cx);
-        } else {
-            self.on_state_change(window, cx);
-        }
+        self.on_state_change(window, cx);
     }
 
     pub fn set_media_source(
@@ -376,11 +416,9 @@ impl UnifiedChatConversation {
             return;
         }
         self.media_source = source;
-        if let Some(local) = self.local_mut() {
-            local.media_source_root = None;
-        }
-        if let Some((state, view)) = self.read_local_state() {
-            self.sync_local_views(&state, &view, cx);
+        self.engine.media_source_root = None;
+        if let Some((state, view)) = self.read_engine_state() {
+            self.sync_engine_views(&state, &view, cx);
             cx.notify();
             return;
         }
@@ -399,13 +437,13 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let ConversationBackend::Local(local) = &mut self.backend {
-            if self.presented == presented && local.command_target == command_target {
+        if self.has_engine() {
+            if self.presented == presented && self.engine.command_target == command_target {
                 return;
             }
             self.presented = presented;
-            local.command_target = command_target;
-            self.on_local_state_change(window, cx);
+            self.engine.command_target = command_target;
+            self.on_state_change(window, cx);
             return;
         }
         if self.presented != presented {
@@ -483,6 +521,10 @@ impl UnifiedChatConversation {
     }
 
     pub(in crate::features::chat_session) fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_engine() {
+            self.on_engine_state_change(window, cx);
+            return;
+        }
         let Some(initial) = self.port_controller().map(UnifiedSessionController::snapshot) else {
             return;
         };
@@ -559,8 +601,8 @@ impl UnifiedChatConversation {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_local() {
-            self.local_submit(window, cx);
+        if self.has_engine() {
+            self.engine_submit(window, cx);
             return;
         }
         if self
@@ -626,20 +668,21 @@ impl UnifiedChatConversation {
 impl Render for UnifiedChatConversation {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (header, status_items, show_empty, dock_banners, footer, show_dock, announcer) =
-            if let Some((state, view)) = self.read_local_state() {
+            if let Some((state, view)) = self.read_engine_state() {
                 let status_items = if view.show_status {
-                    self.build_local_status_items(&state, &view, cx)
+                    self.build_engine_status_items(&state, &view, cx)
                 } else {
                     Vec::new()
                 };
                 let dock_banners = if !view.startup_loading {
-                    self.build_local_dock_banners(&state, &view, cx)
+                    self.build_engine_dock_banners(&state, &view, cx)
                 } else {
                     Vec::new()
                 };
                 let announcer = self
-                    .local()
-                    .and_then(|l| l.announcement.clone())
+                    .engine
+                    .announcement
+                    .clone()
                     .map(|text| {
                         let selector = format!("agent-announcer:{text}");
                         div()
@@ -709,15 +752,15 @@ impl Render for UnifiedChatConversation {
             .build(cx)
             .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, window, cx| {
-                if s.is_local() {
-                    s.add_local_external_paths(paths.paths().to_vec(), cx);
+                if s.stages_references() {
+                    s.add_staged_external_paths(paths.paths().to_vec(), cx);
                     s.focus_composer(window, cx);
                 }
             }))
             .on_drop(
                 cx.listener(|s, drag: &ResourceDrag, window, cx| {
-                    if s.is_local() {
-                        if s.drop_local_resources(drag, cx) {
+                    if s.stages_references() {
+                        if s.drop_staged_resources(drag, cx) {
                             s.focus_composer(window, cx);
                         }
                     } else {

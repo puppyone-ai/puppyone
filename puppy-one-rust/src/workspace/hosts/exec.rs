@@ -107,6 +107,7 @@ pub fn agent_state_paths(launcher: &str) -> &'static [&'static str] {
         ],
         "pi" => &[".pi"],
         "hermes" => &[".hermes"],
+        "workbuddy" => &[".workbuddy", ".workbuddy-ai"],
         _ => &[],
     }
 }
@@ -322,6 +323,38 @@ impl FolderSandbox {
     ) -> Result<Prepared, &'static str> {
         let path = self.find(program).ok_or("launcher_unavailable")?;
         self.wrap(&path, args, root, &[])
+    }
+    /// Wraps an already-resolved Agent executable (`program` + `args`) inside
+    /// this computer's folder sandbox (`seatbelt` on macOS, `bubblewrap` on
+    /// Linux), granting write access only to `root`, temporary directories,
+    /// tool caches, and `agent_state_paths(launcher)` while denying
+    /// `PROTECTED_HOME_PATHS`, `app_data`, and macOS Keychain (`SecurityServer`).
+    ///
+    /// Fails closed with `Err("sandbox_unavailable")` if no sandbox mechanism
+    /// exists ("there is no unsandboxed tier"). On macOS, injects the public CA
+    /// bundle (`SSL_CERT_FILE=/etc/ssl/cert.pem`) so Rust-TLS CLIs (e.g. Codex)
+    /// can validate HTTPS certificates without touching `com.apple.SecurityServer`.
+    pub fn wrap_agent_executable(
+        &self,
+        launcher: &str,
+        program: &Path,
+        args: Vec<String>,
+        root: &Path,
+    ) -> Result<Prepared, &'static str> {
+        let state: Vec<PathBuf> = agent_state_paths(launcher)
+            .iter()
+            .map(|p| self.home.join(p))
+            .collect();
+        let mut prepared = self.wrap(program, args, root, &state)?;
+        if matches!(self.mechanism, Some(Mechanism::Seatbelt(_))) {
+            const MACOS_CA_BUNDLE: &str = "/etc/ssl/cert.pem";
+            if Path::new(MACOS_CA_BUNDLE).is_file() {
+                prepared
+                    .env
+                    .push(("SSL_CERT_FILE".into(), MACOS_CA_BUNDLE.into()));
+            }
+        }
+        Ok(prepared)
     }
     /// A launcher on the search path, as a local terminal would find it.
     fn find(&self, name: &str) -> Option<PathBuf> {
@@ -600,7 +633,7 @@ fn spawn_plain(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -690,14 +723,21 @@ mod tests {
             agent_state_paths("claude"),
             [".claude", ".claude.json", ".config/claude"]
         );
+        assert_eq!(
+            agent_state_paths("workbuddy"),
+            [".workbuddy", ".workbuddy-ai"]
+        );
         assert!(agent_state_paths("shell").is_empty());
     }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
 
     /// On this computer's own sandbox: a command runs in the folder, and
     /// writing outside it or reading a credential is refused.
-    #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "requires macOS seatbelt; tools/verify-native-dependencies.py runs this explicitly"]
     fn a_command_in_the_seatbelt_stays_in_its_folder() {
         let mechanism = Mechanism::detect().expect("macOS seatbelt unavailable");
         let temp = tempfile::tempdir().unwrap();

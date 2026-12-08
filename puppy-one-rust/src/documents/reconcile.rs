@@ -642,7 +642,7 @@ pub fn conflict_copy_filename(file_name: &str, index: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     struct Lcg(u64);

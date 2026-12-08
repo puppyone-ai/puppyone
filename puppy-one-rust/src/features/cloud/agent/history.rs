@@ -1,10 +1,9 @@
 //! `CloudAgentHistory` as a History browser's source: the hosted target's
 //! shared locators, adapted to the browser's state; never transcripts.
-use super::byo_store;
-use super::{Hub, LABEL};
 use crate::agent::contract::dto::{RuntimeDescriptor, SessionDiscovery, SessionMetadata};
 use crate::features::chat_session::{ConversationHistorySource, ConversationHistoryState};
 use crate::features::cloud::agent_compute::{cli_icon_key, cli_label};
+use crate::features::session_ports::{HOSTED_AGENT_LABEL as LABEL, Hub};
 use crate::localization::t as tr;
 use crate::wake::Wake;
 use std::sync::Arc;
@@ -62,7 +61,7 @@ fn hosted_history(hub: &Hub) -> ConversationHistoryState {
             }
         })
         .collect();
-    for byo in byo_store::list(hub.dir(), hub.storage()) {
+    for byo in crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage()) {
         if sessions
             .iter()
             .any(|existing| existing.id == byo.session_id)

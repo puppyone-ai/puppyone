@@ -117,4 +117,5 @@ mod imp;
 pub mod memory;
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

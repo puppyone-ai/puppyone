@@ -10,7 +10,7 @@ use crate::agent::contract::session_port::{
 use crate::workspace::hosts::{
     files::{Folders, Grant},
     protocol::{Capability, Request},
-    ssh::{Authorities, Access, HostIdentity, HostSsh, new_key, public_line},
+    ssh::{Access, Authorities, HostIdentity, HostSsh, new_key, public_line},
 };
 use russh::keys::{
     PrivateKey, PublicKey,
@@ -230,7 +230,11 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("assets")).unwrap();
-    std::fs::write(root.join("assets/remote-preview.png"), b"\x89PNG\r\n\x1a\nDEMO").unwrap();
+    std::fs::write(
+        root.join("assets/remote-preview.png"),
+        b"\x89PNG\r\n\x1a\nDEMO",
+    )
+    .unwrap();
 
     let folders = Arc::new(TestFolders {
         root,
@@ -252,7 +256,12 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
         })
         .await
         .expect("read png over Channel 2");
-    assert!(!read["content_base64"].as_str().unwrap_or_default().is_empty());
+    assert!(
+        !read["content_base64"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
 
     // Channel 1: open `puppyone-agent-session` on the EXACT SAME SSH connection
     // and drive it through the unified `AgentSessionPort` trait!
@@ -348,6 +357,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
                 call_id: "call-approval-1".into(),
                 decision_id: "dec-1".into(),
                 allow: true,
+                decision: None,
             },
         )
         .expect("resolve approval");
@@ -424,7 +434,11 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     assert_eq!(caps.machine_kind, MachineKind::RemoteHost);
     assert!(caps.attachments.images);
     assert!(caps.supports_durable_cursor);
-    assert!(port.list_sessions(10).expect("empty session list").is_empty());
+    assert!(
+        port.list_sessions(10)
+            .expect("empty session list")
+            .is_empty()
+    );
 }
 
 struct StreamingHostExecutor {
@@ -564,7 +578,7 @@ impl HostAgentExecutor for StreamingHostExecutor {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_supports_mid_stream_stop()
-{
+ {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
         root: temp.path().canonicalize().unwrap(),
@@ -700,11 +714,12 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
 
     let port_ctrl = port.clone();
     let r2_id_ctrl = run2.id.clone();
-    let stopped_run =
-        tokio::task::spawn_blocking(move || port_ctrl.control(&r2_id_ctrl, SessionControlAction::Stop))
-            .await
-            .unwrap()
-            .expect("stop run");
+    let stopped_run = tokio::task::spawn_blocking(move || {
+        port_ctrl.control(&r2_id_ctrl, SessionControlAction::Stop)
+    })
+    .await
+    .unwrap()
+    .expect("stop run");
     assert_eq!(stopped_run.state, DurableRunState::Stopped);
 
     let stop_events = wait_stop.await.unwrap().expect("stop wakes long-poll");
@@ -791,8 +806,13 @@ fn workspace_fs_diff_discovers_shell_written_html_and_images_filters_code_and_de
     .unwrap();
 
     let after = WorkspaceArtifactSnapshot::capture(root);
-    let discovered = diff_turn_artifacts(&before, &after, "run-1", &std::collections::HashSet::new());
-    assert_eq!(discovered.len(), 2, "only HTML + PNG should surface, got {discovered:?}");
+    let discovered =
+        diff_turn_artifacts(&before, &after, "run-1", &std::collections::HashSet::new());
+    assert_eq!(
+        discovered.len(),
+        2,
+        "only HTML + PNG should surface, got {discovered:?}"
+    );
 
     let html = discovered
         .iter()
@@ -836,7 +856,12 @@ fn workspace_fs_diff_discovers_shell_written_html_and_images_filters_code_and_de
     )
     .unwrap();
     let after_turn2 = WorkspaceArtifactSnapshot::capture(root);
-    let turn2 = diff_turn_artifacts(&after, &after_turn2, "run-2", &std::collections::HashSet::new());
+    let turn2 = diff_turn_artifacts(
+        &after,
+        &after_turn2,
+        "run-2",
+        &std::collections::HashSet::new(),
+    );
     assert_eq!(turn2.len(), 1);
     assert_eq!(turn2[0].title.as_deref(), Some("二次加密 v2"));
     assert_ne!(turn2[0].content_revision, html.content_revision);
@@ -928,5 +953,635 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
                 if artifact.kind == ArtifactKind::Html && artifact.title.as_deref() == Some("Live Demo")
         )),
         "Channel 1 stream must emit ArtifactPublished before Terminal: {events:?}"
+    );
+}
+
+/// Answers a prompt at once, or keeps working on an `endless` one until it is
+/// stopped.
+#[derive(Default)]
+struct ConformanceExecutor {
+    stopped: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+}
+
+impl HostAgentExecutor for ConformanceExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability {
+            id: "pi".into(),
+            display_name: "Pi".into(),
+            ..ProviderCapability::default()
+        }]
+    }
+
+    fn execute(&self, _ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        unreachable!("the conformance executor streams")
+    }
+
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let prompt = ctx.turn.prompt_text();
+        if !prompt.contains("endless") {
+            sink.emit(RunEventKind::TextDelta {
+                delta: format!("Answer to {prompt}"),
+            });
+            sink.finish(DurableRunState::Succeeded, None);
+            return Ok(HostExecutionMode::Completed);
+        }
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.stopped
+            .lock()
+            .unwrap()
+            .insert(ctx.run_id.clone(), stopped.clone());
+        std::thread::spawn(move || {
+            sink.emit(RunEventKind::TextDelta {
+                delta: "Working".into(),
+            });
+            while !stopped.load(Ordering::SeqCst) && !sink.is_terminal() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        Ok(HostExecutionMode::Streaming)
+    }
+
+    fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
+        if let Some(flag) = self.stopped.lock().unwrap().get(run_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+/// A port to another computer over a real `russh` loopback, with what keeps
+/// its connection open.
+async fn conformance_port() -> (Arc<dyn AgentSessionPort>, Box<dyn std::any::Any + Send>) {
+    let temp = tempfile::tempdir().unwrap();
+    let folders = Arc::new(TestFolders {
+        root: temp.path().canonicalize().unwrap(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(
+        ConformanceExecutor::default(),
+    )));
+    let (host, access) = connect_pair(folders, Some(service)).await;
+    let client = access.agent_session().await.expect("open Channel 1");
+    let port: Arc<dyn AgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
+    (port, Box::new((temp, host, access)))
+}
+
+/// The contract's conformance suite, over SSH to another computer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_remote_host_port_passes_the_conformance_suite() {
+    use crate::agent::contract::session_port::conformance::{Fixture, check_port};
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let connections = Mutex::new(Vec::new());
+        check_port(&Fixture {
+            name: "remote host",
+            make: Box::new(move || {
+                let (port, connection) = handle.block_on(conformance_port());
+                connections.lock().unwrap().push(connection);
+                port
+            }),
+            quick_prompt: "Hello",
+            endless_prompt: "endless work",
+        });
+    })
+    .await
+    .expect("the suite passes");
+}
+
+async fn connect_bridge_pair(folders: Arc<TestFolders>, bridge_dir: PathBuf) -> (HostSsh, Access) {
+    let ca = new_key();
+    let host_key = new_key();
+    let mut host = HostSsh::new(
+        Arc::new(HostIdentity {
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            key: host_key.clone(),
+        }),
+        Arc::new(TestCa(ca.public_key().clone())),
+        folders,
+        None,
+    );
+    host.agent_bridge_dir = Some(bridge_dir);
+    host.agent_sessions = None;
+
+    let user = new_key();
+    let cert = issue_cert(&ca, &user);
+    let host_line = public_line(&host_key);
+    let (a, b) = tokio::io::duplex(512 * 1024);
+    let serve_host = host.clone();
+    tokio::spawn(async move {
+        serve_host.serve(a, FOLDER.into()).await;
+    });
+    let access = Access::connect(b, FOLDER, user, &cert, &host_line)
+        .await
+        .expect("Ed25519 cert login succeeds");
+    (host, access)
+}
+
+async fn wait_for_bridge_files(dir: &std::path::Path) {
+    let (socket, token) = bridge::paths(dir);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !socket.exists() || !token.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "bridge socket/token not created in time"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
+    use crate::agent::contract::dto::{Question, QuestionPrompt};
+    use crate::agent::contract::session_port::{DurableRun, QuestionAnswerEntry, SessionSummary};
+    use tokio::sync::watch;
+
+    /// (session, question, answers) per resolved question.
+    type Answered = Vec<(String, String, Vec<Vec<String>>)>;
+    struct RichWindowExecutor {
+        answered: Mutex<Answered>,
+    }
+
+    impl HostAgentExecutor for RichWindowExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability::from_catalog(
+                "claude-code",
+                "Claude Code",
+                None,
+                vec![],
+                vec![],
+            )]
+        }
+
+        fn execute(
+            &self,
+            ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            Ok(HostExecutionOutput {
+                assistant_text: format!("Window ran: {}", ctx.turn.prompt_text()),
+                tools: vec![],
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
+        }
+
+        fn list_sessions(
+            &self,
+            _folder_id: &str,
+            _folder_root: Option<&std::path::Path>,
+            _limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            Ok(Some(vec![SessionSummary {
+                id: "11111111-1111-4111-8111-111111111111".into(),
+                title: Some("Local session on A".into()),
+                provider_id: Some("claude-code".into()),
+                updated_at: "2026-12-08T00:00:00Z".into(),
+                ..Default::default()
+            }]))
+        }
+
+        fn get_runs(
+            &self,
+            _folder_id: &str,
+            _folder_root: Option<&std::path::Path>,
+            session_id: &str,
+        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+            if session_id == "11111111-1111-4111-8111-111111111111" {
+                return Ok(Some(vec![DurableRun {
+                    id: "turn-a-1".into(),
+                    session_id: session_id.to_owned(),
+                    prompt: "Deploy?".into(),
+                    state: DurableRunState::Running,
+                    questions: vec![Question {
+                        request_id: "q-1".into(),
+                        turn_id: "turn-a-1".into(),
+                        questions: vec![QuestionPrompt {
+                            header: "Target".into(),
+                            question: "Which env?".into(),
+                            multiple: false,
+                            custom: true,
+                            options: vec![],
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }]));
+            }
+            Ok(None)
+        }
+
+        fn prepare_session(
+            &self,
+            _folder_id: &str,
+            _folder_root: Option<&std::path::Path>,
+            _turn: &SubmitTurn,
+        ) -> Result<Option<String>, SessionPortError> {
+            Ok(Some("22222222-2222-4222-8222-222222222222".into()))
+        }
+
+        fn start_resolve_question(
+            &self,
+            _folder_id: &str,
+            _folder_root: Option<&std::path::Path>,
+            run_id: &str,
+            request_id: &str,
+            answers: Vec<Vec<String>>,
+            _sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
+            self.answered
+                .lock()
+                .unwrap()
+                .push((run_id.to_owned(), request_id.to_owned(), answers));
+            Ok(HostExecutionMode::Streaming)
+        }
+    }
+
+    let folder_dir = tempfile::tempdir().unwrap();
+    let root = folder_dir.path().canonicalize().unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let bridge_dir = state_dir.path().join("host-service");
+
+    let executor = Arc::new(RichWindowExecutor {
+        answered: Mutex::default(),
+    });
+    let service = Arc::new(HostAgentSessionService::new(executor.clone()));
+    let expected_root = root.clone();
+    let allow: BridgeAllow = Arc::new(move |fid, p| fid == FOLDER && p == expected_root);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_dir = bridge_dir.clone();
+    let server_task = tokio::spawn(async move {
+        serve_window_bridge(server_dir, service, allow, shutdown_rx)
+            .await
+            .unwrap();
+    });
+    wait_for_bridge_files(&bridge_dir).await;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let (sock, tok) = bridge::paths(&bridge_dir);
+        assert_eq!(
+            std::fs::metadata(&bridge_dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&tok).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let folders = Arc::new(TestFolders {
+        root: root.clone(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let (_host, access) = connect_bridge_pair(folders, bridge_dir.clone()).await;
+    let client = access
+        .agent_session()
+        .await
+        .expect("open bridged Channel 1");
+
+    let caps = client.capabilities().await.expect("capabilities");
+    assert!(caps.supports_questions);
+    assert_eq!(caps.providers.len(), 1);
+    assert_eq!(caps.providers[0].id, "claude-code");
+
+    let listed = client.list_sessions(20).await.expect("list sessions");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "11111111-1111-4111-8111-111111111111");
+    assert_eq!(listed[0].title.as_deref(), Some("Local session on A"));
+
+    let runs = client
+        .get_runs("11111111-1111-4111-8111-111111111111".into())
+        .await
+        .expect("get runs");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].questions.len(), 1);
+    let proj = project_durable_runs(&runs, None);
+    assert_eq!(proj.questions.len(), 1);
+    assert_eq!(
+        proj.presentation.as_ref().map(|p| p.phase.as_str()),
+        Some("waiting")
+    );
+
+    let resolved = client
+        .control(
+            "turn-a-1".into(),
+            SessionControlAction::ResolveQuestion {
+                request_id: "q-1".into(),
+                answers: vec![QuestionAnswerEntry {
+                    question_id: "0".into(),
+                    answers: vec!["staging".into()],
+                }],
+                rejected: false,
+            },
+        )
+        .await
+        .expect("resolve question");
+    assert!(resolved.questions.is_empty());
+    assert_eq!(
+        executor.answered.lock().unwrap().as_slice(),
+        &[(
+            "turn-a-1".to_owned(),
+            "q-1".to_owned(),
+            vec![vec!["staging".to_owned()]]
+        )]
+    );
+
+    let new_run = client
+        .submit(SubmitTurn {
+            request_id: "req-bridge-1".into(),
+            parts: vec![InputPart::Text {
+                text: "Hello through bridge".into(),
+            }],
+            ..Default::default()
+        })
+        .await
+        .expect("submit through bridge");
+    assert_eq!(new_run.session_id, "22222222-2222-4222-8222-222222222222");
+    assert_eq!(new_run.state, DurableRunState::Succeeded);
+    assert_eq!(new_run.assistant_text, "Window ran: Hello through bridge");
+
+    // Shutting down Window bridge removes socket + token and switches future
+    // Channel 1 opens to `app_not_running`.
+    let _ = shutdown_tx.send(true);
+    server_task.await.unwrap();
+    let (sock, tok) = bridge::paths(&bridge_dir);
+    assert!(!sock.exists());
+    assert!(!tok.exists());
+
+    let after_quit = access
+        .agent_session()
+        .await
+        .expect("subsystem still opens to return structured app_not_running");
+    let err = after_quit
+        .list_sessions(10)
+        .await
+        .expect_err("window stopped -> app_not_running");
+    assert_eq!(err.code, SessionPortErrorCode::AppNotRunning);
+    assert_eq!(err.message, "app_not_running");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_returns_app_not_running_when_window_absent_while_files_still_work() {
+    let folder_dir = tempfile::tempdir().unwrap();
+    let root = folder_dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("README.md"), "hello from machine A").unwrap();
+    let empty_state_dir = tempfile::tempdir().unwrap();
+
+    let folders = Arc::new(TestFolders {
+        root: root.clone(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let (_host, access) = connect_bridge_pair(folders, empty_state_dir.path().to_path_buf()).await;
+
+    // Channel 1 reports `app_not_running` because Window is not listening.
+    let client = access.agent_session().await.expect("open Channel 1");
+    let err = client
+        .list_sessions(10)
+        .await
+        .expect_err("should fail with app_not_running");
+    assert_eq!(err.code, SessionPortErrorCode::AppNotRunning);
+    assert_eq!(err.message, "app_not_running");
+
+    // Channel 2 (`puppyone-files`) keeps working on the exact same SSH connection!
+    let files = access.files().await.expect("open Channel 2");
+    let read = files
+        .request(&Request::Read {
+            path: "README.md".into(),
+        })
+        .await
+        .expect("Channel 2 reads README.md while Window is closed");
+    let decoded = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        read["content_base64"].as_str().unwrap_or_default(),
+    )
+    .expect("base64 content");
+    assert_eq!(decoded, b"hello from machine A");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_disconnects_immediately_when_agent_capability_revoked() {
+    use tokio::sync::watch;
+
+    struct HangingStreamExecutor;
+    impl HostAgentExecutor for HangingStreamExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![]
+        }
+        fn execute(
+            &self,
+            _ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            unreachable!()
+        }
+        fn start_turn(
+            &self,
+            _ctx: HostExecutionContext,
+            _sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
+            Ok(HostExecutionMode::Streaming)
+        }
+    }
+
+    let folder_dir = tempfile::tempdir().unwrap();
+    let root = folder_dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("notes.txt"), "still readable").unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let bridge_dir = state_dir.path().join("host-service");
+
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(
+        HangingStreamExecutor,
+    )));
+    let allow: BridgeAllow = Arc::new(|_, _| true);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_dir = bridge_dir.clone();
+    tokio::spawn(async move {
+        let _ = serve_window_bridge(server_dir, service, allow, shutdown_rx).await;
+    });
+    wait_for_bridge_files(&bridge_dir).await;
+
+    let folders = Arc::new(TestFolders {
+        root: root.clone(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let (host, access) = connect_bridge_pair(folders.clone(), bridge_dir).await;
+    let client = access
+        .agent_session()
+        .await
+        .expect("open bridged Channel 1");
+    let run = client
+        .submit(SubmitTurn {
+            request_id: "req-revoke-1".into(),
+            parts: vec![InputPart::Text {
+                text: "Start long task".into(),
+            }],
+            ..Default::default()
+        })
+        .await
+        .expect("start streaming run");
+
+    let poll_client = client.clone();
+    let run_id = run.id.clone();
+    let started = std::time::Instant::now();
+    let poll_task = tokio::spawn(async move { poll_client.poll_events(run_id, 0).await });
+
+    // Give PollEvents a moment to enter long-poll wait, then revoke Agent only.
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    *folders.caps.lock().unwrap() = vec![Capability::Read];
+    host.enforce(FOLDER);
+
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), poll_task)
+        .await
+        .expect("revocation must terminate bridged Channel 1 well before 15s long-poll")
+        .unwrap();
+    assert!(outcome.is_err(), "bridged poll must fail on revocation");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "disconnect took too long: {:?}",
+        started.elapsed()
+    );
+
+    // Channel 2 files still works because Read capability remains active!
+    let files = access.files().await.expect("Channel 2 still open");
+    let read = files
+        .request(&Request::Read {
+            path: "notes.txt".into(),
+        })
+        .await
+        .expect("read still allowed");
+    let decoded = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        read["content_base64"].as_str().unwrap_or_default(),
+    )
+    .expect("base64 content");
+    assert_eq!(decoded, b"still readable");
+    let _ = shutdown_tx.send(true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::sync::watch;
+
+    let folder_dir = tempfile::tempdir().unwrap();
+    let root = folder_dir.path().canonicalize().unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let bridge_dir = state_dir.path().join("host-service");
+
+    let service = Arc::new(HostAgentSessionService::new(Arc::new(MockHostExecutor {
+        calls: AtomicUsize::new(0),
+        require_approval: false,
+    })));
+    // Window-side policy denies every folder (defense-in-depth P6).
+    let allow: BridgeAllow = Arc::new(|_, _| false);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_dir = bridge_dir.clone();
+    tokio::spawn(async move {
+        let _ = serve_window_bridge(server_dir, service, allow, shutdown_rx).await;
+    });
+    wait_for_bridge_files(&bridge_dir).await;
+
+    // 1. Direct local client presenting a forged token is dropped without welcome.
+    let (sock, _) = bridge::paths(&bridge_dir);
+    let mut raw = crate::platform::local_ipc::connect(&sock).await.unwrap();
+    raw.write_all(
+        format!(
+            "{{\"type\":\"agent_bridge_hello\",\"token\":\"forged\",\"folderId\":\"{FOLDER}\",\"folderRoot\":\"{}\",\"capabilities\":[\"folder.agent\"]}}\n",
+            root.display()
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    raw.flush().await.unwrap();
+    let mut line = String::new();
+    let n = BufReader::new(&mut raw).read_line(&mut line).await.unwrap();
+    assert_eq!(n, 0, "forged token must receive immediate EOF");
+
+    // 2. Host presenting valid token for a folder denied by Window policy gets PermissionDenied.
+    let folders = Arc::new(TestFolders {
+        root,
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let (_host, access) = connect_bridge_pair(folders, bridge_dir).await;
+    let client = access.agent_session().await.expect("open Channel 1");
+    let err = client
+        .list_sessions(10)
+        .await
+        .expect_err("window policy denial must surface PermissionDenied");
+    assert_eq!(err.code, SessionPortErrorCode::PermissionDenied);
+    let _ = shutdown_tx.send(true);
+}
+
+#[test]
+fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
+    use crate::workspace::hosts::agent_session::LazyRemoteAgentSessionPort;
+    use crate::workspace::hosts::device::{Opened, open as open_device_folder};
+    use crate::workspace::hosts::remote::Hosts;
+    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::write(root.join("readme.md"), "# Shared OK").unwrap();
+
+    let cloud = fake(root);
+    let hosts = Hosts::new(cloud);
+
+    // Channel 2 DeviceFolder works seamlessly on the shared Hosts pool.
+    let (ws, _nodes) = open_device_folder(
+        hosts.clone(),
+        Opened {
+            api: "https://api.puppyone.ai/api/v1".into(),
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            folder: TEST_FOLDER.into(),
+            name: "Shared".into(),
+            host: "Mac Studio".into(),
+            writable: true,
+        },
+    )
+    .expect("open DeviceFolder");
+    let doc = ws
+        .read(std::path::Path::new("readme.md"))
+        .expect("read shared file");
+    assert_eq!(doc.text, "# Shared OK");
+
+    // LazyRemoteAgentSessionPort opens Channel 1 lazily on demand on the exact same pool.
+    let lazy = LazyRemoteAgentSessionPort::new(hosts, TEST_FOLDER.into(), "Mac Studio".into());
+    assert!(
+        lazy.list_sessions(10)
+            .expect("lazy list_sessions")
+            .is_empty()
+    );
+
+    // Localized AppNotRunning message check (zh-Hans and en).
+    crate::localization::set_current("zh-Hans");
+    assert_eq!(
+        crate::localization::tf(
+            "hosts.agent.appNotRunning",
+            &[("computer", "Mac Studio".into())],
+        ),
+        "Mac Studio 上 PuppyOne 没开"
+    );
+    crate::localization::set_current("en");
+    assert_eq!(
+        crate::localization::tf(
+            "hosts.agent.appNotRunning",
+            &[("computer", "Mac Studio".into())],
+        ),
+        "PuppyOne isn’t open on Mac Studio"
     );
 }

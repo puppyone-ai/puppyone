@@ -3,10 +3,10 @@
 //! interactive checks dispatch actual pointer events to the rendered controls.
 use super::{blocks, setup, setup_with_focus};
 use crate::file_bench::{
-    viewers::markdown::{MarkdownExtension, features::front_matter::FrontMatter},
     engines::text::{selection::Selection, state::EditorState},
-    tokens,
     engines::view::{EditorView, bind_keys, decoration::Block, style::Paint},
+    tokens,
+    viewers::markdown::{MarkdownExtension, features::front_matter::FrontMatter},
 };
 use crate::typography::Scale;
 use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext};
@@ -295,8 +295,8 @@ fn front_matter_table_and_source_button_preserve_metadata_and_reject_invalid_blo
 
 #[gpui::test]
 fn a_callout_folds_in_the_pane_without_an_edit(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::features::callout::{Fold, ID};
     use crate::file_bench::engines::view::command::Command;
+    use crate::file_bench::viewers::markdown::features::callout::{Fold, ID};
     let text = "intro\n\n> [!tip]+ Later\n> one\n> two\n\nafter";
     let (view, cx) = setup(cx, text);
     view.update_in(cx, |v, _, cx| {
@@ -350,8 +350,8 @@ fn a_callout_folds_in_the_pane_without_an_edit(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn front_matter_source_shows_until_the_caret_leaves(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::features::front_matter::{ID, ShowSource};
     use crate::file_bench::engines::view::command::Command;
+    use crate::file_bench::viewers::markdown::features::front_matter::{ID, ShowSource};
     let text = "---\ntitle: Plan\n---\n# Body";
     let (view, cx) = setup(cx, text);
     view.update_in(cx, |v, _, cx| {
@@ -394,8 +394,8 @@ fn a_footnote_marker_jumps_to_its_counterpart() {
 
 #[gpui::test]
 fn callout_fold_and_mdx_tabs_map_accurately_across_edits_undo_and_redo(cx: &mut TestAppContext) {
-    use crate::file_bench::viewers::markdown::features::{callout, mdx};
     use crate::file_bench::engines::view::command::Command;
+    use crate::file_bench::viewers::markdown::features::{callout, mdx};
 
     cx.update(|cx| {
         if cx.try_global::<gpui_kit::component::Theme>().is_none() {

@@ -138,7 +138,7 @@ pub(super) fn summary(file: &FileDiff, p: &DiffPalette, open_file: Option<super:
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{Side, bytes, side_value};
     use core::prelude::v1::test;
 

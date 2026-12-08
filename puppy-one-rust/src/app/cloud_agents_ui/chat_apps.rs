@@ -1648,7 +1648,7 @@ fn working_dot(t: Theme) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

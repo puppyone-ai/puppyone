@@ -154,11 +154,8 @@ impl HostService {
         sandbox: Option<Mechanism>,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
-            let mut sandbox = FolderSandbox::detect(
-                crate::platform::paths::home_dir(),
-                app_data,
-                search_path(),
-            );
+            let mut sandbox =
+                FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
             sandbox.mechanism = Some(mechanism);
             Arc::new(sandbox)
         });
@@ -343,15 +340,16 @@ impl HostService {
             .sandbox
             .clone()
             .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
-        let executor = self
-            .agent_executor
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or_else(|| Arc::new(super::agent_session::DefaultHostAgentExecutor));
-        ssh.agent_sessions = Some(Arc::new(
-            super::agent_session::HostAgentSessionService::new(executor),
-        ));
+        if let Some(executor) = self.agent_executor.lock().unwrap().clone() {
+            ssh.agent_sessions = Some(Arc::new(
+                super::agent_session::HostAgentSessionService::new(executor),
+            ));
+        } else {
+            // Phase 1: Host forwards Channel 1 (`puppyone-agent-session`) to
+            // the running Window process over the local agent bridge socket
+            // instead of starting a second Agent runtime.
+            ssh.agent_bridge_dir = Some(self.dir.clone());
+        }
         *services.ssh.lock().unwrap() = Some(ssh.clone());
         services.connector.connect(owner, ssh);
     }
@@ -679,7 +677,7 @@ impl HostService {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::identity::MemoryKeys;
     use super::*;
 

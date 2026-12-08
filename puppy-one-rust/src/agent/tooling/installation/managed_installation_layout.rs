@@ -39,7 +39,7 @@ pub fn managed_installation_candidate(
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::agent::{
         application::tests_support::run_local,

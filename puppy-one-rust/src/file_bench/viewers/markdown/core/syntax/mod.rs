@@ -15,7 +15,8 @@ mod incremental;
 mod lines;
 mod list_structure;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;
 mod tree;
 mod tree_inline;
 mod tree_list;

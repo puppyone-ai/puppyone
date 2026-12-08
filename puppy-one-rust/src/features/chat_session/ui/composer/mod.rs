@@ -7,7 +7,8 @@
 mod attachments;
 mod commands;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 mod toolbar;
 
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;

@@ -431,10 +431,9 @@ impl Session {
 }
 
 #[cfg(test)]
-mod vfs_tests;
-
-#[cfg(test)]
-mod tests {
+#[path = "database"]
+mod integration_tests {
+    mod vfs_tests;
     use super::*;
 
     fn fixture(dir: &Path) -> PathBuf {

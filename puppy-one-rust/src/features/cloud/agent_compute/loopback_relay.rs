@@ -856,7 +856,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::cloud::auth::model::ApiRequest;
     use crate::workspace::cloud::services::{Result, Transport};

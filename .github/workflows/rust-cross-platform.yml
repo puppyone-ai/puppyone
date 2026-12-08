@@ -53,13 +53,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 5e87974efcfae0c9a83801ccc9add2f2deceb395
-          path: puppyone-baseline-5e87974ef
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
       - name: Install Linux system libraries for GPUI
         if: matrix.label == 'linux'
         run: |
@@ -81,27 +74,25 @@ jobs:
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
           rustup override set 1.97.1
-          npm ci --prefix ../../puppyone-baseline-5e87974ef
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-      - name: Check formatting and architecture boundaries
+      - name: Check formatting, test layout, and architecture boundaries
         run: |
           cargo fmt --all --check
+          python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
           python3 -B -m unittest discover -s tools/release -p 'test_*.py'
-      - name: Check workspace compilation (all targets)
+      - name: Check workspace compilation (all targets & test features)
         run: |
           cargo check --locked --workspace --all-targets
-          cargo check --locked --workspace --all-targets --features dev-capture
+          cargo check --locked --workspace --all-targets --features native-probes,live-tests
       - name: Run strict clippy (all targets)
         if: matrix.run_clippy
         run: |
-          cargo clippy --locked --workspace --all-targets --features dev-capture -- -D warnings
-      - name: Run workspace tests
+          cargo clippy --locked --workspace --all-targets --features native-probes,live-tests -- -D warnings
+      - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: matrix.run_tests
-        env:
-          PUPPYONE_PRODUCT_ROOT: ${{ github.workspace }}/puppyone-baseline-5e87974ef
         run: |
           cargo test --locked --workspace --no-fail-fast
 
@@ -124,16 +115,16 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked
-      - name: Fetch pinned Windows PDFium and verify PDF rendering
+      - name: Fetch pinned Windows PDFium and verify PDF rendering (L4a e2e_native)
         run: |
           python3 -B tools/fetch-pdfium.py --target win-x64
-          cargo test --locked -p po-platform --lib a_document_opens_and_renders_pages_when_the_engine_is_installed -- --ignored --nocapture
-      - name: Run native Windows WebView2 stream & protocol probe
+          cargo test --locked -p po-platform --features native-probes --lib platform::pdf::e2e_native_tests::a_document_opens_and_renders_pages_when_the_engine_is_installed -- --exact --nocapture
+      - name: Run native Windows WebView2 stream & protocol probe (L4a e2e_native)
         run: |
-          cargo test --locked -p po-file-bench --features dev-capture --test webview_stream_native -- --ignored --nocapture
-      - name: Run native Windows WebView2 document pages probe (ContextMap, PuppyFlow, HTML)
+          cargo test --locked -p po-file-bench --features native-probes --test e2e_native_webview_stream -- --nocapture
+      - name: Run native Windows WebView2 document pages probe (L4a e2e_native)
         run: |
-          cargo test --locked -p po-file-bench --features dev-capture --test webview_document_pages_native -- --ignored --nocapture
+          cargo test --locked -p po-file-bench --features native-probes --test e2e_native_webview_document_pages -- --nocapture
 
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke
@@ -248,10 +239,10 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked
-      - name: Fetch pinned Linux PDFium and verify PDF rendering
+      - name: Fetch pinned Linux PDFium and verify PDF rendering (L4a e2e_native)
         run: |
           python3 -B tools/fetch-pdfium.py --target linux-x64
-          cargo test --locked -p po-platform --lib a_document_opens_and_renders_pages_when_the_engine_is_installed -- --ignored --nocapture
+          cargo test --locked -p po-platform --features native-probes --lib platform::pdf::e2e_native_tests::a_document_opens_and_renders_pages_when_the_engine_is_installed -- --exact --nocapture
       - name: Run Linux .deb and .AppImage build, install, and CLI handshake smoke test
         run: |
           python3 -B tools/release/smoke_linux_packages.py

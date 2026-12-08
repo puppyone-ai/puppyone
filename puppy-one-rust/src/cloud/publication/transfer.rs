@@ -136,7 +136,7 @@ fn to_bytes(value: Option<&str>, unit: Option<&str>) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

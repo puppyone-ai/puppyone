@@ -1386,23 +1386,7 @@ impl Inner {
     }
 
     fn requires_new_model_connection_session(&self, model: Option<&str>) -> bool {
-        self.read(|state| {
-            let Some(model) = model.filter(|m| !m.is_empty()) else {
-                return false;
-            };
-            if state.session.is_none() || !state.capability(Capability::ModelConnections) {
-                return false;
-            }
-            let session_model = state
-                .session
-                .as_ref()
-                .and_then(|s| s.selected_model.clone())
-                .or_else(|| state.selected_model.clone());
-            session_model
-                .as_deref()
-                .and_then(agent_provider_id_for_selection)
-                != agent_provider_id_for_selection(model)
-        })
+        self.read(|state| state.requires_new_model_connection_session(model))
     }
 
     fn start_new_model_connection(self: &Rc<Self>, model: &str) -> Task<()> {
@@ -1656,7 +1640,7 @@ impl Inner {
         let Some(intent) = self.stop_intent.borrow().clone() else {
             return resolved(Ok(()));
         };
-        let request = Rc::new(StopRequest {
+        let request = std::sync::Arc::new(StopRequest {
             command_id: intent.command_id.clone().unwrap_or_default(),
             session_id,
             instance_id,
@@ -1678,13 +1662,13 @@ impl Inner {
                 state
                     .stop_request
                     .as_ref()
-                    .is_some_and(|current| Rc::ptr_eq(current, &request))
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &request))
             });
             if !current {
                 return Ok(());
             }
             let settled = |status| {
-                Rc::new(StopRequest {
+                std::sync::Arc::new(StopRequest {
                     status,
                     ..(*request).clone()
                 })

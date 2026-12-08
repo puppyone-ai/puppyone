@@ -274,7 +274,15 @@ fn session_port_types_roundtrip_json_cleanly() {
                 mime_type: "image/webp".into(),
                 data_base64: "UklGRg==".into(),
             }),
+            InputPart::StagedReference {
+                id: "ref-1".into(),
+            },
         ],
+        mentions: vec![crate::agent::contract::dto::PromptMention {
+            reference_id: "ref-1".into(),
+            start: 0,
+            end: 7,
+        }],
     };
     let wire = serde_json::to_string(&turn).expect("serialize");
     let decoded: SubmitTurn = serde_json::from_str(&wire).expect("deserialize");

@@ -1469,7 +1469,7 @@ pub(in crate::app::home) fn rand_suffix() -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 
@@ -1566,36 +1566,35 @@ mod tests {
                 .contains("already exists")
         );
     }
-}
 
-#[cfg(test)]
-mod location_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    #[test]
-    fn project_destination_fixtures_are_unique_owned_and_removed_on_drop() {
-        let a = ProjectLocations::new();
-        let b = ProjectLocations::new();
-        let first = a.default_location().unwrap();
-        let second = b.default_location().unwrap();
-        assert_ne!(first, second);
-        assert_eq!(a.default_location().unwrap(), first);
-        std::fs::write(first.join("owned.txt"), b"fixture").unwrap();
-        drop(a);
-        assert!(!first.exists());
-        assert!(second.is_dir());
-        drop(b);
-        assert!(!second.exists());
-    }
-    #[test]
-    fn unavailable_default_destinations_do_not_fall_back_to_the_real_home() {
-        let mut owner = ProjectLocations::new();
-        let file = owner._fixture.path().join("not-a-directory");
-        std::fs::write(&file, b"keep").unwrap();
-        owner.documents = Some(file.clone());
-        assert!(owner.default_location().is_none());
-        assert_eq!(std::fs::read(file).unwrap(), b"keep");
-        owner.documents = None;
-        assert!(owner.default_location().is_none());
+    mod location_tests {
+        use super::*;
+        use core::prelude::v1::test;
+        #[test]
+        fn project_destination_fixtures_are_unique_owned_and_removed_on_drop() {
+            let a = ProjectLocations::new();
+            let b = ProjectLocations::new();
+            let first = a.default_location().unwrap();
+            let second = b.default_location().unwrap();
+            assert_ne!(first, second);
+            assert_eq!(a.default_location().unwrap(), first);
+            std::fs::write(first.join("owned.txt"), b"fixture").unwrap();
+            drop(a);
+            assert!(!first.exists());
+            assert!(second.is_dir());
+            drop(b);
+            assert!(!second.exists());
+        }
+        #[test]
+        fn unavailable_default_destinations_do_not_fall_back_to_the_real_home() {
+            let mut owner = ProjectLocations::new();
+            let file = owner._fixture.path().join("not-a-directory");
+            std::fs::write(&file, b"keep").unwrap();
+            owner.documents = Some(file.clone());
+            assert!(owner.default_location().is_none());
+            assert_eq!(std::fs::read(file).unwrap(), b"keep");
+            owner.documents = None;
+            assert!(owner.default_location().is_none());
+        }
     }
 }

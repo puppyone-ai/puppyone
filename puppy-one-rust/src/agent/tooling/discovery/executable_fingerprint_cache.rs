@@ -190,7 +190,7 @@ fn save_persisted(path: &Path, entries: &HashMap<String, CachedProbeEntry>) -> s
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

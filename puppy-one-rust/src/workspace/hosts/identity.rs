@@ -252,6 +252,47 @@ impl DeviceIdentity {
             .map_err(|e| e.to_string())?;
         Ok(STANDARD.encode(signature.as_bytes()))
     }
+    /// Signs HTTP/WebSocket caller-identity headers proving this computer is an
+    /// active, non-revoked device of `owner.account_id`. Matches the backend
+    /// `connection_auth.caller_request_message` format verbatim.
+    pub fn caller_proof_headers(
+        &self,
+        owner: &Owner,
+        scope: &str,
+        target: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let payload = caller_request_payload(
+            &owner.account_id,
+            &owner.device_id,
+            scope,
+            target,
+            timestamp,
+        );
+        let signature = self.sign(owner, &payload)?;
+        Ok(vec![
+            (CALLER_DEVICE_HEADER.to_owned(), owner.device_id.clone()),
+            (CALLER_TIMESTAMP_HEADER.to_owned(), timestamp.to_string()),
+            (CALLER_SIGNATURE_HEADER.to_owned(), signature),
+        ])
+    }
+}
+
+pub const CALLER_DEVICE_HEADER: &str = "X-PuppyOne-Device-Id";
+pub const CALLER_TIMESTAMP_HEADER: &str = "X-PuppyOne-Device-Timestamp";
+pub const CALLER_SIGNATURE_HEADER: &str = "X-PuppyOne-Device-Signature";
+
+pub fn caller_request_payload(
+    owner: &str,
+    caller_device: &str,
+    scope: &str,
+    target: &str,
+    timestamp: u64,
+) -> String {
+    format!("puppyone-host-caller-v1\n{owner}\n{caller_device}\n{scope}\n{target}\n{timestamp}")
 }
 
 /// Written whole, for this user only.
@@ -272,7 +313,7 @@ pub(super) fn save_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use russh::keys::signature::Verifier as _;
 

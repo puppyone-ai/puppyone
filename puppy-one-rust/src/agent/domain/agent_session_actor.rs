@@ -13,7 +13,6 @@ use super::transcript::message_identity::associate_agent_user_message;
 use super::transcript::transcript_reducer::{
     apply_agent_event, apply_agent_events, create_agent_projection, project_agent_user_submission,
 };
-use crate::agent::domain::agent_events::{EnvelopeInput, count_text_bytes, create_agent_event_envelope};
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::display_types::AgentDisplay;
@@ -23,6 +22,9 @@ use crate::agent::contract::dto::{
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_control;
 use crate::agent::contract::types::AgentEventView;
+use crate::agent::domain::agent_events::{
+    EnvelopeInput, count_text_bytes, create_agent_event_envelope,
+};
 use crate::clock;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -161,11 +163,8 @@ impl AgentSessionActor {
         };
         for (typed, raw) in actor.events.clone().iter().zip(raw_events.iter()) {
             actor.remember_terminal_outcome(typed);
-            control = reduce_control(
-                &control,
-                &json!({ "type": "event.accepted", "event": raw }),
-            )
-            .map_err(err)?;
+            control = reduce_control(&control, &json!({ "type": "event.accepted", "event": raw }))
+                .map_err(err)?;
         }
         if !actor.events.is_empty() {
             control = reduce_control(
@@ -462,7 +461,10 @@ impl AgentSessionActor {
             }
         }
         checkpoint_events.sort_by_key(|e| e.sequence());
-        let first_available = self.events.front().map_or(self.sequence + 1, AgentEvent::sequence);
+        let first_available = self
+            .events
+            .front()
+            .map_or(self.sequence + 1, AgentEvent::sequence);
         let partial = self.events.front().is_some_and(|e| e.sequence() > 1);
         ActorSnapshot {
             cursor: json!({ "streamId": self.control["streamId"], "revision": self.control["revision"] }),

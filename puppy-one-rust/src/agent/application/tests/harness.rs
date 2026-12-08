@@ -1,12 +1,12 @@
 //! `tests/support/agent/agentServiceHarness.mjs`: an AgentService over the
 //! Codex manifest with a scripted adapter and in-memory persistence.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::{
     AttachmentStore, Guard, HistoryCatalog, Logger, Pending, SessionCache,
 };
 use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
 use crate::agent::contract::js::Obj;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::agent_runtime_port::{
     AdapterFuture, AdapterOptions, AgentRuntimeAdapter,
 };
@@ -224,7 +224,11 @@ impl AgentRuntimeAdapter for FakeAdapter {
     fn implements(&self, name: &str) -> bool {
         matches!(
             name,
-            "resolveApproval" | "steerTurn" | "referenceMentionDelivery" | "getSessionHistoryPort"
+            "resolveApproval"
+                | "resolveQuestion"
+                | "steerTurn"
+                | "referenceMentionDelivery"
+                | "getSessionHistoryPort"
         )
     }
     fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
@@ -232,6 +236,9 @@ impl AgentRuntimeAdapter for FakeAdapter {
     }
     fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
         self.call("resolveApproval", request, || Ok(Value::Null))
+    }
+    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
+        self.call("resolveQuestion", request, || Ok(Value::Null))
     }
     fn reference_mention_delivery(&self, _reference: &Value) -> Option<&'static str> {
         Some("path")
@@ -487,6 +494,9 @@ pub struct HarnessOptions {
     pub title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
     pub title_grace_override: Option<std::time::Duration>,
     pub default_provider_title: Option<String>,
+    /// The provider answers each prompt and finishes its turn, except a
+    /// prompt containing `endless`, which runs until it is interrupted.
+    pub answer_turns: bool,
 }
 
 pub struct Harness {
@@ -505,6 +515,46 @@ impl Harness {
     }
 }
 
+/// [`HarnessOptions::answer_turns`]: each turn answers its prompt and
+/// finishes, or (`endless`) runs until interrupted.
+fn answer_every_turn(adapter: &Rc<FakeAdapter>) {
+    let turns = Rc::new(Cell::new(0u32));
+    let running = Rc::new(RefCell::new(None::<String>));
+    let emit = adapter.emitter();
+    let (start_emit, start_running) = (emit.clone(), running.clone());
+    adapter.always.borrow_mut().insert(
+        "startTurn",
+        Rc::new(move |request: Value| {
+            turns.set(turns.get() + 1);
+            let turn = format!("turn-{}", turns.get());
+            let prompt = request["prompt"].as_str().unwrap_or_default().to_owned();
+            let native = |kind: &str, payload: Value| {
+                json!({ "type": kind, "providerSessionId": "thread-1", "turnId": turn, "payload": payload })
+            };
+            start_emit(native("turn.started", json!({ "status": "running" })));
+            if prompt.contains("endless") {
+                *start_running.borrow_mut() = Some(turn.clone());
+            } else {
+                let mut answer = native("assistant.completed", json!({ "text": format!("Answer to {prompt}") }));
+                answer["itemId"] = json!(format!("{turn}-answer"));
+                start_emit(answer);
+                start_emit(native("turn.completed", json!({ "status": "completed" })));
+            }
+            let answer = json!({ "turnId": turn });
+            Box::pin(async move { Ok(answer) })
+        }),
+    );
+    adapter.always.borrow_mut().insert(
+        "interruptTurn",
+        Rc::new(move |_| {
+            if let Some(turn) = running.borrow_mut().take() {
+                emit(json!({ "type": "turn.interrupted", "providerSessionId": "thread-1", "turnId": turn, "payload": {} }));
+            }
+            Box::pin(async { Ok(json!({ "interruptRequested": true })) })
+        }),
+    );
+}
+
 pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let adapters: Rc<RefCell<Vec<Rc<FakeAdapter>>>> = Rc::default();
     let capabilities = options
@@ -516,6 +566,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let resume_events = options.resume_events.clone();
     let historical_events = options.historical_events.clone();
     let default_provider_title = options.default_provider_title.clone();
+    let answer_turns = options.answer_turns;
     let definition = RuntimeDefinition {
         manifest: serde_json::from_str(CODEX_MANIFEST).expect("codex manifest"),
         discovery: Rc::new(ReadyDiscovery),
@@ -567,6 +618,9 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
                         })
                     }),
                 );
+            }
+            if answer_turns {
+                answer_every_turn(&adapter);
             }
             factory_adapters.borrow_mut().push(adapter.clone());
             Ok(adapter as Rc<dyn AgentRuntimeAdapter>)

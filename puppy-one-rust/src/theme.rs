@@ -207,15 +207,14 @@ pub const fn sidebar_machine_mark(dark: bool) -> u32 {
 pub fn computer_mark_led() -> Rgba {
     rgb(0x8EF0A8)
 }
-/// Warm brand amber for the left sidebar's jumping-bars `Running` status icon
-/// (`ade-sidebar-status/v1.1.html` Scheme A), lifted slightly in dark mode to
-/// match `built-in-agent-dark.svg`.
-pub fn sidebar_status_running(dark: bool) -> Rgba {
-    if dark { rgb(0xF29D4B) } else { rgb(0xE8862A) }
+/// Amber of the left sidebar's `Waiting` dot: with [`sidebar_status_failed`]
+/// the only colour a sidebar row carries (`ade-sidebar-redesign/language.html`).
+pub fn sidebar_status_waiting(dark: bool) -> Rgba {
+    if dark { rgb(0xE2A538) } else { rgb(0xCF8A14) }
 }
-/// Foreground glyph ink (`?` / `!`) inside filled sidebar status badges.
-pub fn sidebar_status_badge_ink() -> Rgba {
-    rgb(0xffffff)
+/// Red of the left sidebar's `Failed` dot.
+pub fn sidebar_status_failed(dark: bool) -> Rgba {
+    if dark { rgb(0xE26464) } else { rgb(0xD24A44) }
 }
 fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
     let a = fg.a.clamp(0., 1.);
@@ -249,7 +248,13 @@ pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
     match icon_key {
         Some("claude") => rgb(0xD97757),
         Some("gemini") => rgb(0x4E86F5),
-        Some("built-in-agent" | "puppyone-agent") => sidebar_status_running(t.dark),
+        Some("built-in-agent" | "puppyone-agent") => {
+            if t.dark {
+                rgb(0xF29D4B)
+            } else {
+                rgb(0xE8862A)
+            }
+        }
         Some("cursor") => rgb(0x6E78FF),
         Some("opencode") => rgb(0x3DA672),
         Some("pi") => rgb(0x9B6CE0),
@@ -1635,7 +1640,7 @@ pub mod pane {
     pub const WINDOW_MIN_HEIGHT: f32 = 520.;
 }
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     /// OKLCH lands where CSS puts it, and each Space's tint keeps one hue:

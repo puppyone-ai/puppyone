@@ -7,7 +7,8 @@ pub mod snapshot;
 pub mod wallet;
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 pub use crate::agent::runtimes::puppyone_agent::native_model_connections::catalog_revision;
 pub use service::{ModelConnectionService, ServiceComputeAccount};

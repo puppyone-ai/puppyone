@@ -80,7 +80,7 @@ impl EditorView {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::find_all;
 
     #[test]

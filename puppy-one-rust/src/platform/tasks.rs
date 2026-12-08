@@ -447,7 +447,7 @@ impl Drop for AdmissionHold {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::sync::mpsc;
 

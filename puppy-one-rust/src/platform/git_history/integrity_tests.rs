@@ -16,7 +16,7 @@ impl Repo {
     }
     fn git(&self, args: &[&str]) -> String {
         String::from_utf8(
-            super::super::git::git(self.0.path(), args, None, &AtomicBool::new(false)).unwrap(),
+            super::super::super::git::git(self.0.path(), args, None, &AtomicBool::new(false)).unwrap(),
         )
         .unwrap()
         .trim()

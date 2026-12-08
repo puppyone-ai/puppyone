@@ -385,7 +385,7 @@ pub fn from_auth(error: &AuthError) -> Cause {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn d(status: Option<u16>, reason: Option<&str>, stage: Stage) -> (&'static str, Action) {

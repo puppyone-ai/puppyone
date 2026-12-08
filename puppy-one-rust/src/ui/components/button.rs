@@ -345,7 +345,7 @@ fn paint(variant: ButtonVariant, selected: bool, open: bool, disabled: bool, t: 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

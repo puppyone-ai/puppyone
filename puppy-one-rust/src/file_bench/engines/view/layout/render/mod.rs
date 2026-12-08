@@ -59,6 +59,8 @@ pub struct RenderCx<'a> {
     pub widget_states: &'a std::rc::Rc<RefCell<WidgetStateStore>>,
     pub kit: &'a RenderContext,
     pub view: WeakEntity<EditorView>,
+    /// Shared host-level scroll-axis latch for nested horizontal widgets.
+    pub scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
     /// Device pixels per CSS pixel.
     pub scale: f32,
     /// Leaf keys handed out this frame.

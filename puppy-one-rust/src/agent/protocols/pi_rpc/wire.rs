@@ -171,7 +171,7 @@ impl PiUsageWire {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::pi_event_normalizer::{
         PiEventState, normalize_pi_history_typed, normalize_pi_rpc_event_typed,
     };

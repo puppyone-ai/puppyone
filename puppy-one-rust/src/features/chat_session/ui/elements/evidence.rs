@@ -34,6 +34,8 @@ pub fn evidence_detail(
     expanded_outputs: &HashSet<String>,
     on_toggle_key: ToggleDetailKey,
     selection: Option<(DocumentSelection, usize, Rgba)>,
+    copied_key: Option<&str>,
+    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
     a: &AgentTheme,
 ) -> AnyElement {
     let mut surface = tool_detail_surface(a)
@@ -77,6 +79,8 @@ pub fn evidence_detail(
                     show_all,
                     toggle,
                     selection.clone(),
+                    copied_key,
+                    on_copy.clone(),
                     a,
                 ),
             },
@@ -105,6 +109,7 @@ pub fn evidence_detail(
 
 /// Plain text detail block (file read content, generic input/output, raw diff)
 /// with 8-line clip + fade + "Show all N lines" toggle + quiet top-right copy.
+#[allow(clippy::too_many_arguments)]
 fn plain_text_block(
     id: &str,
     text: &str,
@@ -112,6 +117,8 @@ fn plain_text_block(
     show_all: bool,
     on_toggle_lines: ToggleLines,
     selection: Option<(DocumentSelection, usize, Rgba)>,
+    copied_key: Option<&str>,
+    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
     a: &AgentTheme,
 ) -> AnyElement {
     let total_lines = detail_line_count(text);
@@ -139,16 +146,20 @@ fn plain_text_block(
                 .gap(px(8.))
                 .min_w_0()
                 .child(div().flex_1().min_w_0().child(body))
-                .child(
+                .child({
+                    let btn_id = format!("{id}-copy");
+                    let copied = copied_key == Some(btn_id.as_str());
                     detail_copy_button(
-                        format!("{id}-copy"),
+                        btn_id,
                         text.to_string(),
                         "agent.activity.copyFullOutput",
+                        copied,
+                        on_copy,
                         a,
                     )
                     .mt(px(-2.))
-                    .mr(px(-4.)),
-                ),
+                    .mr(px(-4.))
+                }),
         )
         .when(needs_clip, |d| {
             d.child(

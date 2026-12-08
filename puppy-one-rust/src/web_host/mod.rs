@@ -720,7 +720,7 @@ pub fn run_document_pages_probe() {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

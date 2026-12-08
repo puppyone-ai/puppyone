@@ -2398,7 +2398,8 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     draw(cx);
 
     // 1. No dangling controls below the composer; the session menu lists
-    // flat models with the Reasoning slider in the footer and no Mode row.
+    // flat models with the reasoning bar at its foot, no Mode row and no
+    // caption naming the Agent.
     assert!(cx.debug_bounds("launcher-controls").is_none());
     click(cx, "launcher-agent-picker");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
@@ -2407,24 +2408,56 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert!(cx.debug_bounds("launcher-reasoning-footer").is_some());
     assert!(cx.debug_bounds("launcher-effort-0").is_some());
     assert!(cx.debug_bounds("launcher-mode").is_none());
+    // The card is one height whatever is chosen inside it, so the rail's marks
+    // stay under the pointer: the rail spans the card, and it is checked again
+    // after every choice below.
+    let rail_at_rest = cx.debug_bounds("launcher-agents").expect("the rail");
+    let cursor_mark = cx
+        .debug_bounds("launcher-agent-cursor")
+        .expect("Cursor's mark");
+    let card_holds = |cx: &mut VisualTestContext, when: &str| {
+        assert_eq!(
+            cx.debug_bounds("launcher-agents"),
+            Some(rail_at_rest),
+            "the card keeps its height {when}"
+        );
+        assert_eq!(
+            cx.debug_bounds("launcher-agent-cursor"),
+            Some(cursor_mark),
+            "the marks stay put {when}"
+        );
+    };
 
     // 2. Clicking o3 (index 1) selects o3 while keeping the popover open so
-    // its Reasoning slider updates in place below the model list. Clicking
-    // Extra high (index 2 of medium, high, xhigh) persists under
-    // routes["codex"] and exposes the reset button.
+    // its reasoning bar updates in place below the model list. Clicking the
+    // Extra high segment (index 2 of medium, high, xhigh) persists under
+    // routes["codex"]; the provider's own word sits over the bar, and there is
+    // no reset button.
     click(cx, "launcher-model-1");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
     let model = cx.debug_bounds("launcher-model-1").expect("o3's row");
     let effort = cx
         .debug_bounds("launcher-effort-2")
-        .expect("o3's xhigh tick");
+        .expect("o3's xhigh segment");
     assert!(
         effort.origin.y >= model.bottom(),
-        "reasoning slider below the model list"
+        "reasoning bar below the model list"
     );
     click(cx, "launcher-effort-2");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
-    assert!(cx.debug_bounds("launcher-reasoning-reset").is_some());
+    assert!(cx.debug_bounds("launcher-reasoning-reset").is_none());
+    card_holds(cx, "after choosing a model and its reasoning");
+    let name = cx
+        .debug_bounds("launcher-reasoning-value")
+        .expect("the chosen stop is named");
+    let bar = cx
+        .debug_bounds("launcher-reasoning-track")
+        .expect("the bar");
+    assert!(name.bottom() <= bar.origin.y, "the name sits above the bar");
+    assert!(
+        name.right() <= bar.right() + px(0.5) && name.right() >= bar.right() - px(40.),
+        "the last stop's name is flush right over its segment"
+    );
 
     let codex_route = prefs.read_with(cx, |p, _| {
         p.state
@@ -2438,15 +2471,16 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert_eq!(codex_route.effort.as_deref(), Some("xhigh"));
 
     // 3. Switching provider live to Cursor (the rail keeps the menu open)
-    // shows Cursor's models; selecting Composer keeps the menu open and shows
-    // the empty reasoning footer (no slider ticks).
+    // shows Cursor's models; selecting Composer, which has no reasoning
+    // setting, keeps the menu open and shows no bar at all.
     open_agent_list(cx);
     click(cx, "launcher-agent-cursor");
     assert!(cx.debug_bounds("launcher-model-0").is_some());
     click(cx, "launcher-model-1");
     assert!(cx.debug_bounds("launcher-agent-popover").is_some());
-    assert!(cx.debug_bounds("launcher-reasoning-footer").is_some());
+    assert!(cx.debug_bounds("launcher-reasoning-footer").is_none());
     assert!(cx.debug_bounds("launcher-effort-0").is_none());
+    card_holds(cx, "for a model without a reasoning bar");
     let cursor_route = prefs.read_with(cx, |p, _| {
         p.state
             .agent_routing
@@ -2459,6 +2493,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
 
     // 4. Switching back live to Codex restores Codex's saved o3 / Extra high intact.
     click(cx, "launcher-agent-codex");
+    card_holds(cx, "after switching Agents");
     let controls = launcher.read_with(cx, |l, cx| l.active_controls(cx));
     assert_eq!(
         controls
@@ -3000,12 +3035,15 @@ fn reopen_cloud_personal_byo_card_restores_codex_session_and_icon_at_0ms(cx: &mu
     use crate::workspace::cloud::agent::{Client, Error, Event, Run, RunSnapshot, Transport};
     use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct ZeroCallTransport(AtomicUsize);
     impl Transport for ZeroCallTransport {
-        fn request(&self, _: crate::cloud::auth::model::ApiRequest) -> Result<serde_json::Value, Error> {
+        fn request(
+            &self,
+            _: crate::cloud::auth::model::ApiRequest,
+        ) -> Result<serde_json::Value, Error> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(Error {
                 status: Some(404),
@@ -3099,7 +3137,10 @@ fn reopen_cloud_personal_byo_card_restores_codex_session_and_icon_at_0ms(cx: &mu
     let opened = workbench.update_in(cx, |w, window, cx| {
         w.open_retained(cloud_root.clone(), retained_in.clone(), window, cx)
     });
-    assert!(opened.is_some(), "reopening Cloud BYO card must succeed at 0ms");
+    assert!(
+        opened.is_some(),
+        "reopening Cloud BYO card must succeed at 0ms"
+    );
     cx.run_until_parked();
 
     assert_eq!(

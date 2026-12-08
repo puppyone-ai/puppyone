@@ -147,7 +147,7 @@ impl<K: Eq + std::hash::Hash + Copy, V: Copy> BoundedMap<K, V> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::BoundedMap;
     use core::prelude::v1::test;
 

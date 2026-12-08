@@ -256,7 +256,7 @@ impl AgentBench {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use core::prelude::v1::test;
     #[test]
     fn dialog_width_fits_the_window() {

@@ -453,7 +453,7 @@ impl History {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::engines::text::selection::Selection;
 

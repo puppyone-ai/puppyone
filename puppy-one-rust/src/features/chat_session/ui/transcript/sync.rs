@@ -113,6 +113,7 @@ impl TranscriptView {
                 self.selection.invalidate_cached_rows();
                 m.language_latch.clear();
                 m.stream_text.clear();
+                m.stream_gates.clear();
                 m.reveal_states.clear();
                 m.unread_parts.clear();
                 self.scroll.clear_unread();
@@ -237,13 +238,12 @@ impl TranscriptModel {
             if self.full_answers.contains(id) {
                 hasher.update(b"full");
             }
-            if self
-                .copied_part
-                .as_ref()
-                .is_some_and(|(copied, _)| copied == id)
-            {
-                hasher.update(b"copied");
-            }
+        }
+        if let Some((copied_key, copied_row)) = &self.copied_part
+            && copied_row == &row.row.id
+        {
+            hasher.update(b"copied:");
+            hasher.update(copied_key.as_bytes());
         }
         hasher.update(
             self.group_selected

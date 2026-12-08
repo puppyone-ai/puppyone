@@ -4,7 +4,7 @@
 //!
 //! Strictly capability-driven via [`MachineCapabilities`] — zero machine
 //! conditionals.
-use super::controller::UnifiedSessionState;
+use super::session::UnifiedSessionState;
 use super::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 use crate::agent::contract::dto::{
     AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
@@ -161,7 +161,15 @@ pub(crate) fn apply_capabilities_to_view_model(
     };
     view.configuration_disabled = !snapshot.capabilities.supports_provider_picker();
     view.show_ready_empty_state = !snapshot.loading && empty_runs && !snapshot.submitting;
-    view.composer_placeholder = t("agent.composer.placeholder.default").into();
+    view.composer_placeholder = if running
+        && snapshot.capabilities.machine_kind
+            == crate::agent::contract::session_port::MachineKind::RemoteHost
+        && !snapshot.capabilities.supports_steer
+    {
+        t("hosts.agent.remoteRunningHint").into()
+    } else {
+        t("agent.composer.placeholder.default").into()
+    };
     view.pending_submission_id = snapshot.pending_request_id.clone();
     view.approval_resolving = snapshot.resolving;
     view.steer_available = snapshot.capabilities.supports_steer;

@@ -912,7 +912,11 @@ impl TerminalView {
     }
 }
 #[cfg(test)]
-mod tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-mod startup_tests;
+    mod startup_tests;
+    mod tests;
+}

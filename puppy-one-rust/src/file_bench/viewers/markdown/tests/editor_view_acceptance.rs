@@ -1,13 +1,13 @@
 //! Pinned EditorView behavior, exercised through native input and painted widgets.
 use super::setup;
 use crate::file_bench::{
-    viewers::markdown::MarkdownExtension,
     engines::text::{
         change::ChangeSet,
         selection::Selection,
         state::{Transaction, UserEvent},
     },
     engines::view::{EditorView, decoration::Block},
+    viewers::markdown::MarkdownExtension,
 };
 use gpui::{Entity, EntityInputHandler as _, Modifiers, TestAppContext, VisualTestContext};
 
@@ -242,7 +242,8 @@ fn closing_native_markdown_releases_its_document_capability_and_view_identity(
     cx: &mut TestAppContext,
 ) {
     use crate::file_bench::{
-        viewers::markdown::SetAssets, registry::DocumentAssets, engines::view::extension::config_transaction,
+        engines::view::extension::config_transaction, registry::DocumentAssets,
+        viewers::markdown::SetAssets,
     };
     use std::sync::Arc;
     let source = "- <span style=\"color: #B45309;\">screenshot</span>";

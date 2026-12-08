@@ -10,8 +10,8 @@ pub mod sessions;
 mod tests;
 
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtime::tasks::{CancelSignal, Canceller};
+use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::transports::jsonl_rpc_connection::ProcessIo;
 use futures_util::future::LocalBoxFuture;
 use serde_json::Value;
@@ -218,9 +218,9 @@ fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> AgentResult<T> + Send + 'static,
 ) -> LocalBoxFuture<'static, AgentResult<T>> {
     Box::pin(async move {
-        tokio::task::spawn_blocking(work)
-            .await
-            .map_err(|error| crate::agent::domain::agent_error::AgentError::new(error.to_string()))?
+        tokio::task::spawn_blocking(work).await.map_err(|error| {
+            crate::agent::domain::agent_error::AgentError::new(error.to_string())
+        })?
     })
 }
 

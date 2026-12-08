@@ -152,7 +152,7 @@ impl AgentBenchLauncher {
                 });
             })
             .trigger(trigger)
-            .content(move |dismiss, window, cx| {
+            .content(move |dismiss, _, cx| {
                 let menu = Menu::new(("launcher-agent-menu", key_id))
                     .on_dismiss(move |window, cx| dismiss(window, cx));
                 let menu = match host_content.update(cx, |s, cx| {
@@ -163,7 +163,6 @@ impl AgentBenchLauncher {
                         chats,
                         terminals,
                         cloud_project_owned.as_deref(),
-                        window,
                         cx,
                     )
                 }) {

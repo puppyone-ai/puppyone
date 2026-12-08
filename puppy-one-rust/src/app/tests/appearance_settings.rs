@@ -76,12 +76,14 @@ fn hidden_file_icons_keep_the_slot_and_leave_folder_disclosures(cx: &mut TestApp
     );
 }
 
+/// Appearance opens on the workspace view (IDE or ADE) and the themes;
+/// file icons live on Files beside the other file-list choices.
 #[gpui::test]
 fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     let root = tempfile::tempdir().unwrap();
     isolate_preferences(&view, cx, root.path());
-    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Files, w, cx));
     draw(cx);
     assert_eq!(crate::file_kind::themes().count(), 1);
     cx.update(|w, _| {
@@ -93,6 +95,21 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         };
         assert!(has("show-file-icons"), "Show file icons is always offered");
         assert!(!has("file-icons"), "one icon theme offers no choice");
+    });
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    draw(cx);
+    cx.update(|w, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(w);
+        let has = |id: &'static str| {
+            snapshots
+                .iter()
+                .any(|s| s.path().contains(&ElementId::from(id)))
+        };
+        assert!(
+            has("workspace-view-Files") && has("workspace-view-Agent"),
+            "the workspace view heads Appearance"
+        );
+        assert!(!has("show-file-icons"), "file icons are on Files");
         // `SubThemeSettingsSection`: one row, the variant select before the
         // Themes Folder and New Theme actions.
         assert!(has("theme-pack"));

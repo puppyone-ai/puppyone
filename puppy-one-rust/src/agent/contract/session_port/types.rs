@@ -1,7 +1,8 @@
 //! Typed domain & wire DTOs for Channel 1 (`AgentSessionPort`).
 use super::capabilities::MachineCapabilities;
 use super::interaction::QuestionAnswerEntry;
-use crate::agent::contract::dto::ActivityMedia;
+use crate::agent::contract::dto::{ActivityMedia, PromptMention, Question};
+use crate::agent::contract::protocol::StageFile;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -130,6 +131,11 @@ pub enum InputPart {
         display_name: Option<String>,
     },
     Attachment(InlineAttachment),
+    /// A draft reference the machine staged itself
+    /// ([`super::AttachmentCapabilities::staging`]), by its id.
+    StagedReference {
+        id: String,
+    },
 }
 
 /// Unified, idempotent user turn submission across Local, Remote Host, and Cloud.
@@ -152,6 +158,11 @@ pub struct SubmitTurn {
     pub visibility: Option<SessionVisibility>,
     #[serde(default)]
     pub parts: Vec<InputPart>,
+    /// Atomic reference spans inside the text, in UTF-16 units, for machines
+    /// that keep the draft's references themselves
+    /// ([`super::AttachmentCapabilities::staging`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<PromptMention>,
 }
 
 impl SubmitTurn {
@@ -168,7 +179,7 @@ impl SubmitTurn {
                     out.push('@');
                     out.push_str(relative_path);
                 }
-                InputPart::Attachment(_) => {}
+                InputPart::Attachment(_) | InputPart::StagedReference { .. } => {}
             }
         }
         out
@@ -207,6 +218,14 @@ impl SubmitTurn {
         let mut image_count = 0usize;
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
+            if let InputPart::StagedReference { .. } = part {
+                if !caps.attachments.staging {
+                    return Err(SessionPortError::unsupported(
+                        "Target machine does not stage draft references.",
+                    ));
+                }
+                has_content = true;
+            }
             if let InputPart::Attachment(att) = part {
                 match att.kind {
                     AttachmentKind::Image => {
@@ -436,6 +455,8 @@ pub struct DurableRun {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<RunArtifact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
@@ -464,6 +485,10 @@ pub enum RunEventKind {
     },
     ToolCompleted {
         tool: DurableToolCall,
+    },
+    /// Updates pending structured questions for an active run.
+    QuestionsUpdated {
+        questions: Vec<Question>,
     },
     /// Publishes or updates a first-class visual/rich artifact produced during the run.
     ArtifactPublished {
@@ -502,6 +527,10 @@ pub enum SessionControlAction {
         call_id: String,
         decision_id: String,
         allow: bool,
+        /// The person's decision by name (`accept`, `acceptForSession`,
+        /// `decline`, `cancel`) for machines that offer more than allow/deny.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<String>,
     },
     Steer {
         text: String,
@@ -513,6 +542,9 @@ pub enum SessionControlAction {
     ResolveQuestion {
         request_id: String,
         answers: Vec<QuestionAnswerEntry>,
+        /// The person declined to answer.
+        #[serde(default)]
+        rejected: bool,
     },
     SetControls {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,6 +561,53 @@ pub enum SessionControlAction {
     Retry,
 }
 
+/// A session-level command outside any one run, for machines whose Agent
+/// engine keeps more of the session than its runs: which Agent runtimes the
+/// machine has, a session prepared ahead of the first prompt, and the draft's
+/// references staged on the machine. A machine that offers none answers
+/// [`SessionPortErrorCode::Unsupported`].
+#[derive(Clone, Debug)]
+pub enum SessionCommand {
+    /// Looks for the machine's Agent runtimes; `refresh` reads them again
+    /// instead of answering from what the machine already knows.
+    Discover { refresh: bool },
+    /// Prepares the session ahead of the first prompt so it starts at once.
+    Prepare,
+    /// Reads the model connections (own keys, PuppyOne compute) again.
+    RefreshModelConnections,
+    /// Moves the chat to a new session on `model`, a model connection the
+    /// current session cannot switch to.
+    StartModelConnection { model: String },
+    /// Stages files from outside the workspace as draft references.
+    StageFiles { files: Vec<StageFile> },
+    /// Adds files of the session's workspace as draft references.
+    AddWorkspacePaths { paths: Vec<String> },
+    /// Adds a dropped path the machine cannot stage (a folder) to the draft
+    /// as text.
+    AddPathText { text: String },
+    RemoveReference { id: String },
+    RetryReference { id: String },
+    /// Reads the live display again after it fell behind the session.
+    RetryDisplay,
+    /// Stops reading the live display again on its own.
+    PauseDisplay,
+    /// Sends `prompt` again after the display of turn `turn_id` was lost.
+    ContinueFromRecovery { turn_id: String, prompt: String },
+    /// Opens the machine's own view of the Agent executions it runs.
+    ManageExecutions,
+}
+
+/// What a [`SessionCommand`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionCommandOutcome {
+    Done,
+    /// The number of references a staging command added.
+    Added(usize),
+    /// Whether the machine took the command up (a session prepared, a
+    /// continued turn sent).
+    Accepted(bool),
+}
+
 /// Machine-readable error category returned by [`super::AgentSessionPort`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -540,6 +619,7 @@ pub enum SessionPortErrorCode {
     NotFound,
     Conflict,
     Unsupported,
+    AppNotRunning,
     Unavailable,
     OutcomeUnknown,
     Internal,
@@ -589,6 +669,10 @@ impl SessionPortError {
 
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(SessionPortErrorCode::Unavailable, message, true)
+    }
+
+    pub fn app_not_running() -> Self {
+        Self::new(SessionPortErrorCode::AppNotRunning, "app_not_running", true)
     }
 
     pub fn outcome_unknown(message: impl Into<String>) -> Self {

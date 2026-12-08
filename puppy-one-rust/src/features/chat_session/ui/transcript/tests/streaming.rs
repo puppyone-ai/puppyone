@@ -25,8 +25,8 @@ fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion
         }
     };
 
-    // Drain the 16ms stream-catchup pacer so `presented_text` displays the full
-    // chunk received so far while still `streaming = true`.
+    // Drain the 16ms paragraph gate so `presented_text` shows every finished
+    // paragraph received so far while still `streaming = true`.
     let settle_stream = |cx: &mut VisualTestContext| {
         for _ in 0..20 {
             cx.executor()
@@ -36,20 +36,25 @@ fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion
         }
     };
 
-    // 1. Streaming Chinese paragraph with `en` UI locale: trailing single `\n`
-    //    must NOT inject a phantom empty line (+line_height jump).
-    show(&view, stream_text("第一段中文说明文字。", false), cx);
+    // 1. Streaming Chinese paragraph with `en` UI locale: the finished
+    //    paragraph's trailing `\n` must NOT inject a phantom empty line, and the
+    //    next, unfinished paragraph stays hidden without moving anything.
+    show(&view, stream_text("第一段中文说明文字。\n", false), cx);
     settle_stream(cx);
     let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
     let row_sel = leak(format!("agent-row:{row_id}"));
     let h_single = cx.debug_bounds(row_sel).expect("row bounds").size.height;
 
-    show(&view, stream_text("第一段中文说明文字。\n", false), cx);
+    show(
+        &view,
+        stream_text("第一段中文说明文字。\n第二段还在", false),
+        cx,
+    );
     settle_stream(cx);
-    let h_trailing_nl = cx.debug_bounds(row_sel).expect("row bounds").size.height;
+    let h_unfinished_next = cx.debug_bounds(row_sel).expect("row bounds").size.height;
     assert!(
-        (f32::from(h_trailing_nl) - f32::from(h_single)).abs() <= 0.5,
-        "trailing newline during streaming must not add a phantom blank line: before={h_single:?}, after={h_trailing_nl:?}"
+        (f32::from(h_unfinished_next) - f32::from(h_single)).abs() <= 0.5,
+        "an unfinished paragraph stays hidden: before={h_single:?}, after={h_unfinished_next:?}"
     );
 
     // 2. Partial closing code fence (`\n``) while streaming must render cleanly
@@ -200,32 +205,64 @@ fn streaming_inline_auto_heal_and_table_completion_have_zero_vertical_shift(
         }
     };
 
-    // Incomplete link with a very long URL destination must NOT blow up height
-    // by wrapping raw URL text before `)` arrives.
-    let partial_link =
-        "参考 [架构文档](https://example.com/very/long/path/that/would/definitely/wrap/multiple/lines/if/exposed/raw/during/streaming/a/b/c/d/e/f";
-    let closed_link = "参考 [架构文档](https://example.com/doc)";
-    show(&view, stream_text(partial_link, false), cx);
+    // A line still streaming an incomplete link with a very long URL never
+    // shows (raw URL text cannot wrap): only the finished line above it does.
+    show(&view, stream_text("第一行写完了。\n", false), cx);
     settle_stream(cx);
     let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
     let row_sel = leak(format!("agent-row:{row_id}"));
-    let h_partial_link = cx.debug_bounds(row_sel).expect("partial link bounds").size.height;
-
-    show(&view, stream_text(closed_link, true), cx);
-    let h_closed_link = cx.debug_bounds(row_sel).expect("closed link bounds").size.height;
+    let h_first_line = cx
+        .debug_bounds(row_sel)
+        .expect("first line bounds")
+        .size
+        .height;
+    let partial_link = "第一行写完了。\n参考 [架构文档](https://example.com/very/long/path/that/would/definitely/wrap/multiple/lines/if/exposed/raw/during/streaming/a/b/c/d/e/f";
+    show(&view, stream_text(partial_link, false), cx);
+    settle_stream(cx);
+    let h_partial_link = cx
+        .debug_bounds(row_sel)
+        .expect("partial link bounds")
+        .size
+        .height;
     assert!(
-        (f32::from(h_partial_link) - f32::from(h_closed_link)).abs() <= 4.0,
-        "incomplete link destination must stay compact without wrapping raw URL: partial={h_partial_link:?}, closed={h_closed_link:?}"
+        (f32::from(h_partial_link) - f32::from(h_first_line)).abs() <= 0.5,
+        "the unfinished line with a raw URL stays hidden: first={h_first_line:?}, partial={h_partial_link:?}"
+    );
+    show(
+        &view,
+        stream_text(
+            "第一行写完了。\n参考 [架构文档](https://example.com/doc)",
+            true,
+        ),
+        cx,
+    );
+    let h_closed_link = cx
+        .debug_bounds(row_sel)
+        .expect("closed link bounds")
+        .size
+        .height;
+    assert!(
+        h_closed_link > h_partial_link,
+        "the finished link line shows on completion"
     );
 
-    // Streaming unclosed bold + GFM table -> settled must have <= 0.5px shift.
+    // Streaming bold + GFM table (every paragraph finished) -> settled must
+    // have <= 0.5px shift.
     let full_table_md = "第一段说明。\n\n| 指标 | 状态 |\n| --- | --- |\n| 延迟 | 极低 |\n| 稳定性 | 正常 |\n\n最后一句 **重点总结**";
-    show(&view, stream_text(full_table_md, false), cx);
+    show(&view, stream_text(&format!("{full_table_md}\n"), false), cx);
     settle_stream(cx);
-    let h_streaming = cx.debug_bounds(row_sel).expect("streaming table bounds").size.height;
+    let h_streaming = cx
+        .debug_bounds(row_sel)
+        .expect("streaming table bounds")
+        .size
+        .height;
 
     show(&view, stream_text(full_table_md, true), cx);
-    let h_settled = cx.debug_bounds(row_sel).expect("settled table bounds").size.height;
+    let h_settled = cx
+        .debug_bounds(row_sel)
+        .expect("settled table bounds")
+        .size
+        .height;
     assert!(
         (f32::from(h_streaming) - f32::from(h_settled)).abs() <= 0.5,
         "streaming table + inline markdown -> settled must have zero vertical shift: streaming={h_streaming:?}, settled={h_settled:?}"
@@ -343,7 +380,7 @@ fn unread_counter_counts_distinct_parts_not_deltas_or_live_ticks(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
+fn a_streaming_answer_shows_whole_paragraphs_and_settles_without_leaking_timers(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -359,19 +396,20 @@ fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
     ];
     show(&view, projected(seed_events.clone()), cx);
 
-    // Now a brand-new live assistant message arrives with a large first chunk.
+    // A brand-new live answer: one finished paragraph and the start of the next.
     let mut live_events = seed_events;
-    let first_chunk = "Hello world streaming smoothly across multiple words in a natural phrase!";
-    live_events.push(json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Explain"}}));
+    let first = "第一段已经写完了，它应该整段出现。\n";
+    let streamed = format!("{first}第二段还没写完");
+    live_events
+        .push(json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Explain"}}));
     live_events.push(json!({
         "type": "assistant.delta",
         "turnId": "t1",
         "itemId": "m1",
-        "payload": {"delta": first_chunk}
+        "payload": {"delta": streamed}
     }));
     show(&view, projected(live_events.clone()), cx);
 
-    // Frame 0: large first chunk begins smoothing from empty instead of popping whole.
     let part_id = view.read_with(cx, |v, _| {
         v.model
             .borrow()
@@ -381,38 +419,25 @@ fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
             .map(|(id, _)| id.clone())
             .expect("streaming assistant part")
     });
-    let initial_displayed = view.read_with(cx, |v, _| {
-        v.model
-            .borrow()
-            .stream_text
-            .get(&part_id)
-            .cloned()
-            .expect("stream_text entry for streaming part")
-    });
-    assert!(
-        initial_displayed.len() < first_chunk.len(),
-        "large first chunk should ramp in smoothly instead of popping whole: {initial_displayed:?}"
-    );
+    let displayed = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.model
+                .borrow()
+                .stream_text
+                .get(&part_id)
+                .cloned()
+                .unwrap_or_default()
+        })
+    };
+    assert_eq!(displayed(cx), "", "a new answer starts empty");
     assert!(view.read_with(cx, |v, _| v.stream_frames.is_some()));
 
-    // After 1 frame (~20ms), text advances on a clean word boundary and creates
-    // active soft-ink reveal spans.
+    // One frame later the whole first paragraph shows at once, blooming in.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(20));
     cx.run_until_parked();
     draw(cx);
-    let step1_displayed = view.read_with(cx, |v, _| {
-        v.model
-            .borrow()
-            .stream_text
-            .get(&part_id)
-            .cloned()
-            .unwrap_or_default()
-    });
-    assert!(
-        !step1_displayed.is_empty() && step1_displayed.len() < first_chunk.len(),
-        "frame 1 should advance smoothly without popping full chunk: {step1_displayed:?}"
-    );
+    assert_eq!(displayed(cx), first);
     assert!(
         view.read_with(cx, |v, _| {
             let mut m = v.model.borrow_mut();
@@ -421,32 +446,25 @@ fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
                 .get_mut(&part_id)
                 .is_some_and(|s| s.has_active(now))
         }),
-        "newly revealed phrase should have an active 220ms ink reveal span"
+        "the newly shown paragraph has an active 220ms ink reveal span"
     );
 
-    // Advance enough 16ms frames for text catch-up + 220ms ink reveal bloom.
-    for _ in 0..35 {
+    // The unfinished second paragraph stays hidden frame after frame.
+    for _ in 0..10 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(20));
         cx.run_until_parked();
         draw(cx);
     }
-    let caught_up = view.read_with(cx, |v, _| {
-        v.model
-            .borrow()
-            .stream_text
-            .get(&part_id)
-            .cloned()
-            .unwrap_or_default()
-    });
-    assert_eq!(caught_up, first_chunk);
+    assert_eq!(displayed(cx), first);
 
-    // Complete the message and drain final reveal frames: timer and reveal_states clear to 0.
+    // Completing the answer shows everything; reveal state and timers settle.
+    let finished = format!("{first}第二段也写完了。");
     live_events.push(json!({
         "type": "assistant.completed",
         "turnId": "t1",
         "itemId": "m1",
-        "payload": {"text": first_chunk}
+        "payload": {"text": finished}
     }));
     show(&view, projected(live_events), cx);
     for _ in 0..25 {
@@ -460,7 +478,123 @@ fn first_chunk_smoothing_and_soft_ink_reveal_settle_without_leaking_timers(
         "completed message must release reveal state once 220ms bloom finishes"
     );
     assert!(
+        view.read_with(cx, |v, _| v.model.borrow().stream_gates.is_empty()),
+        "a finished answer drops its paragraph gate"
+    );
+    assert!(
         view.read_with(cx, |v, _| v.stream_frames.is_none()),
-        "60Hz stream pacer must stop once text and ink reveal settle"
+        "60Hz stream frames must stop once text and ink reveal settle"
+    );
+}
+
+#[gpui::test]
+fn chat_code_block_has_no_vertical_scroll_trap_and_locks_horizontal_axis(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    cx.simulate_resize(size(px(680.), px(420.)));
+
+    let wide_line = "const chat_wide_code_identifier = ".to_owned() + &"z".repeat(180) + ";";
+    let mut code = format!("{wide_line}\n");
+    for i in 1..40 {
+        code.push_str(&format!("let step_{i:02} = {i};\n"));
+    }
+    let mut events: Vec<_> = (0..4)
+        .map(|i| {
+            json!({
+                "type": "assistant.completed",
+                "turnId": format!("turn-{i}"),
+                "itemId": format!("item-{i}"),
+                "payload": {"text": format!("Earlier message {i}\n\nParagraph {i}.")}
+            })
+        })
+        .collect();
+    events.push(json!({
+        "type": "assistant.completed",
+        "turnId": "turn-code",
+        "itemId": "item-code",
+        "payload": {"text": format!("Here is the snippet:\n\n```rust\n{code}```\n\nDone.")}
+    }));
+
+    show(&view, projected(events), cx);
+    draw(cx);
+
+    let scroll_bounds = cx
+        .debug_bounds("agent-code-scroll")
+        .expect("chat code block scrollport");
+    let content_bounds = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content");
+
+    // 40-line code block expands naturally (> 500px) instead of clamping at 360px.
+    assert!(
+        f32::from(scroll_bounds.size.height) > 500.0,
+        "chat code block must expand naturally with transcript (no 360px vertical trap): got {:?}",
+        scroll_bounds.size.height
+    );
+    assert!(
+        f32::from(content_bounds.size.width) > f32::from(scroll_bounds.size.width) + 150.0,
+        "wide code line must overflow horizontally ({:?} > {:?})",
+        content_bounds.size.width,
+        scroll_bounds.size.width
+    );
+
+    let initial_x = content_bounds.origin.x;
+    let visible_code_pt = point(scroll_bounds.center().x, px(210.));
+
+    // 1. Vertical scroll wheel over the wide code block scrolls the transcript
+    //    and leaves the code block's horizontal origin untouched (0px drift).
+    let before_y = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(0.), px(140.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let after_y = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    assert_ne!(
+        before_y, after_y,
+        "vertical wheel over chat code block must scroll the transcript"
+    );
+    let x_after_vert = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content after vertical scroll")
+        .origin
+        .x;
+    assert_eq!(
+        x_after_vert, initial_x,
+        "vertical wheel over chat code block must NEVER drift code horizontally"
+    );
+
+    // 2. Intentional horizontal swipe over the wide code block pans the code
+    //    block horizontally without moving the transcript vertically.
+    let y_before_horiz = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(-70.), px(-2.))),
+        touch_phase: TouchPhase::Started,
+        ..Default::default()
+    });
+    cx.simulate_event(ScrollWheelEvent {
+        position: visible_code_pt,
+        delta: ScrollDelta::Pixels(point(px(0.), px(0.))),
+        touch_phase: TouchPhase::Ended,
+        ..Default::default()
+    });
+    draw(cx);
+    let x_after_horiz = cx
+        .debug_bounds("agent-code-scroll-content")
+        .expect("chat code block content after horizontal pan")
+        .origin
+        .x;
+    assert!(
+        (f32::from(initial_x - x_after_horiz) - 70.0).abs() <= 1.0,
+        "horizontal swipe should pan chat code block ~70px (initial={initial_x:?}, after={x_after_horiz:?})"
+    );
+    let y_after_horiz = view.read_with(cx, |v, _| v.list.scroll_px_offset_for_scrollbar().y);
+    assert_eq!(
+        y_after_horiz, y_before_horiz,
+        "horizontal pan inside chat code block must not scroll transcript vertically"
     );
 }

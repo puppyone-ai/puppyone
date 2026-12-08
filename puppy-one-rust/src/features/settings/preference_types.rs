@@ -856,7 +856,7 @@ fn stored_width(width: f32, minimum: f32, default: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     /// `shows detected Agents in Terminal by default and persists only
     /// hidden launchers`; `keeps hidden launcher ids stable and sorted`.
     #[test]

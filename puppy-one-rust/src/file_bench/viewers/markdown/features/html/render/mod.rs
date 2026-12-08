@@ -220,7 +220,7 @@ impl<'s, 'r, 'a> Surface<'s, 'r, 'a> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use core::prelude::v1::test;
 
     /// `markdownHtmlConformance.test.ts`: `normalizes conventional README

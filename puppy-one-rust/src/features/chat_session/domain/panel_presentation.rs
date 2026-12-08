@@ -61,7 +61,7 @@ pub fn session_status_code(status: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

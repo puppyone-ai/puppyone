@@ -8,7 +8,7 @@
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, RunArtifact, RunEventKind,
 };
-use crate::agent::contract::dto::{Activity, AgentProjection};
+use crate::agent::contract::dto::{Activity, AgentProjection, Question};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +21,8 @@ pub struct IncrementalStep {
     pub terminal: Option<DurableRunState>,
     /// True when the turn is currently paused waiting on a user approval decision.
     pub waiting_approval: bool,
+    /// True when the turn is currently paused waiting on a user question answer.
+    pub waiting_question: bool,
 }
 
 /// Stateful per-run incremental projector emitting exact `TextDelta`,
@@ -32,6 +34,7 @@ pub struct IncrementalRunProjector {
     prior_turn_ids: HashSet<String>,
     emitted_text_bytes: usize,
     emitted_tools: HashMap<String, DurableToolCall>,
+    emitted_questions: Vec<Question>,
     emitted_artifacts: HashMap<String, RunArtifact>,
     last_state: DurableRunState,
     saw_running: bool,
@@ -44,6 +47,7 @@ impl IncrementalRunProjector {
             prior_turn_ids: HashSet::new(),
             emitted_text_bytes: 0,
             emitted_tools: HashMap::new(),
+            emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
             saw_running: false,
@@ -66,6 +70,7 @@ impl IncrementalRunProjector {
             prior_turn_ids,
             emitted_text_bytes: 0,
             emitted_tools: HashMap::new(),
+            emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
             saw_running: false,
@@ -179,6 +184,20 @@ impl IncrementalRunProjector {
             }
         }
 
+        // 3b. Emit pending structured questions when changed.
+        let pending_questions: Vec<Question> = projection
+            .questions
+            .iter()
+            .filter(|q| matches_turn(Some(q.turn_id.as_str())))
+            .map(|q| (**q).clone())
+            .collect();
+        if pending_questions != self.emitted_questions {
+            self.emitted_questions = pending_questions.clone();
+            step.events.push(RunEventKind::QuestionsUpdated {
+                questions: pending_questions.clone(),
+            });
+        }
+
         // 4. Emit incremental assistant text delta (UTF-8 safe suffix slicing).
         if let Some(msg) = projection
             .messages
@@ -195,13 +214,25 @@ impl IncrementalRunProjector {
             }
         }
 
-        // 5. Evaluate turn lifecycle transitions (WaitingApproval / Running / Terminal).
+        // 5. Evaluate turn lifecycle transitions (WaitingApproval / WaitingQuestion / Running / Terminal).
         if !approval_ids.is_empty() {
             step.waiting_approval = true;
             if self.last_state != DurableRunState::WaitingApproval {
                 self.last_state = DurableRunState::WaitingApproval;
                 step.events.push(RunEventKind::StateChanged {
                     state: DurableRunState::WaitingApproval,
+                    error_code: None,
+                });
+            }
+            return step;
+        }
+
+        if !pending_questions.is_empty() {
+            step.waiting_question = true;
+            if self.last_state != DurableRunState::Running {
+                self.last_state = DurableRunState::Running;
+                step.events.push(RunEventKind::StateChanged {
+                    state: DurableRunState::Running,
                     error_code: None,
                 });
             }

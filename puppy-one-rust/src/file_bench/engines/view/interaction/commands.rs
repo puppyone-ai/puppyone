@@ -86,7 +86,11 @@ impl EditorView {
 
     /// Positions strictly inside an atomic range jump to its edge in the
     /// direction of motion in `O(log N)` (CodeMirror `atomicRanges`, `TA-13`).
-    pub(in crate::file_bench::engines::view) fn skip_atomic(&self, pos: usize, forward: bool) -> usize {
+    pub(in crate::file_bench::engines::view) fn skip_atomic(
+        &self,
+        pos: usize,
+        forward: bool,
+    ) -> usize {
         match self.caches.decorations.atomic_containing(pos) {
             Some(r) if forward => r.end,
             Some(r) => r.start,

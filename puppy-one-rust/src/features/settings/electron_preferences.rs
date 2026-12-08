@@ -10,9 +10,6 @@ use super::preference_types::{
 use crate::platform::electron_import::ElectronData;
 use serde_json::Value;
 
-#[cfg(test)]
-#[path = "electron_preference_parity_tests.rs"]
-mod parity_tests;
 
 /// `localStorage` keys (`src/preferences.ts`, `preferenceStorage.ts`,
 /// `interface-style-manifest.json`, `useFirstRunSignIn.ts`).
@@ -505,7 +502,10 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "."]
+mod unit_tests {
+    #[path = "electron_preference_parity_tests.rs"]
+    mod parity_tests;
     use super::*;
     use crate::platform::electron_import::Recent;
     use core::prelude::v1::test;

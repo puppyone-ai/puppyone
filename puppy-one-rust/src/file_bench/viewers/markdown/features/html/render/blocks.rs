@@ -515,7 +515,7 @@ fn list_marker(n: i64, kind: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::list_marker;
     use core::prelude::v1::test;
 

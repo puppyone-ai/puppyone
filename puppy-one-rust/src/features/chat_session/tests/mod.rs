@@ -14,7 +14,7 @@ use crate::agent::contract::session_port::{
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::cloud::CloudAgentSessionPort;
 use crate::features::chat_session::WorkspaceMediaSource;
-use crate::features::desktop_agent::{LocalAgentSessionPort, LocalSessionBackend, LocalTurnPayload};
+use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{
@@ -36,8 +36,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct EchoLocalBackend;
-impl LocalSessionBackend for EchoLocalBackend {
-    fn execute_turn(&self, payload: LocalTurnPayload) -> Result<String, SessionPortError> {
+impl MemoryBackend for EchoLocalBackend {
+    fn execute_turn(&self, payload: MemoryTurnPayload) -> Result<String, SessionPortError> {
         Ok(format!(
             "local-reply:{} (imgs={})",
             payload.prompt,
@@ -205,7 +205,7 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
         false,
     );
     let local: Arc<dyn AgentSessionPort> =
-        Arc::new(LocalAgentSessionPort::new(local_caps, Arc::new(EchoLocalBackend)));
+        Arc::new(MemorySessionPort::new(local_caps, Arc::new(EchoLocalBackend)));
 
     let (remote_port, remote_media, hosts) = build_remote_host_pair(remote_root);
     let remote: Arc<dyn AgentSessionPort> = remote_port;
@@ -403,7 +403,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 #[test]
 fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_local_and_russh() {
     use crate::agent::contract::session_port::RunEventKind;
-    use crate::features::desktop_agent::{LocalExecutionMode, LocalRunSink};
+    use crate::features::session_ports::{MemoryExecutionMode, MemoryRunSink};
     use crate::workspace::hosts::agent_session::{HostExecutionMode, HostRunSink};
     use std::sync::{
         Condvar,
@@ -415,17 +415,17 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         stopped: Arc<AtomicBool>,
     }
 
-    impl LocalSessionBackend for ProgressiveLocalBackend {
-        fn execute_turn(&self, _: LocalTurnPayload) -> Result<String, SessionPortError> {
+    impl MemoryBackend for ProgressiveLocalBackend {
+        fn execute_turn(&self, _: MemoryTurnPayload) -> Result<String, SessionPortError> {
             unreachable!("uses start_turn")
         }
 
         fn start_turn(
             &self,
             _run_id: &str,
-            payload: LocalTurnPayload,
-            sink: LocalRunSink,
-        ) -> Result<LocalExecutionMode, SessionPortError> {
+            payload: MemoryTurnPayload,
+            sink: MemoryRunSink,
+        ) -> Result<MemoryExecutionMode, SessionPortError> {
             let gate = self.gate.clone();
             let stopped = self.stopped.clone();
             std::thread::spawn(move || {
@@ -451,7 +451,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
                 });
                 sink.finish(DurableRunState::Succeeded, None);
             });
-            Ok(LocalExecutionMode::Streaming)
+            Ok(MemoryExecutionMode::Streaming)
         }
 
         fn stop_run(&self, _: &str) -> Result<(), SessionPortError> {
@@ -519,7 +519,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
     }
 
     let local_gate = Arc::new((Mutex::new(0usize), Condvar::new()));
-    let local_port: Arc<dyn AgentSessionPort> = Arc::new(LocalAgentSessionPort::new(
+    let local_port: Arc<dyn AgentSessionPort> = Arc::new(MemorySessionPort::new(
         MachineCapabilities::local(vec![], true, false),
         Arc::new(ProgressiveLocalBackend {
             gate: local_gate.clone(),
@@ -768,7 +768,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     });
 
     // Resolve approval -> run completes cleanly.
-    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true);
+    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true, None);
     wait_for_settled(&ctrl);
     assert_eq!(
         port.approved_calls.lock().unwrap().as_slice(),

@@ -201,7 +201,7 @@ pub(super) fn cap_identity(meta: &cap_std::fs::Metadata) -> (u64, u64) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

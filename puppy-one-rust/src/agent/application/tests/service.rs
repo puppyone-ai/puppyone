@@ -3,8 +3,8 @@ use super::harness::{
     HarnessOptions, create_sender, create_service_harness, run, run_paused,
     semantic_reference_capabilities, settle,
 };
-use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::ports::{AttachmentStore, Pending};
+use crate::agent::domain::agent_error::AgentError;
 use crate::agent::runtime::agent_runtime_port::agent_provider_session_unavailable_error;
 use core::prelude::v1::test;
 use serde_json::{Value, json};
@@ -1824,7 +1824,11 @@ fn local_turn_fs_diff_surfaces_shell_written_html_and_deduplicates_markdown_link
 
         let replay = harness
             .service
-            .replay(&owner, &json!({"sessionId": id, "afterSequence": 0}), Some(&workspace))
+            .replay(
+                &owner,
+                &json!({"sessionId": id, "afterSequence": 0}),
+                Some(&workspace),
+            )
             .unwrap();
         let events = replay["events"].as_array().unwrap();
         let fs_artifacts: Vec<&Value> = events
@@ -1834,7 +1838,11 @@ fn local_turn_fs_diff_surfaces_shell_written_html_and_deduplicates_markdown_link
                     && e["payload"]["discoveredBy"] == "workspace_fs_diff"
             })
             .collect();
-        assert_eq!(fs_artifacts.len(), 1, "expected 1 HTML FS-diff artifact, got {fs_artifacts:?}");
+        assert_eq!(
+            fs_artifacts.len(),
+            1,
+            "expected 1 HTML FS-diff artifact, got {fs_artifacts:?}"
+        );
         assert_eq!(fs_artifacts[0]["payload"]["path"], "demo.html");
         assert_eq!(fs_artifacts[0]["payload"]["artifactKind"], "html");
         assert_eq!(fs_artifacts[0]["payload"]["artifactTitle"], "二次加密演示");
@@ -1871,7 +1879,11 @@ fn local_turn_fs_diff_surfaces_shell_written_html_and_deduplicates_markdown_link
 
         let replay2 = harness
             .service
-            .replay(&owner, &json!({"sessionId": id, "afterSequence": 0}), Some(&workspace))
+            .replay(
+                &owner,
+                &json!({"sessionId": id, "afterSequence": 0}),
+                Some(&workspace),
+            )
             .unwrap();
         let turn2_fs_artifacts: Vec<&Value> = replay2["events"]
             .as_array()

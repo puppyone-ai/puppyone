@@ -112,7 +112,7 @@ pub fn icon_svg(path: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn product_registry_is_exhaustive_and_preserves_geometry() {

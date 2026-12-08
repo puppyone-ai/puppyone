@@ -121,7 +121,7 @@ pub fn execute_prepared(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::{git, git_read, git_read_bounded, status};
     use super::*;
 

@@ -1,6 +1,8 @@
 //! Authored HTML structure and native capability-reduction acceptance.
 use super::setup_with_focus;
 use crate::file_bench::{
+    engines::text::state::EditorState,
+    engines::view::decoration::Block,
     viewers::markdown::{
         MarkdownExtension,
         features::html::{
@@ -9,8 +11,6 @@ use crate::file_bench::{
             structure::{self, Parsed},
         },
     },
-    engines::text::state::EditorState,
-    engines::view::decoration::Block,
 };
 use crate::typography::Scale;
 use gpui::TestAppContext;
@@ -196,14 +196,14 @@ fn rejected_html_stays_opaque_after_prefix_edits_while_neighbor_marks_still_rend
     cx: &mut TestAppContext,
 ) {
     use crate::file_bench::{
-        viewers::markdown::{SetAssets, core::plans::Presentation},
-        registry::DocumentAssets,
         engines::text::{
             change::ChangeSet,
             selection::Selection,
             state::{Transaction, UserEvent},
         },
         engines::view::extension::config_transaction,
+        registry::DocumentAssets,
+        viewers::markdown::{SetAssets, core::plans::Presentation},
     };
     use std::sync::Arc;
     for block in [

@@ -5,6 +5,13 @@
 //! `markdown-table-column-width-sessions`).
 use super::{MarkdownExtension, setup};
 use crate::file_bench::{
+    engines::table::operation::Operation,
+    engines::text::{
+        change::ChangeSet,
+        selection::Selection,
+        state::{Transaction, UserEvent},
+    },
+    engines::view::EditorView,
     viewers::markdown::{
         features::table::{
             interaction::TableUi,
@@ -16,13 +23,6 @@ use crate::file_bench::{
             inline_viewport::{self, Lifecycle, Position},
         },
     },
-    engines::table::operation::Operation,
-    engines::text::{
-        change::ChangeSet,
-        selection::Selection,
-        state::{Transaction, UserEvent},
-    },
-    engines::view::EditorView,
 };
 use gpui::{
     Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,

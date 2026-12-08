@@ -1074,7 +1074,9 @@ fn a_default_session_title_gives_way_to_the_first_prompt() {
 
 #[test]
 fn session_exposes_typed_inspection_views_and_canonical_events() {
-    use super::agent_session_model::{SessionRecordInput, apply_inspection, create_agent_session_record};
+    use super::agent_session_model::{
+        SessionRecordInput, apply_inspection, create_agent_session_record,
+    };
     use crate::agent::contract::dto::AgentEventKind;
     use crate::agent::runtime::sender::Sender;
     let session = create_agent_session_record(SessionRecordInput {
@@ -1120,7 +1122,10 @@ fn session_exposes_typed_inspection_views_and_canonical_events() {
     assert!(session.typed_capabilities().unwrap().fork);
     assert_eq!(session.typed_models().len(), 1);
     assert_eq!(session.typed_modes().len(), 2);
-    assert_eq!(session.state().selected_model.as_deref(), Some("claude-sonnet"));
+    assert_eq!(
+        session.state().selected_model.as_deref(),
+        Some("claude-sonnet")
+    );
     assert_eq!(session.state().selected_effort.as_deref(), Some("high"));
     assert_eq!(session.state().selected_mode.as_deref(), Some("agent"));
 
@@ -1144,7 +1149,10 @@ fn session_exposes_typed_inspection_views_and_canonical_events() {
     assert_eq!(session.active_turn_id().as_deref(), Some("turn-1"));
     assert_eq!(session.typed_control().execution.status, "active");
     assert_eq!(session.typed_projection().messages.len(), 1);
-    assert_eq!(session.typed_cursor().revision, session.typed_control().revision);
+    assert_eq!(
+        session.typed_cursor().revision,
+        session.typed_control().revision
+    );
 
     session
         .actor

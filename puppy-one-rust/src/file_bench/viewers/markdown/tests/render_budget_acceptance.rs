@@ -4,8 +4,10 @@
 //! waits to be rendered, and a code fence over the code budget stays source.
 use super::{setup, setup_with_focus};
 use crate::file_bench::{
-    viewers::markdown::{MarkdownExtension, core::plans::Presentation, features::mermaid::MermaidBlock},
     engines::view::{EditorView, decoration::Block},
+    viewers::markdown::{
+        MarkdownExtension, core::plans::Presentation, features::mermaid::MermaidBlock,
+    },
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 

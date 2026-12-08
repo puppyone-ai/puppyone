@@ -385,4 +385,5 @@ pub fn advise(
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

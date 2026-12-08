@@ -1747,7 +1747,7 @@ impl WindowCloud {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::cloud::agents::ConnectedAgent;
     use core::prelude::v1::test;

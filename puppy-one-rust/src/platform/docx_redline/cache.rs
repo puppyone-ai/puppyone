@@ -226,4 +226,5 @@ fn weight(key: &Key, model: &Presentation) -> usize {
     bytes
 }
 #[cfg(test)]
-mod tests;
+#[path = "cache/tests.rs"]
+mod unit_tests;

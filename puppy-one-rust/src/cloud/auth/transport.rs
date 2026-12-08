@@ -217,6 +217,19 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
             Default::default(),
         );
     }
+    // A computer removed from the account (or a sign-in retired with it):
+    // the app must stop and ask for a new sign-in instead of retrying.
+    if status == 403 {
+        match raw_code {
+            Some("device_revoked") => {
+                return Error::Response(403, Some("device_revoked"), Default::default());
+            }
+            Some("session_revoked") => {
+                return Error::Response(403, Some("session_revoked"), Default::default());
+            }
+            _ => {}
+        }
+    }
     // The status-level denial wins over any misleading allowlisted body code.
     if status == 403 {
         return Error::Http(403);
@@ -399,7 +412,7 @@ fn billing_disabled(value: &serde_json::Value) -> bool {
 }
 
 #[cfg(test)]
-mod refusal_tests {
+mod unit_tests {
     use super::*;
 
     /// N-17: a rejected grant ends a sign-in, but a refresh's credential is
@@ -501,6 +514,19 @@ mod refusal_tests {
         }
         let unreviewed = serde_json::json!({"detail": {"code": "chat_app_something_new"}});
         assert_eq!(response_error(409, &unreviewed), Error::Http(409));
+    }
+
+    #[test]
+    fn removed_computer_403_keeps_its_code_and_other_403s_stay_plain() {
+        for code in ["device_revoked", "session_revoked"] {
+            let body = serde_json::json!({ "detail": { "code": code } });
+            assert!(matches!(
+                response_error(403, &body),
+                Error::Response(403, Some(kept), _) if kept == code
+            ));
+        }
+        let other = serde_json::json!({ "detail": { "code": "device_mismatch" } });
+        assert!(matches!(response_error(403, &other), Error::Http(403)));
     }
 
     #[test]

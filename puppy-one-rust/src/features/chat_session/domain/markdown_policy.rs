@@ -133,7 +133,7 @@ fn limit_blocks(source: &str, limit: usize) -> (String, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

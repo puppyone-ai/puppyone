@@ -1,8 +1,8 @@
 //! Native protocol acceptance from electron.agent-display-contract.test.mjs
 //! and provider-activity-routing.test.mjs at the frozen TS reference.
-use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
 use crate::agent::contract::display_schema::assert_display;
 use crate::agent::contract::display_types::AgentDisplay;
+use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
 use crate::agent::domain::agent_session_actor::{ActorOptions, EventInput, SessionActor};
 use crate::agent::domain::transcript::display_projection::ProjectionOptions;
 use crate::agent::domain::transcript::transcript_reducer::{

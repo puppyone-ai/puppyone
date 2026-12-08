@@ -84,8 +84,9 @@ impl AgentSessionFeed {
         }
     }
 
-    /// `feed.attach(session)`.
-    pub fn attach(&self, session: &SessionRef) -> AgentResult<Value> {
+    /// `feed.attach(sender, session)`: subscribes `sender` (owner or guest)
+    /// and delivers frames to `sender`, never to another window's sender.
+    pub fn attach(&self, sender: &Sender, session: &SessionRef) -> AgentResult<Value> {
         let id = session.id();
         let count = self
             .state
@@ -93,7 +94,7 @@ impl AgentSessionFeed {
             .session_subscriptions
             .get(&id)
             .map_or(0, Vec::len);
-        if count >= 4 {
+        if count >= 8 {
             return Err(AgentError::new(
                 "Agent display subscription budget is exhausted.",
             ));
@@ -105,8 +106,8 @@ impl AgentSessionFeed {
         let subscription = Subscription {
             id: subscription_id.clone(),
             session_id: id.clone(),
-            owner_id: session.owner_id,
-            sender: session.sender.clone(),
+            owner_id: sender.id(),
+            sender: sender.clone(),
             stream_id: control["streamId"].as_str().unwrap_or("").to_string(),
             session_epoch: control["sessionEpoch"].as_str().unwrap_or("").to_string(),
             ready: false,
@@ -132,10 +133,15 @@ impl AgentSessionFeed {
         Ok(json!({ "subscriptionId": subscription_id, "snapshot": session_snapshot(session) }))
     }
 
-    /// `feed.acknowledge(session, request)`.
-    pub fn acknowledge(&self, session: &SessionRef, request: &Value) -> AgentResult<Value> {
+    /// `feed.acknowledge(sender, session, request)`.
+    pub fn acknowledge(
+        &self,
+        sender: &Sender,
+        session: &SessionRef,
+        request: &Value,
+    ) -> AgentResult<Value> {
         let subscription_id = request["subscriptionId"].as_str().unwrap_or("").to_string();
-        self.require_subscription(session, &subscription_id)?;
+        self.require_subscription(sender, session, &subscription_id)?;
         let control = control_of(session);
         let current_revision = control["revision"].as_i64().unwrap_or(0);
         let (resync, buffered) = {
@@ -227,9 +233,14 @@ impl AgentSessionFeed {
         }))
     }
 
-    /// `feed.watermark(session, subscriptionId)`.
-    pub fn watermark(&self, session: &SessionRef, subscription_id: &str) -> AgentResult<Value> {
-        self.require_subscription(session, subscription_id)?;
+    /// `feed.watermark(sender, session, subscriptionId)`.
+    pub fn watermark(
+        &self,
+        sender: &Sender,
+        session: &SessionRef,
+        subscription_id: &str,
+    ) -> AgentResult<Value> {
+        self.require_subscription(sender, session, subscription_id)?;
         let control = control_of(session);
         let state = self.state.borrow();
         let subscription = &state.subscriptions[subscription_id];
@@ -242,11 +253,50 @@ impl AgentSessionFeed {
         }))
     }
 
-    /// `feed.detach(session, subscriptionId)`.
-    pub fn detach(&self, session: &SessionRef, subscription_id: &str) -> AgentResult<Value> {
-        self.require_subscription(session, subscription_id)?;
+    /// `feed.detach(sender, session, subscriptionId)`.
+    pub fn detach(
+        &self,
+        sender: &Sender,
+        session: &SessionRef,
+        subscription_id: &str,
+    ) -> AgentResult<Value> {
+        self.require_subscription(sender, session, subscription_id)?;
         self.remove(subscription_id);
         Ok(json!({ "subscriptionId": subscription_id, "detached": true }))
+    }
+
+    /// Detaches all feed subscriptions owned by `sender_id` on `session_id`
+    /// without disturbing the session owner or other subscribers.
+    pub fn detach_sender_for_session(&self, sender_id: u64, session_id: &str) -> bool {
+        let matching: Vec<String> = self
+            .state
+            .borrow()
+            .subscriptions
+            .values()
+            .filter(|sub| sub.owner_id == sender_id && sub.session_id == session_id)
+            .map(|sub| sub.id.clone())
+            .collect();
+        let removed = !matching.is_empty();
+        for id in matching {
+            self.remove(&id);
+        }
+        removed
+    }
+
+    /// Detaches all feed subscriptions owned by `sender_id` across all sessions
+    /// (called when a guest window closes).
+    pub fn detach_sender(&self, sender_id: u64) {
+        let matching: Vec<String> = self
+            .state
+            .borrow()
+            .subscriptions
+            .values()
+            .filter(|sub| sub.owner_id == sender_id)
+            .map(|sub| sub.id.clone())
+            .collect();
+        for id in matching {
+            self.remove(&id);
+        }
     }
 
     /// `feed.releaseSession(sessionId, instanceId)`.
@@ -520,7 +570,12 @@ impl AgentSessionFeed {
         );
     }
 
-    fn require_subscription(&self, session: &SessionRef, subscription_id: &str) -> AgentResult<()> {
+    fn require_subscription(
+        &self,
+        sender: &Sender,
+        session: &SessionRef,
+        subscription_id: &str,
+    ) -> AgentResult<()> {
         let epoch = control_of(session)["sessionEpoch"]
             .as_str()
             .unwrap_or("")
@@ -531,7 +586,7 @@ impl AgentSessionFeed {
             .get(subscription_id)
             .is_some_and(|subscription| {
                 subscription.session_id == session.id()
-                    && subscription.owner_id == session.owner_id
+                    && subscription.owner_id == sender.id()
                     && subscription.session_epoch == epoch
             });
         if !valid {

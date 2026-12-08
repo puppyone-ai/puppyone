@@ -1052,6 +1052,29 @@ fn the_scope_switcher_turns_settings_between_personal_and_a_team(cx: &mut TestAp
     });
 }
 
+/// The space sits at the foot of Settings' directory, as the account sits
+/// at the foot of the ADE sidebar, in either view; its menu opens on the
+/// space's own pages.
+#[gpui::test]
+fn the_space_at_the_foot_of_settings_opens_its_own_pages(cx: &mut TestAppContext) {
+    use crate::features::settings::Page;
+    let (view, cx, settings) = plan_window(cx, two_spaces_responder(Default::default()));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::General, w, cx));
+    draw(cx);
+    let foot = cx.debug_bounds("settings-scope").expect("the space row");
+    let general = cx
+        .debug_bounds("settings-nav-General")
+        .expect("General in the directory");
+    assert!(foot.top() > general.bottom(), "the space sits under the directory");
+    click(cx, "settings-scope");
+    let account = cx
+        .debug_bounds("settings-scope-page-Account")
+        .expect("Account in the space's menu");
+    assert!(account.bottom() <= foot.top(), "the menu opens upward");
+    click(cx, "settings-scope-page-Plan");
+    settings.read_with(cx, |s, _| assert!(s.page_shown(Page::Plan)));
+}
+
 /// The switcher's Create space closes Settings for the window's dialog.
 #[gpui::test]
 fn creating_a_space_from_settings_opens_the_windows_dialog(cx: &mut TestAppContext) {

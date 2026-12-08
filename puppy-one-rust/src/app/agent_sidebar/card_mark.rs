@@ -1,5 +1,6 @@
 //! Leading 16×16 mark for left-sidebar cards (`ade-card-marks/v1.html`):
-//! - Single-session cards always draw the Agent glyph at 16px unchanged.
+//! - Single-session cards always draw the Agent glyph at 16px in its brand
+//!   colours.
 //! - Multi-session cards follow the experimental `LeftSidebarCardMark` flag:
 //!   - Scheme D (`Minimap`, default): a `16×13` framed split minimap whose
 //!     cells mirror the card's live `Arrangement` tree tinted by each Agent's
@@ -245,14 +246,13 @@ fn render_split_tree(
     }
 }
 
-/// Renders an inline Agent brand glyph at `size` (used by two-line metadata
-/// rows without changing any existing brand asset or style).
+/// Renders an inline Agent brand glyph at `size` (two-line metadata rows).
 pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     row_glyph(key, size, t)
 }
 
-/// A row's Agent glyph at `size`, quiet and without a tile, so the names lead
-/// within the computer that holds them.
+/// A row's Agent glyph at `size` in its brand colours, without a tile, so
+/// every provider is recognised at a glance.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     let glyph = match key {
         Some(key) => tile_glyph_at(LauncherIdentity::brand(key), size, t.dark, t.muted),

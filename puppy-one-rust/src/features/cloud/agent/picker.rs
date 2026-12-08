@@ -1,9 +1,6 @@
 //! Attaches Cloud Computer's custom Hosted + Personal BYO switcher popover,
 //! draft runtime preview, and pre-submit BYO port upgrade onto a shared
 //! [`UnifiedChatConversation`], keeping `features/chat_session` 100% Cloud-free.
-use super::byo_port_adapter::{ByoExecContext, CloudByoSessionPort};
-use super::controller::{Hub, LABEL};
-use super::session_port_adapter::HOSTED_ICON_KEY;
 use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
 use crate::features::chat_session::{
     BeforeSubmitOutcome, UnifiedChatConversation, UnifiedSessionController,
@@ -15,11 +12,10 @@ use crate::features::cloud::agent_compute::{
     try_selected_agent,
 };
 use crate::features::cloud::clients::personal_agent_client;
-use crate::localization::t;
-use crate::ui::{
-    components::{Menu, PopoverMenu},
-    form_input::TextInput,
-};
+use crate::features::session_ports::HOSTED_ICON_KEY;
+use crate::features::session_ports::{ByoExecContext, CloudByoSessionPort};
+use crate::features::session_ports::{HOSTED_AGENT_LABEL as LABEL, Hub};
+use crate::ui::components::{Menu, PopoverMenu};
 use gpui::{prelude::*, *};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -62,13 +58,6 @@ pub(super) fn attach_cloud_picker(
     let project_id = hub.project().to_owned();
     let byo_slot: Arc<Mutex<Option<Arc<CloudByoSessionPort>>>> = Arc::new(Mutex::new(initial_byo));
     let picker_open = Rc::new(Cell::new(false));
-    let byo_query = cx.new(|cx| {
-        let mut input = TextInput::new(t("puppytwo.picker.searchModels"), false, 120, window, cx);
-        input.appearance = false;
-        input
-    });
-    cx.observe(&byo_query, |_, _, cx| cx.notify()).detach();
-
     let personal_store = global_personal_agent(cx);
     cx.observe_in(&personal_store, window, |s, _, window, cx| {
         s.refresh_view(window, cx);
@@ -152,7 +141,6 @@ pub(super) fn attach_cloud_picker(
     let conv_weak = cx.weak_entity();
     let ctrl: UnifiedSessionController = conv.controller().clone();
     let store_for_picker = personal_store;
-    let query_for_picker = byo_query;
     conv.set_custom_picker(
         Some(Rc::new(move |_window, cx| {
             let snap = ctrl.snapshot();
@@ -200,14 +188,12 @@ pub(super) fn attach_cloud_picker(
             );
 
             let open_toggle = picker_open.clone();
-            let query_toggle = query_for_picker.clone();
             let conv_toggle = conv_weak.clone();
             let store_toggle = store_for_picker.clone();
             let pid_toggle = project_id.clone();
 
             let store_menu = store_for_picker.clone();
             let pid_menu = project_id.clone();
-            let query_menu = query_for_picker.clone();
             let ctrl_menu = ctrl.clone();
 
             PopoverMenu::new("cloud-chat-agent-popover-menu")
@@ -218,9 +204,6 @@ pub(super) fn attach_cloud_picker(
                         store_toggle.update(cx, |s, cx| s.probe_status(&pid_toggle, cx));
                     }
                     open_toggle.set(*opened);
-                    if !*opened {
-                        query_toggle.update(cx, |q, cx| q.clear(cx));
-                    }
                     let _ = conv_toggle.update(cx, |_, cx| cx.notify());
                 })
                 .trigger(trigger)
@@ -236,7 +219,6 @@ pub(super) fn attach_cloud_picker(
                             saved_model,
                             saved_effort,
                             store_menu.clone(),
-                            Some(query_menu.clone()),
                             disabled,
                             Rc::new(move |id, value, _window, _cx| match id {
                                 AgentSessionControlId::Model => {
@@ -255,7 +237,6 @@ pub(super) fn attach_cloud_picker(
                             "cloud-chat",
                             pid_menu.clone(),
                             store_menu.clone(),
-                            Some(query_menu.clone()),
                             disabled,
                             |_, _| None,
                             cx,

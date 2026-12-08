@@ -1,11 +1,13 @@
 //! `runtimes/codex/codex-discovery.mjs`.
+use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::domain::agent_events::redact_secret_text;
-use crate::agent::tooling::connections::runtime_discovery_cache::{CacheOptions, CachedRuntimeDiscovery};
-use crate::agent::contract::js::Obj;
+use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::connections::runtime_discovery_cache::{
+    CacheOptions, CachedRuntimeDiscovery,
+};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
     DiscoverExecutableOptions, build_agent_environment, discover_executable, parse_semantic_version,

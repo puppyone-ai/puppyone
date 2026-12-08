@@ -380,7 +380,7 @@ fn spans_to_runs(source: &str, spans: &[LexSpan], font: &Font, base_ink: Rgba) -
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::code::highlight::default_chromatic_syntax_colors;
     use crate::typography::Scale;

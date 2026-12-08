@@ -386,7 +386,7 @@ pub fn parse_single_file(css_text: &str, source: &str) -> Result<Option<SingleFi
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

@@ -1228,4 +1228,4 @@ impl Render for Waiting {
 
 #[cfg(test)]
 #[path = "link_tests.rs"]
-mod link_tests;
+mod integration_tests;

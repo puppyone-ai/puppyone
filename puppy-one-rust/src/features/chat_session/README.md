@@ -47,9 +47,9 @@ Single canonical provider registry: `po-contracts::agent::contract::provider_cat
 
 ---
 
-## 2. Full 5-Layer Unidirectional Architecture (Option B End-State)
+## 2. One Path for Every Chat: Ports and Adapters
 
-Dependencies flow **strictly downward** (`Shell → AgentBench → chat_session → Symmetric Zero-UI Host Drivers → AgentRuntimeAdapter / Cloud Control Plane → po-contracts`). Neither `desktop_agent/` nor `cloud/agent/` owns Chat UI, and `cloud/` has **zero** imports from `desktop_agent/`.
+Every chat, whichever machine runs it, goes **UI → session client → `AgentSessionPort` → one adapter per kind of machine**. The UI and the session client never ask which machine they talk to; what a machine can and cannot do is declared in `MachineCapabilities` and the UI renders by that declaration.
 
 ```text
 ================================================================================
@@ -66,67 +66,55 @@ Layer 2: Contribution-Neutral Workbench & Launcher
                                       │ composes UnifiedChatItem / HistoryBrowser / Pickers
                                       ▼
 ================================================================================
-Layer 3: Sole Chat Presentation Layer (src/features/chat_session/)
-  ├── mod.rs                Single public facade + layout tokens (680px / 24px / 20px)
-  ├── item.rs               UnifiedChatItem (ONE AgentBenchItem for ALL 4 backends)
-  ├── controller.rs         UnifiedSessionController over Arc<dyn AgentSessionPort>
-  ├── presentation.rs       Capability-driven projection → AgentChatViewModel / TaskBar
-  ├── compute_dock.rs       Provider-scoped Billing / ManagedCompute / ModelConnections Dock
-  ├── conversation/         UnifiedChatConversation + ChatSessionShell + TaskBar +
-  │                         StatusCard + ReadOnlyTaskDock + ComposerSlots
-  ├── local_bridge/         Thin adapter bridging Local AgentSessionController into
-  │                         UnifiedChatConversation
-  ├── domain/               100% pure Rust (ZERO gpui!): view_model, chat_policy,
-  │                         session_controls (+ QuestionResolution), history_source
-  │                         (ConversationHistorySource + ConversationHistoryState),
-  │                         history_target, backend_routing, prompt_mentions,
-  │                         activity_presentation, stream_presentation, turn_timeline,
-  │                         seeded, error_presentation, markdown_policy, etc.
-  └── ui/                   Sole reusable GPUI Chat primitives (ZERO features::cloud!):
-                            transcript/ (cached list + JumpLatestOverlay), markdown/
-                            (L1/L2 bounded LRU caches), composer/, docks/, pickers/,
-                            history/ (HistoryBrowser), activity/, elements/,
-                            empty_state.rs, provider_notices.rs, theme.rs
+Layer 3: The chat (src/features/chat_session/)
+  ├── conversation/        UnifiedChatConversation: one view for every chat
+  │   └── engine/          the chat for sessions whose machine reports its whole
+  │                        state (runtime readiness, routing, prepared session,
+  │                        staged references, recovery cards) — data-driven by
+  │                        `reports_session_state`, never "if local"
+  ├── session/             THE session client: UnifiedSessionController
+  │                        (send with request id, receipts, stop, approvals,
+  │                        questions, retry, events by sequence, drafts, session
+  │                        commands) + UnifiedSessionState
+  ├── presentation.rs / compute_dock.rs / domain/ / ui/ / item.rs
 ================================================================================
-        │  Channel 1: AgentSessionPort + Local po-agent       │  Channel 2: Workspace
-        ▼                                                     ▼
+                                      │ only Arc<dyn AgentSessionPort>
+                                      ▼
 ================================================================================
-Layer 4: Three Symmetric Zero-UI Execution Host Drivers
-  ┌─────────────────────────┐  ┌─────────────────────────┐  ┌─────────────────────────┐
-  │ Local Host Driver       │  │ Remote Host Driver      │  │ Cloud Host Driver       │
-  │ features/desktop_agent/ │  │ workspace/hosts/        │  │ features/cloud/agent/   │
-  │ (ZERO ui/ directory!)   │  │   agent_session/        │  │ (ZERO desktop_agent!)   │
-  │ · AgentSessionController│  │ · HostAgentSessionSvc   │  │ · CloudHostedSessionPort│
-  │   (Tab item_id lease)   │  │ · russh subsystem       │  │   (`cloud-pi`)          │
-  │ · ConversationHistory   │  │ · RemoteAgentSessionPort│  │ · CloudByoSessionPort   │
-  │   Controller            │  │ · Turn FS-Diff          │  │   (Personal BYO VM)     │
-  │ · LocalAgentSessionPort │  │                         │  │ · HostedChats + SWR     │
-  │ · AgentChats →          │  │ + features/hosts/       │  │   TranscriptCache →     │
-  │   UnifiedChatItem       │  │   agent_executor.rs     │  │   UnifiedChatItem       │
-  └────────────┬────────────┘  └────────────┬────────────┘  └────────────┬────────────┘
-               └─────────────────────┬──────┘                            │
-                                     ▼                                   ▼
+Layer 4: The interface (src/agent/contract/session_port/, crate po-contracts)
+  AgentSessionPort · MachineCapabilities · RunEvent · SessionCommand ·
+  SessionBackendSnapshot (+ the whole session state for engines that report it)
+  conformance.rs — ONE behaviour suite every adapter must pass
 ================================================================================
-Layer 5: Unified Agent Runtime Engine & Cloud Control Plane
-  Local & Remote (crates/po-agent + src/agent/)           Cloud (FastAPI + Sandbox)
-  ├── AgentHostHandle / AgentSessionRuntime               ├── Control Plane (HTTPS + SSE)
-  ├── AgentRuntimeAdapter trait (single provider bridge): │     Durable Sessions / Runs /
-  │     · puppyone_agent (Built-in, ManagedBilled)        │     Managed AI Inference
-  │     · codex / claude / opencode / pi / cursor /       ├── Sandbox (`cloud-pi`)
-  │       hermes / workbuddy (CLI/ACP, BringOwn)          └── Personal BYO VM Runner
-  └── Unified ModelConnections + ManagedCompute Wallet        (remote_byo_runner.rs)
+                                      │ one adapter per kind of machine
+                                      ▼
+================================================================================
+Layer 5: Adapters (src/features/session_ports/) — the way there and back only
+  local/         this computer: the in-process po-agent engine; calls on the
+                 window thread go straight in, others queue for it
+  remote_host/   another computer over SSH (workspace/hosts/agent_session client)
+  cloud_hosted/  PuppyOne Cloud's hosted Agent (`cloud-pi`): Hub, controller,
+                 transcript cache, Cloud runs as the shared display
+  cloud_byo/     a personal cloud computer running the user's own CLI Agent,
+                 with its BYO session store
+  memory.rs      in-memory reference adapter for tests
 ================================================================================
                                       │
                                       ▼
 ================================================================================
-Layer 6: Single Source of Truth Contracts (crates/po-contracts)
-  src/agent/contract/
-  ├── provider_catalog.rs   Canonical Provider IDs, Icons, Display Names, BillingMode
-  ├── session_port/         AgentSessionPort, MachineCapabilities, ProviderCapability,
-  │                         RunEvent, InputPart, ArtifactPolicy, SessionClosePolicy
-  └── dto.rs / protocol.rs  Typed AgentProjection, Part, RuntimeInspection, Commands
+Layer 6: Engines and machines
+  po-agent on this computer (desktop_agent: discovery, the engine controller)
+  po-agent on another computer (features/hosts/agent_executor.rs, served over SSH)
+  PuppyOne Cloud control plane + sandboxes, personal BYO VMs
 ================================================================================
 ```
+
+Machine-specific features stay machine-specific without leaking into the UI:
+- **Capabilities** say what a machine offers (`attachments.staging`, `reports_session_state`, `supports_steer`, `close_policy`, …).
+- **`SessionCommand`s** carry session-level work outside a run (discover runtimes, prepare a session, stage references, retry the display, start a model connection); a machine that offers none answers `Unsupported`.
+- **`SessionBackendSnapshot::engine`** carries the whole session state for engines that report it; the chat renders it through the same view model as every other session.
+
+During the switch-over, `PUPPYONE_LEGACY_LOCAL_CHAT=1` makes new local chats drive the engine directly (`conversation/engine/link.rs`, `EngineLink::Direct`); that arm and the env var go once the port path has been compared in daily use.
 
 ---
 
@@ -160,68 +148,39 @@ src/ui/rich_text/ (L3 TextLayout Cache — 1024 LRU via StyledText::with_layout)
 
 ---
 
-## 4. Verified Final Directory Hierarchy
+## 4. Directory Hierarchy
 
 ```text
 src/
-├── agent/
-│   ├── contract/
-│   │   ├── provider_catalog.rs             ← Single canonical Provider + BillingMode catalog
-│   │   └── session_port/                   ← AgentSessionPort + MachineCapabilities + ProviderCapability
-│   ├── model_connections/                  ← Unified ModelConnections + ManagedCompute authority
-│   └── runtimes/                           ← Unified AgentRuntimeAdapter implementations
-│
-├── ui/rich_text/                           ← L3 TextLayout LRU + DocumentSelection
+├── agent/contract/session_port/          ← the interface (po-contracts)
+│   ├── port.rs                           ← AgentSessionPort, SessionBackendSnapshot, DraftOverride
+│   ├── types.rs                          ← SubmitTurn, RunEvent, SessionControlAction, SessionCommand
+│   ├── session_state.rs                  ← AgentControllerState: a session's whole state
+│   ├── capabilities.rs                   ← MachineCapabilities
+│   └── conformance.rs                    ← the suite every adapter passes
 │
 └── features/
-    ├── chat_session/                       ← SOLE CHAT UI + PURE PRESENTATION DOMAIN
-    │   ├── README.md                       ← This architecture contract
-    │   ├── mod.rs                          ← Sole public facade + layout tokens + bind_keys
-    │   ├── controller.rs                   ← UnifiedSessionController over Arc<dyn AgentSessionPort>
-    │   ├── item.rs                         ← UnifiedChatItem (sole AgentBenchItem for all 4 backends)
-    │   ├── presentation.rs                 ← Capability → view-model / TaskBar / tab presentation
-    │   ├── compute_dock.rs                 ← Provider-scoped Billing/Compute Dock + filter_launcher_inspection
-    │   ├── fixture.rs                      ← [dev-capture] recorded scenarios
-    │   ├── conversation/                   ← UnifiedChatConversation + shell + status + task_bar +
-    │   │                                      readonly_dock + ingestion + composer_slots
-    │   ├── local_bridge/                   ← Thin adapter bridging Local AgentSessionController
-    │   ├── domain/                         ← 100% pure Rust (ZERO gpui!):
-    │   │   ├── view_model.rs               ← AgentChatViewModel derivation
-    │   │   ├── chat_policy.rs              ← Routing / compute / view-model policy
-    │   │   ├── history_source.rs           ← ConversationHistorySource + ConversationHistoryState
-    │   │   ├── session_controls.rs         ← Session controls + QuestionResolution
-    │   │   ├── history_target.rs / backend_routing.rs / prompt_mentions.rs / seeded.rs
-    │   │   ├── activity_presentation.rs / command_summary.rs / degraded_recovery.rs
-    │   │   ├── error_presentation.rs / history_presentation.rs / markdown_policy.rs
-    │   │   ├── panel_presentation.rs / stream_presentation.rs / tool_evidence.rs
-    │   │   ├── turn_timeline.rs / ui_state.rs / tests.rs
-    │   ├── ui/                             ← Reusable GPUI Chat primitives (ZERO features::cloud!):
-    │   │   ├── transcript/                 ← Cached-stage virtualized transcript + message_footer
-    │   │   ├── markdown/                   ← Multi-tier cached Markdown engine + artifact cards
-    │   │   ├── composer/                   ← ComposerView + attachments + toolbar
-    │   │   ├── docks/                      ← Approvals, Questions, Plan docks
-    │   │   ├── pickers/                    ← SessionPickers + session_menu + reasoning_slider
-    │   │   ├── history/                    ← HistoryBrowser (host-agnostic over ConversationHistorySource)
-    │   │   ├── activity/ / elements/ / empty_state.rs / provider_notices.rs / theme.rs
-    │   │   ├── tool_group_presentation.rs / tests/
-    │   └── tests/                          ← 3-Machine Parity Suite + Local panel GPUI tests
+    ├── chat_session/                     ← the chat
+    │   ├── session/                      ← the one session client (client.rs, state.rs)
+    │   ├── conversation/                 ← UnifiedChatConversation + shell + status + task_bar …
+    │   │   └── engine/                   ← sessions that report their whole state
+    │   │       ├── link.rs               ← EngineLink: Port (default) | Direct (legacy flag)
+    │   │       ├── routing.rs / staging.rs / status.rs
+    │   ├── presentation.rs / compute_dock.rs / item.rs / fixture.rs
+    │   ├── domain/                       ← pure Rust (ZERO gpui)
+    │   ├── ui/                           ← reusable GPUI chat primitives
+    │   └── tests/
     │
-    ├── desktop_agent/                      ← ZERO-UI Local Host driver (symmetric with cloud/agent)
-    │   ├── mod.rs                          ← Pure Local Host backend facade (ZERO UI exports)
-    │   ├── application/                    ← AgentSessionController (Tab item_id lease),
-    │   │                                      ConversationHistoryController, LocalAgentSessionPort
-    │   ├── domain/                         ← Pure Local Host domain ONLY (provider_routing,
-    │   │                                      session_open_error, workspace_path)
-    │   ├── infrastructure/                 ← WindowUiRuntime + AgentHostClient
-    │   └── workbench/                      ← AgentChats → UnifiedChatItem + history integration tests
+    ├── session_ports/                    ← one adapter per kind of machine (private modules,
+    │   ├── local/                        ←   items exported from mod.rs)
+    │   ├── remote_host.rs
+    │   ├── cloud_hosted/                 ← Hub, controller, port, transcript cache, projection
+    │   ├── cloud_byo/                    ← port, BYO session store
+    │   └── memory.rs
     │
-    └── cloud/agent/                        ← ZERO-UI Cloud Host driver (ZERO desktop_agent imports!)
-        ├── session_port_adapter.rs         ← CloudHostedSessionPort (`cloud-pi`)
-        ├── byo_port_adapter.rs             ← CloudByoSessionPort (Personal BYO VM)
-        ├── picker.rs                       ← Cloud Hosted/BYO switcher via custom picker hook
-        ├── chats.rs                        ← HostedChats Hub pool → UnifiedChatItem
-        ├── controller.rs / history.rs / projection.rs / byo_store.rs / transcript_cache.rs
-        └── parity_tests.rs                 ← Cloud Hosted & Personal BYO parity tests
+    ├── desktop_agent/                    ← this computer's engine: discovery, the engine
+    │                                        controller, history, AgentChats (tabs)
+    └── cloud/agent/                      ← Cloud only: hosted chats pool, history, picker
 ```
 
 ---
@@ -237,6 +196,7 @@ src/
    - `features/chat_session/ui/` and `features/desktop_agent/` **MUST NEVER** import `features::cloud` or `workspace::cloud::agent`.
    - `features/chat_session/ui/` sees `agent::contract` only and never handles wire JSON outside tests/fixtures.
    - `features/chat_session/domain/` is 100% pure Rust (zero `gpui::`, zero OS I/O, zero concrete provider names).
+   - The chat reaches machines only through `AgentSessionPort`; every adapter lives in `features/session_ports/` and passes `agent::contract::session_port::conformance`.
    - Every cross-feature import goes through `features/<name>/mod.rs` (no `deep_feature_imports`).
 3. **Provider-Scoped Billing & Capability-Driven UI**:
    - Billing/compute availability derives from `ProviderCapability::billing` (`ProviderBillingMode::ManagedBilled` vs `BringOwn`) and `Capability::ModelConnections`, never from `Local` vs `Cloud`.

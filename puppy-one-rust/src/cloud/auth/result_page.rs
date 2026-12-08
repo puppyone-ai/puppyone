@@ -251,7 +251,7 @@ pub(super) fn returned() -> &'static [u8] {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

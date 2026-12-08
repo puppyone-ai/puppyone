@@ -2,9 +2,9 @@
 //! classify one Agent runtime. Launch commands, executable paths,
 //! credentials and environment maps are deliberately excluded; discovery and
 //! concrete adapters own those, the manifest owns stable routing semantics.
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::runtime_schema::sanitize_agent_runtime_descriptor;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::text;
 use regex::Regex;
 use serde_json::{Map, Value};

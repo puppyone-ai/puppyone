@@ -719,4 +719,5 @@ pub(super) fn bottom_fade(offset_y: f32, max_y: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

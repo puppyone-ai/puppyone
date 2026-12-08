@@ -106,7 +106,7 @@ pub fn hidden_agent_chat_runtime_ids(hidden_local_agent_ids: &[String]) -> Vec<S
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::{
         BUILT_IN_AGENT_RUNTIME_ID, LOCAL_AGENT_CHAT_RECIPES, hidden_agent_chat_runtime_ids,
         local_agent_id_for_agent_chat_runtime,

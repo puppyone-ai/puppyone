@@ -1024,7 +1024,7 @@ fn compute_axis(total_ms: f64) -> (f64, Vec<f64>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use serde_json::json;
 

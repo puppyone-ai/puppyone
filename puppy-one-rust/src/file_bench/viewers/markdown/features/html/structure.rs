@@ -214,7 +214,7 @@ pub fn markdown_nodes(source: &str) -> Vec<Node> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

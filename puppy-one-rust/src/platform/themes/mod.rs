@@ -13,4 +13,5 @@ pub mod service;
 pub mod value;
 
 #[cfg(test)]
-mod builtin_tests;
+#[path = "builtin_tests.rs"]
+mod integration_tests;

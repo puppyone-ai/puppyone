@@ -193,7 +193,7 @@ pub fn project(declared: &[(String, String)], dark: bool) -> HashMap<String, Str
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

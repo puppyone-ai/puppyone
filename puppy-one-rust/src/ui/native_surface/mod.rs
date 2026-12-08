@@ -25,7 +25,7 @@ pub use region::{
 pub use reporter::{drag_shield, pointer_passthrough, reporter, visual_hole};
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::ui::components::{ResizeHandle, SurfaceFrame};
     use core::prelude::v1::test;

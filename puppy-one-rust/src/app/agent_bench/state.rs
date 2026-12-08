@@ -381,7 +381,6 @@ pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
-    pub model_search: Option<Entity<TextInput>>,
     pub row_focus: HashMap<&'static str, FocusHandle>,
     pub heading_focus: FocusHandle,
     pub launch_error: Option<String>,
@@ -423,7 +422,6 @@ impl LauncherPageState {
             input: None,
             pickers: None,
             picker_open: false,
-            model_search: None,
             row_focus: HashMap::new(),
             heading_focus,
             launch_error: None,
@@ -472,7 +470,7 @@ impl LauncherPageState {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::connections::legacy_runtime_registry::Runtime;
 

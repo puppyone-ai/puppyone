@@ -207,4 +207,4 @@ pub fn image(seed: &str, awake: bool, ground: Rgba) -> Arc<Image> {
 
 #[cfg(test)]
 #[path = "agent_creature_tests.rs"]
-mod tests;
+mod unit_tests;

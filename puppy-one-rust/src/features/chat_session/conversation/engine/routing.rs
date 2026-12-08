@@ -1,0 +1,195 @@
+//! The person's routing for an engine session: their preferred Agent and
+//! route (model, effort, mode) applied to a new session, and what they pick
+//! in the session's pickers remembered as the next preference.
+use super::super::{UnifiedChatConversation, UnifiedChatEvent};
+use crate::agent::contract::dto::Model;
+use crate::features::chat_session::{AgentSessionControlId, pending_preferences};
+use crate::features::settings::{AgentRoutePatch, AgentRoutePreference};
+use gpui::Context;
+
+impl UnifiedChatConversation {
+    pub(in crate::features::chat_session) fn select_engine_session_control(
+        &mut self,
+        id: AgentSessionControlId,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let requires_new = id == AgentSessionControlId::Model
+            && self
+                .engine_state()
+                .is_some_and(|s| s.requires_new_model_connection_session(Some(&value)));
+        if requires_new {
+            self.engine.pending_connection_model = Some(value);
+            self.refresh_engine_views();
+            cx.notify();
+            return;
+        }
+        self.select_engine_routed_control(id, value, cx);
+    }
+
+    pub(in crate::features::chat_session) fn apply_engine_routing_preferences(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.engine.command_target {
+            return;
+        }
+        let Some(link) = self.engine_link() else {
+            return;
+        };
+        let Some(state) = link.state() else {
+            return;
+        };
+        let routing = self.engine.routing.clone();
+        let runtime = self.engine_runtime_view(&state);
+        let pending = pending_preferences(&state, &runtime.runtime_models, &routing);
+        let preferred_runtime = routing.preferred_runtime_id.clone();
+        if state.initialized {
+            match state.selected_runtime_id.as_deref() {
+                Some(selected) if Some(selected) != preferred_runtime.as_deref() => {
+                    cx.emit(UnifiedChatEvent::PreferredRuntime(Some(
+                        selected.to_string(),
+                    )));
+                }
+                None if preferred_runtime.is_some() => {
+                    let registered = state.inspection.as_ref().is_some_and(|i| {
+                        i.runtime_entries().iter().any(|entry| {
+                            preferred_runtime.as_deref() == Some(entry.descriptor.id.as_str())
+                        })
+                    });
+                    if state.inspection.is_some() && !registered {
+                        cx.emit(UnifiedChatEvent::PreferredRuntime(None));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A route that landed may be asked for again later.
+        let sent = &mut self.engine.sent_route;
+        if sent.0.is_some() && sent.0 == state.selected_model {
+            sent.0 = None;
+        }
+        if sent.1.is_some() && sent.1 == state.selected_effort {
+            sent.1 = None;
+        }
+        if sent.2.is_some() && sent.2 == state.selected_mode {
+            sent.2 = None;
+        }
+        let sent = sent.clone();
+        if pending.model
+            && let Some(model) = pending.preferred_model_id.clone()
+            && sent.0.as_ref() != Some(&model)
+        {
+            link.select_model(&model);
+            self.engine.sent_route.0 = Some(model);
+        }
+        if pending.mode
+            && let Some(mode) = routing.preferred_route.mode.clone()
+            && sent.2.as_ref() != Some(&mode)
+        {
+            link.select_mode(&mode);
+            self.engine.sent_route.2 = Some(mode);
+        }
+        if pending.effort
+            && let Some(effort) = pending.preferred_effort.clone()
+            && sent.1.as_ref() != Some(&effort)
+        {
+            link.select_effort(&effort);
+            self.engine.sent_route.1 = Some(effort);
+        }
+        if state.initialized
+            && state.selected_runtime_id.is_some()
+            && state.selected_runtime_id == preferred_runtime
+            && pending.ready()
+        {
+            let current = &routing.preferred_route;
+            let next = AgentRoutePreference {
+                provider_id: state.selected_provider_id.clone(),
+                model_id: state.selected_model.clone(),
+                effort: state.selected_effort.clone(),
+                mode: state.selected_mode.clone(),
+                variant: current.variant.clone(),
+            };
+            if current != &next {
+                cx.emit(UnifiedChatEvent::PreferredRoute(AgentRoutePatch {
+                    provider_id: Some(next.provider_id),
+                    model_id: Some(next.model_id),
+                    effort: Some(next.effort),
+                    mode: Some(next.mode),
+                    variant: None,
+                }));
+            }
+        }
+    }
+
+    fn select_engine_routed_control(
+        &mut self,
+        id: AgentSessionControlId,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.engine_link() else {
+            return;
+        };
+        let Some(state) = link.state() else {
+            return;
+        };
+        let preferred = self.engine.routing.preferred_route.clone();
+        let route = match id {
+            AgentSessionControlId::Model => {
+                link.select_model(&value);
+                self.engine.sent_route.0 = Some(value.clone());
+                let runtime = self.engine_runtime_view(&state);
+                let selected = runtime.runtime_models.iter().find(|m| m.model == value);
+                let variants = |model: Option<&Model>| -> Vec<String> {
+                    model.and_then(|m| m.variants.clone()).unwrap_or_default()
+                };
+                let offered = variants(selected);
+                let effort = if state.selected_model.as_deref() == Some(value.as_str())
+                    && state
+                        .selected_effort
+                        .as_ref()
+                        .is_some_and(|e| offered.contains(e))
+                {
+                    state.selected_effort.clone()
+                } else {
+                    selected
+                        .and_then(|m| m.default_variant.clone())
+                        .or_else(|| offered.first().cloned())
+                };
+                AgentRoutePreference {
+                    provider_id: selected.and_then(|m| m.provider_id.clone()),
+                    model_id: Some(value),
+                    variant: None,
+                    effort,
+                    ..preferred
+                }
+            }
+            AgentSessionControlId::Effort => {
+                link.select_effort(&value);
+                self.engine.sent_route.1 = Some(value.clone());
+                AgentRoutePreference {
+                    provider_id: state.selected_provider_id.clone(),
+                    model_id: state.selected_model.clone(),
+                    variant: None,
+                    effort: Some(value),
+                    ..preferred
+                }
+            }
+            AgentSessionControlId::Mode => {
+                link.select_mode(&value);
+                self.engine.sent_route.2 = Some(value.clone());
+                AgentRoutePreference {
+                    provider_id: state.selected_provider_id.clone(),
+                    model_id: state.selected_model.clone(),
+                    effort: state.selected_effort.clone(),
+                    mode: Some(value),
+                    ..preferred
+                }
+            }
+        };
+        cx.emit(UnifiedChatEvent::PreferredRoute(
+            AgentRoutePatch::replacing(&route),
+        ));
+    }
+}

@@ -583,7 +583,7 @@ fn cursor_disable(value: &mut Map<String, Value>, command: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

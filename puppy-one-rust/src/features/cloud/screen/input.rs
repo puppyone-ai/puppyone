@@ -276,7 +276,7 @@ fn unicode_to_keysym(ch: char) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use gpui::{Size, px};
 

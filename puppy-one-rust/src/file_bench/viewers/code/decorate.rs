@@ -219,7 +219,7 @@ pub fn indent_guide_offsets(line: &str, indent_unit: usize, tab_size: usize) -> 
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

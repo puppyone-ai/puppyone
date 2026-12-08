@@ -692,4 +692,4 @@ impl NativeConversationIndexer {
 
 #[cfg(test)]
 #[path = "tests/indexer.rs"]
-mod tests;
+mod unit_tests;

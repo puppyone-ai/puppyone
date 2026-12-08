@@ -3,19 +3,26 @@
 //! selection, caret, IME, pointer and standard text-editing keybindings
 //! (`TA-10`, `TA-17`, `TA-20`). Format-specific actions, shortcuts and add-ons
 //! are contributed by extensions and view plugins, never hardcoded here.
-#[cfg(all(test, target_os = "macos"))]
-mod bench;
 pub mod decoration;
 pub mod editor;
 pub mod extension;
-#[cfg(test)]
-mod ime_tests;
 pub mod interaction;
 pub mod layout;
+#[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
+#[path = "bench.rs"]
+mod perf_bench_tests;
 pub mod style;
-#[cfg(test)]
-mod tests;
 pub mod widget;
+
+#[cfg(test)]
+#[path = "."]
+mod component_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    mod ime_tests;
+    mod tests;
+}
 
 pub use self::{
     editor::EditorView,
@@ -23,11 +30,7 @@ pub use self::{
     interaction::{commands, find},
     layout::{element, projection, render},
 };
-use self::{
-    extension::EditIntent,
-    interaction::commands::Motion,
-    layout::element::EditorElement,
-};
+use self::{extension::EditIntent, interaction::commands::Motion, layout::element::EditorElement};
 use crate::ui::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui::{prelude::*, *};
 
@@ -161,6 +164,9 @@ impl Render for EditorView {
             .w_full()
             .track_focus(&self.focus)
             .child(EditorElement { view: cx.entity() })
+            .child(crate::ui::scroll_axis::scroll_gesture_capture(
+                self.scroll_latch.clone(),
+            ))
             .children(overlays);
 
         let body = if headers.is_empty() {

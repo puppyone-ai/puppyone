@@ -453,7 +453,7 @@ impl Backend {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::build_identity::Channel;
 
@@ -653,10 +653,16 @@ mod tests {
         assert_eq!(publisher_matches(&["Evil Corp".into()], &parsed), None);
     }
 
+}
+
+#[cfg(all(test, feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
+    use crate::platform::build_identity::Channel;
+
     /// Executed explicitly by `tools/release/smoke_windows_nsis.py` in Windows CI
     /// against real self-signed Authenticode NSIS installers served over local HTTP.
     #[test]
-    #[ignore = "requires signed NSIS installer fixtures; run via tools/release/smoke_windows_nsis.py"]
     fn windows_local_feed_update_smoke_installs_signed_nsis_installer() {
         let feed_url =
             std::env::var("PUPPYONE_SMOKE_FEED_URL").expect("PUPPYONE_SMOKE_FEED_URL must be set");

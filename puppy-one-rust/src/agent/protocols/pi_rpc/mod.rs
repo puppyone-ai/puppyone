@@ -5,4 +5,5 @@ pub mod pi_rpc_client;
 pub mod pi_rpc_runtime_adapter;
 pub mod wire;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;

@@ -693,4 +693,5 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(all(test, unix))]
-mod tests;
+#[path = "installer/tests.rs"]
+mod integration_tests;

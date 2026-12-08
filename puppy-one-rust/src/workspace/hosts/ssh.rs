@@ -31,6 +31,7 @@ use russh::{
 };
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -109,6 +110,8 @@ pub trait Authorities: Send + Sync {
 
 /// One connection's folder, and how to end it.
 type Open = (String, tokio::sync::watch::Sender<bool>);
+/// One capability-gated channel (e.g. bridged Channel 1), and how to end it.
+type OpenChannel = (String, Capability, tokio::sync::watch::Sender<bool>);
 /// The host's SSH server.
 #[derive(Clone)]
 pub struct HostSsh {
@@ -119,9 +122,15 @@ pub struct HostSsh {
     pub execution: Option<Arc<dyn super::exec::Execution>>,
     /// The folders' Git, where this computer can run it.
     pub git: Option<Arc<super::git::GitService>>,
-    /// Channel 1 structured Agent session daemon (`puppyone-agent-session`).
+    /// Local state directory holding the Window process's Channel 1 bridge
+    /// socket (`agent-bridge.sock`) in Phase 1. Takes precedence over
+    /// `agent_sessions` when set so Host never starts a second Agent runtime.
+    pub agent_bridge_dir: Option<PathBuf>,
+    /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
+    /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<HostAgentSessionService>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
+    channel_stops: Arc<Mutex<HashMap<u64, OpenChannel>>>,
     /// Terminals and Agents other computers run here now (`running`).
     running: Arc<Mutex<HashMap<u64, Running>>>,
     next: Arc<std::sync::atomic::AtomicU64>,
@@ -152,8 +161,10 @@ impl HostSsh {
             folders,
             execution,
             git: None,
+            agent_bridge_dir: None,
             agent_sessions: None,
             connections: Arc::default(),
+            channel_stops: Arc::default(),
             running: Arc::default(),
             next: Arc::default(),
         }
@@ -173,8 +184,18 @@ impl HostSsh {
             .collect()
     }
     /// `enforce`: connections to a folder no longer shared here end now,
-    /// and with them everything they started.
+    /// and with them everything they started. Capability-gated channels
+    /// (such as bridged Channel 1) also end immediately when their capability
+    /// is revoked even if read access remains.
     pub fn enforce(&self, folder: &str) {
+        {
+            let stops = self.channel_stops.lock().unwrap();
+            for (open, cap, stop) in stops.values() {
+                if open == folder && !self.allows(folder, Some(*cap)) {
+                    let _ = stop.send(true);
+                }
+            }
+        }
         if self.allows(folder, None) {
             return;
         }
@@ -190,6 +211,9 @@ impl HostSsh {
     }
     /// Every connection ends (sharing stopped, or "Stop all").
     pub fn close_all(&self) {
+        for (_, _, stop) in self.channel_stops.lock().unwrap().values() {
+            let _ = stop.send(true);
+        }
         for (_, stop) in self.connections.lock().unwrap().values() {
             let _ = stop.send(true);
         }
@@ -393,6 +417,49 @@ impl server::Handler for Connection {
             if !self.allows(Capability::Agent) {
                 return session.channel_failure(id);
             }
+            let Some(grant) = self
+                .host
+                .folders
+                .resolve(&self.folder)
+                .filter(|g| g.active && g.capabilities.contains(&Capability::Agent))
+            else {
+                return session.channel_failure(id);
+            };
+            if super::agent_session::is_home_directory(&grant.root) {
+                return session.channel_failure(id);
+            }
+            let (host, folder) = (self.host.clone(), self.folder.clone());
+            let allow: lines::Allow = {
+                let (host, folder) = (host.clone(), folder.clone());
+                Arc::new(move |capability| host.allows(&folder, Some(capability)))
+            };
+            if let Some(bridge_dir) = self.host.agent_bridge_dir.clone() {
+                let Some(channel) = self.channels.remove(&id) else {
+                    return session.channel_failure(id);
+                };
+                session.channel_success(id)?;
+                let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+                host.channel_stops
+                    .lock()
+                    .unwrap()
+                    .insert(key, (folder.clone(), Capability::Agent, stop_tx));
+                let stops = host.channel_stops.clone();
+                tokio::spawn(async move {
+                    super::agent_session::forward_ssh_channel(
+                        channel.into_stream(),
+                        bridge_dir,
+                        folder,
+                        grant.root,
+                        grant.capabilities,
+                        allow,
+                        stop_rx,
+                    )
+                    .await;
+                    stops.lock().unwrap().remove(&key);
+                });
+                return Ok(());
+            }
             let Some(service) = self.host.agent_sessions.clone() else {
                 return session.channel_failure(id);
             };
@@ -400,17 +467,16 @@ impl server::Handler for Connection {
                 return session.channel_failure(id);
             };
             session.channel_success(id)?;
-            let (host, folder) = (self.host.clone(), self.folder.clone());
-            let allow: lines::Allow = {
-                let (host, folder) = (host.clone(), folder.clone());
-                Arc::new(move |capability| host.allows(&folder, Some(capability)))
-            };
             let resolve_root: super::agent_session::server::RootResolver = {
                 let folders = host.folders.clone();
                 Arc::new(move |fid| {
                     folders
                         .resolve(fid)
-                        .filter(|g| g.active && g.capabilities.contains(&Capability::Agent))
+                        .filter(|g| {
+                            g.active
+                                && g.capabilities.contains(&Capability::Agent)
+                                && !super::agent_session::is_home_directory(&g.root)
+                        })
                         .map(|g| g.root)
                 })
             };
@@ -781,7 +847,7 @@ async fn confirmed(channel: &mut Channel<russh::client::Msg>) -> Result<(), Host
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::super::files::Grant;
     use super::super::protocol::Request;
     use super::*;

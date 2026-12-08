@@ -8,7 +8,7 @@ use std::{
 
 #[cfg(test)]
 #[path = "file_window_tests.rs"]
-mod tests;
+mod integration_tests;
 
 struct FileProvider {
     inner: Arc<dyn Provider>,

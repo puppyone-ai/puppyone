@@ -61,7 +61,7 @@ def main():
         assert (mount / 'PROBE').read_bytes() == b'upper'
         report = run_gate(name, [{
             'package': 'po-workspace',
-            'test': 'workspace::local_compatibility_tests::case_only_renames_follow_filesystem_identity_without_replacing_distinct_files',
+            'test': 'workspace::integration_tests::local_compatibility_tests::case_only_renames_follow_filesystem_identity_without_replacing_distinct_files',
         }], env=dict(os.environ, PUPPYONE_CASE_SENSITIVE_TEST_ROOT=str(mount)), metadata={
             'fixture': 'temporary HFSX disk image' if mounted else 'temporary native directory',
             'caseSensitiveProbePassed': True,

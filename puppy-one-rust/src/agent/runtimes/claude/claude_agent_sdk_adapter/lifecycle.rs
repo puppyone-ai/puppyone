@@ -20,7 +20,11 @@ impl ClaudeAgentSdkAdapter {
     }
 
     /// `#queryOptions({ … })`.
-    pub(super) fn query_options(&self, controller: &Canceller, selection: QuerySelection) -> QueryOptions {
+    pub(super) fn query_options(
+        &self,
+        controller: &Canceller,
+        selection: QuerySelection,
+    ) -> QueryOptions {
         let inner = &self.0;
         let append =
             format_authorized_project_instructions(selection.project_instructions.as_ref());

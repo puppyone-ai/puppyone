@@ -510,7 +510,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]
@@ -539,13 +539,17 @@ mod tests {
         );
     }
 
+}
+
+#[cfg(all(test, target_os = "macos", feature = "live-tests"))]
+mod e2e_live_tests {
+    use super::*;
+
     /// Local Docker E2E test: connects our REAL production WebRTC H.264 receive pipeline +
     /// macOS VideoToolbox hardware decoder directly to a live local Docker container running
     /// `desktop-signal-relay.mjs` -> `Xvnc + XFCE4 + puppyone-stream`.
-    /// Run with `PUPPYONE_E2E_DOCKER_CONTAINER=<name> PUPPYONE_E2E_ICE_JSON=... cargo test --bin puppy-one-rust webrtc_e2e_against_local_docker -- --ignored --nocapture`.
-    #[cfg(target_os = "macos")]
+    /// Run with `PUPPYONE_E2E_DOCKER_CONTAINER=<name> PUPPYONE_E2E_ICE_JSON=... cargo test --features live-tests --bin puppy-one-rust webrtc_e2e_against_local_docker -- --nocapture`.
     #[test]
-    #[ignore]
     fn webrtc_e2e_against_local_docker() {
         use std::io::{BufRead, BufReader, Write};
         use std::process::{Command, Stdio};

@@ -12,7 +12,8 @@ mod geometry;
 mod host;
 mod selection;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;
 
 pub use element::{
     LinkClickHandler, RichText, RichTextChip, RichTextPill, RichTextPrepaintState,

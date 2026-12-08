@@ -350,7 +350,7 @@ impl Render for RenameDialog {
 }
 
 #[cfg(test)]
-mod helpers {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

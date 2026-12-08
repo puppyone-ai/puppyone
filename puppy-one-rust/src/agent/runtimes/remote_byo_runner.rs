@@ -24,9 +24,7 @@ use crate::agent::transports::remote_process::{
     REMOTE_WORKSPACE_ROOT, RemoteExecConnector, RemoteProcessConfig, remote_process_spawner,
 };
 use crate::agent::transports::rpc_connection::jsonl_rpc_connection_factory_with_spawner;
-use crate::workspace::cloud::personal_agent::{
-    CliAgentId, CloudCliAccountSummary, CloudCliModel,
-};
+use crate::workspace::cloud::personal_agent::{CliAgentId, CloudCliAccountSummary, CloudCliModel};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -134,7 +132,8 @@ pub fn build_remote_byo_adapter(
             options.app_version = env!("CARGO_PKG_VERSION").into();
             options.on_event = on_event;
             options.on_exit = on_exit;
-            options.spawn_claude_code_process = Some(Rc::new(RemoteClaudeSpawn::new(spawner, None)));
+            options.spawn_claude_code_process =
+                Some(Rc::new(RemoteClaudeSpawn::new(spawner, None)));
             // Never read local host CLAUDE.md / process env for a remote sandbox turn.
             options.project_instruction_loader = Some(Rc::new(|_| Ok(None)));
             options.host_environment = Some(Rc::new(|_| None));
@@ -264,17 +263,14 @@ pub fn parse_remote_byo_inspection_account(
         .get("requiresOpenaiAuth")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let inner = root
-        .get("account")
-        .and_then(Value::as_object)
-        .or_else(|| {
-            if root.contains_key("email") || root.contains_key("planType") || root.contains_key("type")
-            {
-                Some(root)
-            } else {
-                None
-            }
-        });
+    let inner = root.get("account").and_then(Value::as_object).or_else(|| {
+        if root.contains_key("email") || root.contains_key("planType") || root.contains_key("type")
+        {
+            Some(root)
+        } else {
+            None
+        }
+    });
     let Some(acct) = inner else {
         return (None, requires_auth);
     };
@@ -354,7 +350,9 @@ pub async fn inspect_remote_byo_models_local(
     connector: RemoteExecConnector,
     config: RemoteProcessConfig,
 ) -> AgentResult<Vec<CloudCliModel>> {
-    Ok(inspect_remote_byo_local(cli, connector, config).await?.models)
+    Ok(inspect_remote_byo_local(cli, connector, config)
+        .await?
+        .models)
 }
 
 enum TerminalSignal {
@@ -763,7 +761,7 @@ pub async fn run_remote_byo_turn_local(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::transports::remote_process::{RemoteExecFuture, RemoteExecTransport};
     use base64::Engine as _;
@@ -1395,6 +1393,13 @@ mod tests {
             })
             .await;
     }
+}
+
+#[cfg(all(test, feature = "live-tests"))]
+mod e2e_live_tests {
+    use super::*;
+    use crate::agent::transports::remote_process::RemoteExecTransport;
+    use tokio::task::LocalSet;
 
     /// Real 3-CLI end-to-end matrix test executed by `test_personal_agent_docker_e2e.py`
     /// against a live local FastAPI server bridged to a REAL hardened Docker sandbox
@@ -1410,9 +1415,7 @@ mod tests {
     /// Each CLI verifies BOTH:
     /// - Full streaming Chinese UTF-8 deltas + live tool calls + UID 1000 sandbox identity
     /// - Live mid-turn Stop / interrupt over real WebSocket + Docker `execd`!
-    #[cfg(feature = "test-support")]
     #[tokio::test(flavor = "current_thread")]
-    #[ignore]
     async fn live_docker_e2e_multi_cli_matrix_over_real_fastapi_ws() {
         use crate::agent::transports::remote_process::ScreenSocketExecTransport;
 
@@ -1467,7 +1470,8 @@ mod tests {
                     .await
                     .map_err(|e| AgentError::new(format!("ws join error: {e}")))?
                     .map_err(|e| AgentError::new(format!("ws connect failed: {e:?}")))?;
-                    Ok(Rc::new(ScreenSocketExecTransport::new(socket)) as Rc<dyn RemoteExecTransport>)
+                    Ok(Rc::new(ScreenSocketExecTransport::new(socket))
+                        as Rc<dyn RemoteExecTransport>)
                 })
             })
         };

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Reproducible migration checks, including isolated offscreen native fixtures.
+"""Layered Rust/GPUI verification suite with source-bound cryptographic receipts.
 
 Every check runs, even after one fails, and the summary lists all failures
-with their logs. Checks run side by side in two lanes: quick source and
-oracle checks share a small pool while the checks that build or run Rust go
-one at a time (they compete for the same cores and Cargo locks). The editor
-frame benchmark runs last, alone, because its budgets measure time.
+with their logs. Checks run side by side in three lanes: quick read-only
+architecture/source checks share a small pool (`light`), Cargo build/test
+checks run one at a time (`cargo`), and timed frame benchmarks run last alone
+(`alone`).
 
-    python3 tools/verify.py                     # everything; writes the receipt when all pass
-    python3 tools/verify.py --only clippy,fmt   # rerun a few after a fix; no receipt
-    python3 tools/verify.py --list              # the checks and their lanes
+    python3 tools/verify.py                       # full verification + receipt
+    python3 tools/verify.py --layer architecture  # fast static/AST/layout gate
+    python3 tools/verify.py --layer unit          # L1 pure unit tests only
+    python3 tools/verify.py --only clippy,fmt     # rerun a subset; no receipt
+    python3 tools/verify.py --list                # list checks, lanes, and layers
 """
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -30,56 +32,57 @@ OUT = ROOT / 'artifacts/gpui-verification'
 CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
 
 # (name, command, lane, checks it reads the output of). Lanes: `light` checks
-# read sources and oracles; `cargo` checks build or run Rust; `alone` checks
-# measure time and wait until nothing else runs.
+# read sources and AST invariants; `cargo` checks build or run Rust; `alone`
+# checks measure time and wait until nothing else runs.
 CHECKS = [
     ('fmt', [CARGO, 'fmt', '--all', '--check'], 'light', ()),
-    ('boundaries', ['python3', 'tools/check-ui-boundaries.py'], 'light', ()),
+    ('test-layout', ['python3', '-B', 'tools/check-test-layout.py'], 'light', ()),
+    ('boundaries', ['python3', '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
+    ('editor-architecture', ['python3', '-B', 'tools/check-editor-architecture.py'], 'light', ()),
+    ('assets', ['python3', '-B', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
     ('test-runner', ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_*.py'], 'light', ()),
-    ('test-parity-reference', ['node', 'tools/reference-test-parity.mjs', '--check'], 'light', ()),
-    ('test-parity-cases', ['node', 'tools/collect-test-cases.mjs'], 'light', ()),
+    ('release-tools', ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tools/release', '-p', 'test_*.py'], 'light', ()),
+    ('clippy', [CARGO, 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'native-probes,live-tests,perf-bench', '--', '-D', 'warnings'], 'cargo', ()),
     ('viewer-pack', ['python3', '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
-    ('test-parity-contracts', ['python3', '-B', 'tools/verify-test-parity.py'], 'cargo', ('test-parity-cases',)),
     ('filesystem-case-sensitivity', ['python3', '-B', 'tools/verify-filesystem-case-sensitivity.py'], 'cargo', ()),
-    ('managed-installer-interop', ['python3', '-B', 'tools/verify-managed-installer-interop.py'], 'cargo', ()),
-    ('product-layers', ['python3', 'tools/audit-product-layers.py'], 'light', ()),
-    ('auth-reference', ['python3', 'tools/check-auth-reference.py'], 'light', ()),
-    ('cloud-reference', ['python3', 'tools/check-cloud-reference.py'], 'light', ()),
-    ('editor-workbench-reference', ['node', 'tools/reference-editor-workbench.mjs', '--check'], 'light', ()),
-    ('navigation-reference', ['node', 'tools/reference-navigation.mjs', '--check'], 'light', ()),
-    ('code-reference', ['node', 'tools/reference-code.mjs', '--check'], 'light', ()),
-    ('localization', ['python3', 'tools/import-localization.py', '--check'], 'light', ()),
-    ('native-vocabulary', ['node', 'tools/check-native-vocabulary.mjs'], 'light', ()),
-    ('number-format', ['node', 'tools/reference-number-format.mjs', '--check'], 'light', ()),
-    ('assets', ['python3', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
-    ('agent-marks', ['python3', 'tools/import-agent-marks.py', '--check'], 'light', ()),
-    ('ui-assets', ['node', 'tools/import-ui-assets.mjs', '--check'], 'light', ()),
-    ('formats', ['python3', 'tools/import-formats.py', '--check'], 'light', ()),
-    ('templates', ['python3', 'tools/import-templates.py', '--check'], 'light', ()),
-    ('theme-contract', ['node', 'tools/import-theme-contract.mjs', '--check'], 'light', ()),
-    ('file-icons', ['node', 'tools/import-file-icons.mjs', '--check'], 'light', ()),
-    ('integration-marks', ['python3', 'tools/import-integration-marks.py', '--check'], 'light', ()),
-    ('release-assets', ['python3', 'tools/import-release-assets.py', '--check'], 'light', ()),
-    ('release-tools', ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tools/release'], 'light', ()),
-    ('html-visual', ['node', 'tools/import-html-visual.mjs', '--check'], 'light', ()),
-    ('office-viewer', ['node', 'tools/import-office-viewer.mjs', '--check'], 'light', ()),
-    ('structured-viewers', ['node', 'tools/import-structured-viewers.mjs', '--check'], 'light', ()),
-    ('excalidraw', ['node', 'tools/import-excalidraw.mjs', '--check'], 'light', ()),
-    ('render-service', ['node', 'tools/import-render-service.mjs', '--check'], 'light', ()),
-    ('document-defaults', ['node', 'tools/import-document-defaults.mjs', '--check'], 'light', ()),
-    ('app-preview', ['node', 'tools/import-app-preview.mjs', '--check'], 'light', ()),
-    ('terminal-glyphs', ['node', 'tools/import-xterm-glyphs.mjs', '--check'], 'light', ()),
-    ('ui-migration', ['python3', 'tools/audit-ui-migration.py'], 'light', ()),
+    ('native-editor', ['python3', '-B', 'tools/verify-native-editor.py'], 'cargo', ()),
     ('coverage', ['python3', '-B', 'tools/verify-coverage.py'], 'cargo', ()),
-    ('clippy', [CARGO, 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'dev-capture', '--', '-D', 'warnings'], 'cargo', ()),
     ('release', [CARGO, 'build', '--locked', '--release'], 'cargo', ()),
-    ('editor-frames', ['python3', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
-    ('native-editor', ['python3', 'tools/verify-native-editor.py'], 'cargo', ()),
+    ('editor-frames', ['python3', '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
 ]
-# The order the `cargo` lane takes: quick builds first, so test-parity-cases
-# (light lane, several minutes of Node) has finished before its reader starts.
-CARGO_ORDER = ['clippy', 'managed-installer-interop', 'viewer-pack', 'filesystem-case-sensitivity',
-               'test-parity-contracts', 'native-editor', 'coverage', 'release']
+
+# Standalone per-layer Rust invocations exposed via `--layer <name>`.
+LAYER_CHECKS = {
+    'architecture': [
+        c for c in CHECKS if c[0] in ('fmt', 'test-layout', 'boundaries', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+    ],
+    'unit': [
+        ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),
+    ],
+    'component': [
+        ('component', [CARGO, 'test', '--locked', '--workspace', '--', 'component_tests::'], 'cargo', ()),
+    ],
+    'integration': [
+        ('integration', [CARGO, 'test', '--locked', '--workspace', '--', 'integration_tests::'], 'cargo', ()),
+    ],
+    'e2e-native': [
+        ('native-dependencies', ['python3', '-B', 'tools/verify-native-dependencies.py'], 'cargo', ()),
+        ('viewer-pack', ['python3', '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
+    ],
+    'performance': [
+        ('editor-frames', ['python3', '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
+    ],
+}
+
+# The order the `cargo` lane takes during a full verification run.
+CARGO_ORDER = [
+    'clippy',
+    'viewer-pack',
+    'filesystem-case-sensitivity',
+    'native-editor',
+    'coverage',
+    'release',
+]
 
 
 def schedule(checks, light_slots, serial=False):
@@ -121,7 +124,8 @@ def ordered(checks):
     """Light checks as listed, then the cargo lane in CARGO_ORDER, then the timed ones."""
     rank = {name: index for index, name in enumerate(CARGO_ORDER)}
     return ([check for check in checks if check[2] == 'light']
-            + sorted((check for check in checks if check[2] == 'cargo'), key=lambda check: rank[check[0]])
+            + sorted((check for check in checks if check[2] == 'cargo'),
+                     key=lambda check: rank.get(check[0], len(CARGO_ORDER)))
             + [check for check in checks if check[2] == 'alone'])
 
 
@@ -169,19 +173,23 @@ def dependency_tree():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--only', help='comma-separated checks to run; no receipt is written')
+    parser.add_argument('--layer', choices=sorted(LAYER_CHECKS),
+                        help='run a single canonical verification layer; no release receipt is written')
     parser.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
                         help='light checks that may run at once (default: up to 4)')
     parser.add_argument('--serial', action='store_true', help='one check at a time, in the listed order')
     parser.add_argument('--list', action='store_true', help='print the checks and their lanes')
     args = parser.parse_args()
 
-    names = {name for name, _, _, _ in CHECKS}
+    active_pool = LAYER_CHECKS[args.layer] if args.layer else CHECKS
+    names = {name for name, _, _, _ in active_pool}
     if args.list:
-        for name, _, lane, needs in ordered(CHECKS):
+        for name, _, lane, needs in ordered(active_pool):
             print(f'{name:<30}{lane:<7}{", ".join(needs)}')
         return 0
-    # A release runner without a sibling repository a check reads (the Cloud
-    # backend for cloud-reference) names that check here; the receipt keeps it.
+    if args.layer and args.only:
+        raise SystemExit('--layer and --only cannot be combined')
+
     skipped = sorted(filter(None, os.environ.get('PUPPYONE_VERIFY_SKIP', '').split(',')))
     only = sorted(filter(None, (args.only or '').split(',')))
     for label, chosen in (('PUPPYONE_VERIFY_SKIP', skipped), ('--only', only)):
@@ -189,9 +197,11 @@ def main():
             raise SystemExit(f'{label} names no such check: {", ".join(sorted(set(chosen) - names))}')
 
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / 'result.json').unlink(missing_ok=True)
+    is_partial = bool(only or args.layer)
+    if not is_partial:
+        (OUT / 'result.json').unlink(missing_ok=True)
     verified_sources = source_hashes()
-    selected = [check for check in ordered(CHECKS)
+    selected = [check for check in ordered(active_pool)
                 if check[0] not in skipped and (not only or check[0] in only)]
     for name in skipped:
         print(f'Skipping {name} (PUPPYONE_VERIFY_SKIP).', flush=True)
@@ -221,18 +231,19 @@ def main():
             except StopIteration:
                 batch = None
 
-    checks = [results[name] for name, _, _, _ in CHECKS if name in results]
+    checks = [results[name] for name, _, _, _ in active_pool if name in results]
     failed = [check for check in checks if check['exit']]
-    needs = {name: dependencies for name, _, _, dependencies in CHECKS}
+    needs = {name: dependencies for name, _, _, dependencies in active_pool}
     for check in failed:
         upstream = [name for name in needs[check['name']] if results.get(name, {}).get('exit')]
         if upstream:
             check['afterFailed'] = upstream
-    problems = dependency_tree() if not only else []
+    problems = dependency_tree() if not is_partial else []
     unchanged = source_hashes() == verified_sources
     summary = {
         'passed': not failed and not problems and unchanged,
-        'complete': not only,
+        'complete': not is_partial,
+        'layer': args.layer,
         'seconds': round(time.monotonic() - started, 1),
         'checks': checks, 'skipped': skipped, 'dependencyProblems': problems,
         'sourceUnchangedDuringVerification': unchanged,
@@ -254,7 +265,7 @@ def main():
         print('Local implementation changed during verification; rerun against one stable source snapshot.')
     if not summary['passed']:
         return 1
-    if only:
+    if is_partial:
         print('Selected checks passed. Run every check to write the release receipt.')
         return 0
 

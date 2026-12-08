@@ -14,7 +14,6 @@ use crate::features::chat_session::session_menu::{
 };
 use crate::features::cloud::agent::hosted_installation;
 use crate::localization::{Arg, t, tf};
-use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use gpui::*;
 use std::collections::HashSet;
@@ -152,7 +151,6 @@ pub fn cloud_pinned_byo_session_menu(
     saved_model: Option<String>,
     saved_effort: Option<ReasoningEffort>,
     store_entity: Entity<PersonalAgentStore>,
-    query: Option<Entity<TextInput>>,
     disabled: bool,
     on_session_control: session_menu::ChooseControl,
     cx: &mut App,
@@ -186,11 +184,8 @@ pub fn cloud_pinned_byo_session_menu(
         agents: Vec::new(),
         current_agent: Some(cloud_byo_installation_id(cli).to_owned()),
         on_agent: None,
-        models_caption: Some(cli_label(cli).into()),
         controls,
         loading: menu_loading(&project_snapshot, cli),
-        query,
-        show_mode: false,
         on_control,
         disabled,
         notice,
@@ -204,7 +199,6 @@ pub fn cloud_session_menu(
     prefix: &'static str,
     project_id: String,
     store_entity: Entity<PersonalAgentStore>,
-    query: Option<Entity<TextInput>>,
     disabled: bool,
     mut row_focus: impl FnMut(&'static str, &mut App) -> Option<FocusHandle>,
     cx: &mut App,
@@ -243,13 +237,9 @@ pub fn cloud_session_menu(
 
     let store_for_agent = store_entity.clone();
     let project_for_agent = project_id.clone();
-    let query_for_agent = query.clone();
     let on_agent: session_menu::ChooseAgent = Rc::new(move |id, _, cx| {
         let cli = cloud_byo_agent_from_installation_id(&id);
         store_for_agent.update(cx, |s, cx| s.select_agent(&project_for_agent, cli, cx));
-        if let Some(q) = query_for_agent.as_ref() {
-            q.update(cx, |input, cx| input.clear(cx));
-        }
     });
 
     let store_for_control = store_entity.clone();
@@ -265,11 +255,8 @@ pub fn cloud_session_menu(
         agents,
         current_agent: Some(active.id.to_owned()),
         on_agent: Some(on_agent),
-        models_caption: None,
         controls,
         loading: selected_cli.is_some_and(|cli| menu_loading(&project_snapshot, cli)),
-        query,
-        show_mode: false,
         on_control,
         disabled,
         notice,

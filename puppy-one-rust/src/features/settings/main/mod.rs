@@ -16,6 +16,7 @@ mod plan;
 mod privacy_settings_view;
 mod repository_settings_views;
 mod typography_settings_view;
+mod workspace_view_settings_view;
 pub(super) use cloud_computer_settings_view::ComputerPage;
 pub(super) use create_new_settings_view::CreateNewMenu;
 pub(super) use machine_settings_view::SpacePage;
@@ -44,7 +45,7 @@ impl SettingsWorkspaceSurface {
             Page::OtherAppImports => self.other_app_imports(t, cx),
             Page::Privacy => self.privacy(t, cx),
             Page::OtherComputers => self.other_computers(t, cx),
-            Page::Experimental => self.experimental(t, cx),
+            Page::Experimental => self.experimental(cx),
             Page::LocalAgents => SettingsSection::new(tr(Page::LocalAgents.title()))
                 .child(self.agents.clone())
                 .into_any_element(),

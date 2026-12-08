@@ -588,7 +588,7 @@ impl Render for WebFrame {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::*;
     use crate::web_host::{MAX_LIVE_WEBVIEWS_PER_WINDOW, live_host_count};
     use core::prelude::v1::test;

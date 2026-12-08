@@ -8,14 +8,6 @@
 use super::{ALL_SCALES, ALL_THEMES, all_variants, displayed, settle};
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            MarkdownExtension, SetAssets, SetDialect,
-            features::{code_block::highlight, mermaid},
-            shared::widgets::source_toggle::toggle_left,
-            style::MarkdownTheme,
-            tests::{setup, setup_with_focus},
-        },
-        registry::DocumentAssets,
         engines::table::{
             controls::{
                 PLUS_HORIZONTAL_STROKE, PLUS_VERTICAL_STROKE, RAIL, grip_size, grip_visual_size,
@@ -24,8 +16,16 @@ use crate::{
             style::EditableTableStyle,
         },
         engines::text::selection::Selection,
-        tokens::Tokens,
         engines::view::extension::config_transaction,
+        registry::DocumentAssets,
+        tokens::Tokens,
+        viewers::markdown::{
+            MarkdownExtension, SetAssets, SetDialect,
+            features::{code_block::highlight, mermaid},
+            shared::widgets::source_toggle::toggle_left,
+            style::MarkdownTheme,
+            tests::{setup, setup_with_focus},
+        },
     },
     formats::markdown::MarkdownDialect,
     render_service::{self, Rendered},
@@ -338,6 +338,192 @@ fn t3_19_code_block_scrolls_horizontally_while_growing_vertically_with_document(
         "long code line must produce horizontal scrollable content ({:?} > {:?})",
         content.size.width,
         scroll.size.width
+    );
+}
+
+/// Regression test for strict axis-locked horizontal scrolling and exact height
+/// estimation on tall & wide fenced code blocks in File Preview:
+/// 1. Pure vertical wheel over a wide code block scrolls ONLY the document
+///    (0px horizontal code drift).
+/// 2. A trackpad vertical swipe started on prose above the code block stays
+///    vertically latched even when sloppy diagonal/tail momentum enters the
+///    code block mid-gesture.
+/// 3. Intentional horizontal swipe and `Shift + Wheel` pan ONLY the code block
+///    horizontally (`overscroll-behavior-x: contain`, 0px vertical document shift).
+/// 4. Scrolling UP from the bottom of a long document into a 50-line code block
+///    incurs 0px height-estimate jump (`estimate_height` matches rendered height).
+#[gpui::test]
+fn t3_19b_code_block_vertical_scroll_and_momentum_never_drift_horizontally(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, point};
+    let lead_paras: String = (0..6)
+        .map(|i| format!("Lead paragraph {i} before the code block.\n\n"))
+        .collect();
+    let long_line = "const wide_payload_identifier = ".to_owned() + &"x".repeat(220) + ";";
+    let mut code_body = format!("{long_line}\n");
+    for i in 1..50 {
+        code_body.push_str(&format!("let row_{i:02}: usize = {i};\n"));
+    }
+    let tail_paras: String = (0..18)
+        .map(|i| format!("Tail paragraph {i} after the code block.\n\n"))
+        .collect();
+    let doc = format!("{lead_paras}```rust\n{code_body}```\n\n{tail_paras}");
+
+    let (view, visual) = setup_with_focus(cx, &doc, false);
+    visual.simulate_resize(size(px(900.), px(520.)));
+    settle(&view, visual);
+
+    let visible_over_code = |visual: &mut gpui::VisualTestContext| {
+        let b = visual
+            .debug_bounds("md-code-scroll")
+            .expect("code scroll viewport");
+        let top = f32::from(b.top()).max(24.0);
+        let bottom = f32::from(b.bottom()).min(496.0);
+        assert!(
+            bottom > top,
+            "code block must intersect the 520px viewport: {b:?}"
+        );
+        point(b.center().x, px((top + bottom) * 0.5))
+    };
+    let content_x = |visual: &mut gpui::VisualTestContext| {
+        visual
+            .debug_bounds("md-code-scroll-content")
+            .expect("code scroll content")
+            .origin
+            .x
+    };
+    let doc_scroll_y = |visual: &mut gpui::VisualTestContext| {
+        view.read_with(visual, |v, _| f32::from(v.layout().unwrap().scroll))
+    };
+    let initial_x = content_x(visual);
+    let over_code = visible_over_code(visual);
+
+    // 1. Pure vertical wheel over the wide code block: document scrolls down,
+    //    code block horizontal origin does NOT budge by even 0.1px.
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-90.))),
+        ..Default::default()
+    });
+    settle(&view, visual);
+    assert!(
+        doc_scroll_y(visual) > 50.0,
+        "vertical wheel over code block must scroll document vertically"
+    );
+    assert_eq!(
+        content_x(visual),
+        initial_x,
+        "vertical wheel over wide code block must NEVER shift code horizontally"
+    );
+
+    // 2. Trackpad vertical gesture started above the code block, then entering
+    //    the code block mid-gesture with slight horizontal drift and tail wobble:
+    //    document's Capture-phase latch keeps code horizontal offset at 0.
+    let over_code = visible_over_code(visual);
+    let above_code = point(over_code.x, px(12.));
+    visual.simulate_event(ScrollWheelEvent {
+        position: above_code,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-24.))),
+        touch_phase: TouchPhase::Started,
+        ..Default::default()
+    });
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code,
+        delta: ScrollDelta::Pixels(point(px(4.), px(-28.))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code,
+        delta: ScrollDelta::Pixels(point(px(-2.5), px(-1.0))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code,
+        delta: ScrollDelta::Pixels(point(px(0.), px(0.))),
+        touch_phase: TouchPhase::Ended,
+        ..Default::default()
+    });
+    settle(&view, visual);
+    assert_eq!(
+        content_x(visual),
+        initial_x,
+        "mid-gesture vertical momentum entering code block must keep horizontal offset locked at 0"
+    );
+
+    // 3. Intentional horizontal swipe and Shift + vertical wheel over the wide
+    //    code block pan ONLY the code block sideways without moving document `scroll_y`.
+    let y_before_horiz = doc_scroll_y(visual);
+    let over_code_now = visible_over_code(visual);
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code_now,
+        delta: ScrollDelta::Pixels(point(px(-90.), px(-3.))),
+        touch_phase: TouchPhase::Started,
+        ..Default::default()
+    });
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code_now,
+        delta: ScrollDelta::Pixels(point(px(0.), px(0.))),
+        touch_phase: TouchPhase::Ended,
+        ..Default::default()
+    });
+    settle(&view, visual);
+    let x_after_swipe = content_x(visual);
+    assert!(
+        (f32::from(initial_x - x_after_swipe) - 90.0).abs() <= 1.0,
+        "intentional horizontal swipe should pan code block ~90px (initial={initial_x:?}, after={x_after_swipe:?})"
+    );
+    assert!(
+        (doc_scroll_y(visual) - y_before_horiz).abs() <= 0.5,
+        "horizontal pan inside code block must not move document vertically"
+    );
+
+    visual.simulate_event(ScrollWheelEvent {
+        position: over_code_now,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        modifiers: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    settle(&view, visual);
+    let x_after_shift = content_x(visual);
+    assert!(
+        (f32::from(initial_x - x_after_shift) - 150.0).abs() <= 1.0,
+        "Shift + vertical wheel should pan code block horizontally to ~150px (after={x_after_shift:?})"
+    );
+    assert!(
+        (doc_scroll_y(visual) - y_before_horiz).abs() <= 0.5,
+        "Shift + vertical wheel over wide code block must not scroll document vertically"
+    );
+
+    // 4. Exact `estimate_height`: CodeBlockWidget's estimated height matches its
+    //    laid-out height to within 0.5px so scrolling UP into a tall block never jumps.
+    let (block_h, estimated_h) = view.read_with(visual, |v, _| {
+        let layout = v.layout().unwrap();
+        let code_geo = layout
+            .blocks
+            .iter()
+            .find(|b| f32::from(b.bounds.size.height) > 800.0)
+            .expect("50-line code block geometry");
+        let theme = MarkdownTheme::resolve(false, Scale::default());
+        let p = theme.code_block.padding;
+        let expected = crate::file_bench::viewers::markdown::features::code_block::layout::heights(
+            p.top,
+            p.bottom,
+            50.0 * theme.code_block.line_height,
+            theme.code_block.gap_before,
+            theme.code_block.gap_after,
+        )
+        .1;
+        (f32::from(code_geo.bounds.size.height), expected)
+    });
+    assert!(
+        (block_h - estimated_h).abs() <= 0.5,
+        "50-line code block height must match exact estimate (rendered={block_h}, estimated={estimated_h})"
     );
 }
 
@@ -654,7 +840,14 @@ fn t3_26_markdown_and_csv_share_pixel_centered_structure_rail_controls(cx: &mut 
     };
     let csv = {
         let (_view, visual) = cx.add_window_view(|_, cx| {
-            crate::file_bench::viewers::csv::CsvEditor::new("", "t.csv", "a,b\n1,2\n", true, Scale::Medium, cx)
+            crate::file_bench::viewers::csv::CsvEditor::new(
+                "",
+                "t.csv",
+                "a,b\n1,2\n",
+                true,
+                Scale::Medium,
+                cx,
+            )
         });
         visual.simulate_resize(size(px(1000.), px(700.)));
         for _ in 0..3 {

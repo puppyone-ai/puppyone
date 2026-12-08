@@ -8,5 +8,9 @@ pub struct CodeBlock {
     pub range: Range<usize>,
     /// The code lines between the fences.
     pub code: Range<usize>,
+    /// Exact line count inside `code` (`>= 1`), enabling 0px-error
+    /// `BlockWidget::estimate_height` before layout so upward scrolls into
+    /// tall code blocks never trigger anchor jumps.
+    pub code_lines: usize,
     pub language: String,
 }

@@ -6,8 +6,6 @@ use super::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use super::agent_session_actor::{ActorOptions, SessionActor};
 use super::agent_session_control::is_agent_idle_disconnect;
 use super::session_title::{TitleSource, is_low_signal_prompt};
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::contract::dto::{
     AgentEvent, AgentProjection, Capabilities, Mode, Model, RuntimeDescriptor, SessionControl,
     SessionCursor,
@@ -18,6 +16,8 @@ use crate::agent::contract::runtime_schema::{
     normalize_capability_snapshot, sanitize_agent_runtime_descriptor,
 };
 use crate::agent::contract::types::AgentEventView;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::is_agent_event_envelope;
 use crate::agent::runtime::agent_runtime_port::{AdapterEventMessage, AgentRuntimeAdapter};
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::SharedTask;
@@ -85,6 +85,11 @@ pub struct SessionState {
     /// provider-agnostic Turn FS-Diff artifact discovery on turn completion.
     pub active_turn_artifact_snapshot:
         Option<po_workspace::workspace::hosts::agent_session::WorkspaceArtifactSnapshot>,
+    /// `true` when this session was initiated remotely and its native CLI
+    /// process runs inside `exec::FolderSandbox`. Remote guests may submit new
+    /// turns ONLY to sandboxed sessions; unsandboxed local sessions allow
+    /// remote viewing, approval, question answers, and stopping only.
+    pub sandboxed: bool,
 }
 
 /// `session`: shared by every coordinator; identity is the allocation
@@ -208,6 +213,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             close_promise: None,
             lease_owner: None,
             active_turn_artifact_snapshot: None,
+            sandboxed: false,
         }),
     }))
 }
@@ -234,6 +240,9 @@ impl AgentSession {
     }
     pub fn lease_owner(&self) -> Option<String> {
         self.state().lease_owner.clone()
+    }
+    pub fn is_sandboxed(&self) -> bool {
+        self.state().sandboxed
     }
     pub fn set_lease_owner(&self, lease_owner: Option<String>) {
         self.state_mut().lease_owner = lease_owner;
@@ -448,6 +457,7 @@ pub fn persisted_record_from_session(session: &AgentSession) -> Value {
         )
         .set("selectedEffort", state.selected_effort.clone())
         .set("selectedMode", state.selected_mode.clone())
+        .opt("sandboxed", state.sandboxed.then_some(true))
         .set("lastSequence", session.sequence())
         .set("events", session.events())
         .build()

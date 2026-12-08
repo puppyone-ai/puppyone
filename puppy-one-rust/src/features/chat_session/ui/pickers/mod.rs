@@ -358,4 +358,5 @@ impl SessionPickers {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod component_tests;

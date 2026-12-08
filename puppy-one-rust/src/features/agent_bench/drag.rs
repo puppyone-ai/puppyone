@@ -69,7 +69,7 @@ pub fn insertion_index(tabs: &[(f32, f32)], x: f32) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn edges_follow_the_closest_relative_distance() {

@@ -86,6 +86,11 @@ pub struct AttachmentCapabilities {
     pub files: bool,
     pub max_images: usize,
     pub max_image_bytes: u64,
+    /// The machine stages dropped, pasted and picked files itself and keeps
+    /// them as the draft's references ([`super::SessionCommand::StageFiles`]);
+    /// otherwise the client sends images inline with the turn.
+    #[serde(default)]
+    pub staging: bool,
 }
 
 impl Default for AttachmentCapabilities {
@@ -95,6 +100,7 @@ impl Default for AttachmentCapabilities {
             files: false,
             max_images: DEFAULT_MAX_IMAGES_PER_TURN,
             max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+            staging: false,
         }
     }
 }
@@ -133,6 +139,11 @@ pub struct MachineCapabilities {
     pub delayed_loading_reveal_ms: u64,
     #[serde(default)]
     pub close_policy: SessionClosePolicy,
+    /// The machine reports the whole session state
+    /// ([`super::SessionBackendSnapshot::engine`]) and takes
+    /// [`super::SessionCommand`]s.
+    #[serde(default)]
+    pub reports_session_state: bool,
 }
 
 impl Default for MachineCapabilities {
@@ -151,6 +162,7 @@ impl Default for MachineCapabilities {
             supports_slash_commands: false,
             delayed_loading_reveal_ms: 0,
             close_policy: SessionClosePolicy::AlwaysAllow,
+            reports_session_state: false,
         }
     }
 }
@@ -166,6 +178,7 @@ impl MachineCapabilities {
                 files: true,
                 max_images: DEFAULT_MAX_IMAGES_PER_TURN,
                 max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+                staging: false,
             },
             collaboration: CollaborationCapabilities::default(),
             supports_steer,
@@ -177,6 +190,7 @@ impl MachineCapabilities {
             supports_slash_commands: true,
             delayed_loading_reveal_ms: 0,
             close_policy: SessionClosePolicy::ConfirmWhileRunning,
+            reports_session_state: false,
         }
     }
 
@@ -191,10 +205,11 @@ impl MachineCapabilities {
                 files: true,
                 max_images: DEFAULT_MAX_IMAGES_PER_TURN,
                 max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+                staging: false,
             },
             collaboration: CollaborationCapabilities::default(),
-            supports_steer: true,
-            supports_questions: false,
+            supports_steer: false,
+            supports_questions: true,
             supports_approvals: true,
             supports_durable_cursor: true,
             supports_compute_wake: false,
@@ -202,6 +217,7 @@ impl MachineCapabilities {
             supports_slash_commands: false,
             delayed_loading_reveal_ms: 0,
             close_policy: SessionClosePolicy::AlwaysAllow,
+            reports_session_state: false,
         }
     }
 
@@ -223,6 +239,7 @@ impl MachineCapabilities {
                 files: false,
                 max_images: DEFAULT_MAX_IMAGES_PER_TURN,
                 max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+                staging: false,
             },
             collaboration: CollaborationCapabilities {
                 team_visibility: true,
@@ -238,6 +255,7 @@ impl MachineCapabilities {
             supports_slash_commands: false,
             delayed_loading_reveal_ms: 150,
             close_policy: SessionClosePolicy::BlockWhileUnconfirmed,
+            reports_session_state: false,
         }
     }
 
@@ -252,6 +270,7 @@ impl MachineCapabilities {
                 files: false,
                 max_images: DEFAULT_MAX_IMAGES_PER_TURN,
                 max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
+                staging: false,
             },
             collaboration: CollaborationCapabilities::default(),
             supports_steer: false,
@@ -263,6 +282,7 @@ impl MachineCapabilities {
             supports_slash_commands: false,
             delayed_loading_reveal_ms: 0,
             close_policy: SessionClosePolicy::ConfirmWhileRunning,
+            reports_session_state: false,
         }
     }
 

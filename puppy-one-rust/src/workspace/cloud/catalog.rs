@@ -33,6 +33,8 @@ pub struct CloudEntry {
     pub can_rename: bool,
     /// `projectAllows(project, "project.delete")`.
     pub can_delete: bool,
+    /// Cloud-persisted visual identity (`projects.appearance`), when present.
+    pub appearance: Option<super::services::ProjectAppearance>,
 }
 impl CloudEntry {
     /// Unified top-level Cloud [`MachineId`](crate::workspace::machine::MachineId)
@@ -221,7 +223,7 @@ fn label_order(a: &str, b: &str) -> std::cmp::Ordering {
 pub const ACTIVITY_CONCURRENCY: usize = 4;
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::workspace::cloud::locator::Locator;
 

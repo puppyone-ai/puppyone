@@ -55,23 +55,22 @@ impl Link {
 }
 
 /// Wheel input over the scrollport `area` (block-local), in front of the
-/// document's own scrolling.
-pub fn wheel(link: Link, area: Bounds<f32>) -> impl IntoElement {
+/// document's own scrolling, honoring the document's shared [`ScrollGestureLatch`].
+pub fn wheel(
+    link: Link,
+    area: Bounds<f32>,
+    latch: crate::ui::scroll_axis::ScrollGestureLatch,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             let link = link.clone();
+            let latch = latch.clone();
             window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
                 if phase != DispatchPhase::Bubble || !bounds.contains(&e.position) {
                     return;
                 }
-                let delta = e.delta.pixel_delta(px(16.));
-                let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-                let horizontal = if dx.abs() > dy.abs() {
-                    dx
-                } else if e.modifiers.shift && dx == 0. && dy != 0. {
-                    dy
-                } else {
+                let Some(horizontal) = latch.horizontal_delta(e, px(16.)) else {
                     return;
                 };
                 // `overscroll-behavior-x: contain`: a horizontal gesture never

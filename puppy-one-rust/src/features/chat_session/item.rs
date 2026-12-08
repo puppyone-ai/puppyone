@@ -213,7 +213,7 @@ impl AgentBenchItem for UnifiedChatItem {
     ) {
         self.conversation.update(cx, |c, cx| {
             c.set_presentation(presented, command_target, window, cx);
-            if presented && !c.is_local() {
+            if presented && !c.has_engine() {
                 c.focus_composer(window, cx);
             }
         });
@@ -278,7 +278,7 @@ impl AgentBenchItem for UnifiedChatItem {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::present_agent_chat_workbench_item;
     use crate::features::agent_bench::ItemStatus;
     use crate::features::chat_session::AgentChatTabPresentation;

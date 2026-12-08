@@ -115,7 +115,7 @@ pub fn paint_header_scrim(window: &mut Window, bounds: Bounds<Pixels>, ground: R
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

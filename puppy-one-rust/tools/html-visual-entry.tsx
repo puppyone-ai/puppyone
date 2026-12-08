@@ -15,10 +15,10 @@
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LocalizationProvider } from "@puppyone/localization/react";
-import { CodeMirrorDocumentModel, externalDocumentUpdate } from "./src/shared-ui/editor/document-session/CodeMirrorDocumentModel";
-import { HtmlVisualSurface } from "./src/shared-ui/editor/viewers/html/HtmlVisualSurface";
-import { DocumentAssetImportBoundary, type DocumentAssetImportPort } from "./src/shared-ui/editor/resource/DocumentAssetImport";
-import { DesktopTooltipLayer } from "./src/components/DesktopTooltipLayer";
+import { CodeMirrorDocumentModel, externalDocumentUpdate } from "./web-ui/shared-ui/editor/document-session/CodeMirrorDocumentModel";
+import { HtmlVisualSurface } from "./web-ui/shared-ui/editor/viewers/html/HtmlVisualSurface";
+import { DocumentAssetImportBoundary, type DocumentAssetImportPort } from "./web-ui/shared-ui/editor/resource/DocumentAssetImport";
+import { DesktopTooltipLayer } from "./web-ui/components/DesktopTooltipLayer";
 
 type Boot = Readonly<{
   text: string; name: string; fileUrl: string; canEdit: boolean; canImport: boolean;

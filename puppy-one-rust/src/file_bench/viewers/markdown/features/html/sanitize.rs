@@ -117,7 +117,7 @@ pub fn has_blocked_root(source: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::structure::{Parsed, parse};
     use super::*;
     use core::prelude::v1::test;

@@ -136,7 +136,7 @@ pub(in crate::app::home) fn modification_time(changed: SystemTime, now: SystemTi
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::path::PathBuf;

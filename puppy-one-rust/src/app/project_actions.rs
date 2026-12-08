@@ -816,7 +816,7 @@ fn project_change_error(error: &crate::workspace::cloud::services::Error) -> Str
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

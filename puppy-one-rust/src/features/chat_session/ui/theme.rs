@@ -194,7 +194,7 @@ impl AgentTheme {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::AgentTheme;
     use crate::theme::pack_theme;
 

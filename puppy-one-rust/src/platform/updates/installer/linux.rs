@@ -155,7 +155,7 @@ impl Backend {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::build_identity::Channel;
 

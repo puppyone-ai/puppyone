@@ -157,7 +157,10 @@ impl EditorView {
 
     /// Kit's rendering context: link and inline-code colours of the surface.
     /// Kept while the surface is unchanged so Kit's paragraph caches hold.
-    pub(in crate::file_bench::engines::view) fn kit_context(&mut self, cx: &Context<Self>) -> Rc<RenderContext> {
+    pub(in crate::file_bench::engines::view) fn kit_context(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Rc<RenderContext> {
         let surface = self.caches.decorations.surface();
         if let Some((s, kit)) = &self.caches.kit
             && s == surface
@@ -207,7 +210,11 @@ impl EditorView {
         kit
     }
 
-    pub(in crate::file_bench::engines::view) fn ensure_blink(&mut self, focused: bool, cx: &mut Context<Self>) {
+    pub(in crate::file_bench::engines::view) fn ensure_blink(
+        &mut self,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !focused {
             self.blink.task = None;
             return;
@@ -227,5 +234,4 @@ impl EditorView {
     pub(in crate::file_bench::engines::view) fn caret_visible(&self) -> bool {
         (self.blink.epoch.elapsed().as_millis() / BLINK.as_millis()).is_multiple_of(2)
     }
-
 }

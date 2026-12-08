@@ -1262,7 +1262,7 @@ impl UsageMetrics {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::constants::AGENT_EVENT_TYPES;
     use serde_json::json;

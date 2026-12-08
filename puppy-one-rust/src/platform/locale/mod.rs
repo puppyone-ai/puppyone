@@ -53,7 +53,7 @@ pub fn detect_system_languages() -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

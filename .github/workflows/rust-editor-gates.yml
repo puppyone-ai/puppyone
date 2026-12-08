@@ -54,14 +54,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: dc8468ccca89a3f75a0ebadbbe0de5688e4dc2e2
-          path: puppyone-qubits
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 5e87974efcfae0c9a83801ccc9add2f2deceb395
-          path: puppyone-baseline-5e87974ef
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -121,7 +113,7 @@ jobs:
           else
             SEED="$(python3 -c 'import os; rid = int(os.environ["GH_RUN_ID"]); att = int(os.environ["GH_RUN_ATTEMPT"]); print(((rid * 6364136223846793005) + att) & ((1 << 64) - 1))')"
           fi
-          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-file-bench --lib file_bench::viewers::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
+          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-file-bench --lib file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
           echo "=== Markdown pipeline fuzz configuration ===" | tee artifacts/editor-fuzz/fuzz.log
           echo "Seed (u64 decimal): ${SEED}" | tee -a artifacts/editor-fuzz/fuzz.log
           echo "Iterations per dialect: ${ITERATIONS}" | tee -a artifacts/editor-fuzz/fuzz.log
@@ -132,7 +124,7 @@ jobs:
           PUPPYONE_PIPELINE_FUZZ_ITERATIONS="${ITERATIONS}" \
           PUPPYONE_PIPELINE_FUZZ_SEED="${SEED}" \
             cargo test --release --locked --offline -p po-file-bench --lib \
-              file_bench::viewers::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline \
+              file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline \
               -- --exact --nocapture 2>&1 | tee -a artifacts/editor-fuzz/fuzz.log
       - name: Upload pipeline fuzz seed and log on failure
         if: failure()

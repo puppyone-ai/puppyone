@@ -2,11 +2,11 @@
 //! native session metadata for the workspace.
 use super::claude_agent_sdk::{ClaudeSdk, ListSessionsOptions};
 use super::claude_native_values::normalize_date;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::history_schema::{
     history_cursor, history_locators, history_native_id, history_page_size,
 };
 use crate::agent::contract::js;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::tasks::CancelSignal;
 use crate::platform::paths;
 use serde_json::{Value, json};

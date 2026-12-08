@@ -19,7 +19,8 @@ mod pane;
 mod persistence;
 mod store;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;

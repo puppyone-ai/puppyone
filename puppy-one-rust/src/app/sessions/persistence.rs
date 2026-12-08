@@ -124,7 +124,7 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::connections::legacy_runtime_registry::Runtime;
     use crate::app::sessions::{arrangement::Arrangement, library::Place};

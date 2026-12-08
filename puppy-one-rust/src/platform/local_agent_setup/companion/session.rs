@@ -104,7 +104,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     fn found() -> Values {

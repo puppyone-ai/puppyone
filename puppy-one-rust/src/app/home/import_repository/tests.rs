@@ -24,7 +24,7 @@ fn pending(
 
 #[gpui::test]
 fn closed_import_completions_cannot_change_a_reopened_dialog(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let root = tempfile::tempdir().unwrap();
     for result in [
         Err("old request failed".into()),
@@ -72,7 +72,7 @@ fn closed_import_completions_cannot_change_a_reopened_dialog(cx: &mut TestAppCon
 
 #[gpui::test]
 fn replacing_or_dropping_import_state_cancels_its_owned_worker(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let (first, finish) = shell.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
             h.begin_import(w, cx);
@@ -108,7 +108,7 @@ fn replacing_or_dropping_import_state_cancels_its_owned_worker(cx: &mut TestAppC
 
 #[gpui::test]
 fn folder_picker_replies_belong_to_the_idle_import_that_requested_them(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let root = tempfile::tempdir().unwrap();
     for replaced in [true, false] {
         let (expected, pending_reply) = shell.update_in(cx, |s, w, cx| {
@@ -157,7 +157,7 @@ fn folder_picker_replies_belong_to_the_idle_import_that_requested_them(cx: &mut 
 fn retry_opens_the_published_project_and_preserves_edits_without_recloning(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let root = tempfile::tempdir().unwrap();
     let project = root.path().canonicalize().unwrap().join("repository");
     std::fs::create_dir(&project).unwrap();
@@ -191,7 +191,7 @@ fn retry_opens_the_published_project_and_preserves_edits_without_recloning(
     shell.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| h.submit_import(w, cx));
     });
-    crate::app::tests::settle_cloud(&shell, cx, "published import retry", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(&shell, cx, "published import retry", &|s, cx| {
         s.workspace_root(cx).as_deref() == Some(project.as_path())
     });
     shell.read_with(cx, |s, cx| assert!(s.home.read(cx).import.is_none()));
@@ -212,7 +212,7 @@ fn durable_preferences(
         s.home
             .update(cx, |h, _| h.preferences = preferences.clone());
     });
-    crate::app::tests::settle_cloud(shell, cx, "isolated preferences", &|_, cx| {
+    crate::app::integration_tests::settle_cloud(shell, cx, "isolated preferences", &|_, cx| {
         preferences.read(cx).loaded
     });
     preferences
@@ -232,7 +232,7 @@ fn complete_publication(
     finish.send(Ok((true, project.to_path_buf()))).unwrap();
 }
 fn await_open_failure(shell: &Entity<crate::app::Shell>, cx: &mut VisualTestContext) {
-    crate::app::tests::settle_cloud(shell, cx, "retained imported project", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(shell, cx, "retained imported project", &|s, cx| {
         s.home
             .read(cx)
             .import
@@ -255,7 +255,7 @@ fn retry_publication(
     shell.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| h.submit_import(w, cx))
     });
-    crate::app::tests::settle_cloud(shell, cx, "retry published project", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(shell, cx, "retry published project", &|s, cx| {
         s.workspace_root(cx).as_deref() == Some(project) && s.home.read(cx).import.is_none()
     });
 }
@@ -264,7 +264,7 @@ fn retry_publication(
 fn failed_recent_project_persistence_retains_publication_and_retry_opens_only_after_durable_ack(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let project = root.join("published");
@@ -301,7 +301,7 @@ fn failed_recent_project_persistence_retains_publication_and_retry_opens_only_af
 fn actual_open_failure_after_the_probe_keeps_a_durable_recent_and_retries_the_published_directory(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let project = root.join("published");
@@ -330,7 +330,7 @@ fn actual_open_failure_after_the_probe_keeps_a_durable_recent_and_retries_the_pu
 
 #[gpui::test]
 fn refused_navigation_retains_the_published_project_for_retry(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let project = tempfile::tempdir().unwrap();
     let path = project.path().canonicalize().unwrap();
     shell.update(cx, |s, cx| {
@@ -349,7 +349,7 @@ fn refused_navigation_retains_the_published_project_for_retry(cx: &mut TestAppCo
 
 #[gpui::test]
 fn late_opening_receipts_cannot_finish_a_replaced_import(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().to_path_buf();
     for opened in [false, true] {
@@ -389,7 +389,7 @@ fn a_late_persistence_acknowledgement_cannot_open_or_mutate_a_replaced_import(
     cx: &mut TestAppContext,
 ) {
     use crate::platform::preference_storage::Event;
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let mut channels = None;
     let preferences = cx.new(|cx| {
         let (store, writes, events) = PreferencesStore::controlled(cx);
@@ -471,7 +471,7 @@ fn click_import_cancel(cx: &mut VisualTestContext) {
 fn active_import_cancel_retires_its_owner_without_waiting_for_clone_completion(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let (cancel, _publication, finish) = cancellable_attempt(&shell, cx);
     click_import_cancel(cx);
     assert!(cancel.load(Ordering::Acquire));
@@ -485,7 +485,7 @@ fn active_import_cancel_retires_its_owner_without_waiting_for_clone_completion(
 
 #[gpui::test]
 fn publication_defers_cancel_escape_and_close_until_its_result(cx: &mut TestAppContext) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let (cancel, publication, finish) = cancellable_attempt(&shell, cx);
     let (entered, in_publication) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
@@ -563,7 +563,7 @@ fn show_url_dialog(
             );
         });
     });
-    crate::app::tests::settle_cloud(shell, cx, "URL dialog", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(shell, cx, "URL dialog", &|s, cx| {
         s.home_visible(cx) && !s.home.read(cx).list_held()
     });
     draw_url_dialog(cx);
@@ -599,7 +599,7 @@ fn click_import(cx: &mut VisualTestContext) {
 fn unsupported_repository_urls_explain_the_error_on_the_native_input_and_block_submit(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     for (provider, wrong) in [
         (Provider::GitHub, "https://gitlab.com/a/b"),
         (Provider::GitLab, "https://github.com/a/b"),
@@ -677,7 +677,7 @@ fn unsupported_repository_urls_explain_the_error_on_the_native_input_and_block_s
 fn repository_fields_are_locked_while_cloning_or_retrying_an_imported_project(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     show_url_dialog(&shell, cx, Provider::GitHub);
     let value = "https://github.com/a/b.git";
     type_url(&shell, cx, value);
@@ -713,7 +713,7 @@ fn finish_imported_for_test(shell: &Entity<crate::app::Shell>, cx: &mut VisualTe
 fn absent_import_destination_prompts_once_and_cancellation_keeps_the_typed_url(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     show_url_dialog(&shell, cx, Provider::GitLab);
     shell.update(cx, |s, cx| {
         s.home
@@ -760,7 +760,7 @@ fn absent_import_destination_prompts_once_and_cancellation_keeps_the_typed_url(
     std::fs::create_dir(parent.path().join("repo")).unwrap();
     click_import(cx);
     cx.simulate_path_prompt_response(|_| Some(vec![parent.path().to_path_buf()]));
-    crate::app::tests::settle_cloud(&shell, cx, "existing import destination", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(&shell, cx, "existing import destination", &|s, cx| {
         s.home
             .read(cx)
             .import
@@ -777,7 +777,7 @@ fn absent_import_destination_prompts_once_and_cancellation_keeps_the_typed_url(
 fn create_and_import_share_an_owned_test_destination_without_opening_a_picker(
     cx: &mut TestAppContext,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let created = shell.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
             h.begin_create_project(w, cx);
@@ -801,7 +801,7 @@ fn create_and_import_share_an_owned_test_destination_without_opening_a_picker(
     std::fs::create_dir(created.join("repo")).unwrap();
     type_url(&shell, cx, "https://github.com/owner/repo.git");
     click_import(cx);
-    crate::app::tests::settle_cloud(&shell, cx, "default destination used", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(&shell, cx, "default destination used", &|s, cx| {
         s.home
             .read(cx)
             .import
@@ -829,7 +829,7 @@ fn successful_repository_entry(
     provider: Provider,
     default_location: bool,
 ) {
-    let (shell, cx) = crate::app::tests::setup(cx);
+    let (shell, cx) = crate::app::integration_tests::setup(cx);
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().canonicalize().unwrap();
     let source = root.join("source");
@@ -879,7 +879,7 @@ fn successful_repository_entry(
             *p = PreferencesStore::isolated(profile.clone(), cx)
         })
     });
-    crate::app::tests::settle_cloud(&shell, cx, "shared isolated preferences", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(&shell, cx, "shared isolated preferences", &|s, cx| {
         s.prefs.store.read(cx).loaded
     });
     show_url_dialog(&shell, cx, provider);
@@ -993,7 +993,7 @@ fn successful_repository_entry(
             Some(vec![chosen])
         });
     }
-    crate::app::tests::settle_cloud(&shell, cx, "published imported project opened", &|s, cx| {
+    crate::app::integration_tests::settle_cloud(&shell, cx, "published imported project opened", &|s, cx| {
         s.workspace_root(cx)
             .and_then(|root| root.canonicalize().ok())
             == target.canonicalize().ok()

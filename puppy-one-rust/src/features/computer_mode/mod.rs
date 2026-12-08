@@ -21,7 +21,8 @@ use std::{
 };
 
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 
 /// What a computer's screen can show now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -162,4 +162,5 @@ pub fn resolve_terminal_launch_now(id: &str) -> AgentResult<TerminalAgentLaunch>
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "terminal_launch/tests.rs"]
+mod integration_tests;

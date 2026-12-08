@@ -29,12 +29,13 @@ def main():
     archive = ROOT / f'artifacts/viewer-packs/puppyone.excalidraw-{version}.tar.gz'
     required = [{
         'package': 'po-platform',
-        'test': 'platform::viewer_packs::tests::the_actual_pinned_pack_installs_all_sdk_fonts_without_network_fallback',
+        'features': ['native-probes'],
+        'test': 'platform::viewer_packs::tests::e2e_native_tests::the_actual_pinned_pack_installs_all_sdk_fonts_without_network_fallback',
     }]
     if platform.system() == 'Darwin':
         required.append({
-            'package': 'po-editor', 'target': 'webview_whiteboard_native',
-            'features': ['dev-capture'], 'timeout': 120,
+            'package': 'po-file-bench', 'target': 'e2e_native_webview_whiteboard',
+            'features': ['native-probes'], 'timeout': 120,
             'test': 'real_webkit_whiteboard_draws_and_preserves_document_boundaries',
         })
     report = run_gate('viewer-pack-verification', required, metadata={

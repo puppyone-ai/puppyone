@@ -5,4 +5,5 @@ pub mod hermes_history_source;
 pub mod hermes_identity;
 pub mod hermes_runtime_definition;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod unit_tests;

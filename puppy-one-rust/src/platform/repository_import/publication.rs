@@ -76,7 +76,7 @@ impl Publication {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use std::sync::{Barrier, mpsc};
     #[test]

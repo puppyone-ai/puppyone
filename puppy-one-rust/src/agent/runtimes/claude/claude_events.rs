@@ -5,10 +5,12 @@ use super::wire::{
     ClaudeContentBlock, ClaudeHistoryEntry, ClaudeMessageContent, ClaudeToolResultContent,
     UserHistoryClassification, decode_message_body,
 };
-use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
 use crate::agent::contract::dto::NormalizedAdapterEvent;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::native_session_id::native_session_id;
+use crate::agent::domain::agent_events::{
+    bound_renderer_value, redact_secret_text, redact_secrets,
+};
 use crate::agent::runtime::agent_file_change_evidence::create_agent_file_change_evidence;
 use crate::text;
 use regex::Regex;

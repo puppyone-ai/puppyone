@@ -1,30 +1,16 @@
-//! `domain/agent-stream-presentation.ts`: Renderer-only smoothing of live
-//! assistant text, lossless stable/tail block splitting, streaming Markdown
-//! inline auto-healing, and deterministic per-block soft ink reveal tracking.
+//! Renderer-only presentation of live assistant text: a paragraph gate that
+//! shows a streaming answer one finished paragraph (source line) at a time,
+//! lossless stable/tail block splitting, streaming Markdown inline
+//! auto-healing, and deterministic per-block soft ink reveal tracking.
 use crate::text;
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::LazyLock;
-use unicode_segmentation::UnicodeSegmentation;
 
-const TARGET_CATCH_UP_FRAMES: usize = 6;
-/// Maximum forward lookahead (graphemes) when snapping a prose step to a word
-/// boundary so long URLs or unspaced identifiers still advance smoothly.
-const MAX_WORD_SNAP_GRAPHEMES: usize = 18;
-/// Minimum natural phrase beat (graphemes) for CJK / non-space-delimited text
-/// so Chinese/Japanese characters glide in as soft phrases rather than 1-char ticks.
-const MIN_CJK_PHRASE_GRAPHEMES: usize = 3;
-/// Maximum forward lookahead (graphemes) for landing on a newline inside an
-/// open fenced code block so code lines glide in smoothly line-by-line.
-const MAX_CODE_LINE_LOOKAHEAD: usize = 72;
-/// Minimum first-chunk length (graphemes) before a freshly arriving live
-/// assistant message ramps in from empty instead of popping in all at once.
-pub const FIRST_CHUNK_SMOOTH_MIN_GRAPHEMES: usize = 12;
-
-/// Duration (ms) over which each newly revealed streaming phrase blooms from
-/// translucent ink to full opacity (`ease-out-cubic`).
+/// Duration (ms) over which each newly revealed streaming paragraph blooms
+/// from translucent ink to full opacity (`ease-out-cubic`).
 pub const STREAM_REVEAL_DURATION_MS: u64 = 220;
 /// Sub-frame window (ms) within which consecutive reveals merge into a single
 /// smooth ink wave instead of fragmenting into tiny runs.
@@ -33,163 +19,224 @@ pub const STREAM_REVEAL_COALESCE_MS: u64 = 24;
 /// immediately responsive while still blooming softly like ink.
 const STREAM_REVEAL_MIN_ALPHA: f32 = 0.08;
 
-/// `nextAgentStreamText(displayed, authoritative)`: adaptive word/phrase-paced
-/// stepping that bounds visual lag on bursts while avoiding single-character
-/// mechanical popping (and preferring whole lines inside open code fences).
-pub fn next_agent_stream_text(displayed: &str, authoritative: &str) -> String {
-    let Some(pending) = authoritative.strip_prefix(displayed) else {
-        return authoritative.to_string();
-    };
-    if pending.is_empty() {
-        return displayed.to_string();
-    }
-    let graphemes: Vec<&str> = pending.graphemes(true).collect();
-    let total = graphemes.len();
-    let base = total.div_ceil(TARGET_CATCH_UP_FRAMES).max(1);
+// ---------------------------------------------------------------- paragraph gate
+//
+// Codex's TUI streams the same way (`markdown_stream.rs`, `streaming/chunking.rs`):
+// only finished lines show, queued lines go out one per frame, and a backlog is
+// drained at once with hysteresis so the mode never flaps.
 
-    let count = if is_inside_open_fence(displayed) {
-        pick_code_step(&graphemes, base)
-    } else {
-        pick_prose_step(&graphemes, base)
-    }
-    .clamp(1, total);
+/// Queue pressure that switches the gate from one line per frame to draining
+/// everything queued (Codex `ENTER_QUEUE_DEPTH_LINES` / `ENTER_OLDEST_AGE`).
+const GATE_ENTER_QUEUED: usize = 8;
+const GATE_ENTER_OLDEST_MS: u64 = 120;
+/// Pressure low enough, for long enough, to go back to one line per frame.
+const GATE_EXIT_QUEUED: usize = 2;
+const GATE_EXIT_OLDEST_MS: u64 = 40;
+const GATE_EXIT_HOLD_MS: u64 = 250;
+/// After leaving catch-up, only a severe backlog re-enters it this soon.
+const GATE_REENTER_HOLD_MS: u64 = 250;
+const GATE_SEVERE_QUEUED: usize = 64;
+const GATE_SEVERE_OLDEST_MS: u64 = 300;
+/// A paragraph still unfinished after this long starts showing its finished
+/// sentences, so one very long paragraph never leaves the answer blank.
+pub const LONG_PARAGRAPH_MS: u64 = 2_500;
 
-    let mut out = String::with_capacity(
-        displayed.len() + graphemes[..count].iter().map(|g| g.len()).sum::<usize>(),
-    );
-    out.push_str(displayed);
-    for g in &graphemes[..count] {
-        out.push_str(g);
-    }
-    out
+/// Shows a streaming answer one finished paragraph at a time.
+///
+/// A unit is one finished source line: a paragraph, a heading, a list item,
+/// a table row or a line of code. Blank lines ride with the unit before them,
+/// a fence's opening line waits for its first line of code, and a table's
+/// header row waits for the next line so it never flashes as a paragraph.
+/// Finished units queue and go out one per frame; a backlog drains at once.
+/// The unfinished last line stays hidden, unless its paragraph has been
+/// unfinished for [`LONG_PARAGRAPH_MS`]: from then on its finished sentences
+/// show as they arrive.
+#[derive(Clone, Debug, Default)]
+pub struct ParagraphGate {
+    /// Bytes of the text already split into finished lines.
+    scanned: usize,
+    /// The code fence open at `scanned`.
+    fence: Option<OpenMarkdownFence>,
+    /// Whether the last finished line was a table row.
+    in_table: bool,
+    /// Finished units waiting to show: (end byte, when it finished).
+    queue: VecDeque<(usize, u64)>,
+    /// End byte of the last queued unit (or of `shown`).
+    queued_end: usize,
+    /// Bytes of the text showing.
+    shown: usize,
+    /// When the unfinished last line started waiting.
+    waiting_since: Option<u64>,
+    /// The unfinished line whose paragraph ran long, by its start byte.
+    long_line: Option<usize>,
+    catching_up: bool,
+    calm_since: Option<u64>,
+    left_catch_up_at: Option<u64>,
 }
 
-/// Returns whether a freshly arriving streaming message should begin smoothing
-/// from empty rather than popping its entire first chunk in on frame 0.
-pub fn should_smooth_first_chunk(text: &str) -> bool {
-    text.graphemes(true)
-        .take(FIRST_CHUNK_SMOOTH_MIN_GRAPHEMES)
-        .count()
-        >= FIRST_CHUNK_SMOOTH_MIN_GRAPHEMES
-}
-
-fn is_inside_open_fence(text: &str) -> bool {
-    let mut open = None;
-    for line in text.split('\n') {
-        open = advance_open_markdown_fence(open, line.trim_end_matches('\r'));
+impl ParagraphGate {
+    /// A gate over a stream already under way (a transcript opened mid-answer):
+    /// every finished line shows at once.
+    pub fn primed(text: &str, now_ms: u64) -> Self {
+        let mut gate = Self::default();
+        gate.observe(text, now_ms);
+        gate.queue.clear();
+        gate.shown = gate.queued_end;
+        gate
     }
-    open.is_some()
-}
 
-fn pick_code_step(graphemes: &[&str], base: usize) -> usize {
-    let total = graphemes.len();
-    // Prefer landing cleanly on the end of a line (`\n`) when a newline is
-    // within reach so syntax-highlighted code glides in line-by-line.
-    let line_limit = base.max(MAX_CODE_LINE_LOOKAHEAD).min(total);
-    if let Some(rel) = graphemes[..line_limit]
-        .iter()
-        .position(|g| *g == "\n" || *g == "\r\n")
-        && rel + 1 >= base
-    {
-        return rel + 1;
+    /// Bytes of the text showing.
+    pub fn shown(&self) -> usize {
+        self.shown
     }
-    // Otherwise land on a word/token boundary with at least a 4-char beat.
-    let target = base.max(4).min(total);
-    snap_to_word_end(graphemes, target, (target + 12).min(total))
-}
 
-fn pick_prose_step(graphemes: &[&str], base: usize) -> usize {
-    let total = graphemes.len();
-    let first = graphemes[0];
+    /// Whether `text` can still be the text this gate has seen: long enough,
+    /// and cut on character boundaries where the gate cut it.
+    pub fn fits(&self, text: &str) -> bool {
+        text.len() >= self.queued_end
+            && text.is_char_boundary(self.queued_end)
+            && text.is_char_boundary(self.scanned)
+            && text.is_char_boundary(self.shown)
+    }
 
-    // If a newline is right within the step window, stop right after it so
-    // block transitions stay crisp.
-    let min_step = if is_cjk_grapheme(first) {
-        base.max(MIN_CJK_PHRASE_GRAPHEMES).min(total)
-    } else {
-        base
-    };
-    let snap_cap = (min_step + MAX_WORD_SNAP_GRAPHEMES).min(total);
+    /// Whether the gate still has text to show: queued units, or an
+    /// unfinished line it may show once its paragraph runs long.
+    pub fn is_pending(&self, text: &str) -> bool {
+        !self.queue.is_empty() || text.len() > self.queued_end
+    }
 
-    // For CJK / non-space scripts, take a natural phrase beat and pull in one
-    // immediately following punctuation mark so punctuation never dangles alone.
-    if is_cjk_grapheme(first) {
-        let mut idx = min_step;
-        if idx < total && is_trailing_punctuation(graphemes[idx]) {
-            idx += 1;
+    /// Queues the units `text` finished since the last call. `text` only
+    /// grows; a stream that rewrote its text needs a fresh gate.
+    pub fn observe(&mut self, text: &str, now_ms: u64) {
+        while let Some(rel) = text[self.scanned..].find('\n') {
+            let line_end = self.scanned + rel + 1;
+            let line = text[self.scanned..line_end - 1].trim_end_matches('\r');
+            let was_open = self.fence.is_some();
+            self.fence = advance_open_markdown_fence(self.fence.take(), line);
+            let opens_fence = !was_open && self.fence.is_some();
+            let table_row = !was_open && is_table_row(line);
+            let table_header = table_row && !self.in_table;
+            self.in_table = table_row;
+            self.scanned = line_end;
+            self.long_line = None;
+            self.waiting_since = None;
+            if opens_fence || table_header {
+                continue;
+            }
+            self.queue_until(line_end, text, now_ms);
         }
-        return idx;
+        self.show_long_paragraph(text, now_ms);
     }
 
-    // For Latin / space-delimited prose, snap forward to the end of the
-    // current word (plus one trailing space or punctuation) so words appear
-    // whole and bloom softly instead of popping character-by-character.
-    snap_to_word_end(graphemes, min_step, snap_cap)
-}
-
-fn snap_to_word_end(graphemes: &[&str], min_step: usize, limit: usize) -> usize {
-    let total = graphemes.len();
-    let limit = limit.min(total);
-    let mut idx = min_step.min(total);
-
-    // Advance through remaining characters of the current word.
-    while idx < limit && is_word_grapheme(graphemes[idx]) {
-        idx += 1;
+    /// One frame: queues what `text` finished, then shows the next unit (or,
+    /// under a backlog, every queued unit). Returns the bytes showing.
+    pub fn advance(&mut self, text: &str, now_ms: u64) -> usize {
+        self.observe(text, now_ms);
+        self.release(now_ms);
+        self.shown
     }
-    // Pull in immediately following punctuation (e.g. "word," or "word.") and a
-    // single trailing space so each step is a clean visual phrase.
-    while idx < limit && is_trailing_punctuation(graphemes[idx]) {
-        idx += 1;
+
+    fn queue_until(&mut self, end: usize, text: &str, now_ms: u64) {
+        if end <= self.queued_end {
+            return;
+        }
+        let blank = text[self.queued_end..end].trim().is_empty();
+        self.queued_end = end;
+        match self.queue.back_mut() {
+            Some(last) if blank => last.0 = end,
+            None if blank => self.shown = end,
+            _ => self.queue.push_back((end, now_ms)),
+        }
     }
-    if idx < limit && graphemes[idx] == " " {
-        idx += 1;
+
+    /// Once the unfinished paragraph has waited [`LONG_PARAGRAPH_MS`], its
+    /// finished sentences queue as they arrive (never inside code or a table).
+    fn show_long_paragraph(&mut self, text: &str, now_ms: u64) {
+        if text.len() <= self.queued_end {
+            self.waiting_since = None;
+            return;
+        }
+        let since = *self.waiting_since.get_or_insert(now_ms);
+        let line = &text[self.scanned..];
+        if self.fence.is_some() || is_table_row(line) {
+            return;
+        }
+        if self.long_line != Some(self.scanned) {
+            if now_ms.saturating_sub(since) < LONG_PARAGRAPH_MS {
+                return;
+            }
+            self.long_line = Some(self.scanned);
+        }
+        if let Some(end) = last_sentence_end(line) {
+            self.queue_until(self.scanned + end, text, now_ms);
+        }
     }
-    idx.max(min_step.min(total))
+
+    fn release(&mut self, now_ms: u64) {
+        let Some(&(_, oldest_at)) = self.queue.front() else {
+            if self.catching_up {
+                self.catching_up = false;
+                self.calm_since = None;
+                self.left_catch_up_at = Some(now_ms);
+            }
+            return;
+        };
+        let queued = self.queue.len();
+        let oldest = now_ms.saturating_sub(oldest_at);
+        if !self.catching_up {
+            let severe = queued >= GATE_SEVERE_QUEUED || oldest >= GATE_SEVERE_OLDEST_MS;
+            let just_left = self
+                .left_catch_up_at
+                .is_some_and(|at| now_ms.saturating_sub(at) < GATE_REENTER_HOLD_MS);
+            if (queued >= GATE_ENTER_QUEUED || oldest >= GATE_ENTER_OLDEST_MS)
+                && (!just_left || severe)
+            {
+                self.catching_up = true;
+                self.calm_since = None;
+            }
+        }
+        if self.catching_up {
+            if queued <= GATE_EXIT_QUEUED && oldest <= GATE_EXIT_OLDEST_MS {
+                let calm = *self.calm_since.get_or_insert(now_ms);
+                if now_ms.saturating_sub(calm) >= GATE_EXIT_HOLD_MS {
+                    self.catching_up = false;
+                    self.calm_since = None;
+                    self.left_catch_up_at = Some(now_ms);
+                }
+            } else {
+                self.calm_since = None;
+            }
+            if let Some(&(end, _)) = self.queue.back() {
+                self.shown = end;
+            }
+            self.queue.clear();
+        } else if let Some((end, _)) = self.queue.pop_front() {
+            self.shown = end;
+        }
+    }
 }
 
-fn is_word_grapheme(g: &str) -> bool {
-    g.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '-'))
+/// A GFM pipe-table row.
+fn is_table_row(line: &str) -> bool {
+    line.trim_start().starts_with('|')
 }
 
-fn is_cjk_grapheme(g: &str) -> bool {
-    g.chars().next().is_some_and(|c| {
-        matches!(
-            c as u32,
-            0x3040..=0x30FF // Hiragana / Katakana
-                | 0x3400..=0x4DBF // CJK Ext A
-                | 0x4E00..=0x9FFF // CJK Unified
-                | 0xAC00..=0xD7AF // Hangul
-                | 0xF900..=0xFAFF
-        )
-    })
-}
-
-fn is_trailing_punctuation(g: &str) -> bool {
-    matches!(
-        g,
-        "," | "."
-            | "!"
-            | "?"
-            | ";"
-            | ":"
-            | ")"
-            | "]"
-            | "}"
-            | "，"
-            | "。"
-            | "！"
-            | "？"
-            | "；"
-            | "："
-            | "、"
-            | "）"
-            | "】"
-            | "》"
-            | "”"
-            | "’"
-    )
+/// The byte just past the last finished sentence in `line`, if any.
+fn last_sentence_end(line: &str) -> Option<usize> {
+    let mut end = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let next = chars.peek().map(|(_, n)| *n);
+        let finished = match c {
+            '。' | '！' | '？' | '；' | '…' => true,
+            '.' | '!' | '?' | ';' => next.is_some_and(char::is_whitespace),
+            _ => false,
+        };
+        if finished {
+            end = Some(i + c.len_utf8());
+        }
+    }
+    end
 }
 
 /// Lossless zero-copy split of streaming Markdown into `(stable, tail)` for
@@ -1162,29 +1209,110 @@ pub fn advance_open_markdown_fence(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
+    /// What `gate` shows of `text` after one more frame at `now_ms`.
+    fn frame<'a>(gate: &mut ParagraphGate, text: &'a str, now_ms: u64) -> &'a str {
+        &text[..gate.advance(text, now_ms)]
+    }
+
     #[test]
-    fn word_and_phrase_pacing_avoids_splitting_words_and_converges() {
-        // English words step on complete word boundaries instead of single letters.
-        let auth = "Hello world streaming smoothly";
-        let s1 = next_agent_stream_text("", auth);
-        assert_eq!(s1, "Hello ");
-        let s2 = next_agent_stream_text(&s1, auth);
-        assert_eq!(s2, "Hello world ");
+    fn a_paragraph_shows_only_once_it_is_finished() {
+        let mut gate = ParagraphGate::default();
+        assert_eq!(frame(&mut gate, "第一段还没写完", 0), "");
+        let text = "第一段写完了。\n第二段";
+        assert_eq!(frame(&mut gate, text, 16), "第一段写完了。\n");
+        assert_eq!(frame(&mut gate, text, 32), "第一段写完了。\n");
+        assert!(
+            gate.is_pending(text),
+            "the unfinished second paragraph still waits"
+        );
+    }
 
-        // CJK text advances in natural multi-character phrases + trailing punctuation.
-        let zh = "今天天气真好，我们去写代码吧！";
-        let z1 = next_agent_stream_text("", zh);
-        assert!(z1.chars().count() >= 3, "got {z1:?}");
-        assert!(zh.starts_with(&z1));
+    #[test]
+    fn finished_lines_go_out_one_per_frame_and_a_backlog_drains_at_once() {
+        let mut gate = ParagraphGate::default();
+        let list = "- 一\n- 二\n- 三\n";
+        assert_eq!(frame(&mut gate, list, 0), "- 一\n");
+        assert_eq!(frame(&mut gate, list, 16), "- 一\n- 二\n");
+        assert_eq!(frame(&mut gate, list, 32), list);
+        assert!(!gate.is_pending(list));
 
-        // Inside an open code fence, lines glide in line-by-line.
-        let code = "```rust\nlet alpha = 1;\nlet beta = 2;\n";
-        let c1 = next_agent_stream_text("```rust\n", code);
-        assert_eq!(c1, "```rust\nlet alpha = 1;\n");
+        let mut gate = ParagraphGate::default();
+        let many: String = (0..10).map(|n| format!("第 {n} 行。\n")).collect();
+        assert_eq!(
+            frame(&mut gate, &many, 0),
+            many,
+            "eight or more queued lines drain together"
+        );
+    }
+
+    #[test]
+    fn blank_lines_ride_along_and_fences_and_tables_wait_for_their_next_line() {
+        let mut gate = ParagraphGate::default();
+        let text = "一段。\n\n两段。\n";
+        assert_eq!(frame(&mut gate, text, 0), "一段。\n\n");
+        assert_eq!(frame(&mut gate, text, 16), text);
+
+        let mut gate = ParagraphGate::default();
+        assert_eq!(
+            frame(&mut gate, "```rust\n", 0),
+            "",
+            "an empty code box never shows"
+        );
+        let code = "```rust\nlet a = 1;\nlet b";
+        assert_eq!(frame(&mut gate, code, 16), "```rust\nlet a = 1;\n");
+
+        let mut gate = ParagraphGate::default();
+        assert_eq!(
+            frame(&mut gate, "| A | B |\n", 0),
+            "",
+            "a header row waits for its delimiter"
+        );
+        let table = "| A | B |\n| - | - |\n";
+        assert_eq!(frame(&mut gate, table, 16), table);
+    }
+
+    #[test]
+    fn a_long_paragraph_shows_its_finished_sentences_after_a_while() {
+        let mut gate = ParagraphGate::default();
+        let text = "第一句。第二句。第三句还没";
+        assert_eq!(frame(&mut gate, text, 0), "");
+        assert_eq!(frame(&mut gate, text, LONG_PARAGRAPH_MS - 1), "");
+        assert_eq!(
+            frame(&mut gate, text, LONG_PARAGRAPH_MS),
+            "第一句。第二句。"
+        );
+        let more = "第一句。第二句。第三句写完。第四";
+        assert_eq!(
+            frame(&mut gate, more, LONG_PARAGRAPH_MS + 16),
+            "第一句。第二句。第三句写完。",
+            "once a paragraph runs long its sentences follow as they finish"
+        );
+        let done = "第一句。第二句。第三句写完。第四句。\n下一段";
+        assert_eq!(
+            frame(&mut gate, done, LONG_PARAGRAPH_MS + 32),
+            "第一句。第二句。第三句写完。第四句。\n"
+        );
+        assert_eq!(
+            frame(&mut gate, done, LONG_PARAGRAPH_MS + 48),
+            "第一句。第二句。第三句写完。第四句。\n",
+            "the next paragraph waits afresh"
+        );
+    }
+
+    #[test]
+    fn a_gate_over_a_stream_under_way_shows_its_finished_paragraphs_at_once() {
+        let text = "一。\n二。\n三";
+        let gate = ParagraphGate::primed(text, 0);
+        assert_eq!(&text[..gate.shown()], "一。\n二。\n");
+        assert!(gate.fits(text));
+        assert!(
+            !gate.fits("一"),
+            "a rewritten, shorter stream needs a fresh gate"
+        );
     }
 
     #[test]

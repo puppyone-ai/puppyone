@@ -115,7 +115,7 @@ pub fn resolve_link_action(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::super::headings::Headings;
     use crate::{
         file_bench::{

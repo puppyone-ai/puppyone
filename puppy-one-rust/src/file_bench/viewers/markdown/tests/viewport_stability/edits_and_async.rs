@@ -7,19 +7,19 @@ use super::{
     open_sixty_section_view, png_bytes, scroll_to_top_kind, settle, sixty_section_document,
 };
 use crate::file_bench::{
-    viewers::markdown::{
-        SetAssets,
-        platform::{brokers::assets as md_assets, sessions::disclosure},
-        shared::media::MediaSource,
-        tests::setup,
-    },
-    registry::DocumentAssets,
     engines::text::{
         change::ChangeSet,
         selection::Selection,
         state::{Transaction, UserEvent},
     },
     engines::view::extension::config_transaction,
+    registry::DocumentAssets,
+    viewers::markdown::{
+        SetAssets,
+        platform::{brokers::assets as md_assets, sessions::disclosure},
+        shared::media::MediaSource,
+        tests::setup,
+    },
 };
 use gpui::{TestAppContext, px, size};
 use std::sync::{
@@ -397,11 +397,9 @@ fn t2_14_html_block_measured_height_above_viewport_holds_top_text(cx: &mut TestA
             .blocks
             .iter()
             .find_map(|b| match b {
-                crate::file_bench::engines::view::decoration::Block::Widget { id, lines, .. }
-                    if v.state().doc.line_range(lines.start).start == html_start =>
-                {
-                    Some(*id)
-                }
+                crate::file_bench::engines::view::decoration::Block::Widget {
+                    id, lines, ..
+                } if v.state().doc.line_range(lines.start).start == html_start => Some(*id),
                 _ => None,
             })
             .expect("expected HTML Block::Widget");

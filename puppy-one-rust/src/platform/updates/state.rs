@@ -137,7 +137,7 @@ pub fn titlebar(state: &UpdateState) -> Option<Titlebar> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

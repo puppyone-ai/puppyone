@@ -313,7 +313,7 @@ pub fn execute(
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     fn binding(ws: &Workspace, path: &str, slot: u64) -> Binding {
         Binding {

@@ -256,7 +256,7 @@ pub(crate) fn percent_decode(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn actual_ts_workspace_reference_resolutions() {

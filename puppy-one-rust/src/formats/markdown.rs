@@ -48,7 +48,7 @@ impl MarkdownDialect {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn host_metadata_precedes_extensions_and_invalid_metadata_has_no_authority() {

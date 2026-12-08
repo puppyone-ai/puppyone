@@ -93,7 +93,7 @@ pub fn fit(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::file_bench::viewers::markdown::shared::media::MAX_DATA_BYTES;
     use core::prelude::v1::test;

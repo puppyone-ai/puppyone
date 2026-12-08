@@ -10,6 +10,7 @@ use super::domain::session_controls::{
 use super::ui::elements::{ButtonTone, agent_button};
 use super::ui::theme::AgentTheme;
 use crate::agent::contract::dto::{Capability, Model, RuntimeInspection};
+use crate::agent::contract::session_port::SessionCommand;
 use crate::agent::model_connections::{
     ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
 };
@@ -127,7 +128,7 @@ impl UnifiedChatConversation {
     /// Rereads saved custom connections in the unified authority; any resulting
     /// snapshot change notifies every open chat and invalidates `AgentHost`.
     pub fn reload_model_connections(&mut self, cx: &mut Context<Self>) {
-        if self.local().is_some() {
+        if self.has_engine() {
             crate::features::model_connections::reload_saved(cx);
         }
     }
@@ -135,23 +136,17 @@ impl UnifiedChatConversation {
     pub(in crate::features::chat_session) fn watch_local_model_connections(&mut self, cx: &mut Context<Self>) {
         let store = crate::features::model_connections::global_store(cx);
         cx.observe(&store, |s, _, cx| {
-            let sign_in_failed = s
-                .local()
-                .and_then(|l| l.wallet.as_ref())
-                .is_some_and(|w| w.sign_in_failed);
+            let sign_in_failed = s.engine.wallet.as_ref().is_some_and(|w| w.sign_in_failed);
             if let Some(snapshot) = current_compute_snapshot(cx, sign_in_failed) {
-                s.apply_local_compute(snapshot, cx);
+                s.apply_engine_compute(snapshot, cx);
             }
         })
         .detach();
-        let sign_in_failed = self
-            .local()
-            .and_then(|l| l.wallet.as_ref())
-            .is_some_and(|w| w.sign_in_failed);
+        let sign_in_failed = self.engine.wallet.as_ref().is_some_and(|w| w.sign_in_failed);
         if let Some(snapshot) = current_compute_snapshot(cx, sign_in_failed) {
-            self.apply_local_compute(snapshot, cx);
+            self.apply_engine_compute(snapshot, cx);
         }
-        let needs_poll = self.local().is_some_and(|l| l.compute_poll.is_none());
+        let needs_poll = self.engine.compute_poll.is_none();
         if needs_poll {
             let task = cx.spawn(async move |this, cx| {
                 loop {
@@ -159,9 +154,8 @@ impl UnifiedChatConversation {
                         .timer(std::time::Duration::from_secs(30))
                         .await;
                     let alive = this.update(cx, |s, cx| {
-                        if let Some(local) = s.local()
-                            && local.payments
-                            && local.wallet.as_ref().is_some_and(|w| w.signed_in)
+                        if s.engine.payments
+                            && s.engine.wallet.as_ref().is_some_and(|w| w.signed_in)
                         {
                             crate::features::model_connections::refresh_managed(false, cx);
                         }
@@ -171,9 +165,7 @@ impl UnifiedChatConversation {
                     }
                 }
             });
-            if let Some(local) = self.local_mut() {
-                local.compute_poll = Some(task);
-            }
+            self.engine.compute_poll = Some(task);
         }
     }
 
@@ -181,70 +173,65 @@ impl UnifiedChatConversation {
         let wallet = crate::features::model_connections::global_compute(cx);
         cx.observe(&wallet, |s, wallet, cx| {
             let managed = ManagedCompute::of(wallet.read(cx));
-            if let Some(local) = s.local_mut() {
-                if let Some(compute) = local.compute.as_mut() {
-                    compute.managed = Some(managed.clone());
-                }
-                local.wallet = Some(managed);
+            if let Some(compute) = s.engine.compute.as_mut() {
+                compute.managed = Some(managed.clone());
             }
-            s.refresh_local_views();
+            s.engine.wallet = Some(managed);
+            s.refresh_engine_views();
             cx.notify();
         })
         .detach();
-        let initial = ManagedCompute::of(wallet.read(cx));
-        if let Some(local) = self.local_mut() {
-            local.wallet = Some(initial);
-        }
+        self.engine.wallet = Some(ManagedCompute::of(wallet.read(cx)));
         wallet.update(cx, |w, cx| w.refresh(false, cx));
     }
 
-    pub(in crate::features::chat_session) fn apply_local_compute(
+    pub(in crate::features::chat_session) fn apply_engine_compute(
         &mut self,
         mut snapshot: ComputeSnapshot,
         cx: &mut Context<Self>,
     ) {
-        let Some((wallet, prev_revision, controller)) = self.local().map(|l| {
-            (
-                l.wallet.clone(),
-                l.compute_revision.clone(),
-                l.controller.clone(),
-            )
-        }) else {
+        let Some(link) = self.engine_link() else {
             return;
         };
+        let (wallet, prev_revision) = (
+            self.engine.wallet.clone(),
+            self.engine.compute_revision.clone(),
+        );
         if snapshot.managed.is_none() {
             snapshot.managed = wallet;
         }
         let revision = Some(snapshot.revision.clone());
         let changed = prev_revision.is_some() && prev_revision != revision;
-        let missing_models = prev_revision.is_none() && !snapshot.sources.is_empty() && {
-            let state = controller.get_snapshot();
-            state.initialized && self.local_runtime_view(&state).runtime_models.is_empty()
-        };
+        let missing_models = prev_revision.is_none()
+            && !snapshot.sources.is_empty()
+            && link.state().is_some_and(|state| {
+                state.initialized && self.engine_runtime_view(&state).runtime_models.is_empty()
+            });
         if changed || missing_models {
-            drop(controller.refresh_model_connections());
+            link.send(SessionCommand::RefreshModelConnections);
         }
-        if let Some(local) = self.local_mut() {
-            local.compute_revision = revision;
-            local.compute = Some(snapshot);
-        }
-        self.refresh_local_views();
+        self.engine.compute_revision = revision;
+        self.engine.compute = Some(snapshot);
+        self.refresh_engine_views();
         cx.notify();
     }
 
-    pub(in crate::features::chat_session) fn local_compute_view(
+    pub(in crate::features::chat_session) fn engine_compute_view(
         &self,
         models: &[Model],
         selected: Option<&str>,
     ) -> ComputeView {
-        let (compute, payments, access_prompt) = self
-            .local()
-            .map(|l| (l.compute.as_ref(), l.payments, l.compute_access_prompt))
-            .unwrap_or((None, false, false));
-        derive_compute(compute, models, payments, selected, access_prompt)
+        let engine = &self.engine;
+        derive_compute(
+            engine.compute.as_ref(),
+            models,
+            engine.payments,
+            selected,
+            engine.compute_access_prompt,
+        )
     }
 
-    pub(in crate::features::chat_session) fn render_local_compute(
+    pub(in crate::features::chat_session) fn render_engine_compute(
         &self,
         compute: &ComputeView,
         selected: Option<&str>,
@@ -289,7 +276,7 @@ impl UnifiedChatConversation {
                 )
                 .child(div().flex_shrink_0().child(label));
             if compute.show_picker {
-                let compute_snap = self.local().and_then(|l| l.compute.as_ref());
+                let compute_snap = self.engine.compute.as_ref();
                 let control = AgentSessionControl {
                     id: AgentSessionControlId::Model,
                     value: compute

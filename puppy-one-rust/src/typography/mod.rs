@@ -330,7 +330,7 @@ const LARGE_AGENT: Metrics = Metrics {
 };
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn medium_literals_follow_the_product_role_table() {

@@ -1,11 +1,11 @@
 //! Host identity and document fallback must govern the real asset cache.
 use super::setup_with_focus;
 use crate::file_bench::{
+    engines::view::extension::config_transaction,
+    registry::DocumentAssets,
     viewers::markdown::{
         MarkdownExtension, SetAssets, platform::brokers::assets, shared::media::MediaSource,
     },
-    registry::DocumentAssets,
-    engines::view::extension::config_transaction,
 };
 use gpui::TestAppContext;
 use std::{

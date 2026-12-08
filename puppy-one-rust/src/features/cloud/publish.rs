@@ -627,7 +627,7 @@ fn current_branch(root: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
     use std::sync::Arc;
@@ -785,7 +785,7 @@ pub(crate) mod states {
 }
 
 #[cfg(test)]
-mod header_tests {
+mod component_tests {
     use super::states::{Code, saved, state};
     use super::*;
     use crate::workspace::cloud::publish::{Action as A, Cleanup, Push};

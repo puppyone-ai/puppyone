@@ -63,7 +63,7 @@ pub fn online() -> Option<bool> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn online_requires_an_active_non_loopback_ip_interface() {

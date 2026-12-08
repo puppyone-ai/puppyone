@@ -2,9 +2,10 @@ pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod cursor;
+#[cfg(all(test, feature = "live-tests"))]
+#[path = "live_tests.rs"]
+mod e2e_live_tests;
 pub mod hermes;
-#[cfg(test)]
-mod live_tests;
 pub mod opencode_native;
 pub mod opencode_protocol;
 pub mod pi;
@@ -13,10 +14,15 @@ pub mod remote_byo_runner;
 pub mod workbuddy;
 
 #[cfg(all(test, unix))]
-mod discovery_tests;
+#[path = "discovery_tests.rs"]
+mod integration_tests;
 
 #[cfg(test)]
-mod file_change_tests;
+#[path = "."]
+mod unit_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-mod display_acceptance_tests;
+    mod display_acceptance_tests;
+    mod file_change_tests;
+}

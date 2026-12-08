@@ -32,7 +32,9 @@ pub fn configured_connections(
                     .map_err(crate::agent::domain::agent_error::AgentError::new)
             })
             .await
-            .map_err(|error| crate::agent::domain::agent_error::AgentError::new(error.to_string()))?
+            .map_err(|error| {
+                crate::agent::domain::agent_error::AgentError::new(error.to_string())
+            })?
         })
     })
 }

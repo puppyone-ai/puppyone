@@ -607,7 +607,7 @@ impl FilesBrowser {
                                     }),
                                 )
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.trigger_tile_open(path.clone(), folder, spin_period, cx);
+                                    s.trigger_tile_open(path.clone(), folder, cx);
                                 }))
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                                 .child(icon_box)

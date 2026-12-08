@@ -41,7 +41,8 @@ pub fn compact_date(unix_ms: i64) -> String {
     compact_date_at(unix_ms, chrono::Local::now().timestamp_millis())
 }
 
-fn compact_date_at(unix_ms: i64, now_ms: i64) -> String {
+/// [`compact_date`] against a given `now_ms` instead of the clock.
+pub fn compact_date_at(unix_ms: i64, now_ms: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
     let (Some(time), Some(now)) = (
         Local.timestamp_millis_opt(unix_ms).single(),
@@ -108,7 +109,7 @@ fn fallback(unix_ms: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

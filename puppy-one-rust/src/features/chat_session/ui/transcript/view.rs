@@ -123,6 +123,7 @@ pub(super) struct TranscriptModel {
     pub(super) input: TranscriptInput,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
+    pub(super) scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
     pub(super) rows: Arc<Vec<AgentTranscriptRow>>,
     pub(super) parts: Arc<HashMap<String, Arc<Part>>>,
     pub(super) row_signatures: Vec<(String, blake3::Hash)>,
@@ -145,8 +146,11 @@ pub(super) struct TranscriptModel {
     pub(super) disclosures: super::super::elements::DisclosureTracker,
     pub(super) run_summary_open: bool,
     pub(super) history_notice_open: bool,
-    /// `useAgentStreamPresentation`: each streaming answer's displayed text.
+    /// Each streaming answer's displayed text: the paragraphs its gate let through.
     pub(super) stream_text: HashMap<String, String>,
+    /// Each streaming answer's [`ParagraphGate`](crate::features::chat_session::domain::stream_presentation::ParagraphGate).
+    pub(super) stream_gates:
+        HashMap<String, crate::features::chat_session::domain::stream_presentation::ParagraphGate>,
     /// Per-part ink fade-in timeline keyed by unified root block path so new
     /// streaming phrases bloom softly (`0 -> 1` over 220ms) across block
     /// promotions without popping.
@@ -232,6 +236,7 @@ pub struct TranscriptView {
     pub(super) focus: FocusHandle,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
+    pub(super) scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
     /// Cached list host isolated from sibling overlays and parent shell redraws.
     list_view: Entity<TranscriptListView>,
     /// Independent sibling overlay for scroll-reactive chrome (top fade,
@@ -250,6 +255,7 @@ impl TranscriptView {
         let list = ListState::new(0, ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let scroll = ScrollBridge::default();
+        let scroll_latch = crate::ui::scroll_axis::ScrollGestureLatch::new();
         let weak = cx.entity().downgrade();
         let jump_latest = cx.new({
             let list = list.clone();
@@ -281,6 +287,7 @@ impl TranscriptView {
         let list_view = cx.new({
             let list = list.clone();
             let scroll = scroll.clone();
+            let scroll_latch = scroll_latch.clone();
             let focus = focus.clone();
             let weak_parent = weak.clone();
             #[cfg(test)]
@@ -293,6 +300,7 @@ impl TranscriptView {
                     input: TranscriptInput::default(),
                     selection: selection.clone(),
                     scroll: scroll.clone(),
+                    scroll_latch,
                     rows: Arc::new(Vec::new()),
                     parts: Arc::new(HashMap::new()),
                     row_signatures: Vec::new(),
@@ -308,6 +316,7 @@ impl TranscriptView {
                     run_summary_open: false,
                     history_notice_open: false,
                     stream_text: HashMap::new(),
+                    stream_gates: HashMap::new(),
                     reveal_states: HashMap::new(),
                     reveal_clock_ms: 0,
                     reveal_last_instant: None,
@@ -347,6 +356,7 @@ impl TranscriptView {
             focus,
             selection,
             scroll,
+            scroll_latch,
             list_view,
             jump_latest,
             stream_frames: None,
@@ -600,10 +610,16 @@ impl Render for TranscriptView {
             if list_animating {
                 region = region
                     .child(self.list_view.clone())
+                    .child(crate::ui::scroll_axis::scroll_gesture_capture(
+                        self.scroll_latch.clone(),
+                    ))
                     .child(self.jump_latest.clone());
             } else {
                 region = region
                     .child(self.list_view.clone().cached(fill_style()))
+                    .child(crate::ui::scroll_axis::scroll_gesture_capture(
+                        self.scroll_latch.clone(),
+                    ))
                     .child(self.jump_latest.clone());
             }
         }

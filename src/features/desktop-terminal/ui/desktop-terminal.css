@@ -1,3 +1,0 @@
-@import "@xterm/xterm/css/xterm.css" layer(primitives);
-@import "./styles/terminal-surface.css" layer(features);
-@import "./styles/xterm-adapter.css" layer(features);

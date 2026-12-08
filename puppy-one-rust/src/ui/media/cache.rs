@@ -105,7 +105,7 @@ impl<K: Eq + Hash + Clone, V> ByteBudgetLru<K, V> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

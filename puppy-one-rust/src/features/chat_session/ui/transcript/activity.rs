@@ -174,10 +174,17 @@ impl TranscriptModel {
                 )
             })
             .flatten();
+        let copied_key = self
+            .copied_part
+            .as_ref()
+            .filter(|(_, copied_row)| copied_row == row_id)
+            .map(|(copied_key, _)| copied_key.clone());
         let detail = (has_detail && disclosure.visible(expanded)).then(|| match &shell.detail {
             ShellDetail::Command(cmd) => {
                 let show_all = self.expanded_detail_outputs.contains(&key);
                 let toggle_weak = weak.clone();
+                let copy_weak = weak.clone();
+                let copy_row = row_id.to_string();
                 let (toggle_key, splice_row) = (key.clone(), row_id.to_string());
                 let on_toggle_lines: ToggleLines = Rc::new(move |_, cx| {
                     let _ = toggle_weak.update(cx, |s, cx| {
@@ -191,17 +198,27 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
+                let on_copy: Rc<dyn Fn(String, &mut Window, &mut App)> =
+                    Rc::new(move |copied_id, _, cx| {
+                        let _ = copy_weak.update(cx, |s, cx| {
+                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
+                        });
+                    });
                 command_card(
                     &key,
                     cmd,
                     show_all,
                     on_toggle_lines,
                     Some((self.selection.clone(), row_index, palette.selection)),
+                    copied_key.as_deref(),
+                    Some(on_copy),
                     &a,
                 )
             }
             ShellDetail::Evidence(nodes) => {
                 let toggle_weak = weak.clone();
+                let copy_weak = weak.clone();
+                let copy_row = row_id.to_string();
                 let splice_row = row_id.to_string();
                 let on_toggle_key: ToggleDetailKey = Rc::new(move |detail_key, _, cx| {
                     let _ = toggle_weak.update(cx, |s, cx| {
@@ -215,6 +232,12 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
+                let on_copy: Rc<dyn Fn(String, &mut Window, &mut App)> =
+                    Rc::new(move |copied_id, _, cx| {
+                        let _ = copy_weak.update(cx, |s, cx| {
+                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
+                        });
+                    });
                 let hint_path = crate::features::chat_session::domain::activity_presentation::path_for_activity(part);
                 evidence_detail(
                     &key,
@@ -224,6 +247,8 @@ impl TranscriptModel {
                     &self.expanded_detail_outputs,
                     on_toggle_key,
                     Some((self.selection.clone(), row_index, palette.selection)),
+                    copied_key.as_deref(),
+                    Some(on_copy),
                     &a,
                 )
             }

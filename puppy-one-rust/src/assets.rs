@@ -36,6 +36,8 @@ embedded! {
     "icons" / "arrow-up-right.svg",
     "icons" / "asterisk.svg",
     "icons" / "at-sign.svg",
+    "icons" / "bell.svg",
+    "icons" / "bell-off.svg",
     "icons" / "block-drag-grip.svg",
     "icons" / "bot.svg",
     "icons" / "brain.svg",
@@ -362,7 +364,7 @@ pub fn has_icon(name: &str) -> bool {
         || matches!(gpui_kit::assets::Assets.load(&path), Ok(Some(_)))
 }
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     /// Every literal icon name passed to the shared icon helpers must resolve.
     #[test]

@@ -193,9 +193,9 @@ pub fn fake_with_agent_executor(
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));
-    host.agent_sessions = Some(Arc::new(super::agent_session::HostAgentSessionService::new(
-        executor,
-    )));
+    host.agent_sessions = Some(Arc::new(
+        super::agent_session::HostAgentSessionService::new(executor),
+    ));
     Arc::new(Fake {
         host,
         ca,

@@ -7,9 +7,14 @@ pub mod ephemeral_agent_session_cache;
 pub mod legacy_file_change_evidence;
 pub mod legacy_session_format;
 
-#[cfg(all(test, unix))]
-mod attachment_tests;
 #[cfg(test)]
-mod cache_tests;
-#[cfg(test)]
-mod persistence_tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    #[cfg(unix)]
+    mod attachment_tests;
+    mod cache_tests;
+    mod persistence_tests;
+}

@@ -317,7 +317,7 @@ impl GitService {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
 
     fn git(root: &Path, args: &[&str]) {

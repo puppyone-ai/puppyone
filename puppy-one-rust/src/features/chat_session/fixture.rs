@@ -627,13 +627,30 @@ impl UnifiedChatConversation {
         cx: &mut Context<Self>,
     ) -> Self {
         let client: Rc<dyn AgentClientPort> = Rc::new(JsonPort(client));
+        let runtime = WindowUiRuntime::create(cx);
         let controller = AgentSessionController::new(
             root,
             Rc::new(move || Some(client.clone())),
-            WindowUiRuntime::create(cx),
+            runtime.clone(),
         );
         drop(controller.initialize(false));
-        Self::new_local(controller, Vec::new(), window, cx)
+        if super::conversation::legacy_local_chat() {
+            return Self::new_local(controller, Vec::new(), window, cx);
+        }
+        let port = crate::features::session_ports::LocalHostSessionPort::new(
+            controller.clone(),
+            runtime,
+        );
+        let mut panel = Self::over_port(std::sync::Arc::new(port), window, cx);
+        panel.fixture_engine = Some(controller);
+        panel
+    }
+
+    /// Tests and captures: the engine behind this chat.
+    pub(crate) fn fixture_engine(&self) -> Option<AgentSessionController> {
+        self.local_controller()
+            .cloned()
+            .or_else(|| self.fixture_engine.clone())
     }
 
     /// A panel over the recorded conversation (`populated`) or a fresh chat.
@@ -701,10 +718,13 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
-        if !prompt.is_empty()
-            && let Some(local) = panel.local()
+        let mut panel = panel;
+        let trimmed = crate::text::trim(prompt);
+        if !trimmed.is_empty()
+            && let Some(link) = panel.engine_link()
         {
-            local.controller.seed_initial_prompt(prompt);
+            link.set_draft(trimmed, &[]);
+            panel.engine.seed_armed = true;
         }
         (panel, asked)
     }
@@ -759,21 +779,21 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
-        if let Some(local) = panel.local_mut() {
-            local.lab = Some(LabState {
-                picker: scenario == "chat-picker",
-                expand_command: scenario == "chat-tool-expanded",
-                references: scenario == "chat-references",
-            });
-        }
+        panel.engine.lab = Some(LabState {
+            picker: scenario == "chat-picker",
+            expand_command: scenario == "chat-tool-expanded",
+            references: scenario == "chat-references",
+        });
         panel
     }
 
     /// Applies the lab's UI state once its conversation is attached.
     pub(super) fn apply_lab_state(&mut self, cx: &mut Context<Self>) {
         let Some((lab, controller)) = self
-            .local()
-            .and_then(|l| l.lab.clone().map(|lab| (lab, l.controller.clone())))
+            .engine
+            .lab
+            .clone()
+            .zip(self.fixture_engine())
         else {
             return;
         };
@@ -804,9 +824,7 @@ impl UnifiedChatConversation {
                 reference_epoch: epoch,
             }));
         }
-        if let Some(local) = self.local_mut() {
-            local.lab = None;
-        }
+        self.engine.lab = None;
         cx.notify();
     }
 

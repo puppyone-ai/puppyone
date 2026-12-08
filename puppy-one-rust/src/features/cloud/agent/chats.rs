@@ -1,11 +1,15 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
-use super::byo_port_adapter::CloudByoSessionPort;
-use super::byo_store::{self, ByoSessionRecord, ByoSessionSummary};
+use crate::features::session_ports::CloudByoSessionPort;
+use crate::features::session_ports::{ByoSessionRecord, ByoSessionSummary};
 use super::picker::{attach_cloud_picker, capture_byo_exec_context};
-use super::session_port_adapter::{CloudHostedSessionPort, HOSTED_RUNTIME_ID};
-use super::{HostedHistory, Hub, INSTALLATION_ID, LABEL, storage_dir};
+use crate::features::session_ports::{
+    CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL,
+    HOSTED_INSTALLATION_ID as INSTALLATION_ID, HOSTED_RUNTIME_ID, Hub,
+    hosted_storage_dir as storage_dir,
+};
+use super::HostedHistory;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
@@ -86,7 +90,7 @@ impl HostedChats {
                     cancel: Default::default(),
                     wait: crate::workspace::cloud::agent::BATCH_WAIT,
                 });
-                Hub::new_with_user(
+                let hub = Hub::new_with_user(
                     Client::new_optional(
                         transport,
                         target.project.clone(),
@@ -96,7 +100,16 @@ impl HostedChats {
                     storage_dir(),
                     Some(target.binding.user.clone()),
                     published,
-                )
+                );
+                let pa_transport = Arc::new(crate::workspace::cloud::services::BrokerTransport {
+                    broker: target.broker.clone(),
+                    binding: target.binding.clone(),
+                    cancel: Default::default(),
+                });
+                hub.set_personal_agent_client(
+                    crate::workspace::cloud::agent_compute_api::Client::new(pa_transport),
+                );
+                hub
             })
             .clone();
         if let Some(wb) = target.workbench {
@@ -195,7 +208,7 @@ impl HostedChats {
     /// handles without disturbing other Cloud Computers.
     pub fn remove_project(&mut self, project_id: &str) {
         if let Some(hub) = self.hub_for(project_id) {
-            byo_store::remove_storage(hub.dir(), hub.storage());
+            crate::features::session_ports::remove_byo_storage(hub.dir(), hub.storage());
         }
         if self
             .hosted
@@ -211,11 +224,19 @@ impl HostedChats {
     }
 
     /// Removes one deleted Personal BYO session snapshot & catalog entry on
-    /// `project_id` and notifies History watchers.
+    /// `project_id`, notifies History watchers, and writes a cloud soft-delete
+    /// tombstone so other devices remove it and never resurrect it.
     pub fn remove_byo_session(&self, project_id: &str, session_id: &str) {
         if let Some(hub) = self.hub_for(project_id) {
-            byo_store::remove(hub.dir(), hub.storage(), session_id);
+            crate::features::session_ports::remove_byo_session(hub.dir(), hub.storage(), session_id);
             hub.notify_history_changed();
+            if let Some(pa) = hub.personal_agent_client() {
+                let project_id = project_id.to_owned();
+                let session_id = session_id.to_owned();
+                std::thread::spawn(move || {
+                    let _ = pa.delete_session(&project_id, &session_id);
+                });
+            }
         }
     }
 
@@ -227,8 +248,8 @@ impl HostedChats {
         self.hubs.clear();
         self.media_sources.clear();
         self.conversations.borrow_mut().clear();
-        super::transcript_cache::clear_memory();
-        byo_store::clear_memory();
+        crate::features::session_ports::clear_transcript_memory();
+        crate::features::session_ports::clear_byo_memory();
     }
 
     /// The hosted location's Hub.
@@ -378,18 +399,46 @@ impl HostedChats {
         let exec_ctx = capture_byo_exec_context(project_id, cx);
         let byo_port = match restore_session_id {
             Some(sid) => {
-                let record = byo_store::load(hub.dir(), hub.storage(), sid).unwrap_or_else(|| {
-                    ByoSessionRecord::fallback(
-                        sid.to_owned(),
-                        project_id.to_owned(),
-                        fallback_cli.unwrap_or(CliAgentId::Codex),
-                        fallback_title,
-                    )
-                });
+                let (record, needs_cloud_hydrate) =
+                    if let Some(local) = crate::features::session_ports::load_byo_session(hub.dir(), hub.storage(), sid) {
+                        (local, false)
+                    } else if let Some(summary) =
+                        crate::features::session_ports::byo_session_summary(hub.dir(), hub.storage(), sid)
+                    {
+                        let mut rec = ByoSessionRecord::fallback(
+                            summary.session_id,
+                            project_id.to_owned(),
+                            summary.cli,
+                            Some(&summary.title),
+                        );
+                        rec.runtime_id = summary.runtime_id;
+                        if !summary.created_at.trim().is_empty() {
+                            rec.created_at = summary.created_at;
+                        }
+                        if !summary.updated_at.trim().is_empty() {
+                            rec.updated_at = summary.updated_at;
+                        }
+                        rec.updated_at_ms = summary.updated_at_ms;
+                        if let Some(psid) = summary.provider_session_id {
+                            rec.provider_sessions.insert(summary.cli, psid);
+                        }
+                        (rec, true)
+                    } else {
+                        (
+                            ByoSessionRecord::fallback(
+                                sid.to_owned(),
+                                project_id.to_owned(),
+                                fallback_cli.unwrap_or(CliAgentId::Codex),
+                                fallback_title,
+                            ),
+                            true,
+                        )
+                    };
                 Arc::new(CloudByoSessionPort::from_restored(
                     hub.clone(),
                     record,
                     exec_ctx,
+                    needs_cloud_hydrate,
                 )?)
             }
             None => Arc::new(CloudByoSessionPort::new_fresh(
@@ -434,7 +483,7 @@ impl HostedChats {
         let Some(hub) = self.hub_for(project_id) else {
             return Vec::new();
         };
-        byo_store::list(hub.dir(), hub.storage())
+        crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage())
     }
 
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
@@ -570,7 +619,7 @@ impl HostedChats {
                 ..Default::default()
             })
             .collect();
-        for byo in byo_store::list(hub.dir(), hub.storage()) {
+        for byo in crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage()) {
             if excluded.contains(&byo.session_id)
                 || combined.iter().any(|existing| existing.id == byo.session_id)
             {

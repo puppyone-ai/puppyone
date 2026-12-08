@@ -13,14 +13,10 @@
 //! frame and no shell overlay (menu, dialog) is open — native child views
 //! draw above GPUI, so overlays hide web content instead of being covered.
 use std::path::{Component, Path, PathBuf};
-#[cfg(test)]
-mod file_tests;
 pub(crate) mod files;
 mod range;
 mod request;
 mod stream;
-#[cfg(test)]
-mod stream_tests;
 pub use request::{ENTRY_ORIGIN, ProtocolResponse, prepare_request, respond_request};
 pub use stream::{CHUNK_BYTES, PreparedResponse, ReadSeek, ResourceStream, ResponseBody};
 
@@ -706,7 +702,10 @@ pub fn import_image(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), Strin
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "webview"]
+mod integration_tests {
+    mod file_tests;
+    mod stream_tests;
     use super::*;
 
     #[test]

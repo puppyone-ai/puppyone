@@ -153,7 +153,7 @@ pub fn legacy_file_change_evidence(payload: &Value) -> Option<Vec<Value>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
     use serde_json::json;

@@ -24,7 +24,8 @@ mod place;
 mod provider_popover;
 mod state;
 #[cfg(test)]
-mod tests;
+#[path = "tests.rs"]
+mod integration_tests;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
 pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;
@@ -82,6 +83,8 @@ pub(crate) enum LauncherEvent {
     SetupCloudComputer,
     /// Add/create a folder (project) on the Cloud computer.
     AddCloudFolder,
+    /// Show the live provisioning status sheet for the currently creating Cloud Machine.
+    ShowCreatingMachineStatus,
     /// Open Space livery settings directly from the ADE place tray or members popover.
     OpenSpaceLivery { space_id: Option<String> },
 }
@@ -148,6 +151,10 @@ pub(crate) struct AgentBenchLauncher {
     /// Shared Cloud account catalog for the ADE place picker's Cloud computer
     /// group.
     cloud_catalog: Option<Entity<CloudCatalog>>,
+    /// `(user_id, binding_epoch, project_id)` triples whose zero-VM-wake Chat
+    /// Control Plane has already been auto-mounted from `CloudCatalog` so
+    /// fresh devices discover Hosted + Personal BYO chats automatically.
+    auto_synced_cloud_projects: HashSet<(String, u64, String)>,
     /// Live human collaborator presence for the active Cloud Computer project.
     cloud_presence: Option<Entity<crate::features::cloud::CloudPresence>>,
     /// Weak handle to the ADE `Sessions` store so the place picker shares the
@@ -206,7 +213,11 @@ impl AgentBenchLauncher {
         let discovery = crate::features::local_agents::installation_store(cx);
         cx.observe(&discovery, |s, _, cx| s.sync_inventory(cx))
             .detach();
-        crate::features::cloud::account::observe(window, cx, |_, _, cx| cx.notify()).detach();
+        crate::features::cloud::account::observe(window, cx, |s, _, cx| {
+            s.sync_catalog_chat_planes(cx);
+            cx.notify();
+        })
+        .detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |s, _, cx| {
             s.sync_cloud_hub_kinds(cx);
@@ -252,6 +263,7 @@ impl AgentBenchLauncher {
             history: HashMap::new(),
             preferences: None,
             cloud_catalog: None,
+            auto_synced_cloud_projects: HashSet::new(),
             cloud_presence: None,
             sessions: None,
             place_dirs: HashMap::new(),
@@ -330,12 +342,59 @@ impl AgentBenchLauncher {
     pub fn set_cloud_catalog(&mut self, catalog: Entity<CloudCatalog>, cx: &mut Context<Self>) {
         cx.observe(&catalog, |s, _, cx| {
             s.sync_cloud_hub_kinds(cx);
+            s.sync_catalog_chat_planes(cx);
             cx.notify();
         })
         .detach();
         self.cloud_catalog = Some(catalog);
         self.sync_cloud_hub_kinds(cx);
+        self.sync_catalog_chat_planes(cx);
         cx.notify();
+    }
+
+    /// Auto-mounts lightweight Chat Control Plane Hubs (zero VM wake) once per
+    /// signed-in session for Cloud Machines listed in `CloudCatalog` while in
+    /// ADE / Agent View, so fresh devices automatically discover both Hosted
+    /// Built-in chats and cloud-synced Personal BYO Agent chats.
+    pub(crate) fn sync_catalog_chat_planes(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .workbench
+            .upgrade()
+            .is_some_and(|w| w.read(cx).is_global_tabs())
+        {
+            return;
+        }
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return;
+        };
+        let Some(catalog_entity) = self.cloud_catalog.clone() else {
+            return;
+        };
+        let to_sync: Vec<String> = {
+            let catalog = catalog_entity.read(cx);
+            catalog
+                .projects()
+                .iter()
+                .filter(|entry| !catalog.is_creating(&entry.id))
+                .map(|entry| entry.id.clone())
+                .filter(|project_id| {
+                    !self.auto_synced_cloud_projects.contains(&(
+                        binding.user.clone(),
+                        binding.epoch,
+                        project_id.clone(),
+                    ))
+                })
+                .take(12)
+                .collect()
+        };
+        for project_id in to_sync {
+            self.auto_synced_cloud_projects.insert((
+                binding.user.clone(),
+                binding.epoch,
+                project_id.clone(),
+            ));
+            self.ensure_cloud_chat_plane(&project_id, cx);
+        }
     }
 
     /// Connects the window's `CloudPresence` so the ADE Cloud Computer place
@@ -821,6 +880,7 @@ impl AgentBenchLauncher {
     pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
         self.pool.clear_all();
+        self.auto_synced_cloud_projects.clear();
         crate::features::cloud::global_personal_agent(cx).update(cx, |s, cx| s.clear_all(cx));
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
@@ -1166,39 +1226,11 @@ impl AgentBenchLauncher {
                 crate::features::cloud::global_personal_agent(cx)
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
             }
-        } else if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            search.update(cx, |s, cx| s.clear(cx));
         }
         self.page_mut(slot, cx).picker_open = open;
         if changed {
             cx.notify();
         }
-    }
-
-    /// Lazily initializes `slot`'s model filter in the session menu.
-    fn ensure_model_search(
-        &mut self,
-        slot: LauncherSlot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextInput> {
-        if let Some(existing) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            return existing;
-        }
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new(
-                crate::localization::t("puppytwo.picker.searchModels"),
-                false,
-                120,
-                window,
-                cx,
-            );
-            input.appearance = false;
-            input
-        });
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        self.page_mut(slot, cx).model_search = Some(search.clone());
-        search
     }
 
     /// Whether a background model/capability inspection for the active local
@@ -1241,9 +1273,6 @@ impl AgentBenchLauncher {
                 self.payments,
                 cx,
             );
-        }
-        if let Some(search) = self.pages.get(&slot).and_then(|p| p.model_search.clone()) {
-            search.update(cx, |s, cx| s.clear(cx));
         }
         self.sync_placeholders(cx);
         self.ensure_active_inspection(cx);
@@ -2679,6 +2708,73 @@ impl AgentBenchLauncher {
 
     /// A saved tab of `root` reopens: a Cloud Machine session via `MachinePool`
     /// (by `thread` or saved receipts), a local Agent session
+    /// Opens a fresh or existing Remote Host (Other Computer) Agent chat tab
+    /// backed by Channel 1 (`LazyRemoteAgentSessionPort`).
+    pub(crate) fn open_remote_host_chat(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        session_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Id, String> {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return Err("Workbench is unavailable.".into());
+        };
+        let tab_root = MachineId::remote_tab_root(device_id, folder_id);
+        let Some((group, tab)) = workbench.update(cx, |w, cx| {
+            w.open_tab_for_project(tab_root.clone(), false, cx)
+        }) else {
+            return Err("Unable to open a tab for this remote session.".into());
+        };
+        let item =
+            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
+        workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
+        cx.notify();
+        Ok(tab)
+    }
+
+    fn remote_host_chat_for(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        tab_root: &std::path::Path,
+        session_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Rc<dyn AgentBenchItem>, String> {
+        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
+            return Err(crate::localization::t("hosts.folder.denied").to_string());
+        };
+        let device_name = crate::features::hosts::read(cx)
+            .and_then(|c| {
+                c.devices()
+                    .iter()
+                    .find(|d| d.id.eq_ignore_ascii_case(device_id))
+                    .map(|d| d.name.clone())
+            })
+            .or_else(|| {
+                crate::features::hosts::read_status_feed(cx)
+                    .and_then(|f| f.device(device_id))
+                    .map(|d| d.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+            })
+            .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_string());
+        let current_user =
+            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
+        let item = self.pool.remote_host_chat(
+            hosts,
+            folder_id,
+            &device_name,
+            tab_root,
+            session_id,
+            current_user,
+            window,
+            cx,
+        )?;
+        Ok(Rc::new(item))
+    }
+
     /// (`restoreAgentChatWorkbenchItem`), or a new shell.
     fn reopen(
         &mut self,
@@ -2688,6 +2784,19 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
+        if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(root) {
+            let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
+            if let RetainedItem::Chat { thread, .. } = item {
+                return self.remote_host_chat_for(
+                    &device_id,
+                    &folder_id,
+                    root,
+                    thread.as_deref(),
+                    window,
+                    cx,
+                );
+            }
+        }
         let cloud_project = MachineId::cloud_project_from_tab_root(root)
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());

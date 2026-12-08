@@ -73,6 +73,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     NewThread,
     /// Opens ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
     NewCloudMachine,
+    /// Brings the live provisioning status sheet for the currently creating
+    /// Cloud Machine to the foreground without entering the machine.
+    ShowCreatingMachineStatus,
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
     DeleteCloudMachine { project_id: String, name: String },
@@ -91,6 +94,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
+    /// Lazily fetches real session titles over Channel 1 (`list_sessions`) when
+    /// the user expands a remote physical computer in the sidebar.
+    SyncRemoteSessions(String),
     /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
     /// straight on one app's steps, or the list of apps (`None`).
     AddToChat(String, Option<crate::workspace::cloud::chat_apps::Platform>),
@@ -144,6 +150,8 @@ const HEADING_GLYPH: f32 = 16.;
 /// A card's mark: its Agent's glyph alone, no tile, a step under the
 /// computer's avatar so the computer leads.
 const ROW_MARK: f32 = 16.;
+/// A status mark on a sidebar row, folded heading or computer tile slot.
+const STATUS_MARK: f32 = 16.;
 
 /// What a card's, Space's, or Computer's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +160,7 @@ enum MenuTarget {
     Space(String),
     LocalMachine,
     CloudMachine(String),
+    RemoteMachine(String),
 }
 struct SidebarMenu {
     target: MenuTarget,
@@ -185,6 +194,11 @@ pub(super) struct AgentSidebar {
     /// Explicit user fold overrides per Cloud Computer id (`true` = folded,
     /// `false` = expanded). Absent entries expand while active/shown and fold otherwise.
     cloud_folded: HashMap<String, bool>,
+    /// Explicit user fold overrides per Remote Physical Computer id (`true` = folded,
+    /// `false` = expanded).
+    remote_folded: HashMap<String, bool>,
+    /// When `true`, `This Mac` hides sessions initiated from another computer.
+    local_only_filter: bool,
     /// Whether the user folded This Mac's block.
     local_folded: bool,
     /// Selected computer filter in `LeftSidebarLayout::ComputerRail` / `ComputerGrid`.
@@ -254,6 +268,12 @@ impl AgentSidebar {
         let cloud_machines = crate::features::cloud::global_machines(cx);
         cx.observe(&cloud_machines, |s, _, cx| s.mark_dirty(cx))
             .detach();
+        let host_catalog = crate::features::hosts::global(cx);
+        cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
+            .detach();
+        let host_status_feed = crate::features::hosts::host_status_feed(cx);
+        cx.observe(&host_status_feed, |s, _, cx| s.mark_dirty(cx))
+            .detach();
         let chat_sessions = crate::features::cloud::global_chat_sessions(cx);
         cx.observe(&chat_sessions, |s, _, cx| s.mark_dirty(cx))
             .detach();
@@ -275,6 +295,8 @@ impl AgentSidebar {
             opening_cloud: None,
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
+            remote_folded: HashMap::new(),
+            local_only_filter: false,
             local_folded: false,
             rail_filter: None,
             last_active_machine: initial_machine,
@@ -795,7 +817,8 @@ impl AgentSidebar {
         };
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
-            _ => self.new_local_chat(window, cx),
+            Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
+            Machine::Local => self.new_local_chat(window, cx),
         }
     }
 
@@ -823,6 +846,62 @@ impl AgentSidebar {
         self.sessions.update(cx, |s, cx| {
             s.new_session_on(Machine::cloud(project_id), None, window, cx);
         });
+        self.mark_dirty(cx);
+    }
+
+    /// Opens a fresh remote Agent chat on another computer (triggered by the heading's `+` action).
+    pub(super) fn new_remote_chat(
+        &mut self,
+        device_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.customizing = None;
+        self.account_menu_open = false;
+        self.remote_folded.insert(device_id.clone(), false);
+        self.sessions.update(cx, |s, cx| {
+            s.new_session_on(Machine::remote(device_id), None, window, cx);
+        });
+        self.mark_dirty(cx);
+    }
+
+    pub(super) fn sync_remote_sessions(&self, device_id: &str, cx: &mut Context<Self>) {
+        cx.emit(AgentSidebarEvent::SyncRemoteSessions(device_id.to_owned()));
+    }
+
+    pub(super) fn is_remote_expanded(&self, s: &Sessions, device_id: &str) -> bool {
+        if let Some(&folded) = self.remote_folded.get(device_id) {
+            return !folded;
+        }
+        // Expand automatically when viewing this remote computer or when it has sessions.
+        matches!(s.active_machine(), Machine::Remote(ref d) if d.eq_ignore_ascii_case(device_id))
+            || !Self::machine_summary(s, &Machine::remote(device_id)).count.eq(&0)
+    }
+
+    fn toggle_remote_device_folded(
+        &mut self,
+        device_id: String,
+        currently_expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !currently_expanded {
+            self.sync_remote_sessions(&device_id, cx);
+        }
+        self.remote_folded.insert(device_id, currently_expanded);
+        self.mark_dirty(cx);
+    }
+
+    pub(super) fn visible_rows(&self, s: &Sessions, place: &Place) -> Vec<Card> {
+        let mut rows = s.listed_rows(place);
+        if self.local_only_filter && place.machine == Machine::Local {
+            rows.retain(|card| !s.is_card_remote_initiated(card));
+        }
+        rows
+    }
+
+    pub(super) fn toggle_local_only_filter(&mut self, cx: &mut Context<Self>) {
+        self.local_only_filter = !self.local_only_filter;
         self.mark_dirty(cx);
     }
 
@@ -1275,20 +1354,112 @@ impl AgentSidebar {
                             }),
                     );
                 }
+                let host_on = crate::features::flags::host_devices_enabled(&self.preferences, cx)
+                    || self.local_only_filter
+                    || s.library()
+                        .cards
+                        .iter()
+                        .any(|c| s.is_card_remote_initiated(c));
+                if host_on {
+                    let weak_filter = this.clone();
+                    let label = if self.local_only_filter {
+                        tr("hosts.agent.showAllSessions")
+                    } else {
+                        tr("hosts.agent.onlyThisComputer")
+                    };
+                    menu = menu.item(
+                        MenuItem::new(label)
+                            .selector("agent-sidebar-toggle-local-only")
+                            .icon("list-filter")
+                            .on_click(move |_, cx| {
+                                let _ = weak_filter.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    s.toggle_local_only_filter(cx);
+                                });
+                            }),
+                    );
+                }
+                menu = menu
+                    .separator()
+                    .item(
+                        MenuItem::new(tr("puppytwo.computer.customize"))
+                            .selector("agent-sidebar-customize-computer")
+                            .icon("sliders-horizontal")
+                            .on_click(move |window, cx| {
+                                let _ = weak_customize.update(cx, |s, cx| {
+                                    s.begin_customize(
+                                        "local".into(),
+                                        default_name.clone(),
+                                        identity.clone(),
+                                        at,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }),
+                    );
+            }
+            MenuTarget::RemoteMachine(device_id) => {
+                let muted = crate::features::hosts::read_status_feed(cx)
+                    .is_some_and(|f| f.is_device_muted(device_id));
+                let can_chat = crate::features::hosts::read(cx).is_some_and(|c| {
+                    c.devices()
+                        .iter()
+                        .find(|d| d.id.eq_ignore_ascii_case(device_id))
+                        .is_some_and(|d| {
+                            d.online && d.folders.iter().any(|f| f.state == "active" && f.agent())
+                        })
+                });
+                let files_id = device_id.clone();
+                let mute_id = device_id.clone();
+                let weak_files = this.clone();
+                let weak_mute = this.clone();
+                menu = menu.item(
+                    MenuItem::new(tr("puppytwo.computer.openFiles"))
+                        .selector("agent-sidebar-inspect-remote-files")
+                        .icon("folder")
+                        .on_click(move |_, cx| {
+                            let id = files_id.clone();
+                            let _ = weak_files.update(cx, |s, cx| {
+                                s.menu = None;
+                                cx.emit(AgentSidebarEvent::InspectComputer {
+                                    machine: Machine::Remote(id),
+                                    surface: InspectComputerSurface::Files,
+                                    new_chat: false,
+                                });
+                                cx.notify();
+                            });
+                        }),
+                );
+                if can_chat {
+                    menu = menu.item(
+                        MenuItem::new(tr("puppytwo.sidebar.newChat"))
+                            .selector("agent-sidebar-new-remote-chat")
+                            .icon("plus")
+                            .on_click(act(
+                                |s, window, cx, id| s.new_remote_chat(id.to_owned(), window, cx),
+                                device_id.clone(),
+                            )),
+                    );
+                }
+                let mute_label = if muted {
+                    tr("hosts.agent.unmuteNotifications")
+                } else {
+                    tr("hosts.agent.muteNotifications")
+                };
                 menu = menu.separator().item(
-                    MenuItem::new(tr("puppytwo.computer.customize"))
-                        .selector("agent-sidebar-customize-computer")
-                        .icon("sliders-horizontal")
-                        .on_click(move |window, cx| {
-                            let _ = weak_customize.update(cx, |s, cx| {
-                                s.begin_customize(
-                                    "local".into(),
-                                    default_name.clone(),
-                                    identity.clone(),
-                                    at,
-                                    window,
-                                    cx,
-                                );
+                    MenuItem::new(mute_label)
+                        .selector("agent-sidebar-toggle-remote-mute")
+                        .icon(if muted { "bell" } else { "bell-off" })
+                        .on_click(move |_, cx| {
+                            let id = mute_id.clone();
+                            let _ = weak_mute.update(cx, |s, cx| {
+                                s.menu = None;
+                                let feed = crate::features::hosts::host_status_feed(cx);
+                                feed.update(cx, |f, cx| {
+                                    f.toggle_device_muted(&id, cx);
+                                });
+                                s.mark_dirty(cx);
                             });
                         }),
                 );

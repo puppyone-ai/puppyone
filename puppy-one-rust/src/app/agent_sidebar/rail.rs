@@ -15,6 +15,53 @@ const RAIL_MARK_SIZE: f32 = 18.;
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
 
+/// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
+/// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
+/// corner spinners with a quiet, color-coded dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TileLed {
+    /// New Cloud Machine is being created & provisioned (breathing blue LED).
+    Creating,
+    /// Existing Cloud Machine is waking / connecting (breathing blue LED).
+    Connecting,
+    /// A conversation on this machine awaits user attention (steady amber LED).
+    Waiting,
+    /// A conversation on this machine failed (steady red LED).
+    Failed,
+    /// An agent on this machine is actively working (breathing green LED).
+    Running,
+}
+
+impl TileLed {
+    fn color(self, t: &Theme) -> Rgba {
+        match self {
+            Self::Creating | Self::Connecting => t.accent,
+            Self::Running => t.success,
+            Self::Waiting => theme::sidebar_status_waiting(t.dark),
+            Self::Failed => theme::sidebar_status_failed(t.dark),
+        }
+    }
+
+    const fn pulses(self) -> bool {
+        matches!(self, Self::Creating | Self::Connecting | Self::Running)
+    }
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Connecting => "connecting",
+            Self::Waiting => "waiting",
+            Self::Failed => "failed",
+            Self::Running => "running",
+        }
+    }
+}
+
+/// Outer sidebar cutout diameter for a computer tile's corner status LED.
+const TILE_LED_OUTER: f32 = 10.;
+/// Inner lit LED bulb diameter.
+const TILE_LED_CORE: f32 = 6.;
+
 impl AgentSidebar {
     /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
     /// switches both the center Chat (`Sessions::open_machine`) and the right
@@ -28,7 +75,12 @@ impl AgentSidebar {
         self.menu = None;
         self.customizing = None;
         if let Machine::Cloud(ref project_id) = machine {
+            if project_id == "__creating__" || self.catalog.read(cx).is_creating(project_id) {
+                return;
+            }
             self.sync_cloud_sessions_if_needed(project_id, cx);
+        } else if let Machine::Remote(ref device_id) = machine {
+            self.sync_remote_sessions(device_id, cx);
         }
         let next = Some(machine.clone());
         if self.rail_filter != next {
@@ -47,15 +99,20 @@ impl AgentSidebar {
     pub(super) fn effective_rail_machine(&self, machines: &[MachineDescriptor]) -> Machine {
         self.rail_filter
             .as_ref()
-            .filter(|m| machines.iter().any(|d| &d.machine == *m))
+            .filter(|m| machines.iter().any(|d| !d.creating && &d.machine == *m))
             .cloned()
             .or_else(|| {
                 machines
                     .iter()
-                    .find(|d| d.machine == self.last_active_machine)
+                    .find(|d| !d.creating && d.machine == self.last_active_machine)
                     .map(|d| d.machine.clone())
             })
-            .or_else(|| machines.first().map(|m| m.machine.clone()))
+            .or_else(|| {
+                machines
+                    .iter()
+                    .find(|d| !d.creating)
+                    .map(|m| m.machine.clone())
+            })
             .unwrap_or(Machine::Local)
     }
 
@@ -68,9 +125,61 @@ impl AgentSidebar {
         let active_machine = self.effective_rail_machine(machines);
 
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
+            if m.creating {
+                let tip = format!("{} · {}", m.display_name, tr("ade.newMachine.creatingBadge"));
+                let selector = format!("agent-sidebar-rail-machine-{}", m.key);
+                let creating_sel = format!("agent-sidebar-rail-creating-{}", m.key);
+                let tile_group: SharedString = format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
+                let hover_bg = t.hover;
+                let mark = ComputerMark::from_identity(&m.identity)
+                    .size(RAIL_MARK_SIZE)
+                    .still(true)
+                    .into_any_element();
+                return div()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-rail-machine-{}",
+                        m.key
+                    )))
+                    .debug_selector(move || selector.clone())
+                    .group(tile_group.clone())
+                    .relative()
+                    .size(px(RAIL_TILE_SIZE))
+                    .flex_shrink_0()
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
+                    .tooltip(tooltip(tip))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+                    }))
+                    .child(
+                        div()
+                            .opacity(0.48)
+                            .group_hover(tile_group, |s| s.opacity(0.78))
+                            .child(mark),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || creating_sel.clone())
+                            .absolute()
+                            .right(px(1.))
+                            .bottom(px(1.))
+                            .child(Self::tile_led_disc(
+                                TileLed::Creating,
+                                &format!("rail-{}", m.key),
+                                t,
+                                cx.reduce_motion(),
+                            )),
+                    )
+                    .into_any_element();
+            }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status_dot = Self::rail_status_dot(m, t);
+            let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(RAIL_MARK_SIZE)
@@ -79,7 +188,8 @@ impl AgentSidebar {
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-                _ => MenuTarget::LocalMachine,
+                Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
+                Machine::Local => MenuTarget::LocalMachine,
             };
             Self::rail_tile(
                 format!("agent-sidebar-rail-machine-{}", m.key),
@@ -87,7 +197,9 @@ impl AgentSidebar {
                 selected,
                 tip,
                 mark,
-                status_dot,
+                led.map(|led| {
+                    Self::tile_led_disc(led, &format!("rail-{}", m.key), t, cx.reduce_motion())
+                }),
                 t,
             )
             .on_click(cx.listener(move |s, _, window, cx| {
@@ -188,7 +300,7 @@ impl AgentSidebar {
         selected: bool,
         tip: String,
         content: AnyElement,
-        status_dot: Option<Rgba>,
+        status: Option<AnyElement>,
         t: &Theme,
     ) -> Stateful<Div> {
         let id = id.into();
@@ -210,41 +322,95 @@ impl AgentSidebar {
             .tooltip(tooltip(tip))
             .child(content);
 
-        if let Some(dot) = status_dot {
-            tile = tile.child(
-                div()
-                    .absolute()
-                    .right(px(2.))
-                    .bottom(px(2.))
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(t.sidebar)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().size(px(4.5)).rounded_full().bg(dot)),
-            );
+        if let Some(status) = status {
+            tile = tile.child(div().absolute().right(px(1.)).bottom(px(1.)).child(status));
         }
         tile
     }
 
-    fn rail_status_dot(m: &MachineDescriptor, t: &Theme) -> Option<Rgba> {
-        if m.summary.waiting > 0 {
-            Some(t.accent)
+    /// The most pressing state for a computer tile's corner indicator LED:
+    /// creating before waiting before failed before running before connecting;
+    /// idle machines stay quiet.
+    fn tile_led(m: &MachineDescriptor) -> Option<TileLed> {
+        if m.creating {
+            Some(TileLed::Creating)
+        } else if m.summary.waiting > 0 {
+            Some(TileLed::Waiting)
         } else if m.summary.failed > 0 {
-            Some(t.danger)
+            Some(TileLed::Failed)
         } else if m.summary.running > 0 {
-            Some(theme::sidebar_status_running(t.dark))
+            Some(TileLed::Running)
+        } else if m.connecting {
+            Some(TileLed::Connecting)
         } else {
             None
         }
     }
 
+    /// A crisp colored status LED dot on a sidebar-colored cutout disc (never a
+    /// cramped corner spinner). Active states (`Creating`, `Connecting`,
+    /// `Running`) breathe gently unless reduced motion is enabled.
+    fn tile_led_disc(led: TileLed, id: &str, t: &Theme, reduce_motion: bool) -> AnyElement {
+        let color = led.color(t);
+        let led_sel = format!("agent-sidebar-tile-led-{}-{id}", led.slug());
+        let core = div()
+            .size(px(TILE_LED_CORE))
+            .rounded_full()
+            .bg(color);
+        let lamp: AnyElement = if led.pulses() && !reduce_motion {
+            div()
+                .size(px(TILE_LED_OUTER - 1.))
+                .rounded_full()
+                .bg(theme::alpha(color, 0.24))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(core)
+                .with_animation(
+                    ElementId::Name(SharedString::from(format!(
+                        "agent-sidebar-tile-led-pulse-{}-{id}",
+                        led.slug()
+                    ))),
+                    Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                    |el, delta| {
+                        let wave = 0.5 - 0.5 * (delta * std::f32::consts::TAU).cos();
+                        el.opacity(0.42 + 0.58 * wave)
+                    },
+                )
+                .into_any_element()
+        } else if led == TileLed::Waiting || led.pulses() {
+            div()
+                .size(px(TILE_LED_OUTER - 1.))
+                .rounded_full()
+                .bg(theme::alpha(color, 0.22))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(core)
+                .into_any_element()
+        } else {
+            core.into_any_element()
+        };
+        div()
+            .debug_selector(move || led_sel.clone())
+            .size(px(TILE_LED_OUTER))
+            .rounded_full()
+            .bg(t.sidebar)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(lamp)
+            .into_any_element()
+    }
+
     /// Renders the top borderless square icon-only computer grid for
-    /// `LeftSidebarLayout::ComputerGrid` (Scheme I): transparent `32×32`
-    /// squares at rest (`18px` [`ComputerMark`] at 80% opacity, lifting to
-    /// 100% + hover/selected surface), top-right `6px` status dot with sidebar
-    /// cutout halo, and a matching quiet `+` tile at the end.
+    /// `LeftSidebarLayout::ComputerGrid` (C2 in
+    /// `ade-sidebar-redesign/language.html`): transparent `32×32` squares at
+    /// rest (`18px` [`ComputerMark`] at 80% opacity, lifting to 100% +
+    /// hover/selected surface) with no names — the chosen computer is named
+    /// once in the header below — a top-right status mark (the one rows use)
+    /// when one of its cards is waiting, failed or running, and a matching
+    /// quiet `+` tile at the end.
     pub(super) fn render_computer_grid(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let machines = &self.layout.rail_machines;
         let active_machine = self.effective_rail_machine(machines);
@@ -281,9 +447,68 @@ impl AgentSidebar {
         });
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
+            if m.creating {
+                let badge = tr("ade.newMachine.creatingBadge");
+                let tip = format!("{} · {}", m.display_name, badge);
+                let selector = format!("agent-sidebar-grid-machine-{}", m.key);
+                let creating_sel = format!("agent-sidebar-grid-creating-{}", m.key);
+                let tile_group: SharedString =
+                    format!("agent-sidebar-grid-creating-tile-{}", m.key).into();
+                let hover_bg = t.hover;
+                let mark = ComputerMark::from_identity(&m.identity)
+                    .size(GRID_MARK_SIZE)
+                    .still(true)
+                    .into_any_element();
+                return div()
+                    .id(SharedString::from(format!(
+                        "agent-sidebar-grid-machine-{}",
+                        m.key
+                    )))
+                    .debug_selector(move || selector.clone())
+                    .group(tile_group.clone())
+                    .relative()
+                    .size(px(GRID_TILE_SIZE))
+                    .flex_shrink_0()
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
+                    .tooltip(tooltip(tip))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.48)
+                            .group_hover(tile_group, |s| s.opacity(0.78))
+                            .child(mark),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || creating_sel.clone())
+                            .absolute()
+                            .top(px(1.))
+                            .right(px(1.))
+                            .child(Self::tile_led_disc(
+                                TileLed::Creating,
+                                &format!("grid-{}", m.key),
+                                t,
+                                cx.reduce_motion(),
+                            )),
+                    )
+                    .into_any_element();
+            }
             let selected = active_machine == m.machine;
             let is_working = m.summary.running > 0;
-            let status_dot = Self::rail_status_dot(m, t);
+            let led = Self::tile_led(m).map(|led| {
+                Self::tile_led_disc(led, &format!("grid-{}", m.key), t, cx.reduce_motion())
+            });
             let hover_bg = if selected { t.selected } else { t.hover };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
@@ -293,7 +518,8 @@ impl AgentSidebar {
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-                _ => MenuTarget::LocalMachine,
+                Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
+                Machine::Local => MenuTarget::LocalMachine,
             };
             let tile_group: SharedString = format!("agent-sidebar-grid-tile-{}", m.key).into();
             let selector = format!("agent-sidebar-grid-machine-{}", m.key);
@@ -336,20 +562,8 @@ impl AgentSidebar {
                         })
                         .child(mark),
                 )
-                .when_some(status_dot, |d, dot| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(1.))
-                            .right(px(1.))
-                            .size(px(10.))
-                            .rounded_full()
-                            .bg(t.sidebar)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().size(px(6.)).rounded_full().bg(dot)),
-                    )
+                .when_some(led, |d, led| {
+                    d.child(div().absolute().top(px(1.)).right(px(1.)).child(led))
                 })
                 .into_any_element()
         };
@@ -440,11 +654,8 @@ impl AgentSidebar {
             _ => MenuTarget::LocalMachine,
         };
         let name_color = theme::sidebar_machine_name_soft(m.identity.color, t.dark);
-        let new_shortcut = format!(
-            "{}  {}T",
-            tr("puppytwo.sidebar.newChat"),
-            crate::platform::conventions::Conventions::current().primary_modifier_symbol
-        );
+        let new_shortcut =
+            crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
         let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
         let new_hover_bg = t.hover;
         let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
@@ -460,10 +671,14 @@ impl AgentSidebar {
             .justify_center()
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(new_hover_bg))
-            .tooltip(tooltip(new_shortcut))
+            .tooltip(crate::ui::components::tooltip_with_shortcut(
+                tr("puppytwo.sidebar.newChat"),
+                new_shortcut,
+            ))
             .on_click(cx.listener(move |s, _, window, cx| match &new_machine {
                 Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
-                _ => s.new_local_chat(window, cx),
+                Machine::Remote(did) => s.new_remote_chat(did.clone(), window, cx),
+                Machine::Local => s.new_local_chat(window, cx),
             }))
             .child(
                 Icon::new("square-pen")

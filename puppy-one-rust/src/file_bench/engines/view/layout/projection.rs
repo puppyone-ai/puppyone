@@ -328,7 +328,9 @@ impl LeafText {
                         strikethrough: m.strike,
                         underline: m.underline,
                         code: m.code,
-                        highlight: m.highlight.map(|c| crate::file_bench::tokens::unpack(c).into()),
+                        highlight: m
+                            .highlight
+                            .map(|c| crate::file_bench::tokens::unpack(c).into()),
                         color: m.color.map(|c| crate::file_bench::tokens::unpack(c).into()),
                         link: m.link.as_ref().map(|url| LinkMark {
                             url: url.clone(),
@@ -379,7 +381,7 @@ fn strike_over(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

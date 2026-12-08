@@ -5,7 +5,8 @@
 //! facts; it never decides where the session sits.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
-use crate::ui::components::{ComputerIdentity, ComputerShape};
+use crate::ui::components::ComputerIdentity;
+use crate::workspace::cloud::catalog::CloudEntry;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -47,6 +48,15 @@ pub struct Session {
     /// The Cloud project ID it works in when hosted on a Cloud Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project: Option<String>,
+    /// Another physical computer's device ID when backed by Channel 1 (`RemoteHost`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device: Option<String>,
+    /// Shared folder ID on `remote_device` for this remote session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_folder: Option<String>,
+    /// Whether this local session on `This Mac` was initiated by another computer over Channel 1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_initiated: bool,
     /// Whether this hosted Cloud task is visible to the team (`visibility == "project"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
@@ -73,6 +83,9 @@ impl Session {
             id: new_id(),
             folder,
             cloud_project: None,
+            remote_device: None,
+            remote_folder: None,
+            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
@@ -86,6 +99,25 @@ impl Session {
             id: new_id(),
             folder: None,
             cloud_project: Some(project_id.into()),
+            remote_device: None,
+            remote_folder: None,
+            remote_initiated: false,
+            shared: false,
+            owner_user_id: None,
+            owner_name: None,
+            title: String::new(),
+            updated_at_ms: None,
+            saved: None,
+        }
+    }
+    pub fn remote_draft(device_id: impl Into<String>, folder_id: impl Into<String>) -> Self {
+        Self {
+            id: new_id(),
+            folder: None,
+            cloud_project: None,
+            remote_device: Some(device_id.into()),
+            remote_folder: Some(folder_id.into()),
+            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
@@ -95,9 +127,12 @@ impl Session {
         }
     }
     pub fn machine(&self) -> Machine {
-        match &self.cloud_project {
-            Some(project_id) => Machine::cloud(project_id.clone()),
-            None => Machine::Local,
+        if let Some(project_id) = &self.cloud_project {
+            Machine::cloud(project_id.clone())
+        } else if let Some(device_id) = &self.remote_device {
+            Machine::remote(device_id.clone())
+        } else {
+            Machine::Local
         }
     }
     pub fn thread_id(&self) -> Option<&str> {
@@ -320,9 +355,33 @@ impl Library {
         self.computer_identities.insert(key, identity);
     }
 
-    /// Resolves the identity for `"local"` and every visible Cloud Computer id
-    /// in order, assigning distinct unused `(shape, color)` pairs to computers
-    /// the user has not customized yet.
+    /// Hydrates cloud-persisted visual identities (`projects.appearance`) from
+    /// `CloudCatalog` into local `computer_identities` cache. Cloud is the
+    /// single source of truth whenever `entry.appearance` is present; existing
+    /// local display aliases (`name`) are preserved.
+    pub fn sync_cloud_appearances(&mut self, entries: &[CloudEntry]) -> bool {
+        let mut changed = false;
+        for entry in entries {
+            let Some(appearance) = entry.appearance.as_ref() else {
+                continue;
+            };
+            let existing = self.computer_identities.get(&entry.id);
+            let hydrated =
+                ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
+            if existing != Some(&hydrated) {
+                self.computer_identities.insert(entry.id.clone(), hydrated);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Resolves the identity for `"local"` and every visible Cloud Computer id.
+    ///
+    /// Priority for each Cloud Computer:
+    /// 1. Persisted / cloud-synced identity in `computer_identities`.
+    /// 2. Deterministic order-independent hash fallback (`cloud_deterministic(id)`)
+    ///    so legacy Cloud Machines never shift icons across devices or re-sorts.
     pub fn resolve_computer_identities(
         &self,
         cloud_ids: &[&str],
@@ -332,27 +391,14 @@ impl Library {
             .get("local")
             .cloned()
             .unwrap_or_else(ComputerIdentity::local_default);
-        let mut used_shapes: HashSet<ComputerShape> = HashSet::new();
-        let mut used_colors: HashSet<u32> = HashSet::new();
-        used_shapes.insert(local.shape);
-        used_colors.insert(local.color);
-        for id in cloud_ids {
-            if let Some(custom) = self.computer_identities.get(*id) {
-                used_shapes.insert(custom.shape);
-                used_colors.insert(custom.color);
-            }
-        }
         let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
         resolved.insert("local".to_owned(), local);
-        for (idx, id) in cloud_ids.iter().enumerate() {
-            let identity = if let Some(custom) = self.computer_identities.get(*id) {
-                custom.clone()
-            } else {
-                let assigned = ComputerIdentity::cloud_default(idx, &used_shapes, &used_colors);
-                used_shapes.insert(assigned.shape);
-                used_colors.insert(assigned.color);
-                assigned
-            };
+        for id in cloud_ids {
+            let identity = self
+                .computer_identities
+                .get(*id)
+                .cloned()
+                .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(id));
             resolved.insert((*id).to_owned(), identity);
         }
         resolved
@@ -609,6 +655,159 @@ impl Library {
                 runtime_id: Some("cloud-pi".into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
+            changed = true;
+        }
+        changed
+    }
+
+    /// Reconciles remote physical computer sessions from P3 (`HostStatusFeed`)
+    /// into `Library` under `Machine::Remote(device_id)`.
+    ///
+    /// - Offline devices keep their entries in `sessions` as `Unknown`, so
+    ///   they are NEVER deleted here.
+    /// - Only sessions removed from `RemoteStatusStore` (via `Closed` or a
+    ///   `complete: true` snapshot) are pruned.
+    pub fn reconcile_remote_host_sessions(
+        &mut self,
+        device_id: &str,
+        sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+    ) -> (bool, Vec<String>) {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        let dev_lower = device_id.to_lowercase();
+        let machine = Machine::remote(dev_lower.clone());
+        let mut changed = false;
+        let present: HashSet<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+
+        for remote in sessions {
+            let remote_title = remote
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            let updated_ms = (!remote.occurred_at.is_empty())
+                .then(|| crate::clock::date_parse(&remote.occurred_at))
+                .flatten();
+
+            if let Some(existing) = self
+                .cards
+                .iter_mut()
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| {
+                    s.remote_device
+                        .as_deref()
+                        .is_some_and(|d| d.eq_ignore_ascii_case(&dev_lower))
+                        && s.thread_id() == Some(remote.session_id.as_str())
+                })
+            {
+                if existing.remote_folder.as_deref() != Some(remote.folder_id.as_str()) {
+                    existing.remote_folder = Some(remote.folder_id.clone());
+                    changed = true;
+                }
+                if updated_ms.is_some() && existing.updated_at_ms != updated_ms {
+                    existing.updated_at_ms = updated_ms;
+                    changed = true;
+                }
+                if let Some(title) = remote_title
+                    && existing.title != title
+                {
+                    existing.title = title.clone();
+                    if let Some(RetainedItem::Chat {
+                        title: saved_title, ..
+                    }) = &mut existing.saved
+                    {
+                        *saved_title = title;
+                    }
+                    changed = true;
+                }
+                continue;
+            }
+
+            let title = remote_title.unwrap_or_default();
+            let mut session = Session::remote_draft(dev_lower.clone(), remote.folder_id.clone());
+            session.title = title.clone();
+            session.updated_at_ms = updated_ms;
+            session.saved = Some(RetainedItem::Chat {
+                runtime: Runtime::PuppyOne,
+                thread: Some(remote.session_id.clone()),
+                title,
+                runtime_id: Some("remote-host".into()),
+            });
+            self.cards.push(Card::of(machine.clone(), None, session));
+            changed = true;
+        }
+
+        // Remove sleeping remote sessions that the server confirmed closed/absent.
+        let mut removed_ids = Vec::new();
+        for card in &mut self.cards {
+            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(&dev_lower)) {
+                continue;
+            }
+            let before = card.sessions.len();
+            card.sessions.retain(|s| {
+                let keep = match s.thread_id() {
+                    Some(tid) => present.contains(tid),
+                    None => true, // keep brand-new unsent remote draft
+                };
+                if !keep {
+                    removed_ids.push(s.id.clone());
+                }
+                keep
+            });
+            if card.sessions.len() != before {
+                changed = true;
+            }
+        }
+        let before_cards = self.cards.len();
+        self.cards.retain(|c| !c.sessions.is_empty());
+        if self.cards.len() != before_cards {
+            changed = true;
+        }
+        (changed, removed_ids)
+    }
+
+    /// Reconciles local sessions on `This Mac` that were initiated by another
+    /// computer over Channel 1 (`HOST_VIRTUAL_WINDOW_ID`), without stealing focus.
+    pub fn reconcile_local_remote_initiated_sessions(
+        &mut self,
+        sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
+    ) -> bool {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        let mut changed = false;
+        for info in sessions {
+            if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
+                continue;
+            }
+            let updated_ms = (!info.occurred_at.is_empty())
+                .then(|| crate::clock::date_parse(&info.occurred_at))
+                .flatten();
+            if let Some(existing) = self
+                .cards
+                .iter_mut()
+                .filter(|c| c.machine == Machine::Local)
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| s.thread_id() == Some(info.session_id.as_str()))
+            {
+                if !existing.remote_initiated {
+                    existing.remote_initiated = true;
+                    changed = true;
+                }
+                if updated_ms.is_some() && existing.updated_at_ms != updated_ms {
+                    existing.updated_at_ms = updated_ms;
+                    changed = true;
+                }
+                continue;
+            }
+            let mut session = Session::draft(Some(info.workspace_root.clone()));
+            session.remote_initiated = true;
+            session.updated_at_ms = updated_ms;
+            session.saved = Some(RetainedItem::Chat {
+                runtime: Runtime::PuppyOne,
+                thread: Some(info.session_id.clone()),
+                title: String::new(),
+                runtime_id: Some("puppyone-agent".into()),
+            });
+            self.cards.push(Card::of(Machine::Local, None, session));
             changed = true;
         }
         changed
@@ -1099,6 +1298,9 @@ pub(super) mod legacy {
                     id: new_id(),
                     folder: self.folder,
                     cloud_project: None,
+                    remote_device: None,
+                    remote_folder: None,
+                    remote_initiated: false,
                     shared: false,
                     owner_user_id: None,
                     owner_name: None,
@@ -1136,7 +1338,7 @@ fn new_id() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::connections::legacy_runtime_registry::Runtime;
     use crate::app::sessions::arrangement::Arrangement;
@@ -1752,5 +1954,42 @@ mod tests {
         assert_eq!(l.cards[0].sessions[0].id, id1);
         assert_eq!(l.cards[1].sessions[0].thread_id(), Some("dfe2f495"));
         assert!(!l.deduplicate_threads());
+    }
+
+    #[test]
+    fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
+        use crate::ui::components::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+        use crate::workspace::cloud::services::{ProjectAppearance, ProjectAppearanceBanner};
+
+        let mut lib = Library::default();
+        let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
+        let order_ba = lib.resolve_computer_identities(&["proj-beta", "proj-alpha"]);
+        assert_eq!(order_ab["proj-alpha"], order_ba["proj-alpha"]);
+        assert_eq!(order_ab["proj-beta"], order_ba["proj-beta"]);
+
+        let entries = vec![CloudEntry {
+            id: "proj-alpha".into(),
+            name: "Trash Can".into(),
+            appearance: Some(ProjectAppearance {
+                version: 1,
+                shape: Some("macpro13".into()),
+                color: Some(format!("#{:06X}", COMPUTER_COLORS[5])),
+                banner: Some(ProjectAppearanceBanner {
+                    kind: "neutral".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        assert!(lib.sync_cloud_appearances(&entries));
+        // Second sync with identical cloud data is a no-op.
+        assert!(!lib.sync_cloud_appearances(&entries));
+
+        let resolved = lib.resolve_computer_identities(&["proj-alpha"]);
+        let alpha = &resolved["proj-alpha"];
+        assert_eq!(alpha.shape, ComputerShape::MacPro13);
+        assert_eq!(alpha.color, COMPUTER_COLORS[5]);
+        assert_eq!(alpha.banner, Some(ComputerBanner::Neutral));
     }
 }

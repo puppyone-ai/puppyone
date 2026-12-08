@@ -354,8 +354,15 @@ impl Shell {
                 self.receive(window, cx);
             }
             home::HomeEvent::OpenCloud(project) => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project) {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.open_cloud_entry(project.clone(), window, cx);
+            }
+            home::HomeEvent::ShowCreatingMachineStatus => {
+                self.show_creating_cloud_machine_status(window, cx);
             }
             home::HomeEvent::OpenDevice(remote, name) => {
                 self.set_popover(None, cx);
@@ -812,6 +819,19 @@ impl Shell {
                 explorer::SwitchingTarget::Local(root) => {
                     self.workspace_root(cx).as_deref() == Some(root.as_path())
                 }
+                explorer::SwitchingTarget::Remote {
+                    device_id,
+                    folder_id,
+                    ..
+                } => self.files(cx).workspace.as_ref().is_some_and(|ws| {
+                    ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
+                        id.storage.as_str().ends_with(&format!(
+                            "/{}/{}/",
+                            device_id.to_lowercase(),
+                            folder_id.to_lowercase()
+                        ))
+                    })
+                }),
             };
             if !already_active {
                 self.session.project.update(cx, |p, _| {
@@ -823,6 +843,13 @@ impl Shell {
                     }
                     explorer::SwitchingTarget::Local(root) => {
                         self.sync_local_workspace_silently(root, window, cx);
+                    }
+                    explorer::SwitchingTarget::Remote {
+                        device_id,
+                        folder_id,
+                        ..
+                    } => {
+                        self.sync_remote_workspace_silently(device_id, Some(folder_id), window, cx);
                     }
                 }
                 self.sync_dialog_status(cx);
@@ -919,6 +946,106 @@ impl Shell {
             self.receive(window, cx);
         }
     }
+    /// Quietly binds the window's file workspace (Right Context Drawer / Explorer)
+    /// to a remote physical computer's shared folder over Channel 2 (`DeviceFolder`)
+    /// without leaving ADE View or disturbing live Agent tabs.
+    fn sync_remote_workspace_silently(
+        &mut self,
+        device_id: String,
+        folder_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_mode() {
+            return;
+        }
+        let resolved = crate::features::hosts::read(cx)
+            .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
+        let Some((remote, name)) = resolved else {
+            // Ensure catalog refreshes in case the remote folder list was not yet loaded.
+            let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
+            crate::features::hosts::global(cx)
+                .update(cx, |c, cx| c.ensure(enabled, true, true, cx));
+            return;
+        };
+        let resolved_folder = remote.folder.clone();
+        if !self
+            .session
+            .active_context
+            .matches_remote(&device_id, &resolved_folder)
+        {
+            self.session.active_context.browse_workspace(
+                super::super::active_context::WorkspaceTarget::Remote {
+                    device_id: device_id.clone(),
+                    folder_id: resolved_folder.clone(),
+                },
+            );
+        }
+        if self.is_agent_view(cx) {
+            self.explorer.session.update(cx, |e, cx| {
+                e.begin_switch(
+                    explorer::SwitchingTarget::Remote {
+                        device_id: device_id.clone(),
+                        folder_id: resolved_folder.clone(),
+                        label: Some(name.clone()),
+                    },
+                    cx,
+                );
+            });
+            self.sidebar
+                .update(cx, |s, cx| s.begin_context_switch(None, cx));
+        }
+        let already_bound = self.files(cx).workspace.as_ref().is_some_and(|ws| {
+            ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
+                id.storage.as_str().ends_with(&format!(
+                    "/{}/{}/",
+                    device_id.to_lowercase(),
+                    resolved_folder.to_lowercase()
+                ))
+            })
+        });
+        if already_bound {
+            return;
+        }
+        let _ = self
+            .session
+            .project
+            .update(cx, |p, cx| p.open_device(remote, name, cx));
+        self.receive(window, cx);
+    }
+
+    /// Reconciles remote computer session statuses from the Cloud status table
+    /// when the user expands a remote computer in the sidebar. Opens ZERO SSH
+    /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
+    /// Tunnels open strictly on demand when clicking into a specific session.
+    fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
+        if self.file_mode() || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+        {
+            return;
+        }
+        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| {
+            f.reconcile_now(cx);
+        });
+    }
+
+    /// Keeps `HostCatalog` and `HostStatusFeed` (P3/P5 SSE + reconcile) running
+    /// whenever `host_devices_enabled` is on and the user is signed in.
+    fn ensure_host_status_feed(&mut self, cx: &mut Context<Self>) {
+        let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
+        let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
+        let link = crate::features::hosts::host_link(cx);
+        let own_device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
+        let catalog = crate::features::hosts::global(cx);
+        catalog.update(cx, |c, cx| {
+            if !c.is_fixture() && c.this_device != own_device {
+                c.this_device = own_device.clone();
+            }
+            c.ensure(enabled, enabled, false, cx);
+        });
+        crate::features::hosts::host_status_feed(cx)
+            .update(cx, |f, cx| f.ensure(enabled, own_device, cx));
+    }
+
     /// Attaches the zero-latency Chat Control Plane (`Hub`) and refreshes
     /// Cloud session history for `project_id` with ZERO sandbox/compute wake.
     pub(in crate::app) fn sync_cloud_sessions(
@@ -1122,6 +1249,20 @@ impl Shell {
                     ActivationTarget::Cloud(project_id) => {
                         WorkspaceTarget::Cloud(project_id.clone())
                     }
+                    ActivationTarget::Remote {
+                        device_id,
+                        folder_id,
+                    } => {
+                        let resolved_folder = folder_id.clone().or_else(|| {
+                            crate::features::hosts::read(cx)
+                                .and_then(|c| c.remote_folder_for(device_id, None))
+                                .map(|(r, _)| r.folder)
+                        });
+                        WorkspaceTarget::Remote {
+                            device_id: device_id.clone(),
+                            folder_id: resolved_folder.unwrap_or_default(),
+                        }
+                    }
                 };
                 if *is_draft {
                     self.session
@@ -1154,6 +1295,17 @@ impl Shell {
                         self.sync_cloud_workspace_silently(
                             project_id.clone(),
                             *is_draft,
+                            window,
+                            cx,
+                        );
+                    }
+                    ActivationTarget::Remote {
+                        device_id,
+                        folder_id,
+                    } => {
+                        self.sync_remote_workspace_silently(
+                            device_id.clone(),
+                            folder_id.clone(),
                             window,
                             cx,
                         );
@@ -1201,6 +1353,31 @@ impl Shell {
             window,
             cx,
         );
+        self.ensure_host_status_feed(cx);
+        let prefs = self.prefs.store.clone();
+        cx.observe(&prefs, |s, _, cx| s.ensure_host_status_feed(cx))
+            .detach();
+        let host_link = crate::features::hosts::host_link(cx);
+        cx.observe(&host_link, |s, _, cx| s.ensure_host_status_feed(cx))
+            .detach();
+        crate::features::cloud::account::observe(window, cx, |s, _, cx| {
+            s.ensure_host_status_feed(cx);
+        })
+        .detach();
+    }
+
+    /// Brings the live provisioning status sheet for the currently creating
+    /// Cloud Machine to the foreground without switching workspaces.
+    pub(in crate::app) fn show_creating_cloud_machine_status(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_popover(None, cx);
+        self.agent
+            .new_machine
+            .update(cx, |m, cx| m.show_creating_status(window, cx));
+        cx.notify();
     }
 
     /// Opens ADE View's own "New cloud machine" sheet (`ade-new-machine/v1.html`),
@@ -1237,15 +1414,25 @@ impl Shell {
         match event {
             NewCloudMachineEvent::Connect { project_id } => {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                self.agent
-                    .launcher
-                    .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
-                self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+                if self.is_agent_view(cx) {
+                    self.prewarm_cloud_machine(project_id.clone(), cx);
+                } else {
+                    self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
+                }
             }
-            NewCloudMachineEvent::Ready { project_id } => {
+            NewCloudMachineEvent::Ready {
+                project_id,
+                switch_on_ready,
+            } => {
                 self.agent
                     .sidebar
                     .update(cx, |s, cx| s.flash_new_machine(project_id.clone(), cx));
+                if *switch_on_ready {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                    self.sync_cloud_workspace_silently(project_id.clone(), false, window, cx);
+                }
             }
         }
         cx.notify();
@@ -1286,6 +1473,9 @@ impl Shell {
             AgentSidebarEvent::NewCloudMachine => {
                 return self.open_new_cloud_machine(window, cx);
             }
+            AgentSidebarEvent::ShowCreatingMachineStatus => {
+                return self.show_creating_cloud_machine_status(window, cx);
+            }
             AgentSidebarEvent::DeleteCloudMachine { project_id, name } => {
                 return self.confirm_delete_cloud_computer(
                     project_id.clone(),
@@ -1299,13 +1489,16 @@ impl Shell {
                 surface,
                 new_chat,
             } => {
+                if let sessions::Machine::Cloud(project_id) = machine
+                    && self.cloud.read(cx).catalog.read(cx).is_creating(project_id)
+                {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                let local_root = matches!(
-                    machine,
-                    sessions::Machine::Local | sessions::Machine::Remote(_)
-                )
-                .then(|| self.inspect_local_root(cx));
+                let local_root = matches!(machine, sessions::Machine::Local)
+                    .then(|| self.inspect_local_root(cx));
                 if *new_chat {
                     self.agent.sessions.update(cx, |s, cx| {
                         s.new_session_on(machine.clone(), None, window, cx);
@@ -1334,7 +1527,16 @@ impl Shell {
                             InspectComputerSurface::Settings => s.open_computer_settings(cx),
                         });
                     }
-                    sessions::Machine::Local | sessions::Machine::Remote(_) => {
+                    sessions::Machine::Remote(device_id) => {
+                        self.sync_remote_workspace_silently(device_id.clone(), None, window, cx);
+                        self.sidebar.update(cx, |s, cx| match surface {
+                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
+                                s.open_files(cx)
+                            }
+                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                        });
+                    }
+                    sessions::Machine::Local => {
                         let local_root = local_root.unwrap_or_else(|| self.inspect_local_root(cx));
                         if let Some((group, tab)) = blank_tab
                             && (*new_chat || self.agent.launcher.read(cx).is_cloud_target())
@@ -1366,6 +1568,10 @@ impl Shell {
                 project_id,
                 new_chat,
             } => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 let chat_ready = self.is_agent_view(cx)
@@ -1390,6 +1596,10 @@ impl Shell {
             }
             AgentSidebarEvent::SyncCloudSessions(project_id) => {
                 self.sync_cloud_sessions(project_id.clone(), cx);
+                return;
+            }
+            AgentSidebarEvent::SyncRemoteSessions(device_id) => {
+                self.sync_remote_sessions(device_id.clone(), cx);
                 return;
             }
             AgentSidebarEvent::AddToChat(project_id, platform) => {
@@ -1630,6 +1840,10 @@ impl Shell {
                 cx.notify();
             }
             LauncherEvent::OpenCloudProject { project_id } => {
+                if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
+                    self.show_creating_cloud_machine_status(window, cx);
+                    return;
+                }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
@@ -1656,6 +1870,9 @@ impl Shell {
             }
             LauncherEvent::SetupCloudComputer | LauncherEvent::AddCloudFolder => {
                 self.open_new_cloud_machine(window, cx);
+            }
+            LauncherEvent::ShowCreatingMachineStatus => {
+                self.show_creating_cloud_machine_status(window, cx);
             }
             LauncherEvent::OpenSpaceLivery { space_id } => {
                 return self.open_space_livery_settings(space_id.clone(), window, cx);
@@ -2446,6 +2663,11 @@ impl Shell {
         // the PuppyOne compute wallet (throttled at 15 s).
         self.cloud.update(cx, |c, cx| c.probe(cx));
         crate::features::model_connections::refresh_managed(false, cx);
+        if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+            self.ensure_host_status_feed(cx);
+            crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
+            crate::features::hosts::request_status_snapshot(cx);
+        }
         // Focus revalidation complements the bound file's subscription.
         if self.file_mode() {
             self.session.docs.update(cx, |d, _| d.revalidate());
@@ -2611,7 +2833,7 @@ fn resolve_local_agent_file_relative(root: &std::path::Path, candidate: &str) ->
 }
 
 #[cfg(test)]
-mod agent_file_resolution_tests {
+mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
 

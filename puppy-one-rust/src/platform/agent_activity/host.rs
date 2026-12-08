@@ -215,7 +215,7 @@ fn expire_leases(service: Weak<Mutex<Service>>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use crate::platform::agent_activity::{Access, Operation, hook};
     use core::prelude::v1::test;

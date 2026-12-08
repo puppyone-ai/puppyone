@@ -450,7 +450,7 @@ impl EditorState {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[derive(Debug, PartialEq, Eq)]

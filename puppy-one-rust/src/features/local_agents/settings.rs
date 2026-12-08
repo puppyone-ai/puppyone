@@ -539,7 +539,10 @@ impl Render for AgentSettings {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "."]
+mod component_tests {
+    #[path = "settings/tests.rs"]
+    mod discovery_tests;
     use super::*;
     use core::prelude::v1::test;
     use std::sync::{Arc, Mutex};
@@ -752,7 +755,3 @@ mod tests {
         assert!(local(cx).chat_history_discovery);
     }
 }
-
-#[cfg(test)]
-#[path = "settings/tests.rs"]
-mod discovery_tests;

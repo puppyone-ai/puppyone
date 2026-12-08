@@ -60,6 +60,14 @@ impl TranscriptModel {
             });
         let weak_file = weak.clone();
         let weak_url = weak.clone();
+        let weak_scroll = weak.clone();
+        let weak_copy = weak.clone();
+        let row_for_copy = row_id.to_owned();
+        let copied_key = self
+            .copied_part
+            .as_ref()
+            .filter(|(_, copied_row)| copied_row == row_id)
+            .map(|(copied_key, _)| copied_key.clone());
         let actions = markdown::RenderActions {
             workspace_root: self.input.workspace_root.clone(),
             media_source: self.input.media_source.clone(),
@@ -68,6 +76,17 @@ impl TranscriptModel {
             })),
             on_open_url: Some(Rc::new(move |url, _, cx| {
                 let _ = weak_url.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenUrl(url)));
+            })),
+            scroll_latch: Some(self.scroll_latch.clone()),
+            on_horizontal_scroll: Some(Rc::new(move |window, cx| {
+                let _ = weak_scroll.update(cx, |s, cx| s.notify_list(cx));
+                window.refresh();
+            })),
+            copied_key,
+            on_copy: Some(Rc::new(move |copy_key, _, cx| {
+                let _ = weak_copy.update(cx, |s, cx| {
+                    s.mark_part_copied(copy_key, row_for_copy.clone(), cx);
+                });
             })),
         };
         let hover_group = SharedString::from(format!("agent-assistant-msg-group:{id}"));

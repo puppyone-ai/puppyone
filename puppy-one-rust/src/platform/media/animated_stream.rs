@@ -269,7 +269,7 @@ pub fn decode_animated_bounded(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::io::Cursor;
 

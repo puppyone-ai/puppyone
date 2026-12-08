@@ -1,6 +1,8 @@
 //! `local-agent-installation/definitions/opencode.mjs`.
 use super::{executable_name, join};
-use crate::agent::tooling::installation::installation_definition::{CandidateSpec, InstallationDefinition};
+use crate::agent::tooling::installation::installation_definition::{
+    CandidateSpec, InstallationDefinition,
+};
 
 /// `opencodeInstallationDefinition`.
 pub fn opencode_installation_definition() -> InstallationDefinition {

@@ -5,12 +5,6 @@
 //! repository's, with repository-relative paths. Mutations and file reads stay
 //! inside the opened folder: a change elsewhere in the repository is shown but
 //! cannot be staged, discarded or opened from here.
-#[cfg(test)]
-#[path = "git/lifecycle_tests.rs"]
-mod lifecycle_tests;
-#[cfg(test)]
-#[path = "git/push_tests.rs"]
-mod push_tests;
 #[path = "git/sync_config.rs"]
 mod sync_config;
 use sync_config::binding;
@@ -957,7 +951,10 @@ pub fn repository_info(root: &Path, cancel: &AtomicBool) -> Result<RepositoryInf
     Ok(info)
 }
 #[cfg(test)]
-mod tests {
+#[path = "git"]
+mod integration_tests {
+    mod lifecycle_tests;
+    mod push_tests;
     use super::*;
     #[test]
     fn nul_paths_renames_and_counts() {

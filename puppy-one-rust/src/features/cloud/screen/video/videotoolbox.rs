@@ -553,7 +553,7 @@ pub(in crate::features::cloud::screen) fn pixel_buffer_to_pixels(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use objc2_core_video::CVPixelBufferCreate;
 

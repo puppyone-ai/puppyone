@@ -242,7 +242,7 @@ fn is_chip_separator(s: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+mod component_tests {
     use super::super::{RenderActions, WorkspaceMediaSource, render_with_actions};
     use crate::ui::appearance::ActiveAppearance;
     use gpui::{
@@ -306,6 +306,7 @@ mod tests {
                 opened_cb.borrow_mut().push(p);
             })),
             on_open_url: None,
+            ..Default::default()
         };
 
         let (_, cx) = cx.add_window_view(|_, _| Host { markdown, actions });

@@ -1,15 +1,15 @@
 //! The editor element: viewport-virtualised block layout (`TA-13`), bounded
 //! multi-pass scroll-anchor convergence (`TA-15`), panic-isolated widget
 //! rendering (`TA-33`), and binary-searched visible-range painting (`TA-13`).
-use super::{
-    BlockGeometry, DocLayout, Leaf, ScrollAnchor,
-    render::{LeafEntry, RenderCx},
-};
 use super::super::{
     decoration::Block,
     editor::EditorView,
     style::LineStyle,
     widget::{BlockLayout, WidgetCx, WidgetState, render_block_widget_safely},
+};
+use super::{
+    BlockGeometry, DocLayout, Leaf, ScrollAnchor,
+    render::{LeafEntry, RenderCx},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::text::editor_host::collect_leaf_geometry;
@@ -177,6 +177,7 @@ impl EditorElement {
             widget_states,
             kit,
             scroll,
+            scroll_latch,
             selection,
             read_only,
         ) = self.view.update(cx, |v, cx| {
@@ -191,6 +192,7 @@ impl EditorElement {
                 v.caches.widget_states.clone(),
                 v.kit_context(cx),
                 v.scroll_y,
+                v.scroll_latch.clone(),
                 (s.from(), s.to()),
                 v.read_only,
             )
@@ -213,6 +215,7 @@ impl EditorElement {
             widget_states: &widget_states,
             kit: &kit,
             view: self.view.downgrade(),
+            scroll_latch,
             scale: window.scale_factor(),
             keys: Default::default(),
             text_end: (1, 0.),

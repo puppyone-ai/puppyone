@@ -102,6 +102,7 @@ windows = { version = "=0.61.3", features = [
 [features]
 test-support = ["po-contracts/test-support"]
 dev-capture = []
+native-probes = ["dev-capture"]
 
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }

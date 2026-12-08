@@ -17,12 +17,15 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 
 /// Renders a borderless mini-terminal surface indented beneath a command step.
+#[allow(clippy::too_many_arguments)]
 pub fn command_card(
     id: &str,
     detail: &CommandTerminalDetail,
     show_all: bool,
     on_toggle_lines: ToggleLines,
     selection: Option<(DocumentSelection, usize, Rgba)>,
+    copied_key: Option<&str>,
+    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
     a: &AgentTheme,
 ) -> AnyElement {
     let a = *a;
@@ -33,7 +36,14 @@ pub fn command_card(
     let mut card = tool_detail_surface(&a);
 
     if !detail.command.is_empty() {
-        card = card.child(command_header(id, &detail.command, selection.clone(), &a));
+        card = card.child(command_header(
+            id,
+            &detail.command,
+            selection.clone(),
+            copied_key,
+            on_copy,
+            &a,
+        ));
     }
 
     if !detail.output.is_empty() {
@@ -89,6 +99,8 @@ fn command_header(
     id: &str,
     command: &str,
     selection: Option<(DocumentSelection, usize, Rgba)>,
+    copied_key: Option<&str>,
+    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
     a: &AgentTheme,
 ) -> Div {
     let font = detail_mono_font();
@@ -131,16 +143,20 @@ fn command_header(
                 .child("$"),
         )
         .child(div().flex_1().min_w_0().child(cmd_el))
-        .child(
+        .child({
+            let btn_id = format!("{id}-term-copy");
+            let copied = copied_key == Some(btn_id.as_str());
             detail_copy_button(
-                format!("{id}-term-copy"),
+                btn_id,
                 command.to_string(),
                 "agent.toolStep.copyCommand",
+                copied,
+                on_copy,
                 a,
             )
             .mt(px(-2.))
-            .mr(px(-4.)),
-        )
+            .mr(px(-4.))
+        })
 }
 
 fn command_footer(

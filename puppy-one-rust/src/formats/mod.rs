@@ -513,7 +513,7 @@ pub fn explicit_response_mime(name: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 

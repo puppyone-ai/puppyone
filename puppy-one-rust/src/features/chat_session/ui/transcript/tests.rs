@@ -1,6 +1,9 @@
 //! TS history-status acceptance through the real virtualized transcript.
+#[path = "tests/scroll_compositing.rs"]
 mod scroll_compositing;
+#[path = "tests/selection.rs"]
 mod selection;
+#[path = "tests/streaming.rs"]
 mod streaming;
 
 use super::*;
@@ -592,14 +595,16 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
     }
 }
 
-/// `desktop-agent.tool-group`: `renders one line per step and opens one
-/// inline detail at a time`; `shows a long exploration run as one Explored
-/// line that opens into its steps`.
+/// `desktop-agent.tool-group`: `renders one line per step`; `shows a long
+/// exploration run as one Explored line that opens into its steps`. Since
+/// 07d023a20 (animated disclosures) each step opens and closes on its own
+/// instead of the TS rule of one inline detail at a time.
 #[gpui::test]
-fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut TestAppContext) {
+fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
@@ -654,11 +659,13 @@ fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut Te
     assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
     open(cx, &ids[1]);
     assert!(
-        !shown(cx, &ids[0]) && shown(cx, &ids[1]),
-        "one detail at a time"
+        shown(cx, &ids[0]) && shown(cx, &ids[1]),
+        "each step opens on its own"
     );
     open(cx, &ids[1]);
-    assert!(!shown(cx, &ids[1]));
+    assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
+    open(cx, &ids[0]);
+    assert!(!shown(cx, &ids[0]));
     // Four more settled reads: the run folds into one Explored line.
     for index in 0..4 {
         tool(
@@ -773,6 +780,135 @@ fn a_fence_names_its_language_and_copies_its_source(cx: &mut TestAppContext) {
     assert_eq!(
         cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
         Some("项目备注")
+    );
+}
+
+/// Hovering a Chat code block reveals Copy immediately, clicking Copy with a
+/// realistic two-phase press never starts text selection, shows transient
+/// `Copied` confirmation even after leaving the block, and resets cleanly
+/// after 1.6s with zero layout shift.
+#[gpui::test]
+fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_selecting(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    let source = "fn greet(name: &str) -> String {\n    format!(\"hello {name}\")\n}";
+    show(&view, answers([format!("```rust\n{source}\n```")]), cx);
+    draw(cx);
+
+    let copy_snapshot = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|s| {
+                    s.path()
+                        .last()
+                        .is_some_and(|id| format!("{id:?}").contains(":copy"))
+                })
+                .expect("code block copy button snapshot")
+        })
+    };
+
+    let code_bounds = cx
+        .debug_bounds("agent-code-scroll")
+        .expect("code block scroll bounds");
+    let copy_bounds = cx
+        .debug_bounds("agent-code-copy")
+        .expect("code block copy button bounds");
+    assert!(cx.debug_bounds("agent-code-language:rust").is_some());
+    assert!(cx.debug_bounds("agent-code-copied").is_none());
+
+    // 1. At rest (cursor outside code block), Copy button is invisible.
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        !copy_snapshot(cx).visible(),
+        "copy button should be hidden before hovering the code block"
+    );
+
+    // 2. Moving cursor anywhere inside the code block body reveals Copy.
+    let body_point = point(
+        code_bounds.left() + px(24.),
+        code_bounds.bottom() - px(12.),
+    );
+    cx.simulate_mouse_move(body_point, None, Modifiers::none());
+    draw(cx);
+    let hovered_body = copy_snapshot(cx);
+    assert!(
+        hovered_body.visible(),
+        "hovering anywhere in the code block must reveal the Copy button"
+    );
+    assert_eq!(hovered_body.label(), Some("Copy"));
+
+    // 3. Moving cursor directly onto the Copy button keeps it visible.
+    cx.simulate_mouse_move(copy_bounds.center(), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        copy_snapshot(cx).visible(),
+        "hovering the Copy button itself must keep group_hover active"
+    );
+
+    // 4. Realistic two-phase human click (MouseDown -> frame -> tiny tremor -> MouseUp):
+    //    copies exact source, never begins DocumentSelection, and enters Copied state.
+    cx.simulate_mouse_down(copy_bounds.center(), MouseButton::Left, Modifiers::none());
+    draw(cx);
+    cx.simulate_mouse_move(
+        point(copy_bounds.center().x + px(1.), copy_bounds.center().y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(copy_bounds.center().x + px(1.), copy_bounds.center().y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    draw(cx);
+
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some(source),
+        "clicking Copy must write the exact code block source to clipboard"
+    );
+    assert!(
+        !view.read_with(cx, |v, cx| v.selection.has_selection(cx)),
+        "clicking Copy must stop MouseDown propagation and never start text selection"
+    );
+    assert!(
+        cx.debug_bounds("agent-code-copied").is_some(),
+        "clicking Copy must immediately render the Copied checkmark confirmation"
+    );
+    assert_eq!(copy_snapshot(cx).label(), Some("Copied"));
+
+    // 5. Moving cursor out of the code block keeps `Copied` visible during the 1.6s hold.
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+    draw(cx);
+    assert!(
+        copy_snapshot(cx).visible() && cx.debug_bounds("agent-code-copied").is_some(),
+        "Copied feedback must remain visible even after pointer leaves the code block"
+    );
+
+    // Zero layout shift across hover and Copied states.
+    assert_eq!(
+        cx.debug_bounds("agent-code-scroll").unwrap().size,
+        code_bounds.size,
+        "hovering or copying must not shift code block dimensions"
+    );
+
+    // 6. After 1.6s, Copied resets automatically and hides while cursor is outside.
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(1_650));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-code-copied").is_none(),
+        "Copied confirmation must auto-reset after 1.6s"
+    );
+    assert!(
+        !copy_snapshot(cx).visible(),
+        "Copy button must hide again once Copied resets and cursor is outside"
     );
 }
 
