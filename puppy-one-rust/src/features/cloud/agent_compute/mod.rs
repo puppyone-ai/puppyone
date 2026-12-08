@@ -2,15 +2,20 @@
 //! - [`store`]: global store, lazy wake/discovery/install, and turn streaming
 //! - [`login`]: browser PKCE and device-code OAuth login + logout
 //! - [`loopback_relay`]: local `127.0.0.1` OAuth callback listener & device poller
-//! - [`setup_card`]: two-step install/login preparation card above the composer
-//! - [`picker_rows`]: Cloud model picker rows, trigger summaries, and menu notices
+//! - [`readiness`]: where one CLI stands on one computer (shared by menu and row)
+//! - [`setup_flow`]: one sign-in request that wakes, installs, then signs in
+//! - [`status_row`]: the one status line under the composer
+//! - [`picker_rows`]: Cloud model picker rows, trigger summaries, and the
+//!   first-use sign-in card
 //! - [`errors`]: localized plain-language error copy and diagnostics logging
 
 pub mod errors;
 pub mod login;
 pub mod loopback_relay;
 pub mod picker_rows;
-pub mod setup_card;
+pub mod readiness;
+mod setup_flow;
+pub mod status_row;
 pub mod store;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -27,9 +32,14 @@ pub use picker_rows::{
     cloud_active_installation, cloud_pinned_byo_session_menu, cloud_pinned_byo_trigger_summary,
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
-pub use setup_card::{
-    CloudSetupCardModel, SetupAuthStep, SetupInstallStep, cloud_setup_card_model,
-    is_cloud_setup_blocking_input, render_cloud_setup_card,
+#[allow(unused_imports)]
+pub use readiness::{
+    CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness, preferred_auth_method,
+};
+#[allow(unused_imports)]
+pub use status_row::{
+    CloudStatusRow, StatusAction, StatusTone, cloud_computer_name, cloud_status_row_model,
+    render_cloud_status_row,
 };
 #[allow(unused_imports)]
 pub use store::{
@@ -44,17 +54,17 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use std::path::PathBuf;
 
-/// Tier-1 CLIs pre-installed in the Personal Agent VM sandbox image.
+/// The CLIs a member can bring to a Cloud Computer. Each one is downloaded
+/// into the member's own VM the first time it is chosen there.
 pub const DEFAULT_CLOUD_BYO_AGENTS: &[CliAgentId] =
-    &[CliAgentId::Codex, CliAgentId::Claude, CliAgentId::Opencode];
+    &[CliAgentId::Codex, CliAgentId::Claude, CliAgentId::Copilot];
 
 /// Installation id for a Personal BYO CLI inside the Cloud Computer model picker.
 pub const fn cloud_byo_installation_id(cli: CliAgentId) -> &'static str {
     match cli {
         CliAgentId::Codex => "cloud-byo-codex",
         CliAgentId::Claude => "cloud-byo-claude",
-        CliAgentId::Opencode => "cloud-byo-opencode",
-        CliAgentId::Pi => "cloud-byo-pi",
+        CliAgentId::Copilot => "cloud-byo-copilot",
     }
 }
 
@@ -64,8 +74,7 @@ pub fn cloud_byo_agent_from_installation_id(id: &str) -> Option<CliAgentId> {
     match id {
         "cloud-byo-codex" | "codex" => Some(CliAgentId::Codex),
         "cloud-byo-claude" | "claude" => Some(CliAgentId::Claude),
-        "cloud-byo-opencode" | "opencode" => Some(CliAgentId::Opencode),
-        "cloud-byo-pi" | "pi" => Some(CliAgentId::Pi),
+        "cloud-byo-copilot" | "copilot" | "github-copilot" => Some(CliAgentId::Copilot),
         _ => None,
     }
 }
@@ -75,8 +84,7 @@ pub const fn cli_label(cli: CliAgentId) -> &'static str {
     match cli {
         CliAgentId::Codex => "Codex",
         CliAgentId::Claude => "Claude Code",
-        CliAgentId::Opencode => "OpenCode",
-        CliAgentId::Pi => "Pi",
+        CliAgentId::Copilot => "GitHub Copilot",
     }
 }
 
@@ -85,8 +93,7 @@ pub const fn cli_icon_key(cli: CliAgentId) -> &'static str {
     match cli {
         CliAgentId::Codex => "codex",
         CliAgentId::Claude => "claude",
-        CliAgentId::Opencode => "opencode",
-        CliAgentId::Pi => "pi",
+        CliAgentId::Copilot => "github-copilot",
     }
 }
 
@@ -95,8 +102,7 @@ pub const fn cli_runtime(cli: CliAgentId) -> Runtime {
     match cli {
         CliAgentId::Codex => Runtime::Codex,
         CliAgentId::Claude => Runtime::Claude,
-        CliAgentId::Opencode => Runtime::OpenCode,
-        CliAgentId::Pi => Runtime::Pi,
+        CliAgentId::Copilot => Runtime::Copilot,
     }
 }
 

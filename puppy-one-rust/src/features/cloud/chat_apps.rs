@@ -3,18 +3,28 @@
 //! `document/puppy-one-rust/cloud/projects/chat-apps.md`). It shares the
 //! Agents' scope: another Project, account, sign-in or host starts over.
 //!
-//! Adding is one rule for three apps: put it in the chat over there, the
+//! Telegram and WeCom add the same way: put it in the chat over there, the
 //! chat knocks, and a manager lets it in here. Each wait lasts ten minutes
-//! and is asked about every three seconds while it is on.
+//! and is asked about every three seconds while it is on. Slack is picked
+//! here instead: once the workspace is in, a channel is chosen from its list
+//! and the Agent is in it at once (an older Cloud without the list keeps the
+//! invite line and the knock).
 use crate::{
     features::cloud::account,
     workspace::cloud::{
-        chat_apps::{Change, Chat, Chats, Client, Connection, Link, Platform, Started, WhoCanAsk},
+        chat_apps::{
+            Change, Chat, ChatSessions, Chats, Client, Connection, Link, Platform, RunOrigin,
+            SessionLink, SlackChannels, Started, WhoCanAsk,
+        },
         services::{self, Error},
     },
 };
 use gpui::*;
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 const REFRESH: Duration = Duration::from_secs(10);
 /// While a chat may knock, or the dialog is open, it appears about at once.
@@ -34,6 +44,8 @@ pub enum Stage {
     Connecting,
     /// The link or code is out; the chat may knock.
     Waiting,
+    /// Slack: the workspace is in; a channel is picked from its list.
+    Pick,
     Knocked(Chat),
     In(Chat),
     /// Ten minutes passed without a chat.
@@ -50,6 +62,31 @@ pub enum FlowError {
     WeComTaken,
     SlackNotAdded,
     NotManager,
+    /// Slack: the app is not in this private channel (`/invite` it there).
+    ChannelPrivate,
+    /// Slack: another project has this channel.
+    ChannelTaken,
+    ChannelArchived,
+    /// Slack: the workspace has to grant more (reconnect it).
+    SlackReconnect,
+    /// Slack asked to slow down.
+    SlackBusy,
+}
+impl FlowError {
+    /// What a refusal to read or pick a channel says.
+    fn of_pick(error: &Error) -> Self {
+        match (error.code(), error.status_code()) {
+            (Some("chat_app_channel_private"), _) => Self::ChannelPrivate,
+            (Some("chat_app_channel_taken"), _) => Self::ChannelTaken,
+            (Some("chat_app_channel_archived" | "chat_app_channel_not_found"), _) => {
+                Self::ChannelArchived
+            }
+            (Some("chat_app_reconnect_needed"), _) => Self::SlackReconnect,
+            (Some("chat_app_rate_limited"), _) | (_, Some(429)) => Self::SlackBusy,
+            (_, Some(403)) => Self::NotManager,
+            _ => Self::Failed,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +104,16 @@ pub struct AddFlow {
     pub error: Option<FlowError>,
     /// The chat a manager just turned away.
     pub turned_away: Option<String>,
+    /// Chat id being reconnected (e.g. refreshing Slack OAuth scopes from chat settings).
+    pub reconnecting_chat: Option<String>,
+    /// Slack: the workspace's channels, once read.
+    pub channels: Option<SlackChannels>,
+    /// Slack: the channel picked (its id).
+    pub channel: Option<String>,
+    /// Slack: who may ask in the channel picked.
+    pub who: WhoCanAsk,
+    /// Slack: this Cloud has no channel list; the invite line and the knock.
+    pub legacy: bool,
     deadline_ms: i64,
 }
 impl AddFlow {
@@ -81,6 +128,11 @@ impl AddFlow {
             busy: false,
             error: None,
             turned_away: None,
+            reconnecting_chat: None,
+            channels: None,
+            channel: None,
+            who: WhoCanAsk::Members,
+            legacy: false,
             deadline_ms: 0,
         }
     }
@@ -116,7 +168,13 @@ pub struct CloudChats {
     pub chats: Vec<Chat>,
     pub connections: Vec<Connection>,
     pub platforms: Vec<Platform>,
-    pub mentions: std::collections::HashMap<Platform, String>,
+    pub mentions: HashMap<Platform, String>,
+    /// What a workspace must have granted (Slack); empty from an older Cloud.
+    pub required_scopes: HashMap<Platform, Vec<String>>,
+    /// Cloud Agent sessions that came from a chat thread (`session_id -> link`).
+    pub session_links: HashMap<String, SessionLink>,
+    /// Runs submitted from a chat app (`run_id -> origin`).
+    pub run_origins: HashMap<String, RunOrigin>,
     pub can_manage: bool,
     pub known: bool,
     latest: u64,
@@ -143,6 +201,9 @@ impl CloudChats {
             connections: vec![],
             platforms: vec![],
             mentions: Default::default(),
+            required_scopes: Default::default(),
+            session_links: HashMap::new(),
+            run_origins: HashMap::new(),
             can_manage: false,
             known: false,
             latest: 0,
@@ -330,14 +391,19 @@ impl CloudChats {
             .map(|s| s.link.id.clone());
         let task = cx.background_spawn(async move {
             let chats = client.chats(&project);
+            let sessions = if chats.is_ok() {
+                client.sessions(&project).ok()
+            } else {
+                None
+            };
             let link = link.map(|id| client.link(&project, &id));
-            (chats, link)
+            (chats, sessions, link)
         });
         cx.spawn(async move |this, cx| {
-            let (chats, link) = task.await;
+            let (chats, sessions, link) = task.await;
             let _ = this.update(cx, |s, cx| {
                 if request == s.latest {
-                    s.receive(chats, link, cx);
+                    s.receive(chats, sessions, link, cx);
                 }
             });
         })
@@ -346,6 +412,7 @@ impl CloudChats {
     fn receive(
         &mut self,
         chats: services::Result<Chats>,
+        sessions: Option<ChatSessions>,
         link: Option<services::Result<Link>>,
         cx: &mut Context<Self>,
     ) {
@@ -354,9 +421,18 @@ impl CloudChats {
                 self.can_manage = chats.can_manage;
                 self.platforms = chats.platforms;
                 self.mentions = chats.mentions;
+                self.required_scopes = chats.required_scopes;
                 self.connections = chats.connections;
+                if let Some(project) = self.scope.as_ref().map(|s| s.project.clone()) {
+                    let platforms = self.platforms.clone();
+                    global_sessions(cx)
+                        .update(cx, |idx, cx| idx.set_platforms(&project, platforms, cx));
+                }
                 self.chats = chats.conversations;
                 self.known = true;
+                if let Some(data) = sessions {
+                    self.apply_sessions(data, cx);
+                }
                 let ids: HashSet<&str> = self.chats.iter().map(|c| c.id.as_str()).collect();
                 self.pending
                     .retain(|id| !id.starts_with("decide:") || ids.contains(&id[7..]));
@@ -381,6 +457,8 @@ impl CloudChats {
                 self.chats.clear();
                 self.connections.clear();
                 self.platforms.clear();
+                self.session_links.clear();
+                self.run_origins.clear();
                 self.can_manage = false;
                 self.known = true;
                 self.poll = None;
@@ -394,16 +472,18 @@ impl CloudChats {
         self.slack_start_when_ready(cx);
         cx.notify();
     }
-    /// Slack already in this workspace: the invite line is the first thing to
-    /// see, so the wait starts on its own (a failed start leaves the button).
+    /// Slack already in a workspace: its channels are the first thing to
+    /// see (an older Cloud: the invite line), so they are read on their own
+    /// (a failure leaves the button).
     fn slack_start_when_ready(&mut self, cx: &mut Context<Self>) {
-        let ready = self.slack_ready().is_some();
+        let ready = self.slack_workspace().is_some();
         let fresh = self.flow.as_ref().is_some_and(|f| {
             f.platform == Platform::Slack
                 && f.stage == Stage::Add
                 && f.started.is_none()
                 && f.error.is_none()
                 && !f.busy
+                && f.reconnecting_chat.is_none()
         });
         if ready && fresh {
             self.slack_add(cx);
@@ -422,10 +502,45 @@ impl CloudChats {
                 }
             }
             ("done", Stage::Installing) => {
-                // Slack is in this workspace now: wait in it for the channel.
+                // Allowed in the browser: PuppyOne comes back to the front on
+                // the next step, so nobody has to find their way back.
+                cx.activate(true);
+                if let Some(chat_id) = flow.reconnecting_chat.take() {
+                    if let Some(conn) = link.connection {
+                        let conn_id = conn.id.clone();
+                        let scopes = conn.granted_scopes.clone();
+                        if let Some(existing) =
+                            self.connections.iter_mut().find(|c| c.id == conn_id)
+                        {
+                            *existing = conn;
+                        } else {
+                            self.connections.push(conn);
+                        }
+                        for chat in &mut self.chats {
+                            if chat.connection_id.as_deref() == Some(conn_id.as_str())
+                                || chat.id == chat_id
+                            {
+                                chat.granted_scopes = scopes.clone();
+                            }
+                        }
+                    }
+                    self.flow = None;
+                    self.managing = Some(chat_id);
+                    self.end_wait(cx);
+                    self.refresh(cx);
+                    return;
+                }
+                // Slack is in this workspace now: pick a channel from it.
+                if let Some(conn) = &link.connection {
+                    match self.connections.iter_mut().find(|c| c.id == conn.id) {
+                        Some(slot) => *slot = conn.clone(),
+                        None => self.connections.push(conn.clone()),
+                    }
+                }
                 flow.connection = link.connection;
-                let connection = flow.connection.as_ref().map(|c| c.id.clone());
-                self.begin(connection, cx);
+                flow.started = None;
+                self.end_wait(cx);
+                self.pick(cx);
             }
             ("expired", Stage::Waiting | Stage::Installing) => {
                 if flow.stage == Stage::Installing {
@@ -493,6 +608,21 @@ impl CloudChats {
             .iter()
             .find(|c| c.platform == Platform::Slack && c.status == "active" && c.linked_me)
     }
+    /// The Slack workspace channels are picked from: the one this person
+    /// installed, else any this space has.
+    pub fn slack_workspace(&self) -> Option<&Connection> {
+        self.slack_ready().or_else(|| {
+            self.connections
+                .iter()
+                .find(|c| c.platform == Platform::Slack && c.status == "active")
+        })
+    }
+    /// Every Slack workspace this space has, to switch between.
+    pub fn slack_workspaces(&self) -> impl Iterator<Item = &Connection> {
+        self.connections
+            .iter()
+            .filter(|c| c.platform == Platform::Slack && c.status == "active")
+    }
     /// How people call it in `platform` (Telegram: the bot's username).
     pub fn mention(&self, platform: Platform) -> &str {
         self.mentions
@@ -504,6 +634,29 @@ impl CloudChats {
         self.connections
             .iter()
             .find(|c| c.platform == Platform::Wecom && c.status == "active")
+    }
+    /// The scopes a Slack workspace must have granted: what the Cloud says,
+    /// or (an older Cloud) only `files:read`.
+    fn slack_required(&self) -> Vec<&str> {
+        match self.required_scopes.get(&Platform::Slack) {
+            Some(scopes) if !scopes.is_empty() => scopes.iter().map(String::as_str).collect(),
+            _ => vec!["files:read"],
+        }
+    }
+    /// True when an active Slack chat's workspace lacks any scope it needs.
+    pub fn needs_slack_reconnect(&self, chat: &Chat) -> bool {
+        if chat.platform != Platform::Slack || chat.stopped_reason.is_some() {
+            return false;
+        }
+        let required = self.slack_required();
+        if let Some(conn) = chat
+            .connection_id
+            .as_deref()
+            .and_then(|cid| self.connections.iter().find(|c| c.id == cid))
+        {
+            return required.iter().any(|scope| !conn.has_scope(scope));
+        }
+        required.iter().any(|scope| !chat.has_scope(scope))
     }
 
     // --- adding -----------------------------------------------------------
@@ -532,6 +685,18 @@ impl CloudChats {
         self.end_wait(cx);
         self.slack_start_when_ready(cx);
         cx.notify();
+    }
+    /// Starts a fresh Slack OAuth install flow (without an existing connection_id)
+    /// so an already-connected workspace refreshes its bot token with updated file scopes,
+    /// then returns to `chat_id`'s management view once OAuth completes.
+    pub fn reinstall_slack(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.managing = None;
+        self.confirming_remove = false;
+        self.end_wait(cx);
+        let mut flow = AddFlow::new(Platform::Slack);
+        flow.reconnecting_chat = Some(chat_id.to_owned());
+        self.flow = Some(flow);
+        self.begin(None, cx);
     }
     /// Starts (or restarts) the wait: a new link or code, ten minutes.
     fn begin(&mut self, connection: Option<String>, cx: &mut Context<Self>) {
@@ -641,13 +806,173 @@ impl CloudChats {
         }
         self.begin(None, cx);
     }
-    /// Slack: install in a workspace, or wait in the one already in.
+    /// Slack: install in a workspace, or pick a channel in the one already in
+    /// (an older Cloud: wait in it for the invite).
     pub fn slack_add(&mut self, cx: &mut Context<Self>) {
-        let ready = self.slack_ready().map(|c| (c.id.clone(), c.clone()));
-        if let Some(flow) = &mut self.flow {
-            flow.connection = ready.as_ref().map(|(_, c)| c.clone());
+        let ready = self.slack_workspace().cloned();
+        let Some(flow) = &mut self.flow else {
+            return;
+        };
+        match ready {
+            Some(connection) if !flow.legacy => {
+                flow.connection = Some(connection);
+                self.pick(cx);
+            }
+            Some(connection) => {
+                let id = connection.id.clone();
+                flow.connection = Some(connection);
+                self.begin(Some(id), cx);
+            }
+            None => self.begin(None, cx),
         }
-        self.begin(ready.map(|(id, _)| id), cx);
+    }
+    /// Slack: install in another workspace (or the same one again, for the
+    /// scopes it lacks); its channels follow.
+    pub fn slack_install(&mut self, cx: &mut Context<Self>) {
+        let Some(flow) = self.flow.as_mut().filter(|f| f.platform == Platform::Slack) else {
+            return;
+        };
+        flow.stage = Stage::Add;
+        flow.channels = None;
+        flow.channel = None;
+        self.begin(None, cx);
+    }
+    /// Slack: the channels of another workspace this space has.
+    pub fn slack_switch(&mut self, connection: &str, cx: &mut Context<Self>) {
+        let found = self
+            .slack_workspaces()
+            .find(|c| c.id == connection)
+            .cloned();
+        if let (Some(flow), Some(found)) = (&mut self.flow, found) {
+            flow.connection = Some(found);
+            flow.channel = None;
+            self.pick(cx);
+        }
+    }
+    /// Slack: reads the workspace's channels (again, after an `/invite`).
+    pub fn pick(&mut self, cx: &mut Context<Self>) {
+        let (Some(scope), Some(flow)) = (&self.scope, &mut self.flow) else {
+            return;
+        };
+        let Some(connection) = flow.connection.as_ref().map(|c| c.id.clone()) else {
+            return;
+        };
+        flow.stage = Stage::Pick;
+        flow.busy = true;
+        flow.error = None;
+        let (client, project) = (scope.client.clone(), scope.project.clone());
+        let asked = connection.clone();
+        let task = cx.background_spawn(async move { client.channels(&project, &asked) });
+        cx.spawn(async move |this, cx| {
+            let listed = task.await;
+            let _ = this.update(cx, |s, cx| s.listed(&connection, listed, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+    fn listed(
+        &mut self,
+        connection: &str,
+        listed: services::Result<SlackChannels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(flow) = self.flow.as_mut().filter(|f| {
+            f.stage == Stage::Pick && f.connection.as_ref().is_some_and(|c| c.id == connection)
+        }) else {
+            return;
+        };
+        flow.busy = false;
+        match listed {
+            Ok(listed) => {
+                if flow
+                    .channel
+                    .as_ref()
+                    .is_some_and(|id| !listed.channels.iter().any(|c| &c.id == id))
+                {
+                    flow.channel = None;
+                }
+                flow.channels = Some(listed);
+            }
+            // A Cloud from before the channel list: the invite line instead.
+            Err(Error::Status(404 | 405)) => {
+                flow.legacy = true;
+                flow.stage = Stage::Add;
+                self.begin(Some(connection.to_owned()), cx);
+            }
+            Err(error) => flow.error = Some(FlowError::of_pick(&error)),
+        }
+        cx.notify();
+    }
+    pub fn select_channel(&mut self, channel: &str, cx: &mut Context<Self>) {
+        if let Some(flow) = &mut self.flow {
+            flow.channel = Some(channel.to_owned());
+            flow.error = None;
+        }
+        cx.notify();
+    }
+    pub fn pick_who(&mut self, who: WhoCanAsk, cx: &mut Context<Self>) {
+        if let Some(flow) = &mut self.flow {
+            flow.who = who;
+        }
+        cx.notify();
+    }
+    /// Slack: the Agent joins the channel picked and is in it at once, and
+    /// speaks this window's language there.
+    pub fn bind(&mut self, cx: &mut Context<Self>) {
+        let (Some(scope), Some(flow)) = (&self.scope, &mut self.flow) else {
+            return;
+        };
+        let (Some(connection), Some(channel)) = (
+            flow.connection.as_ref().map(|c| c.id.clone()),
+            flow.channel.clone(),
+        ) else {
+            return;
+        };
+        if flow.busy || flow.stage != Stage::Pick {
+            return;
+        }
+        flow.busy = true;
+        flow.error = None;
+        let who = flow.who;
+        let locale = crate::localization::current_code();
+        let (client, project) = (scope.client.clone(), scope.project.clone());
+        let task = cx.background_spawn(async move {
+            client.bind(&project, &connection, &channel, who, &locale)
+        });
+        cx.spawn(async move |this, cx| {
+            let bound = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let Some(flow) = s.flow.as_mut().filter(|f| f.stage == Stage::Pick) else {
+                    return;
+                };
+                flow.busy = false;
+                match bound {
+                    Ok(chat) => {
+                        flow.stage = Stage::In(chat.clone());
+                        s.upsert(chat);
+                        s.refresh(cx);
+                    }
+                    Err(error) => {
+                        let error = FlowError::of_pick(&error);
+                        // Taken meanwhile: the list says so from now on.
+                        if error == FlowError::ChannelTaken
+                            && let (Some(list), Some(id)) = (&mut flow.channels, &flow.channel)
+                            && let Some(row) = list.channels.iter_mut().find(|c| &c.id == id)
+                        {
+                            row.bound = Some(crate::workspace::cloud::chat_apps::Bound {
+                                here: false,
+                                state: Some("active".into()),
+                                conversation_id: None,
+                            });
+                        }
+                        flow.error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
     /// WeCom: the bot's ID and secret, then the six-digit code once it connects.
     pub fn wecom_connect(&mut self, bot_id: String, secret: String, cx: &mut Context<Self>) {
@@ -717,6 +1042,7 @@ impl CloudChats {
         if let Some(flow) = &self.flow {
             self.flow = Some(AddFlow::new(flow.platform));
         }
+        self.slack_start_when_ready(cx);
         cx.notify();
     }
 
@@ -880,6 +1206,71 @@ impl CloudChats {
         .detach();
         cx.notify();
     }
+    fn apply_sessions(&mut self, data: ChatSessions, cx: &mut Context<Self>) {
+        self.session_links = data
+            .sessions
+            .iter()
+            .cloned()
+            .map(|s| (s.session_id.clone(), s))
+            .collect();
+        self.run_origins = data
+            .runs
+            .iter()
+            .cloned()
+            .map(|r| (r.run_id.clone(), r))
+            .collect();
+        if let Some(project) = self.scope.as_ref().map(|s| s.project.clone()) {
+            let index = global_sessions(cx);
+            index.update(cx, |idx, cx| idx.store_project(&project, data, cx));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn session_link(&self, session_id: &str) -> Option<&SessionLink> {
+        self.session_links.get(session_id)
+    }
+
+    #[allow(dead_code)]
+    pub fn run_origin(&self, run_id: &str) -> Option<&RunOrigin> {
+        self.run_origins.get(run_id)
+    }
+
+    #[allow(dead_code)]
+    pub fn set_session_sync(&mut self, session_id: &str, synced: bool, cx: &mut Context<Self>) {
+        let Some(scope) = &self.scope else {
+            return;
+        };
+        let (client, project) = (scope.client.clone(), scope.project.clone());
+        let sid = session_id.to_owned();
+        let previous = self.session_links.get(&sid).map(|s| s.synced);
+        if let Some(link) = self.session_links.get_mut(&sid) {
+            link.synced = synced;
+            cx.notify();
+        }
+        let sid_req = sid.clone();
+        let proj_req = project.clone();
+        let task = cx.background_spawn(async move { client.set_sync(&proj_req, &sid_req, synced) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                match result {
+                    Ok(updated) => {
+                        s.session_links.insert(sid.clone(), updated.clone());
+                        global_sessions(cx)
+                            .update(cx, |idx, cx| idx.upsert_session(&project, updated, cx));
+                    }
+                    Err(_) => {
+                        if let (Some(prev), Some(link)) = (previous, s.session_links.get_mut(&sid))
+                        {
+                            link.synced = prev;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 impl Default for CloudChats {
@@ -888,26 +1279,301 @@ impl Default for CloudChats {
     }
 }
 
+/// Account-scoped multi-project index of chat-origin Cloud sessions and IM run
+/// attributions so ADE's sidebar (which shows all Cloud Computers at once) and
+/// active Cloud conversations can read platform badges and toggle thread sync
+/// without switching IDE's single `WindowCloud` hosted project.
+#[derive(Default)]
+struct ProjectChatSessions {
+    can_manage: bool,
+    sessions: HashMap<String, SessionLink>,
+    runs: HashMap<String, RunOrigin>,
+}
+
+pub struct ChatSessionIndex {
+    account_key: Option<String>,
+    projects: HashMap<String, ProjectChatSessions>,
+    /// The chat apps this Cloud offers, last read (the same for every
+    /// Project), for menus that open straight on one.
+    platforms: Vec<Platform>,
+    in_flight: HashSet<String>,
+    #[cfg(any(test, feature = "dev-capture"))]
+    fixture_projects: HashSet<String>,
+}
+
+struct ChatSessionIndexGlobal(Entity<ChatSessionIndex>);
+impl Global for ChatSessionIndexGlobal {}
+
+/// Localized display name for a chat platform (WeCom is 企业微信 in Chinese).
+pub fn platform_name(platform: Platform) -> String {
+    match platform {
+        Platform::Wecom => crate::localization::t("native.chatApps.wecomName").to_owned(),
+        other => other.name().to_owned(),
+    }
+}
+
+/// Official bundled asset path and whether it fills a circular badge.
+pub fn platform_logo(platform: Platform) -> (&'static str, bool) {
+    match platform {
+        Platform::Telegram => ("integrations/telegram.svg", true),
+        Platform::Slack => ("integrations/slack.png", false),
+        Platform::Wecom => ("integrations/wecom.png", false),
+    }
+}
+
+pub fn global_sessions(cx: &mut App) -> Entity<ChatSessionIndex> {
+    if let Some(g) = cx.try_global::<ChatSessionIndexGlobal>() {
+        return g.0.clone();
+    }
+    let entity = cx.new(|_| ChatSessionIndex {
+        account_key: None,
+        projects: HashMap::new(),
+        platforms: Vec::new(),
+        in_flight: HashSet::new(),
+        #[cfg(any(test, feature = "dev-capture"))]
+        fixture_projects: HashSet::new(),
+    });
+    cx.set_global(ChatSessionIndexGlobal(entity.clone()));
+    entity
+}
+
+pub fn read_global_sessions(cx: &App) -> Option<&ChatSessionIndex> {
+    cx.try_global::<ChatSessionIndexGlobal>()
+        .map(|g| g.0.read(cx))
+}
+
+impl ChatSessionIndex {
+    fn sync_account(&mut self, key: &str) {
+        if self.account_key.as_deref() != Some(key) {
+            self.account_key = Some(key.to_owned());
+            self.projects.clear();
+            self.platforms.clear();
+            self.in_flight.clear();
+        }
+    }
+
+    /// The chat apps this Cloud offers, as a Project's chats last said.
+    pub fn platforms(&self) -> &[Platform] {
+        &self.platforms
+    }
+    pub fn set_platforms(
+        &mut self,
+        _project: &str,
+        platforms: Vec<Platform>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.platforms != platforms {
+            self.platforms = platforms;
+            cx.notify();
+        }
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.account_key = None;
+        self.projects.clear();
+        self.platforms.clear();
+        self.in_flight.clear();
+        #[cfg(any(test, feature = "dev-capture"))]
+        self.fixture_projects.clear();
+        cx.notify();
+    }
+
+    pub fn session_link(&self, project_id: &str, session_id: &str) -> Option<&SessionLink> {
+        self.projects
+            .get(project_id)
+            .and_then(|p| p.sessions.get(session_id))
+    }
+
+    pub fn can_manage(&self, project_id: &str) -> bool {
+        self.projects.get(project_id).is_some_and(|p| p.can_manage)
+    }
+
+    pub fn run_origins_for_project(&self, project_id: &str) -> HashMap<String, RunOrigin> {
+        self.projects
+            .get(project_id)
+            .map(|p| p.runs.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn store_project(&mut self, project_id: &str, data: ChatSessions, cx: &mut Context<Self>) {
+        let entry = ProjectChatSessions {
+            can_manage: data.can_manage,
+            sessions: data
+                .sessions
+                .into_iter()
+                .map(|s| (s.session_id.clone(), s))
+                .collect(),
+            runs: data
+                .runs
+                .into_iter()
+                .map(|r| (r.run_id.clone(), r))
+                .collect(),
+        };
+        self.projects.insert(project_id.to_owned(), entry);
+        cx.notify();
+    }
+
+    pub fn upsert_session(&mut self, project_id: &str, link: SessionLink, cx: &mut Context<Self>) {
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
+        entry.sessions.insert(link.session_id.clone(), link);
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "dev-capture"))]
+    #[allow(dead_code)]
+    pub fn set_fixture_sessions(
+        &mut self,
+        project_id: &str,
+        data: ChatSessions,
+        cx: &mut Context<Self>,
+    ) {
+        self.fixture_projects.insert(project_id.to_owned());
+        self.store_project(project_id, data, cx);
+    }
+
+    /// Fetches `/projects/{project_id}/chat-apps/sessions` in the background.
+    /// Silently ignores 403/404 or network failures (e.g. older Cloud deployments).
+    pub fn refresh_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        #[cfg(any(test, feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return;
+        }
+        let Some((broker, binding)) = account::broker_and_binding(cx) else {
+            return;
+        };
+        let key = format!(
+            "{}\n{}\n{}",
+            binding.environment.api(),
+            binding.user,
+            binding.epoch
+        );
+        self.sync_account(&key);
+        if !self.in_flight.insert(project_id.to_owned()) {
+            return;
+        }
+        let client = Client::new(Arc::new(services::BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+        }));
+        let pid = project_id.to_owned();
+        let pid_req = pid.clone();
+        let expected_key = key;
+        let task = cx.background_spawn(async move { client.sessions(&pid_req) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.in_flight.remove(&pid);
+                if s.account_key.as_deref() != Some(expected_key.as_str()) {
+                    return;
+                }
+                if let Ok(data) = result {
+                    s.store_project(&pid, data, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Toggles bidirectional thread sync for a chat-origin Cloud session.
+    pub fn set_sync(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        synced: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self
+            .projects
+            .get(project_id)
+            .and_then(|p| p.sessions.get(session_id))
+            .map(|s| s.synced);
+        if let Some(link) = self
+            .projects
+            .get_mut(project_id)
+            .and_then(|p| p.sessions.get_mut(session_id))
+        {
+            link.synced = synced;
+            cx.notify();
+        }
+        #[cfg(any(test, feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return;
+        }
+        let Some((broker, binding)) = account::broker_and_binding(cx) else {
+            return;
+        };
+        let client = Client::new(Arc::new(services::BrokerTransport {
+            broker,
+            binding,
+            cancel: Default::default(),
+        }));
+        let pid = project_id.to_owned();
+        let sid = session_id.to_owned();
+        let (pid_req, sid_req) = (pid.clone(), sid.clone());
+        let task = cx.background_spawn(async move { client.set_sync(&pid_req, &sid_req, synced) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| match result {
+                Ok(updated) => s.upsert_session(&pid, updated, cx),
+                Err(_) => {
+                    if let (Some(prev), Some(link)) = (
+                        previous,
+                        s.projects
+                            .get_mut(&pid)
+                            .and_then(|p| p.sessions.get_mut(&sid)),
+                    ) {
+                        link.synced = prev;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 /// Captures: a Project whose Cloud offers Telegram, Slack and WeCom, with
-/// no chat added yet, for a person who may add one.
+/// no chat added yet, for a person who may add one; `slack`: a Slack
+/// workspace already in, whose channels are picked from.
 #[cfg(feature = "dev-capture")]
-pub fn lab_client() -> Client {
+pub fn lab_client(slack: bool) -> Client {
     use crate::{cloud::auth::model::ApiRequest, workspace::cloud::services::Transport};
     use serde_json::{Value, json};
-    struct Lab;
+    struct Lab {
+        slack: bool,
+    }
     impl Transport for Lab {
         fn request(&self, request: ApiRequest) -> services::Result<Value> {
-            let list =
-                request.method == reqwest::Method::GET && request.path.ends_with("/chat-apps");
-            Ok(if list {
-                json!({"can_manage": true, "conversations": [], "connections": [],
+            let get = request.method == reqwest::Method::GET;
+            let path = request.path.as_str();
+            let connections = if self.slack {
+                json!([{"id": "lab-acme", "platform": "slack", "display_name": "Acme",
+                        "status": "active", "linked_me": true}])
+            } else {
+                json!([])
+            };
+            Ok(if get && path.ends_with("/chat-apps") {
+                json!({"can_manage": true, "conversations": [], "connections": connections,
                     "platforms": ["telegram", "slack", "wecom"]})
+            } else if get && path.ends_with("/channels") {
+                json!({"connection_id": "lab-acme", "workspace_name": "Acme", "complete": true,
+                    "missing_scopes": [],
+                    "channels": [
+                        {"id": "C01DESIGN", "name": "design", "members": 6,
+                         "bound": {"here": true, "state": "active"}},
+                        {"id": "C01FAMILY", "name": "family-plans", "private": true,
+                         "member": true, "members": 4},
+                        {"id": "C01GENERAL", "name": "general", "members": 24,
+                         "bound": {"here": false, "state": "active"}},
+                        {"id": "C01KYOTO", "name": "kyoto-trip", "members": 8},
+                        {"id": "C01RANDOM", "name": "random", "members": 24}]})
             } else {
                 json!({})
             })
         }
     }
-    Client::new(Arc::new(Lab))
+    Client::new(Arc::new(Lab { slack }))
 }
 
 #[cfg(test)]
@@ -931,6 +1597,11 @@ mod component_tests {
         off: Mutex<bool>,
         /// A Cloud from before chat apps: the route does not exist.
         missing: Mutex<bool>,
+        /// Slack's channel list: an answer, or a status (404: an older Cloud).
+        channels: Mutex<Option<Result<Value, Error>>>,
+        bound: Mutex<Vec<Value>>,
+        /// What binding answers instead of the chat.
+        bind_refusal: Mutex<Option<Error>>,
     }
     impl Transport for Server {
         fn request(&self, request: ApiRequest) -> services::Result<Value> {
@@ -968,6 +1639,26 @@ mod component_tests {
             }
             if path.contains("/links/") {
                 return Ok(self.link.lock().unwrap().clone());
+            }
+            if path.ends_with("/channels") {
+                return self
+                    .channels
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or(Err(Error::Status(404)));
+            }
+            if path.ends_with("/conversations") && request.method == reqwest::Method::POST {
+                self.bound.lock().unwrap().push(body.clone());
+                if let Some(error) = self.bind_refusal.lock().unwrap().clone() {
+                    return Err(error);
+                }
+                return Ok(
+                    json!({"id": "c9", "platform": "slack", "chat_kind": "group",
+                    "display_name": "#kyoto-trip", "state": "active", "enabled": true,
+                    "owner_user_id": "u1", "who_can_ask": body["who_can_ask"],
+                    "locale": body["locale"]}),
+                );
             }
             if path.ends_with("/connections") {
                 return Ok(
@@ -1060,6 +1751,143 @@ mod component_tests {
         assert_eq!(stage(&chats, cx), Stage::Lapsed);
     }
 
+    fn acme_channels() -> Value {
+        json!({"connection_id": "T1c", "workspace_name": "Acme", "complete": true,
+               "missing_scopes": [],
+               "channels": [
+                   {"id": "C1", "name": "kyoto-trip", "private": false, "member": false,
+                    "members": 8},
+                   {"id": "C2", "name": "general", "private": false, "member": true,
+                    "bound": {"here": false, "state": "active"}}]})
+    }
+
+    /// Slack, the first time: install in the browser, then the workspace's
+    /// channels; picking one puts the Agent in at once, in this language.
+    #[gpui::test]
+    fn slack_installs_once_then_a_channel_is_picked(cx: &mut TestAppContext) {
+        let (server, chats) = setup(cx);
+        *server.channels.lock().unwrap() = Some(Ok(acme_channels()));
+        chats.update(cx, |c, cx| {
+            c.open_add(cx);
+            c.choose(Platform::Slack, cx);
+            c.slack_add(cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(stage(&chats, cx), Stage::Installing);
+        let mut done = link("done", "slack");
+        done["connection"] = json!({"id": "T1c", "platform": "slack", "display_name": "Acme",
+            "status": "active", "linked_me": true});
+        *server.link.lock().unwrap() = done;
+        poll(&chats, cx);
+        cx.run_until_parked();
+        assert_eq!(stage(&chats, cx), Stage::Pick);
+        chats.read_with(cx, |c, _| {
+            let flow = c.flow.as_ref().unwrap();
+            let listed = flow.channels.as_ref().unwrap();
+            assert_eq!(listed.workspace_name, "Acme");
+            assert_eq!(listed.channels.len(), 2);
+            assert_eq!(flow.who, WhoCanAsk::Members);
+            // Only the install link: no invite wait in the workspace.
+            assert_eq!(server.started.lock().unwrap().len(), 1);
+        });
+        chats.update(cx, |c, cx| {
+            c.select_channel("C1", cx);
+            c.pick_who(WhoCanAsk::Anyone, cx);
+            c.bind(cx)
+        });
+        cx.run_until_parked();
+        assert!(matches!(stage(&chats, cx), Stage::In(c) if c.display_name == "#kyoto-trip"));
+        let bound = server.bound.lock().unwrap().clone();
+        let locale =
+            crate::workspace::cloud::chat_apps::chat_locale(&crate::localization::current_code());
+        assert_eq!(
+            bound,
+            [
+                json!({"platform": "slack", "connection_id": "T1c", "channel_id": "C1",
+                    "who_can_ask": "anyone", "locale": locale})
+            ]
+        );
+    }
+
+    /// Each refusal to put it in a channel says its own thing; a channel
+    /// taken meanwhile reads as taken from then on.
+    #[gpui::test]
+    fn a_refused_channel_says_why(cx: &mut TestAppContext) {
+        let (server, chats) = setup(cx);
+        *server.connections.lock().unwrap() = json!([{"id": "T1c", "platform": "slack",
+            "display_name": "Acme", "status": "active", "linked_me": true}]);
+        *server.channels.lock().unwrap() = Some(Ok(acme_channels()));
+        poll(&chats, cx);
+        chats.update(cx, |c, cx| {
+            c.open_add(cx);
+            c.choose(Platform::Slack, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(stage(&chats, cx), Stage::Pick);
+        let refused = |code: &'static str, status: u16| Error::Detailed {
+            status,
+            code: Some(code),
+            stage: None,
+            retryable: None,
+            request_id: None,
+        };
+        for (error, expected) in [
+            (
+                refused("chat_app_channel_private", 409),
+                FlowError::ChannelPrivate,
+            ),
+            (
+                refused("chat_app_reconnect_needed", 409),
+                FlowError::SlackReconnect,
+            ),
+            (refused("chat_app_rate_limited", 429), FlowError::SlackBusy),
+            (Error::Status(403), FlowError::NotManager),
+            (
+                refused("chat_app_channel_taken", 409),
+                FlowError::ChannelTaken,
+            ),
+        ] {
+            *server.bind_refusal.lock().unwrap() = Some(error);
+            chats.update(cx, |c, cx| {
+                c.select_channel("C1", cx);
+                c.bind(cx)
+            });
+            cx.run_until_parked();
+            chats.read_with(cx, |c, _| {
+                let flow = c.flow.as_ref().unwrap();
+                assert_eq!(
+                    (flow.stage.clone(), flow.error),
+                    (Stage::Pick, Some(expected))
+                );
+            });
+        }
+        chats.read_with(cx, |c, _| {
+            let row = &c.flow.as_ref().unwrap().channels.as_ref().unwrap().channels[0];
+            assert!(row.bound.as_ref().is_some_and(|b| !b.here));
+        });
+    }
+
+    /// Reconnect is offered for every scope the Cloud requires; an older
+    /// Cloud that names none keeps the `files:read` rule.
+    #[gpui::test]
+    fn reconnect_follows_the_scopes_the_cloud_requires(cx: &mut TestAppContext) {
+        let (_, chats) = setup(cx);
+        let chat: Chat = serde_json::from_value(json!({"id": "c1", "platform": "slack",
+            "chat_kind": "group", "display_name": "#a", "state": "active", "enabled": true,
+            "owner_user_id": "u1", "who_can_ask": "members",
+            "granted_scopes": ["files:read", "chat:write"]}))
+        .unwrap();
+        chats.update(cx, |c, _| {
+            assert!(!c.needs_slack_reconnect(&chat));
+            c.required_scopes.insert(
+                Platform::Slack,
+                vec!["files:read".into(), "channels:join".into()],
+            );
+            assert!(c.needs_slack_reconnect(&chat));
+        });
+    }
+
+    /// An older Cloud (no channel list): after the install, the invite line.
     #[gpui::test]
     fn slack_installs_once_then_waits_for_the_channel(cx: &mut TestAppContext) {
         let (server, chats) = setup(cx);
@@ -1097,8 +1925,8 @@ mod component_tests {
         });
     }
 
-    /// With Slack already in the workspace, choosing Slack shows the invite
-    /// line straight away: no press before the line it tells you to send.
+    /// An older Cloud, with Slack already in the workspace: choosing Slack
+    /// shows the invite line straight away, no press before the line.
     #[gpui::test]
     fn slack_already_installed_shows_the_invite_line_at_once(cx: &mut TestAppContext) {
         let (server, chats) = setup(cx);
@@ -1113,6 +1941,7 @@ mod component_tests {
         });
         cx.run_until_parked();
         assert_eq!(stage(&chats, cx), Stage::Waiting);
+        chats.read_with(cx, |c, _| assert!(c.flow.as_ref().unwrap().legacy));
         let started = server.started.lock().unwrap().clone();
         assert_eq!(
             started.last().unwrap(),

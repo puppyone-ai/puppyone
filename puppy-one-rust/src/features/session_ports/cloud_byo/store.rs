@@ -1,5 +1,5 @@
 //! Durable local session catalog and transcript store for Cloud **Personal BYO
-//! Agent** conversations (`Codex`, `Claude Code`, `OpenCode`, `Pi`).
+//! Agent** conversations (`Codex`, `Claude Code`, `GitHub Copilot`).
 //!
 //! Mirrors the architecture shared by local `AgentConversationCatalog`
 //! (`conversations.json`) and hosted `transcript_cache.rs`:

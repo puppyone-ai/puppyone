@@ -50,6 +50,17 @@ pub(super) fn on_transcript_click<E: 'static>(
     }
 }
 
+/// Chat-app origin attribution for a single Cloud Agent Run (`turn_id`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMessageOrigin {
+    pub platform_wire: String,
+    pub app_name: String,
+    pub logo_asset: &'static str,
+    pub logo_fills: bool,
+    pub asker_label: String,
+    pub chat_name: String,
+}
+
 /// What the transcript shows of its conversation: the projection, the
 /// submission still on its way, and what the live tail says.
 #[derive(Clone, Default)]
@@ -62,6 +73,8 @@ pub struct TranscriptInput {
     pub startup_loading: bool,
     pub workspace_root: Option<std::path::PathBuf>,
     pub media_source: Option<super::super::markdown::WorkspaceMediaSource>,
+    /// Per-turn chat-app origins (`run_id -> origin`) for Cloud sessions only.
+    pub chat_run_origins: HashMap<String, ChatMessageOrigin>,
 }
 
 impl TranscriptInput {
@@ -90,6 +103,7 @@ impl TranscriptInput {
             startup_loading: view.startup_loading,
             workspace_root: None,
             media_source: None,
+            chat_run_origins: HashMap::new(),
         }
     }
 }

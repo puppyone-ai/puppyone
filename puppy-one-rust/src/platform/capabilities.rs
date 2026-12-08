@@ -67,26 +67,14 @@ impl Capabilities {
                 file_reveal: Availability::Available,
                 file_open: Availability::Available,
                 file_clipboard: Availability::Available,
-                drag_out: unavail(
-                    "drag_out",
-                    "native.clipboard.dragOutUnsupported",
-                    "Dragging files out of the window is not supported on this platform yet.",
-                ),
+                drag_out: Availability::Available,
                 office_conversion: unavail(
                     "office_conversion",
                     "native.office.unavailable",
-                    "Built-in .doc/.rtf conversion is available on macOS only.",
+                    "Install LibreOffice to convert legacy .doc and .rtf files on Windows.",
                 ),
-                native_image_codec: unavail(
-                    "native_image_codec",
-                    "native.image.codecUnavailable",
-                    "System HEIC/AVIF codec is available on macOS only.",
-                ),
-                quick_look_thumbnails: unavail(
-                    "quick_look_thumbnails",
-                    "native.preview.thumbnailUnavailable",
-                    "System file thumbnails are available on macOS only.",
-                ),
+                native_image_codec: Availability::Available,
+                quick_look_thumbnails: Availability::Available,
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
@@ -233,6 +221,9 @@ impl Capabilities {
                 "PDFium library is not installed on this machine.",
             );
         }
+        if super::office::is_available() {
+            caps.office_conversion = Availability::Available;
+        }
         caps.local_vm_desktop = super::local_vm::availability();
         caps
     }
@@ -251,8 +242,10 @@ mod unit_tests {
 
         let win = Capabilities::for_os(Os::Windows);
         assert!(win.embedded_web.is_available());
+        assert!(win.drag_out.is_available());
+        assert!(win.native_image_codec.is_available());
+        assert!(win.quick_look_thumbnails.is_available());
         assert!(!win.office_conversion.is_available());
-        assert!(!win.quick_look_thumbnails.is_available());
         assert!(!win.local_vm_desktop.is_available());
 
         let linux = Capabilities::for_os(Os::Linux);

@@ -827,4 +827,119 @@ impl UnifiedChatConversation {
         self.engine.lab = None;
         cx.notify();
     }
+
+    /// Dev captures (`chat-sync-fixture`): a Cloud built-in conversation linked
+    /// to a Slack channel, rendering both the IM speaker avatar badge and the
+    /// composer thread sync toggle pill.
+    pub(crate) fn visual_fixture_chat_sync(
+        synced: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        use crate::agent::contract::session_port::{
+            AgentSessionPort, DurableRun, DurableRunState, MachineCapabilities, RunEvent,
+            SessionControlAction, SessionPortError, SessionSummary, SessionVisibility, SubmitTurn,
+        };
+        use crate::features::chat_session::{
+            ChatMessageOrigin, ChatSyncState, UnifiedSessionController,
+        };
+        use std::cell::Cell;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        struct ChatSyncLabPort;
+        impl AgentSessionPort for ChatSyncLabPort {
+            fn capabilities(&self) -> MachineCapabilities {
+                MachineCapabilities::cloud_hosted()
+            }
+            fn list_sessions(
+                &self,
+                _limit: usize,
+            ) -> Result<Vec<SessionSummary>, SessionPortError> {
+                Ok(Vec::new())
+            }
+            fn get_runs(&self, _session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+                Ok(vec![DurableRun {
+                    id: "run-slack-1".into(),
+                    session_id: "sess-slack-1".into(),
+                    request_id: "req-slack-1".into(),
+                    prompt: "[Slack · #launch · Alex]\nUpdate pricing.md to $29".into(),
+                    state: DurableRunState::Succeeded,
+                    sequence: 2,
+                    assistant_text: "Updated `pricing.md` monthly price to $29.".into(),
+                    created_at: "2026-12-08T00:00:00Z".into(),
+                    updated_at: "2026-12-08T00:01:00Z".into(),
+                    sender_id: Some("user-alex".into()),
+                    sender_name: Some("Alex".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                }])
+            }
+            fn submit(&self, _turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+                Err(SessionPortError::unsupported("lab fixture"))
+            }
+            fn receipt(&self, _request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
+                Ok(None)
+            }
+            fn poll_events(
+                &self,
+                _run_id: &str,
+                _after_seq: u64,
+            ) -> Result<Vec<RunEvent>, SessionPortError> {
+                Ok(Vec::new())
+            }
+            fn control(
+                &self,
+                _run_id: &str,
+                _action: SessionControlAction,
+            ) -> Result<DurableRun, SessionPortError> {
+                Err(SessionPortError::unsupported("lab fixture"))
+            }
+        }
+
+        let (wake, rx) = po_contracts::wake::Wake::channel();
+        let controller = UnifiedSessionController::new(
+            Arc::new(ChatSyncLabPort),
+            Some("sess-slack-1".into()),
+            Some("user-alex".into()),
+            wake,
+        );
+        let mut conv = Self::new(controller, rx, None, window, cx);
+        let synced_flag = Rc::new(Cell::new(synced));
+        let flag_read = synced_flag.clone();
+        let provider = Rc::new(move |_sid: &str, _cx: &gpui::App| {
+            let sync = Some(ChatSyncState {
+                platform_wire: "slack".into(),
+                app_name: "Slack".into(),
+                logo_asset: "integrations/slack.png",
+                logo_fills: false,
+                chat_name: "#launch".into(),
+                synced: flag_read.get(),
+                active: true,
+                can_toggle: true,
+            });
+            let mut origins = HashMap::new();
+            origins.insert(
+                "run-slack-1".into(),
+                ChatMessageOrigin {
+                    platform_wire: "slack".into(),
+                    app_name: "Slack".into(),
+                    logo_asset: "integrations/slack.png",
+                    logo_fills: false,
+                    asker_label: "Alex".into(),
+                    chat_name: "#launch".into(),
+                },
+            );
+            (sync, origins)
+        });
+        let weak = cx.weak_entity();
+        let on_toggle = Rc::new(
+            move |_sid: &str, next: bool, window: &mut Window, cx: &mut gpui::App| {
+                synced_flag.set(next);
+                let _ = weak.update(cx, |s, cx| s.refresh_chat_sync(window, cx));
+            },
+        );
+        conv.set_chat_sync_hooks(provider, on_toggle, window, cx);
+        conv
+    }
 }

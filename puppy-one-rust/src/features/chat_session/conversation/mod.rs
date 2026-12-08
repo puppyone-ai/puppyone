@@ -14,7 +14,8 @@ mod task_bar;
 
 pub use engine::legacy_local_chat;
 pub use composer_slots::{
-    PrimaryActionState, VisibilityToggle, composer_primary_button, composer_runtime_badge,
+    ChatSyncState, ChatSyncToggle, PrimaryActionState, VisibilityToggle, composer_primary_button,
+    composer_runtime_badge,
 };
 pub use readonly_dock::ReadOnlyTaskDock;
 pub use shell::ChatSessionShell;
@@ -34,7 +35,12 @@ use crate::agent::contract::session_port::{
     AgentSessionPort, InlineAttachment, InputPart, SessionClosePolicy,
 };
 use crate::features::agent_bench::CloseDecision;
-use crate::features::chat_session::{AgentChatViewModel, AgentSessionControlId, ComposerInput, ComposerView, CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView, SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, can_submit, default_chat_view_model};
+use crate::features::chat_session::{
+    AgentChatViewModel, AgentSessionControlId, ChatMessageOrigin, ComposerInput, ComposerView,
+    CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView,
+    SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource,
+    can_submit, default_chat_view_model,
+};
 use crate::features::desktop_agent::AgentControllerState;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
@@ -59,6 +65,15 @@ pub type BeforeSubmitHook =
 /// previews an alternate runtime: `(runtime_label, runtime_icon_key, suppress_compute_wake)`.
 pub type DraftRuntimeOverride =
     Rc<dyn Fn(&UnifiedSessionState, &App) -> Option<(String, String, bool)>>;
+
+/// Optional hook (Cloud built-in sessions only) supplying chat-app thread sync
+/// state and per-run IM speaker attribution without coupling `chat_session` UI
+/// to `features::cloud`.
+pub type ChatSyncProvider =
+    Rc<dyn Fn(&str, &App) -> (Option<ChatSyncState>, HashMap<String, ChatMessageOrigin>)>;
+
+/// Optional callback invoked when the user toggles the composer chat sync pill.
+pub type ChatSyncToggleHook = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 
 /// Events emitted by [`UnifiedChatConversation`] to its enclosing workbench item.
 #[derive(Clone, Debug)]
@@ -124,6 +139,8 @@ pub struct UnifiedChatConversation {
     #[cfg(any(test, feature = "dev-capture"))]
     pub(in crate::features::chat_session) fixture_engine:
         Option<crate::features::desktop_agent::AgentSessionController>,
+    chat_sync_provider: Option<ChatSyncProvider>,
+    pub(in crate::features::chat_session) chat_sync_toggle: Option<ChatSyncToggleHook>,
 }
 
 impl UnifiedChatConversation {
@@ -257,6 +274,8 @@ impl UnifiedChatConversation {
             refresh,
             #[cfg(any(test, feature = "dev-capture"))]
             fixture_engine: None,
+            chat_sync_provider: None,
+            chat_sync_toggle: None,
         }
     }
 
@@ -271,6 +290,24 @@ impl UnifiedChatConversation {
         match &self.backend {
             ConversationBackend::Local(_) => true,
             ConversationBackend::Port(client) => client.capabilities().attachments.staging,
+        }
+    }
+
+    pub fn set_chat_sync_hooks(
+        &mut self,
+        provider: ChatSyncProvider,
+        on_toggle: ChatSyncToggleHook,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat_sync_provider = Some(provider);
+        self.chat_sync_toggle = Some(on_toggle);
+        self.on_state_change(window, cx);
+    }
+
+    pub fn refresh_chat_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat_sync_provider.is_some() {
+            self.on_state_change(window, cx);
         }
     }
 
@@ -515,6 +552,14 @@ impl UnifiedChatConversation {
             && snapshot.is_team_context()
             && !snapshot.is_teammate_readonly())
         .then_some(snapshot.shared);
+        let (chat_sync, chat_run_origins) = if let (Some(provider), Some(sid)) =
+            (&self.chat_sync_provider, snapshot.session_id.as_deref())
+        {
+            provider(sid, cx)
+        } else {
+            (None, HashMap::new())
+        };
+        composer.chat_sync = chat_sync;
         composer.show_runtime_badge = !caps.supports_provider_picker();
         composer.accepts_files =
             (caps.attachments.images || caps.attachments.files) && !snapshot.is_teammate_readonly();
@@ -538,6 +583,7 @@ impl UnifiedChatConversation {
         }
         let mut transcript = TranscriptInput::of(&state, &view);
         transcript.media_source = self.media_source.clone();
+        transcript.chat_run_origins = chat_run_origins;
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));
         let docks = DocksInput::of(&state, &view);

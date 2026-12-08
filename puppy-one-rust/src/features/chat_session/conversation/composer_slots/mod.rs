@@ -1,7 +1,9 @@
 //! Shared composer toolbar primitives consumed identically by `ComposerView`
 //! (Local + Cloud active chats) and `AgentBenchLauncher` (New Chat hero card).
+mod chat_sync_toggle;
 mod visibility_toggle;
 
+pub use chat_sync_toggle::{ChatSyncState, ChatSyncToggle};
 pub use visibility_toggle::VisibilityToggle;
 
 use crate::features::chat_session::AgentTheme;

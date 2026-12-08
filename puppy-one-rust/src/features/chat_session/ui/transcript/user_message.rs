@@ -34,7 +34,15 @@ impl TranscriptModel {
             .filter(|r| is_agent_media_display(r))
             .cloned()
             .collect();
-        let text = part.text.clone();
+        let chat_origin = part
+            .turn_id
+            .as_deref()
+            .and_then(|tid| self.input.chat_run_origins.get(tid));
+        let text = if chat_origin.is_some() {
+            strip_chat_origin_prefix(&part.text)
+        } else {
+            part.text.clone()
+        };
         let mentions = part.prompt_mentions.clone().unwrap_or_default();
         let delivery = part
             .delivery_status
@@ -228,10 +236,90 @@ impl TranscriptModel {
             palette,
             weak,
         );
-        // Both your own messages and teammates' messages align right; only
-        // teammates carry a compact speaker badge (avatar + name) above the
-        // bubble so the chat stays quiet while making colleague turns clear.
-        let message_row = if is_teammate {
+        // Both your own messages and teammates' messages align right; messages
+        // from a chat app carry a speaker avatar with the platform's logo badge
+        // and "{name} (from {app})"; teammates carry a compact speaker badge.
+        let message_row = if let Some(origin) = chat_origin {
+            let asker = origin.asker_label.trim();
+            let display_name = if asker.is_empty() {
+                sender_name.unwrap_or("Someone")
+            } else {
+                asker
+            };
+            let tone = person_tone(display_name);
+            let initial = display_name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "?".into());
+            let label = tf(
+                "native.chatApps.fromApp",
+                &[
+                    ("name", Arg::Text(bidi_isolate(display_name))),
+                    ("app", Arg::Text(origin.app_name.clone())),
+                ],
+            );
+            let origin_selector = format!("agent-user-chat-origin:{}", part.id);
+            let platform_selector = format!(
+                "agent-user-chat-platform:{}:{}",
+                part.id, origin.platform_wire
+            );
+            let badge_size = 11.;
+            let badge_scale = if origin.logo_fills { 1. } else { 0.72 };
+            let avatar_with_badge = div()
+                .relative()
+                .size(px(18.))
+                .flex_shrink_0()
+                .child(PersonMark::new(tone, initial).side(18.))
+                .child(
+                    div()
+                        .debug_selector(move || platform_selector)
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-2.))
+                        .size(px(badge_size))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(palette.panel_raised)
+                        .border_1()
+                        .border_color(palette.panel)
+                        .child(
+                            img(origin.logo_asset)
+                                .size(px(badge_size * badge_scale))
+                                .flex_none(),
+                        ),
+                );
+            let header = h_flex()
+                .debug_selector(move || origin_selector)
+                .items_center()
+                .justify_end()
+                .gap(px(6.))
+                .mb(px(4.))
+                .child(avatar_with_badge)
+                .child(
+                    div()
+                        .text_size(px(m.left.meta))
+                        .line_height(px(m.right.meta_line_height))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(a.text_muted)
+                        .child(label),
+                );
+            let column = v_flex()
+                .min_w_0()
+                .max_w_full()
+                .items_end()
+                .child(header)
+                .child(bubble);
+            v_flex()
+                .group(hover_group)
+                .w_full()
+                .min_w_0()
+                .items_end()
+                .child(column)
+                .child(footer)
+        } else if is_teammate {
             let name = sender_name.expect("is_teammate guarantees sender_name");
             let sender_key = part.sender_id.as_deref().unwrap_or(name);
             let tone = person_tone(sender_key);
@@ -289,6 +377,20 @@ impl TranscriptModel {
             message_row.into_any_element()
         }
     }
+}
+
+/// Strips the backend gateway's `[Slack · #channel · Alex]\n` prefix line when
+/// the speaker header already renders the platform badge and asker name.
+fn strip_chat_origin_prefix(text: &str) -> String {
+    if let Some((first, rest)) = text.split_once('\n')
+        && first.starts_with('[')
+        && first.ends_with(']')
+        && first.contains(" · ")
+        && !rest.trim().is_empty()
+    {
+        return rest.to_owned();
+    }
+    text.to_owned()
 }
 
 /// Deterministic tone index matching `crate::workspace::cloud::machines::mark_tone`

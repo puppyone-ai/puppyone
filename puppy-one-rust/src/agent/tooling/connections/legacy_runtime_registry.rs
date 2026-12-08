@@ -9,6 +9,8 @@ pub enum Runtime {
     OpenCode,
     Pi,
     WorkBuddy,
+    /// GitHub Copilot CLI. Only offered on Cloud Computers today.
+    Copilot,
 }
 impl Runtime {
     /// The runtime whose product mark `key` names (`agentBrandCatalog`),
@@ -24,6 +26,7 @@ impl Runtime {
             "pi" => Self::Pi,
             "hermes" => Self::Hermes,
             "workbuddy" => Self::WorkBuddy,
+            "github-copilot" => Self::Copilot,
             _ => return None,
         })
     }
@@ -38,6 +41,7 @@ impl Runtime {
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
             Self::WorkBuddy => "workbuddy",
+            Self::Copilot => "github-copilot",
         }
     }
 }

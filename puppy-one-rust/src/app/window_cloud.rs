@@ -31,9 +31,9 @@ use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
 use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
+use crate::workspace::cloud::machines::CloudMachine;
 use crate::workspace::cloud::opening::Failure;
 use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
-use crate::workspace::cloud::machines::CloudMachine;
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
@@ -92,6 +92,10 @@ pub(super) struct WindowCloud {
     pub(super) agents_panel: bool,
     /// The Agents dialog shows where an Agent can come in from.
     pub(super) agents_choosing: bool,
+    /// Explicit Cloud project targeted by the Agents / Add-to-chat dialog when
+    /// opened from ADE View (where `session.hosted` may still be `None` or
+    /// another project until the right drawer wakes a workbench).
+    pub(super) agents_project_override: Option<(String, String)>,
     /// Where the Header's collaborating human members pill sits.
     pub(super) members_anchor: MembersAnchor,
     /// Whether the Header's `"On {CloudMachine} now"` members popover is open.
@@ -235,8 +239,8 @@ impl WindowCloud {
             .observe_window_visibility(move |visibility, _, cx| {
                 let _ = hidden.update(cx, |a, cx| a.set_visible(visibility.is_visible(), cx));
                 let _ = hidden_chats.update(cx, |c, cx| c.set_visible(visibility.is_visible(), cx));
-                let _ = hidden_presence
-                    .update(cx, |p, cx| p.set_visible(visibility.is_visible(), cx));
+                let _ =
+                    hidden_presence.update(cx, |p, cx| p.set_visible(visibility.is_visible(), cx));
             })
             .detach();
         Self {
@@ -260,6 +264,7 @@ impl WindowCloud {
             agents_anchor: Default::default(),
             agents_panel: false,
             agents_choosing: false,
+            agents_project_override: None,
             members_anchor: Default::default(),
             members_panel: false,
             active_document_path: None,
@@ -486,7 +491,10 @@ impl WindowCloud {
     }
     /// Resolve `(LiverySpec, space_display_name, optional_space_id)` for the active
     /// or opening Cloud Computer workspace. Returns `None` for plain local folders.
-    pub(super) fn active_cloud_livery(&self, cx: &App) -> Option<(LiverySpec, String, Option<String>)> {
+    pub(super) fn active_cloud_livery(
+        &self,
+        cx: &App,
+    ) -> Option<(LiverySpec, String, Option<String>)> {
         if self.session.home || self.session.file_mode {
             return None;
         }
@@ -664,6 +672,9 @@ impl WindowCloud {
     pub(super) fn close_dialog(&mut self, key: DialogKey, cx: &mut Context<Self>) -> bool {
         if key == DialogKey::CloudPublish {
             self.publish.update(cx, |p, cx| p.set_watching(false, cx));
+        }
+        if key == DialogKey::Agents {
+            self.agents_project_override = None;
         }
         self.dialogs
             .update(cx, |d, cx| d.close(key, cx))

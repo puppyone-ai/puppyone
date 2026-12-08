@@ -1218,7 +1218,10 @@ impl EditorArea {
     /// Delivery prompt for a single external Finder file dropped onto an editor
     /// pane from outside this window's local workspace (`WB-21`).
     pub(super) fn external_drop_dialog(&self, cx: &App) -> Option<AnyElement> {
-        use crate::ui::components::{Button, ButtonVariant, Dialog};
+        use crate::{
+            localization::t as tr,
+            ui::components::{Button, ButtonVariant, Dialog},
+        };
         let pending = self.pending_external_drop.as_ref()?;
         let file_name = pending
             .path
@@ -1236,7 +1239,7 @@ impl EditorArea {
         Some(
             Dialog::new("external-file-drop-dialog")
                 .width(460.)
-                .title("Open External File")
+                .title(tr("native.editor.externalDrop.title"))
                 .on_close(move |_, cx| {
                     let _ = close_area.update(cx, |e, cx| e.dismiss_external_drop(cx));
                 })
@@ -1257,15 +1260,13 @@ impl EditorArea {
                             div()
                                 .text_size(px(theme::ty().ui.meta))
                                 .text_color(t.muted)
-                                .child(
-                                    "This file is outside the current workspace. Choose how to open it:",
-                                ),
+                                .child(tr("native.editor.externalDrop.message")),
                         ),
                 )
                 .footer(
                     Button::new("external-drop-cancel")
                         .variant(ButtonVariant::Ghost)
-                        .label("Cancel")
+                        .label(tr("native.editor.externalDrop.cancel"))
                         .on_click(move |_, _, cx| {
                             let _ = cancel_area.update(cx, |e, cx| e.dismiss_external_drop(cx));
                         }),
@@ -1273,7 +1274,7 @@ impl EditorArea {
                 .footer(
                     Button::new("external-drop-open-file-window")
                         .variant(ButtonVariant::Secondary)
-                        .label("Open in File Window")
+                        .label(tr("native.editor.externalDrop.openInFileWindow"))
                         .on_click(move |_, _, cx| {
                             let _ = file_win_area.update(cx, |e, cx| {
                                 e.confirm_external_drop_open_file_window(cx)
@@ -1283,7 +1284,7 @@ impl EditorArea {
                 .footer(
                     Button::new("external-drop-copy-workspace")
                         .variant(ButtonVariant::Solid)
-                        .label("Copy to Workspace")
+                        .label(tr("native.editor.externalDrop.copyToWorkspace"))
                         .on_click(move |_, w, cx| {
                             let _ = copy_area.update(cx, |e, cx| {
                                 e.confirm_external_drop_copy_to_workspace(w, cx)

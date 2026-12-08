@@ -231,6 +231,19 @@ pub fn terminate_pid(pid: u32, grouped: bool, force: bool) -> bool {
     }
 }
 
+/// Returns a live non-helper child PID under `shell_pid` on Windows (or
+/// `shell_pid` when idle), matching Unix `tcgetpgrp` foreground-job checks.
+#[cfg(windows)]
+pub(crate) fn foreground_child_pid(shell_pid: u32) -> i32 {
+    windows::foreground_child_pid(shell_pid)
+}
+
+/// Best-effort termination of live non-helper descendants of `root_pid`.
+#[cfg(windows)]
+pub(crate) fn terminate_descendants(root_pid: u32) {
+    windows::terminate_descendants(root_pid);
+}
+
 /// The Node name of a POSIX terminating signal (`"SIGTERM"`).
 pub fn signal_name(signal: i32) -> String {
     #[cfg(unix)]

@@ -15,12 +15,24 @@ use crate::features::cloud::clients::personal_agent_client;
 use crate::features::session_ports::HOSTED_ICON_KEY;
 use crate::features::session_ports::{ByoExecContext, CloudByoSessionPort};
 use crate::features::session_ports::{HOSTED_AGENT_LABEL as LABEL, Hub};
-use crate::localization::t;
 use crate::ui::components::{Menu, PopoverMenu};
 use gpui::{prelude::*, *};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+/// A send reached a CLI that is not signed in on this computer: start the
+/// sign-in (wake, install, open the page) and say what it waits on.
+fn start_sign_in_notice(
+    store: &Entity<crate::features::cloud::agent_compute::PersonalAgentStore>,
+    project_id: &str,
+    cli: crate::workspace::cloud::agent_compute_api::CliAgentId,
+    cx: &mut App,
+) -> String {
+    store.update(cx, |s, cx| s.request_sign_in(project_id, cli, cx));
+    let computer = crate::features::cloud::agent_compute::cloud_computer_name(project_id, cx);
+    store.read(cx).readiness_notice(project_id, cli, &computer)
+}
 
 /// Captures live Cloud credentials & Personal VM running state on the GPUI
 /// foreground thread for [`CloudByoSessionPort`].
@@ -88,9 +100,9 @@ pub(super) fn attach_cloud_picker(
                     .project(&pid)
                     .is_some_and(|p| p.discovered && !p.is_cli_logged_in(cli));
                 if explicitly_logged_out {
-                    let notice = store.read(cx).readiness_notice(&pid, cli);
-                    open_flag.set(true);
-                    return BeforeSubmitOutcome::Block(Some(notice));
+                    return BeforeSubmitOutcome::Block(Some(start_sign_in_notice(
+                        &store, &pid, cli, cx,
+                    )));
                 }
                 byo_port.update_exec_context(capture_byo_exec_context(&pid, cx));
                 return BeforeSubmitOutcome::Proceed;
@@ -103,8 +115,7 @@ pub(super) fn attach_cloud_picker(
                 return BeforeSubmitOutcome::Proceed;
             };
             if !store.read(cx).is_cli_logged_in(&pid, selection.agent_id) {
-                let notice = store.read(cx).readiness_notice(&pid, selection.agent_id);
-                open_flag.set(true);
+                let notice = start_sign_in_notice(&store, &pid, selection.agent_id, cx);
                 return BeforeSubmitOutcome::Block(Some(notice));
             }
             let exec_ctx = capture_byo_exec_context(&pid, cx);

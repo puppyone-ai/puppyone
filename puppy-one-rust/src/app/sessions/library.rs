@@ -496,12 +496,10 @@ impl Library {
                     _ => self.insert_first(card),
                 }
             }
-            CardPlacement::After(anchor) => {
-                match self.cards.iter().position(|c| c.id == *anchor) {
-                    Some(at) if self.cards[at].place() == place => self.cards.insert(at + 1, card),
-                    _ => self.insert_last(card),
-                }
-            }
+            CardPlacement::After(anchor) => match self.cards.iter().position(|c| c.id == *anchor) {
+                Some(at) if self.cards[at].place() == place => self.cards.insert(at + 1, card),
+                _ => self.insert_last(card),
+            },
         }
     }
     pub fn remove(&mut self, id: &str) -> Option<Card> {
@@ -522,12 +520,7 @@ impl Library {
     /// (`First`, `Last`, `Before(anchor)`, or `After(anchor)`). Returns `false`
     /// when rejected (cross-machine / invalid Space) or when order and place
     /// did not change.
-    pub fn move_to_placement(
-        &mut self,
-        id: &str,
-        place: Place,
-        placement: CardPlacement,
-    ) -> bool {
+    pub fn move_to_placement(&mut self, id: &str, place: Place, placement: CardPlacement) -> bool {
         if matches!(
             &placement,
             CardPlacement::Before(anchor) | CardPlacement::After(anchor) if anchor == id
@@ -629,8 +622,9 @@ impl Library {
                     && existing.title != title
                 {
                     existing.title = title.clone();
-                    if let Some(RetainedItem::Chat { title: saved_title, .. }) =
-                        &mut existing.saved
+                    if let Some(RetainedItem::Chat {
+                        title: saved_title, ..
+                    }) = &mut existing.saved
                     {
                         *saved_title = title;
                     }
@@ -639,9 +633,10 @@ impl Library {
                 continue;
             }
             // 2. Respect user deletion decisions (do not zombie-reinsert).
-            let dismissed = self.dismissed_cloud.iter().any(|entry| {
-                entry.project_id == project_id && entry.thread_id == remote.id
-            });
+            let dismissed = self
+                .dismissed_cloud
+                .iter()
+                .any(|entry| entry.project_id == project_id && entry.thread_id == remote.id);
             if dismissed {
                 continue;
             }
@@ -816,6 +811,39 @@ impl Library {
             changed = true;
         }
         changed
+    }
+
+    /// Finds an existing Card containing Cloud hosted `session_id` under
+    /// `project_id`, or inserts a sleeping loose Card at the front (clearing
+    /// any earlier dismissal so an explicit deep-link always opens).
+    /// Returns `(card_id, local_session_id, changed)`.
+    pub fn ensure_cloud_session_card(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+    ) -> (String, String, bool) {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        for card in &self.cards {
+            if let Some(session) = card.sessions.iter().find(|s| {
+                s.cloud_project.as_deref() == Some(project_id) && s.thread_id() == Some(session_id)
+            }) {
+                return (card.id.clone(), session.id.clone(), false);
+            }
+        }
+        self.dismissed_cloud
+            .retain(|e| !(e.project_id == project_id && e.thread_id == session_id));
+        let mut session = Session::cloud_draft(project_id);
+        session.saved = Some(RetainedItem::Chat {
+            runtime: Runtime::PuppyOne,
+            thread: Some(session_id.to_owned()),
+            title: String::new(),
+            runtime_id: Some("cloud-pi".into()),
+        });
+        let local_id = session.id.clone();
+        let card = Card::of(Machine::cloud(project_id), None, session);
+        let card_id = card.id.clone();
+        self.insert_first(card);
+        (card_id, local_id, true)
     }
 
     /// Reconciles locally catalogued Cloud **Personal BYO** sessions for
@@ -1080,11 +1108,8 @@ impl Library {
         placement: CardPlacement,
     ) -> Option<String> {
         let source = self.card_of(id)?;
-        let (source_id, home, source_len) = (
-            source.id.clone(),
-            source.place(),
-            source.sessions.len(),
-        );
+        let (source_id, home, source_len) =
+            (source.id.clone(), source.place(), source.sessions.len());
         let place = place.unwrap_or_else(|| home.clone());
         if place.machine != home.machine {
             return None;
@@ -1103,9 +1128,7 @@ impl Library {
                 CardPlacement::Before(anchor) | CardPlacement::After(anchor)
                     if anchor == &source_id
             );
-            if self_anchor
-                || (matches!(placement, CardPlacement::AfterSource) && place == home)
-            {
+            if self_anchor || (matches!(placement, CardPlacement::AfterSource) && place == home) {
                 return None;
             }
             let before_order: Vec<String> = self.rows(&place).map(|c| c.id.clone()).collect();
@@ -1231,9 +1254,10 @@ impl Library {
         for session in &card.sessions {
             if let (Some(project_id), Some(thread_id)) =
                 (session.cloud_project.as_deref(), session.thread_id())
-                && !self.dismissed_cloud.iter().any(|entry| {
-                    entry.project_id == project_id && entry.thread_id == thread_id
-                })
+                && !self
+                    .dismissed_cloud
+                    .iter()
+                    .any(|entry| entry.project_id == project_id && entry.thread_id == thread_id)
             {
                 self.dismissed_cloud.insert(
                     0,
@@ -1377,7 +1401,10 @@ mod unit_tests {
 
         // Async auto-summary updates session.title -> sidebar card title updates live.
         l.card_mut(&card_id).unwrap().sessions[0].title = "排查 OAuth 刷新死锁".into();
-        assert_eq!(l.card(&card_id).unwrap().title(), Some("排查 OAuth 刷新死锁"));
+        assert_eq!(
+            l.card(&card_id).unwrap().title(),
+            Some("排查 OAuth 刷新死锁")
+        );
 
         // Once the user renames the card manually, subsequent session title changes
         // never override the manual card name.
@@ -1513,10 +1540,7 @@ mod unit_tests {
         assert_eq!(l.spaces_of(&Machine::Local).count(), 1);
         assert_eq!(l.spaces_of(&personal).count(), 1);
         assert_eq!(l.spaces_of(&team).count(), 1);
-        assert_eq!(
-            l.spaces_of(&personal).next().unwrap().name,
-            "Cloud sprint"
-        );
+        assert_eq!(l.spaces_of(&personal).next().unwrap().name, "Cloud sprint");
         assert_eq!(l.spaces_of(&team).next().unwrap().name, "Team launch");
 
         // Cards cannot be moved or merged across different Machines.
@@ -1575,7 +1599,11 @@ mod unit_tests {
 
         // Extract `b` BEFORE `d` (between `c` and `d`) -> `[a, c, b, d]`.
         let new_b = l
-            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(id.clone()))
+            .take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::Before(id.clone()),
+            )
             .unwrap();
         assert_ne!(new_b, ia);
         assert_eq!(titles(&l, &loose), ["a", "c", "b", "d"]);
@@ -1587,30 +1615,50 @@ mod unit_tests {
         assert!(l.move_session(&session_b, &ia, None));
         assert_eq!(titles(&l, &loose), ["a", "c", "d"]);
         let new_b2 = l
-            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(ia.clone()))
+            .take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::Before(ia.clone()),
+            )
             .unwrap();
         assert_eq!(titles(&l, &loose), ["b", "a", "c", "d"]);
 
         // Dragging already-standalone `b` AFTER `c` repositions it in place
         // (preserving its card id) -> `[a, c, b, d]`.
         let moved = l
-            .take_out_at(&session_b, Some(loose.clone()), CardPlacement::After(ic.clone()))
+            .take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::After(ic.clone()),
+            )
             .unwrap();
         assert_eq!(moved, new_b2);
         assert_eq!(titles(&l, &loose), ["a", "c", "b", "d"]);
 
         // Dropping already-standalone `b` at the exact gap it already occupies is a no-op.
         assert!(
-            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(id.clone()))
-                .is_none()
+            l.take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::Before(id.clone())
+            )
+            .is_none()
         );
         assert!(
-            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::After(ic.clone()))
-                .is_none()
+            l.take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::After(ic.clone())
+            )
+            .is_none()
         );
         assert!(
-            l.take_out_at(&session_b, Some(loose.clone()), CardPlacement::Before(new_b2.clone()))
-                .is_none()
+            l.take_out_at(
+                &session_b,
+                Some(loose.clone()),
+                CardPlacement::Before(new_b2.clone())
+            )
+            .is_none()
         );
 
         // Moving standalone `b` to `Last` puts it at the end -> `[a, c, d, b]`.
@@ -1778,7 +1826,7 @@ mod unit_tests {
 
     #[test]
     fn reconcile_cloud_byo_sessions_preserves_codex_runtime_survives_persistence_and_respects_dismissal()
-    {
+     {
         use crate::agent::connections::legacy_runtime_registry::Runtime;
         use crate::features::cloud::ByoSessionSummary;
         use crate::workspace::cloud::personal_agent::CliAgentId;

@@ -29,9 +29,14 @@ pub use keyboard::bind_keys;
 mod component_tests;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type KeyDownHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type MouseDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 type SubmenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
+
+/// Brief grace window when moving the pointer from a submenu trigger or surface
+/// before closing an unhovered submenu chain.
+const SUBMENU_CLOSE_GRACE: Duration = Duration::from_millis(180);
 
 /// Which `.desktop-menu-surface` a menu is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -374,6 +379,9 @@ pub struct Menu {
     escape: Option<Handler>,
     /// A submenu's row in the menu that opened it.
     parent: Option<keyboard::Parent>,
+    /// Parent menu coordinator & row id when this menu is rendered as a submenu.
+    parent_coordinator: Option<(Entity<SubmenuCoordinator>, ElementId)>,
+    on_hover: Option<HoverHandler>,
     key_down: Option<KeyDownHandler>,
     mouse_down_out: Option<MouseDownHandler>,
     absorb_mouse_down: bool,
@@ -397,6 +405,8 @@ impl Menu {
             keyboard_navigation: false,
             escape: None,
             parent: None,
+            parent_coordinator: None,
+            on_hover: None,
             key_down: None,
             mouse_down_out: None,
             absorb_mouse_down: false,
@@ -505,6 +515,10 @@ impl Menu {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
+    /// What closes this menu, for content that is not a row (a card's button).
+    pub fn dismissal(&self) -> Option<Handler> {
+        self.on_dismiss.clone()
+    }
     fn dismiss_handler(&mut self, handler: Option<Handler>) {
         if self.on_dismiss.is_none() {
             self.on_dismiss = handler;
@@ -537,6 +551,21 @@ impl RenderOnce for Menu {
                 SubmenuCoordinator::default()
             })
         });
+        if let (Some((parent_coord, parent_row)), Some(coord)) =
+            (&self.parent_coordinator, &coordinator)
+        {
+            let parent_weak = parent_coord.downgrade();
+            let parent_row_id = parent_row.clone();
+            coord.update(cx, |s, _| {
+                s.parent = Some((parent_weak, parent_row_id));
+            });
+            let child_weak = coord.downgrade();
+            parent_coord.update(cx, |s, _| {
+                if s.active.as_ref() == Some(parent_row) {
+                    s.child = Some(child_weak);
+                }
+            });
+        }
         let keyboard = self.keyboard_navigation.then(|| {
             Rc::new(keyboard::Keyboard::new(
                 &id,
@@ -650,6 +679,9 @@ impl RenderOnce for Menu {
         if let Some(outside) = self.mouse_down_out {
             frame = frame.on_mouse_down_out(move |e, w, cx| outside(e, w, cx));
         }
+        if let Some(on_hover) = self.on_hover {
+            frame = frame.on_hover(move |hovered, w, cx| on_hover(hovered, w, cx));
+        }
         if self.absorb_mouse_down {
             frame = frame.absorb_mouse_down();
         }
@@ -705,10 +737,17 @@ fn separator(t: Theme) -> Div {
         .flex_shrink_0()
         .bg(t.divider)
 }
+#[derive(Clone, Copy)]
+enum HoverSurface {
+    Trigger,
+    Bridge,
+    Submenu,
+}
+
 /// Coordinates all sibling submenus inside one [`Menu`] surface so hovering
 /// another row switches or closes the previous submenu on the same frame
-/// without overlap, while still granting a brief grace window when crossing
-/// the 4px gap into the open submenu.
+/// without overlap, while tracking trigger, bridge, submenu, and nested child
+/// hover states independently of event order.
 #[derive(Default)]
 struct SubmenuCoordinator {
     active: Option<ElementId>,
@@ -716,7 +755,88 @@ struct SubmenuCoordinator {
     entered: bool,
     /// One-shot `open_submenu(true)` request already honoured.
     requested: Option<ElementId>,
+    hovered_trigger: Option<ElementId>,
+    hovered_bridge: Option<ElementId>,
+    hovered_submenu: Option<ElementId>,
+    /// Coordinator of the currently open nested submenu (when it also has submenus).
+    child: Option<WeakEntity<SubmenuCoordinator>>,
+    /// Parent coordinator & row id when this menu is itself rendered as a submenu.
+    parent: Option<(WeakEntity<SubmenuCoordinator>, ElementId)>,
     epoch: u64,
+}
+
+impl SubmenuCoordinator {
+    fn clear_active(&mut self) {
+        self.epoch += 1;
+        self.active = None;
+        self.entered = false;
+        self.hovered_bridge = None;
+        self.hovered_submenu = None;
+        self.child = None;
+    }
+}
+
+fn coordinator_hovered_tree(coord: &Entity<SubmenuCoordinator>, cx: &App) -> bool {
+    let mut current = Some(coord.clone());
+    while let Some(entity) = current {
+        let s = entity.read(cx);
+        let Some(active) = s.active.as_ref() else {
+            return false;
+        };
+        if s.hovered_trigger.as_ref() == Some(active)
+            || s.hovered_bridge.as_ref() == Some(active)
+            || s.hovered_submenu.as_ref() == Some(active)
+        {
+            return true;
+        }
+        current = s.child.as_ref().and_then(WeakEntity::upgrade);
+    }
+    false
+}
+
+fn schedule_close_chain(
+    coord: Entity<SubmenuCoordinator>,
+    row_id: ElementId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut cursor = Some((coord, row_id));
+    while let Some((entity, target_row)) = cursor {
+        let (epoch, parent) = entity.update(cx, |s, _| {
+            let parent = s
+                .parent
+                .as_ref()
+                .and_then(|(weak, row)| weak.upgrade().map(|p| (p, row.clone())));
+            if s.active.as_ref() != Some(&target_row) {
+                return (None, parent);
+            }
+            s.epoch += 1;
+            (Some(s.epoch), parent)
+        });
+        if let Some(epoch) = epoch
+            && !coordinator_hovered_tree(&entity, cx)
+        {
+            let entity_for_timer = entity.clone();
+            let row_for_timer = target_row.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(SUBMENU_CLOSE_GRACE).await;
+                    let _ = cx.update(|_, cx| {
+                        if coordinator_hovered_tree(&entity_for_timer, cx) {
+                            return;
+                        }
+                        entity_for_timer.update(cx, |s, cx| {
+                            if s.epoch == epoch && s.active.as_ref() == Some(&row_for_timer) {
+                                s.clear_active();
+                                cx.notify();
+                            }
+                        });
+                    });
+                })
+                .detach();
+        }
+        cursor = parent;
+    }
 }
 
 /// Live deferred submenu bounds currently on screen. Each entry is held alive
@@ -948,8 +1068,8 @@ fn row(
                 d.on_mouse_move(move |_, _, cx| {
                     if coord.read(cx).active.is_some() {
                         coord.update(cx, |s, cx| {
-                            s.epoch += 1;
-                            s.active = None;
+                            s.clear_active();
+                            s.hovered_trigger = None;
                             cx.notify();
                         });
                     }
@@ -1023,51 +1143,69 @@ impl RenderOnce for SubmenuRow {
         let hover = {
             let coord = coord.clone();
             let row_id = self.id.clone();
-            move |hovered: bool, window: &mut Window, cx: &mut App| {
+            move |surface: HoverSurface, hovered: bool, window: &mut Window, cx: &mut App| {
                 if hovered {
                     coord.update(cx, |s, cx| {
                         s.epoch += 1;
-                        if s.active.as_ref() != Some(&row_id) {
-                            s.active = Some(row_id.clone());
-                            cx.notify();
+                        match surface {
+                            HoverSurface::Trigger => {
+                                s.hovered_trigger = Some(row_id.clone());
+                                if s.active.as_ref() != Some(&row_id) {
+                                    s.active = Some(row_id.clone());
+                                    s.entered = false;
+                                    s.hovered_bridge = None;
+                                    s.hovered_submenu = None;
+                                    s.child = None;
+                                    cx.notify();
+                                }
+                            }
+                            HoverSurface::Bridge => {
+                                if s.active.as_ref() == Some(&row_id) {
+                                    s.hovered_bridge = Some(row_id.clone());
+                                }
+                            }
+                            HoverSurface::Submenu => {
+                                if s.active.as_ref() == Some(&row_id) {
+                                    s.hovered_submenu = Some(row_id.clone());
+                                }
+                            }
                         }
                     });
                     return;
                 }
-                let epoch = coord.update(cx, |s, _| {
-                    s.epoch += 1;
-                    s.epoch
+                coord.update(cx, |s, _| match surface {
+                    HoverSurface::Trigger => {
+                        if s.hovered_trigger.as_ref() == Some(&row_id) {
+                            s.hovered_trigger = None;
+                        }
+                    }
+                    HoverSurface::Bridge => {
+                        if s.hovered_bridge.as_ref() == Some(&row_id) {
+                            s.hovered_bridge = None;
+                        }
+                    }
+                    HoverSurface::Submenu => {
+                        if s.hovered_submenu.as_ref() == Some(&row_id) {
+                            s.hovered_submenu = None;
+                        }
+                    }
                 });
-                let coord = coord.clone();
-                let row_id = row_id.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(120))
-                            .await;
-                        coord.update(cx, |s, cx| {
-                            if s.epoch == epoch && s.active.as_ref() == Some(&row_id) {
-                                s.active = None;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
+                schedule_close_chain(coord.clone(), row_id.clone(), window, cx);
             }
         };
         let open = coord.read(cx).active.as_ref() == Some(&self.id);
         let stored_bounds = trigger_bounds.read(cx).clone();
         let trigger = stored_bounds.get();
-        let corner_cell = Rc::new(Cell::new(point(
-            trigger.right() + px(4.),
-            trigger.top() - px(4.),
-        )));
+        // Start the submenu host flush with `trigger.right()` and pad the host
+        // by 4px on the left so the visual submenu stays 4px to the right of
+        // the trigger row while bridging the gap without a dead hover zone.
+        let corner_cell = Rc::new(Cell::new(point(trigger.right(), trigger.top() - px(4.))));
         let measure = {
             let corner_cell = corner_cell.clone();
             canvas(
                 move |bounds, _, _| {
                     stored_bounds.set(bounds);
-                    corner_cell.set(point(bounds.right() + px(4.), bounds.top() - px(4.)));
+                    corner_cell.set(point(bounds.right(), bounds.top() - px(4.)));
                 },
                 |_, _, _, _| {},
             )
@@ -1085,12 +1223,20 @@ impl RenderOnce for SubmenuRow {
             // The trigger stays lit while its submenu is open (`data-open`).
             .when(open, |row| row.bg(t.hover).text_color(t.text))
             .child(measure)
-            .on_hover(move |hovered, window, cx| hover_row(*hovered, window, cx))
+            .on_hover(move |hovered, window, cx| {
+                hover_row(HoverSurface::Trigger, *hovered, window, cx);
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 click_coord.update(cx, |s, cx| {
                     s.epoch += 1;
-                    s.active = Some(click_id.clone());
+                    if s.active.as_ref() != Some(&click_id) {
+                        s.active = Some(click_id.clone());
+                        s.entered = false;
+                        s.hovered_bridge = None;
+                        s.hovered_submenu = None;
+                        s.child = None;
+                    }
                     cx.notify();
                 });
             });
@@ -1098,6 +1244,11 @@ impl RenderOnce for SubmenuRow {
             let mut menu = (self.build)(window, cx);
             menu.dismiss_handler(self.dismiss);
             menu.submenu_depth(self.depth + 1);
+            menu.parent_coordinator = Some((coord.clone(), self.id.clone()));
+            let hover_submenu = hover.clone();
+            menu.on_hover = Some(Rc::new(move |hovered, window, cx| {
+                hover_submenu(HoverSurface::Submenu, hovered, window, cx);
+            }));
             if let Some(trigger) = self.trigger_focus.clone() {
                 menu.keyboard_navigation = true;
                 menu.parent = Some(keyboard::Parent {
@@ -1120,9 +1271,10 @@ impl RenderOnce for SubmenuRow {
                         .child(
                             div()
                                 .id(child_id(&self.id, "submenu-host"))
+                                .pl(px(4.))
                                 .on_hover(move |hovered, window, cx| {
                                     let _keep_active = &surface;
-                                    hover(*hovered, window, cx);
+                                    hover(HoverSurface::Bridge, *hovered, window, cx);
                                 })
                                 .child(menu.w(px(184.))),
                         ),

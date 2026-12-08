@@ -565,7 +565,7 @@ impl UnifiedChatConversation {
             ComposerEvent::Command(name) => {
                 self.set_engine_draft(&link, &format!("/{name} "), &[])
             }
-            ComposerEvent::SetShared(_) => {}
+            ComposerEvent::SetShared(_) | ComposerEvent::SetChatSync(_) => {}
         }
         cx.notify();
     }

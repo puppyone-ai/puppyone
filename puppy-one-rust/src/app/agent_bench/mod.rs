@@ -90,6 +90,17 @@ pub(crate) enum LauncherEvent {
 }
 impl EventEmitter<LauncherEvent> for AgentBenchLauncher {}
 
+/// A prompt sent to a cloud CLI that was still getting ready. The text stays
+/// in the composer (the person may keep editing it) and is sent once the CLI
+/// is signed in on that computer.
+struct PendingByoSend {
+    slot: LauncherSlot,
+    group: Id,
+    tab: Option<Id>,
+    project_id: String,
+    cli: crate::workspace::cloud::agent_compute_api::CliAgentId,
+}
+
 struct PendingCloudPrompt {
     slot: LauncherSlot,
     tab: Option<Id>,
@@ -113,6 +124,8 @@ pub(crate) struct AgentBenchLauncher {
     /// Prompt + staged images submitted in ADE's blank chat composer while its
     /// target Cloud Machine was still connecting.
     pending_cloud_prompt: Option<PendingCloudPrompt>,
+    /// A send waiting for its cloud CLI to finish signing in.
+    pending_byo_send: Option<PendingByoSend>,
     /// Whether the next new task on a shared Team Cloud Computer starts locked
     /// (`visibility = "private"` / "Only me") instead of the default team-visible
     /// (`visibility = "project"`). Ignored on Personal Cloud Computers, which
@@ -212,7 +225,11 @@ impl AgentBenchLauncher {
         })
         .detach();
         let personal_agent = crate::features::cloud::global_personal_agent(cx);
-        cx.observe(&personal_agent, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&personal_agent, window, |s, _, window, cx| {
+            s.flush_pending_byo_send(window, cx);
+            cx.notify();
+        })
+        .detach();
         let found = discovery.read(cx).inventory();
         let (scanning, refreshing) = {
             let discovery = discovery.read(cx);
@@ -232,6 +249,7 @@ impl AgentBenchLauncher {
             pool: machine_pool::MachinePool::default(),
             active_cloud_target: None,
             pending_cloud_prompt: None,
+            pending_byo_send: None,
             hosted_locked: false,
             installations: found.installations,
             hidden_agents: vec![],
@@ -681,6 +699,34 @@ impl AgentBenchLauncher {
         }
     }
 
+    /// `slot` holds a send waiting for `project_id`'s cloud CLI to be ready.
+    pub(super) fn has_pending_byo_send(&self, slot: LauncherSlot, project_id: &str) -> bool {
+        self.pending_byo_send
+            .as_ref()
+            .is_some_and(|p| p.slot == slot && p.project_id == project_id)
+    }
+
+    /// Sends the waiting prompt once its cloud CLI is signed in; drops it if
+    /// the person chose another Agent on that computer meanwhile.
+    fn flush_pending_byo_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_byo_send.as_ref() else {
+            return;
+        };
+        let store = crate::features::cloud::global_personal_agent(cx);
+        let store = store.read(cx);
+        if store.selected_agent(&pending.project_id) != Some(pending.cli) {
+            self.pending_byo_send = None;
+            return;
+        }
+        if !store.is_cli_logged_in(&pending.project_id, pending.cli) {
+            return;
+        }
+        let Some(pending) = self.pending_byo_send.take() else {
+            return;
+        };
+        self.submit_hero(pending.slot, pending.group, pending.tab, window, cx);
+    }
+
     /// Dispatches a prompt that was submitted while `project_id` was still
     /// finishing its silent background connection.
     pub(crate) fn flush_pending_cloud_prompt(
@@ -783,6 +829,13 @@ impl AgentBenchLauncher {
             .is_some_and(|p| p.project_id == project_id)
         {
             self.pending_cloud_prompt = None;
+        }
+        if self
+            .pending_byo_send
+            .as_ref()
+            .is_some_and(|p| p.project_id == project_id)
+        {
+            self.pending_byo_send = None;
         }
         for page in self.pages.values_mut() {
             if matches!(&page.draft_machine, MachineId::Cloud(id) if id == project_id) {
@@ -1084,7 +1137,7 @@ impl AgentBenchLauncher {
         }
         cx.notify();
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "dev-capture"))]
     fn show(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.show_with_mode(root, false, cx);
     }
@@ -1828,15 +1881,28 @@ impl AgentBenchLauncher {
             (target_cloud.as_deref(), cloud_byo_selection.as_ref())
         {
             let store = crate::features::cloud::global_personal_agent(cx);
-            let logged_in = store
-                .read(cx)
-                .is_cli_logged_in(cloud_project, selection.agent_id);
+            let cli = selection.agent_id;
+            let logged_in = store.read(cx).is_cli_logged_in(cloud_project, cli);
             if !logged_in {
-                let notice = store
-                    .read(cx)
-                    .readiness_notice(cloud_project, selection.agent_id);
-                self.set_picker_open(slot, true, cx);
-                self.set_notice(slot, notice, cx);
+                // Keep the text; send it once the CLI is signed in here. The
+                // send itself asks for the sign-in, unless one is under way.
+                let underway = store.read(cx).project(cloud_project).is_some_and(|p| {
+                    p.sign_in_requested == Some(cli)
+                        || p.auth_in_flight.as_ref().is_some_and(|a| a.cli == cli)
+                });
+                self.pending_byo_send = Some(PendingByoSend {
+                    slot,
+                    group: fallback_group,
+                    tab,
+                    project_id: cloud_project.to_owned(),
+                    cli,
+                });
+                if !underway {
+                    store.update(cx, |s, cx| s.request_sign_in(cloud_project, cli, cx));
+                }
+                self.set_picker_open(slot, false, cx);
+                self.clear_notice(slot);
+                cx.notify();
                 return;
             }
         }
@@ -2754,8 +2820,7 @@ impl AgentBenchLauncher {
                         .or_else(|| match runtime {
                             Runtime::Codex => Some(CliAgentId::Codex),
                             Runtime::Claude => Some(CliAgentId::Claude),
-                            Runtime::OpenCode => Some(CliAgentId::Opencode),
-                            Runtime::Pi => Some(CliAgentId::Pi),
+                            Runtime::Copilot => Some(CliAgentId::Copilot),
                             _ => None,
                         });
                     let item = self.pool.personal_byo_chat_for_project(
