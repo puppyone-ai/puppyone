@@ -2357,8 +2357,6 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     };
 
     launcher.update(cx, |l, cx| {
-        l.set_preference_store(prefs.clone(), cx);
-        l.show_local(PathBuf::from("/project"), cx);
         l.discovery_override = true;
         l.scanning = false;
         l.installations = vec![
@@ -2381,6 +2379,8 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
             .insert("codex".into(), codex_inspection);
         l.inspection_override
             .insert("cursor".into(), cursor_inspection);
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(PathBuf::from("/project"), cx);
         cx.notify();
     });
     workbench

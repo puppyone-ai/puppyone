@@ -123,6 +123,12 @@ impl BrowserNav {
     }
 }
 
+/// Normalizes a workspace-relative path into forward-slash form for stable
+/// cross-OS debug selectors (`ade-files-item:`, `ade-files-crumb:`, etc.).
+pub(in crate::app::right_sidebar) fn selector_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// Breaks a workspace-relative path (folder or file) into cumulative
 /// `(segment_label, relative_path)` crumbs beneath the workspace root.
 pub(in crate::app::right_sidebar) fn path_breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
@@ -232,7 +238,7 @@ impl DirectoryCache {
                 self.entries.clear();
                 self.entries.reserve(children.len());
                 for node in children {
-                    let selector = format!("ade-files-item:{}", node.path.to_string_lossy());
+                    let selector = format!("ade-files-item:{}", selector_path(&node.path));
                     let size_text = if node.folder {
                         String::new()
                     } else {
@@ -346,7 +352,7 @@ pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<Sear
                 return;
             }
             if node.name.to_lowercase().contains(needle) {
-                let selector = format!("ade-files-search-hit:{}", node.path.to_string_lossy());
+                let selector = format!("ade-files-search-hit:{}", selector_path(&node.path));
                 hits.push(SearchHit {
                     path: node.path.clone(),
                     name: node.name.clone(),

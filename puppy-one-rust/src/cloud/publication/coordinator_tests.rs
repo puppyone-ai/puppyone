@@ -1141,10 +1141,7 @@ fn concurrent_publications_of_one_repository_create_one_project() {
 fn another_process_holding_the_lease_makes_a_publication_fail_fast() {
     let f = Fixture::new("main");
     let common = f.root().join(".git");
-    let mut other = std::process::Command::new("sleep")
-        .arg("30")
-        .spawn()
-        .unwrap();
+    let mut other = crate::platform::process::spawn_sleep_for_test(30).unwrap();
     let directory = common.join("puppyone");
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join(super::lease::FILENAME);

@@ -17,7 +17,7 @@ mod reflow;
 mod state;
 mod views;
 
-pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs};
+pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
 use self::{
     reflow::GridReflow,
     state::{BrowserNav, DirectoryCache, SearchCache},

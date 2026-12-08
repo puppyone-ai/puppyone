@@ -764,6 +764,101 @@ impl Drop for ProcessOwner {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+fn python_works(program: &std::ffi::OsStr, prefix_args: &[&str]) -> bool {
+    Command::new(program)
+        .args(prefix_args)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Resolves a working Python 3 interpreter for tests, skipping Windows's
+/// `WindowsApps` Microsoft Store execution alias stubs (which exit 9009).
+#[cfg(any(test, feature = "test-support"))]
+pub fn python_command_for_test() -> Command {
+    if let Some(explicit) = std::env::var_os("PUPPYONE_PYTHON")
+        && python_works(&explicit, &[])
+    {
+        return Command::new(explicit);
+    }
+    for candidate in ["python3", "python"] {
+        if python_works(std::ffi::OsStr::new(candidate), &[]) {
+            return Command::new(candidate);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if python_works(std::ffi::OsStr::new("py"), &["-3"]) {
+            let mut cmd = Command::new("py");
+            cmd.arg("-3");
+            return cmd;
+        }
+        let mut fallback_roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let programs = std::path::PathBuf::from(local).join("Programs").join("Python");
+            if let Ok(entries) = std::fs::read_dir(programs) {
+                for entry in entries.flatten() {
+                    fallback_roots.push(entry.path().join("python.exe"));
+                }
+            }
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let runtimes = std::path::PathBuf::from(profile)
+                .join(".cache")
+                .join("codex-runtimes");
+            if let Ok(entries) = std::fs::read_dir(runtimes) {
+                for entry in entries.flatten() {
+                    fallback_roots.push(
+                        entry
+                            .path()
+                            .join("dependencies")
+                            .join("python")
+                            .join("python.exe"),
+                    );
+                }
+            }
+        }
+        for path in fallback_roots {
+            if path.is_file() && python_works(path.as_os_str(), &[]) {
+                return Command::new(path);
+            }
+        }
+        Command::new("python")
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("python3")
+    }
+}
+
+/// Spawns a quiet OS child process that stays alive for roughly `seconds` so
+/// cross-process lease/PID tests do not depend on POSIX `sleep` on Windows.
+#[cfg(any(test, feature = "test-support"))]
+pub fn spawn_sleep_for_test(seconds: u64) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        Command::new("ping")
+            .args(["-n", &seconds.saturating_add(1).to_string(), "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("sleep")
+            .arg(seconds.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;

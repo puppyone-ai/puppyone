@@ -1332,6 +1332,8 @@ fn serve_static_request(mut stream: TcpStream, root: &Path, entry: &str) {
         body.len()
     );
     let _ = stream.write_all(&body);
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -1392,8 +1394,23 @@ mod integration_tests {
             url.path()
         )
         .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ConnectionReset && !raw.is_empty() =>
+                {
+                    break;
+                }
+                Err(err) => panic!("HTTP GET {url} failed: {err:?}"),
+            }
+        }
+        let response = String::from_utf8_lossy(&raw).into_owned();
         let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, response)
     }

@@ -310,14 +310,17 @@ fn every_tab_is_a_sidebar_row_and_no_tab_strip_shows(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1200.), px(760.)));
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("notes.md"), "# Hello\n").unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::write(root.join("notes.md"), "# Hello\n").unwrap();
     view.update_in(cx, |s, w, cx| {
         s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+            d.begin(Intent::OpenFolder(root.clone()))
         });
         s.receive(w, cx);
     });
-    cx.run_until_parked();
+    settle_cloud(&view, cx, "opened folder", &|s, cx| {
+        s.workspace_root(cx).as_deref() == Some(root.as_path())
+    });
     draw(cx);
 
     // The window starts on one new chat working in the home folder, not in
@@ -555,20 +558,28 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(800.)));
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("notes.md"), "# Hello\n").unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::write(root.join("notes.md"), "# Hello\n").unwrap();
     view.update_in(cx, |s, w, cx| {
         s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+            d.begin(Intent::OpenFolder(root.clone()))
         });
         s.receive(w, cx);
     });
-    cx.run_until_parked();
+    settle_cloud(&view, cx, "opened folder", &|s, cx| {
+        s.workspace_root(cx).as_deref() == Some(root.as_path())
+    });
     draw(cx);
 
     let right_open =
         |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).right().open);
     let header = px(crate::theme::HEADER);
-    let expected_right = px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END);
+    let expected_right = cx
+        .debug_bounds("window-control-minimize")
+        .or_else(|| cx.debug_bounds("window-control-maximize"))
+        .or_else(|| cx.debug_bounds("window-control-close"))
+        .map(|controls| controls.origin.x - px(crate::theme::metric::TITLEBAR_CAPTION_ACTIONS_GAP))
+        .unwrap_or_else(|| px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END));
 
     // Default headerless mode: right sidebar starts closed, with the active
     // computer's logo trigger pinned flush with the trailing titlebar inset.
@@ -1886,7 +1897,15 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
         !drag(cx, name),
         "the name is the window's title bar, not a handle"
     );
-    assert_eq!(moves(), before + 1, "a press on the name moves the window");
+    if crate::platform::conventions::Conventions::current().native_nonclient_window_controls {
+        assert_eq!(
+            moves(),
+            before,
+            "native non-client title bar leaves dragging to OS WindowControlArea::Drag"
+        );
+    } else {
+        assert_eq!(moves(), before + 1, "a press on the name moves the window");
+    }
     let grip = cx
         .debug_bounds(selector("grip"))
         .expect("the pane's grip")
@@ -2117,7 +2136,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed-in account", &|_, cx| {
-        account::has_account(cx)
+        account::status(cx) == Some(Status::Authenticated) && account::has_account(cx)
     });
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-sign-in").is_none());
@@ -2162,7 +2181,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .expect("shared Account menu offers Sign out");
     cx.simulate_click(sign_out_bounds.center(), Modifiers::none());
     settle_cloud(&view, cx, "signed out via ADE sidebar menu", &|_, cx| {
-        !account::has_account(cx)
+        account::status(cx) == Some(Status::SignedOut) && !account::has_account(cx)
     });
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-account").is_none());

@@ -27,12 +27,8 @@ fn environment(key: &str) -> Option<String> {
     )
 }
 
-fn python_command() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "python"
-    } else {
-        "python3"
-    }
+fn python_command() -> std::process::Command {
+    crate::platform::process::python_command_for_test()
 }
 
 #[test]
@@ -40,7 +36,7 @@ fn actual_release_stamps_pin_both_macos_channels_and_ignore_runtime_overrides() 
     // Exercise the real packaging producer and the runtime consumer together.
     // Python is already required by the repository's local release gates.
     let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release");
-    let output = std::process::Command::new(python_command())
+    let output = python_command()
         .args([
             "-B",
             "-c",
@@ -135,7 +131,7 @@ print(json.dumps({channel: identity.build_environment(identity.release_identity(
 #[test]
 fn actual_release_stamps_pin_both_windows_channels_to_distribution_contract() {
     let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release");
-    let output = std::process::Command::new(python_command())
+    let output = python_command()
         .args([
             "-B",
             "-c",

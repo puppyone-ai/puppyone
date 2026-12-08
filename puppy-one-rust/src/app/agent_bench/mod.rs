@@ -1246,6 +1246,10 @@ impl AgentBenchLauncher {
             return false;
         };
         let runtime_id = agent_chat_runtime_id(&installation);
+        #[cfg(test)]
+        if self.discovery_override || self.inspection_override.contains_key(&runtime_id) {
+            return false;
+        }
         self.inspecting.contains(&(root.clone(), runtime_id))
     }
 
@@ -1591,6 +1595,10 @@ impl AgentBenchLauncher {
     /// parameter pickers without creating a session or starting a turn.
     fn ensure_active_inspection(&mut self, cx: &mut Context<Self>) {
         if self.is_cloud_target() {
+            return;
+        }
+        #[cfg(test)]
+        if self.discovery_override {
             return;
         }
         let Some(root) = self.shown.root.clone().filter(|r| r.is_dir()) else {

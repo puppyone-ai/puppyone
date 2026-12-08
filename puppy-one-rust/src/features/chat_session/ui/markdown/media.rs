@@ -233,12 +233,25 @@ fn extract_relative_candidate(cleaned: &str, workspace_root: Option<&Path>) -> O
     }
 
     let path = Path::new(cleaned);
-    if path.is_absolute() {
+    // On Windows, POSIX-rooted paths like `/Users/dev/project/docs/arch.webp`
+    // report `has_root() == true` while `is_absolute() == false` (no drive
+    // prefix). Treat both OS-absolute and rooted paths as workspace candidates.
+    if path.is_absolute() || path.has_root() {
         let root = workspace_root?;
         if let Ok(stripped) = path.strip_prefix(root) {
             return Some(stripped.to_string_lossy().replace('\\', "/"));
         }
-        // Handle symlink-normalized roots on macOS (`/var` vs `/private/var`).
+        let norm_cleaned = cleaned.replace('\\', "/");
+        let norm_root = root.to_string_lossy().replace('\\', "/");
+        let norm_root = norm_root.trim_end_matches('/');
+        if let Some(rest) = norm_cleaned
+            .strip_prefix(norm_root)
+            .and_then(|r| r.strip_prefix('/'))
+        {
+            return Some(rest.to_owned());
+        }
+        // Handle symlink-normalized roots on macOS (`/var` vs `/private/var`)
+        // and canonicalized paths on Windows.
         if let (Ok(canon_root), Ok(canon_path)) = (
             crate::platform::paths::canonical_user_path(root),
             crate::platform::paths::canonical_user_path(path),

@@ -539,10 +539,12 @@ fn codex_chip_row_and_local_inline_image_route_clicks_to_sidebar(cx: &mut gpui::
         ..Default::default()
     };
 
+    // Use POSIX `/` separators inside Markdown destinations: CommonMark treats
+    // `\.` in raw Windows tempdir paths (`...\Temp\.tmpXXXX\...`) as an escape
+    // sequence and strips the backslash.
+    let svg_md_path = svg_path.to_string_lossy().replace('\\', "/");
     let md = format!(
-        "![Blackstar]({})\n\n[完整 SVG]({}) · [预览站点](http://localhost:3000/app)",
-        svg_path.display(),
-        svg_path.display(),
+        "![Blackstar]({svg_md_path})\n\n[完整 SVG]({svg_md_path}) · [预览站点](http://localhost:3000/app)",
     );
     let (_, cx) = cx.add_window_view(|_, _| InteractiveAnswer {
         markdown: md,
@@ -570,10 +572,7 @@ fn codex_chip_row_and_local_inline_image_route_clicks_to_sidebar(cx: &mut gpui::
 
     cx.simulate_click(svg_chip.center(), Modifiers::none());
     cx.simulate_click(web_chip.center(), Modifiers::none());
-    assert_eq!(
-        *opened_files.borrow(),
-        vec![svg_path.to_string_lossy().into_owned()]
-    );
+    assert_eq!(*opened_files.borrow(), vec![svg_md_path]);
     assert_eq!(
         *opened_urls.borrow(),
         vec!["http://localhost:3000/app".to_owned()]
