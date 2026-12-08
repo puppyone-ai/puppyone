@@ -595,14 +595,16 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
     }
 }
 
-/// `desktop-agent.tool-group`: `renders one line per step and opens one
-/// inline detail at a time`; `shows a long exploration run as one Explored
-/// line that opens into its steps`.
+/// `desktop-agent.tool-group`: `renders one line per step`; `shows a long
+/// exploration run as one Explored line that opens into its steps`. Since
+/// 07d023a20 (animated disclosures) each step opens and closes on its own
+/// instead of the TS rule of one inline detail at a time.
 #[gpui::test]
-fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut TestAppContext) {
+fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
@@ -657,11 +659,13 @@ fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut Te
     assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
     open(cx, &ids[1]);
     assert!(
-        !shown(cx, &ids[0]) && shown(cx, &ids[1]),
-        "one detail at a time"
+        shown(cx, &ids[0]) && shown(cx, &ids[1]),
+        "each step opens on its own"
     );
     open(cx, &ids[1]);
-    assert!(!shown(cx, &ids[1]));
+    assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
+    open(cx, &ids[0]);
+    assert!(!shown(cx, &ids[0]));
     // Four more settled reads: the run folds into one Explored line.
     for index in 0..4 {
         tool(

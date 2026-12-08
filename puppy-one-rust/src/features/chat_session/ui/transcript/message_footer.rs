@@ -41,7 +41,7 @@ fn format_message_time_at(unix_ms: i64, now_ms: i64) -> String {
         return String::new();
     };
     if time.date_naive() == now.date_naive() {
-        crate::platform::locale_format::compact_date(unix_ms)
+        crate::platform::locale_format::compact_date_at(unix_ms, now_ms)
     } else {
         crate::platform::locale_format::month_day_time(unix_ms)
     }

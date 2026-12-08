@@ -1085,7 +1085,7 @@ mod unit_tests {
         );
         assert_eq!(
             reqs[4].path,
-            "/projects/proj-1/workbench/personal-agent/agents/pi/install"
+            "/projects/proj-1/workbench/personal-agent/agents/copilot/install"
         );
         assert_eq!(
             reqs[5].path,
