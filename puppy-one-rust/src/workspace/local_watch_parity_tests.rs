@@ -140,7 +140,7 @@ fn same_name_documents_in_two_roots_are_invalidated_only_by_their_own_root() {
 #[test]
 fn the_root_watch_names_files_through_atomic_saves_and_new_nested_folders() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::create_dir(root.join("existing")).unwrap();
     let ws = Workspace::open_with(&root, true).unwrap();
     let (tx, rx) = mpsc::channel();

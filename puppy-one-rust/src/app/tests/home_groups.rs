@@ -74,7 +74,7 @@ fn use_classic_home(view: &Entity<Shell>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -100,7 +100,7 @@ fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppCon
 #[gpui::test]
 fn a_folder_dropped_on_a_team_opens_its_publication_to_that_team(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "# A\n").unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
@@ -148,7 +148,7 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     use super::home::create_project::Audience;
     use std::sync::{Arc, Mutex};
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     type Posts = Arc<Mutex<Vec<(serde_json::Value, Option<String>)>>>;
     let posts: Posts = Default::default();
@@ -266,7 +266,7 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
     use super::home::create_project::Audience;
     use std::sync::{Arc, Mutex};
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     // Every request about the new project, in order: `METHOD path body`.
     let log: Arc<Mutex<Vec<String>>> = Default::default();
@@ -366,7 +366,7 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
 #[gpui::test]
 fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.update(cx, |s, cx| {
@@ -404,7 +404,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
 fn the_personal_spaces_agents_stand_with_its_heading(cx: &mut TestAppContext) {
     use super::home::discovery::HomepageCloudAgent;
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -436,7 +436,7 @@ fn the_personal_spaces_agents_stand_with_its_heading(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hiding_the_header_on_home_keeps_the_page_where_it_was(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     let before = cx.debug_bounds("home-arc-head").expect("the Arc heading");
@@ -482,7 +482,7 @@ fn hiding_the_header_on_home_keeps_the_page_where_it_was(cx: &mut TestAppContext
 #[gpui::test]
 fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     assert!(cx.debug_bounds("header-sign-in").is_none());
@@ -521,7 +521,7 @@ fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppCon
 fn a_cloud_spaces_new_project_tile_asks_only_for_the_name(cx: &mut TestAppContext) {
     use crate::features::settings::HomeSpaceLayout;
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.read_with(cx, |s, cx| {
@@ -582,7 +582,7 @@ fn a_cloud_spaces_new_project_tile_asks_only_for_the_name(cx: &mut TestAppContex
 fn a_local_new_project_defaults_to_puppyone_and_offers_detected_agents(cx: &mut TestAppContext) {
     use super::home::discovery::HomepageLocalAgent;
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.update(cx, |s, cx| {
@@ -682,7 +682,7 @@ fn a_local_new_project_defaults_to_puppyone_and_offers_detected_agents(cx: &mut 
 #[gpui::test]
 fn signed_out_home_shows_arc_dock_with_sign_in_guidance(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = setup(cx);
     let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
@@ -722,7 +722,7 @@ fn signed_out_home_shows_arc_dock_with_sign_in_guidance(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_local_projects_menu_offers_move_to_space_submenu(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "# A\n").unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
@@ -813,7 +813,7 @@ fn cloud_project_folders_show_connected_agents_on_homepage(cx: &mut TestAppConte
     use crate::features::settings::HomepageLayout;
 
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -908,7 +908,7 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
     use std::sync::{Arc, Mutex};
 
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
 
     let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

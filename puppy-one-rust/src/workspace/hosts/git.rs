@@ -343,7 +343,7 @@ mod integration_tests {
     #[test]
     fn the_changes_panel_runs_named_git_operations_in_the_folder() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let service = GitService::new(Arc::new(PlainGit));
         assert_eq!(
             service.run(&root, &request("status")).unwrap()["isRepo"],

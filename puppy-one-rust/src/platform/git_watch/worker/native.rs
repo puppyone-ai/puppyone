@@ -245,7 +245,7 @@ mod integration_tests {
     fn native_directory_leases_share_a_handle_and_last_drop_closes_it_before_arc_retirement() {
         let root = tempfile::tempdir().unwrap();
         let target = Target {
-            path: root.path().canonicalize().unwrap(),
+            path: crate::platform::paths::canonical_user_path(root.path()).unwrap(),
             recursive: false,
         };
         let first = subscribe(target.clone(), listener(1).0).unwrap();
@@ -268,7 +268,7 @@ mod integration_tests {
     fn a_failed_shared_handle_wakes_all_owners_and_is_never_reused_or_removed_by_old_cleanup() {
         let root = tempfile::tempdir().unwrap();
         let target = Target {
-            path: root.path().canonicalize().unwrap(),
+            path: crate::platform::paths::canonical_user_path(root.path()).unwrap(),
             recursive: false,
         };
         let (a, events_a) = listener(1);
@@ -303,7 +303,7 @@ mod integration_tests {
         use super::super::{RECONCILE, Worker, identity};
         use std::time::Instant;
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
         crate::platform::git::git(
             &root,
             &["init", "-q", "-b", "main"],
@@ -355,7 +355,7 @@ mod integration_tests {
     fn access_only_notifications_do_not_wake_metadata_listeners() {
         let root = tempfile::tempdir().unwrap();
         let target = Target {
-            path: root.path().canonicalize().unwrap(),
+            path: crate::platform::paths::canonical_user_path(root.path()).unwrap(),
             recursive: false,
         };
         let (sub, events) = listener(1);

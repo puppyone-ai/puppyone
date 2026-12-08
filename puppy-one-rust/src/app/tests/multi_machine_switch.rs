@@ -36,7 +36,7 @@ fn setup_ade_with_local_and_cloud(
     draw(cx);
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("local.md"), "# Local Workspace\n").unwrap();
 
     let (broker, browser, live_stream) =

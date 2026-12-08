@@ -465,8 +465,8 @@ fn escape_acknowledges_the_header_introduction_wherever_focus_is(cx: &mut TestAp
 #[gpui::test]
 fn a_rail_mark_enters_its_project_and_the_marks_keep_their_places(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let alpha = temp.path().canonicalize().unwrap().join("alpha");
-    let beta = temp.path().canonicalize().unwrap().join("beta");
+    let alpha = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("alpha");
+    let beta = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("beta");
     for dir in [&alpha, &beta] {
         std::fs::create_dir(dir).unwrap();
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
@@ -571,7 +571,7 @@ fn the_header_expands_a_collapsed_explorer_and_keeps_the_project_beside_editor_t
     cx: &mut TestAppContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("alpha");
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("alpha");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     let (view, cx) = setup(cx);
@@ -656,7 +656,7 @@ fn the_folder_header_offers_changes_and_the_agent_only_while_its_tool_is_on(
     cx: &mut TestAppContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let (view, cx) = setup(cx);
     view.update_in(cx, |s, w, cx| s.open_project(root.clone(), w, cx));
     settle_cloud(&view, cx, "the folder", &|s, cx| {
@@ -681,7 +681,7 @@ fn the_hidden_header_keeps_the_project_over_the_explorer_and_the_tools_above_the
     cx: &mut TestAppContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("alpha-app");
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("alpha-app");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     let (view, cx) = setup(cx);

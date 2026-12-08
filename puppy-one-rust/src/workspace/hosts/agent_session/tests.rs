@@ -207,7 +207,7 @@ async fn connect_pair(
 async fn capability_agent_enforcement_blocks_channel1_when_missing() {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
-        root: temp.path().canonicalize().unwrap(),
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
         caps: Mutex::new(vec![Capability::Read, Capability::Write]),
         active: Mutex::new(true),
     });
@@ -228,7 +228,7 @@ async fn capability_agent_enforcement_blocks_channel1_when_missing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::create_dir_all(root.join("assets")).unwrap();
     std::fs::write(
         root.join("assets/remote-preview.png"),
@@ -321,7 +321,7 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
 async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
-        root: temp.path().canonicalize().unwrap(),
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
@@ -399,7 +399,7 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let png_bytes = b"\x89PNG\r\n\x1a\nREMOTE_ASSET".to_vec();
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/arch.png"), &png_bytes).unwrap();
@@ -581,7 +581,7 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
  {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
-        root: temp.path().canonicalize().unwrap(),
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
@@ -905,7 +905,7 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
     }
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let folders = Arc::new(TestFolders {
         root,
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
@@ -1018,7 +1018,7 @@ impl HostAgentExecutor for ConformanceExecutor {
 async fn conformance_port() -> (Arc<dyn AgentSessionPort>, Box<dyn std::any::Any + Send>) {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
-        root: temp.path().canonicalize().unwrap(),
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
@@ -1202,7 +1202,7 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
     }
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 
@@ -1334,7 +1334,7 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bridge_returns_app_not_running_when_window_absent_while_files_still_work() {
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     std::fs::write(root.join("README.md"), "hello from machine A").unwrap();
     let empty_state_dir = tempfile::tempdir().unwrap();
 
@@ -1395,7 +1395,7 @@ async fn bridge_disconnects_immediately_when_agent_capability_revoked() {
     }
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     std::fs::write(root.join("notes.txt"), "still readable").unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
@@ -1476,7 +1476,7 @@ async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
     use tokio::sync::watch;
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 
@@ -1534,7 +1534,7 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
     use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("readme.md"), "# Shared OK").unwrap();
 
     let cloud = fake(root);

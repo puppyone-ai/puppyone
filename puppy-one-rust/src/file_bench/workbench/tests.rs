@@ -234,7 +234,7 @@ fn wait(runtime: &mut Runtime, wake: &Wake, done: impl Fn(&Runtime) -> bool) {
     }
 }
 fn workspace(runtime: &mut Runtime, wake: &Wake, path: PathBuf) {
-    let path = path.canonicalize().unwrap();
+    let path = crate::platform::paths::canonical_user_path(&path).unwrap();
     runtime.begin(Intent::OpenFolder(path.clone()), wake);
     wait(runtime, wake, |r| {
         r.workspace
@@ -568,7 +568,7 @@ fn a_failed_read_stays_in_its_pane_and_reads_again_there() {
     assert!(!failure.error.is_empty());
     assert_eq!(
         failure.local,
-        Some(temp.path().canonicalize().unwrap().join("later.md"))
+        Some(crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("later.md"))
     );
     assert!(r.error.is_none(), "no window dialog: {:?}", r.error);
     let catalog = &r.state().unwrap().catalog;

@@ -48,7 +48,7 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
 #[gpui::test]
 fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let (view, cx) = setup(cx);
     cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
@@ -225,7 +225,7 @@ fn host_here<'a>(
     let folders: Vec<_> = remember
         .iter()
         .map(|name| {
-            let folder = temp.path().canonicalize().unwrap().join(name);
+            let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join(name);
             std::fs::create_dir(&folder).unwrap();
             folder
         })
@@ -344,7 +344,7 @@ fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppCo
         temp,
         _shutdown,
     } = here;
-    let folder = temp.path().canonicalize().unwrap().join("notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
     // Asked, then answered under another sign-in: nothing is shared and
     // the question goes.
     view.update_in(cx, |s, w, cx| {
@@ -521,7 +521,7 @@ fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppCo
 #[gpui::test]
 fn only_a_share_whose_folder_has_gone_is_withdrawn_once_found_elsewhere(cx: &mut TestAppContext) {
     let (view, cx, here) = host_here(cx, &["Ambassadors", "Notes"]);
-    let root = here.temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap();
     let (moved, kept) = (root.join("Ambassadors"), root.join("Notes"));
     let link = cx.update(|_, cx| crate::features::hosts::host_link(cx));
     link.update(cx, |l, cx| l.ensure(true, cx));

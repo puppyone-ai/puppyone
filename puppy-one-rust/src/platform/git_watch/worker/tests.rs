@@ -48,7 +48,7 @@ impl Harness {
         });
         let now = Instant::now();
         let mut worker = Worker::new(
-            directory.path().canonicalize().unwrap(),
+            crate::platform::paths::canonical_user_path(directory.path()).unwrap(),
             noise,
             sender,
             factory,
@@ -289,7 +289,7 @@ fn reconciled(h: &mut Harness, elapsed: &mut Duration) {
 #[test]
 fn cold_external_commits_index_changes_and_refs_converge_without_native_events() {
     let directory = committed_repository();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     let original = state(&root).head;
     let mut h = Harness::with_repository(directory, 0);
     let mut elapsed = Duration::ZERO;
@@ -384,7 +384,7 @@ fn cold_external_commits_index_changes_and_refs_converge_without_native_events()
 fn real_merge_cherry_pick_and_rebase_state_remains_observable_through_recovery() {
     use crate::platform::git::RepositoryOperation;
     let directory = committed_repository();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     command(&root, &["checkout", "-qb", "topic"]);
     std::fs::write(root.join("tracked.txt"), "topic\n").unwrap();
     command(&root, &["add", "tracked.txt"]);
@@ -430,7 +430,7 @@ fn real_merge_cherry_pick_and_rebase_state_remains_observable_through_recovery()
 #[test]
 fn cold_non_repository_promotes_on_reconciliation_without_native_events() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     assert!(identity(&root).is_err());
     let mut h = Harness::with_repository(directory, 0);
     assert!(h.worker.identity.is_none());
@@ -446,7 +446,7 @@ fn cold_non_repository_promotes_on_reconciliation_without_native_events() {
 #[test]
 fn repository_identity_uses_absolute_top_level_git_and_linked_common_directories() {
     let directory = committed_repository();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     let nested = root.join("nested");
     std::fs::create_dir(&nested).unwrap();
     let main = identity(&nested).unwrap();
@@ -454,7 +454,7 @@ fn repository_identity_uses_absolute_top_level_git_and_linked_common_directories
     assert_eq!(main.git_dir, root.join(".git"));
     assert_eq!(main.common_dir, main.git_dir);
     let linked_parent = tempfile::tempdir().unwrap();
-    let linked = linked_parent.path().canonicalize().unwrap().join("linked");
+    let linked = crate::platform::paths::canonical_user_path(linked_parent.path()).unwrap().join("linked");
     let linked_arg = linked.to_string_lossy();
     let linked_arg = linked_arg.strip_prefix(r"\\?\").unwrap_or(&linked_arg);
     command(

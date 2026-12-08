@@ -38,7 +38,7 @@ fn shows(cx: &mut VisualTestContext, text: &str) -> bool {
 fn open_folder(view: &Entity<Shell>, cx: &mut VisualTestContext) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("a.md"), "a").unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     view.update(cx, |s, cx| {
         s.session
             .docs

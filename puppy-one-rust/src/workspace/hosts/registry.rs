@@ -312,7 +312,7 @@ mod integration_tests {
     #[test]
     fn a_shared_folder_keeps_its_id_and_its_consent_here() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("notes");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
         std::fs::create_dir(&root).unwrap();
         let registry = Registry::new(
             temp.path().join("reg.json"),
@@ -392,7 +392,7 @@ mod integration_tests {
     #[test]
     fn a_folder_is_this_owners_and_a_revoked_device_loses_it_here() {
         let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().canonicalize().unwrap();
+        let base = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let root = base.join("notes");
         std::fs::create_dir(&root).unwrap();
         let registry = Registry::new(base.join("reg.json"), "https://api.puppyone.ai/api/v1");

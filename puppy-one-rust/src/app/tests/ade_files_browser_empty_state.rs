@@ -662,7 +662,7 @@ fn ade_files_browser_cached_preview_target_queues_create_until_cloud_enters(
     // 1. Visit Cloud project-a once so ExplorerSession retains its empty tree,
     //    then evict its warm WorkspacePool entry and switch to a local folder.
     let local_dir = tempfile::tempdir().unwrap();
-    let local_root = local_dir.path().canonicalize().unwrap();
+    let local_root = crate::platform::paths::canonical_user_path(local_dir.path()).unwrap();
     std::fs::write(local_root.join("local.md"), "# Local\n").unwrap();
 
     view.update_in(cx, |s, w, cx| {

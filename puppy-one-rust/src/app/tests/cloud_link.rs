@@ -85,7 +85,7 @@ fn signed_in(
     // The window leaves its fixture project for the Homepage, where a link
     // opens its project in place.
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     view.update(cx, |s, cx| {
         s.session
             .docs
@@ -307,7 +307,7 @@ fn a_link_while_signed_out_asks_to_sign_in(cx: &mut TestAppContext) {
             .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
     });
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     view.update(cx, |s, cx| {
         s.session
             .docs

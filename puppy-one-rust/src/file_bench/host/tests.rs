@@ -860,7 +860,7 @@ fn html_edit_mode_applies_page_edits_to_the_source_and_its_history(cx: &mut Test
 fn an_html_page_asks_before_it_uses_its_folder(cx: &mut TestAppContext) {
     use crate::localization::t;
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let folder = root.join("site");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("tasks.md"), "- a\n").unwrap();
@@ -1215,7 +1215,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
 ) {
     use gpui::EntityInputHandler;
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("giant.pdf"), b"%PDF-1.7\n").unwrap();
     let ws = crate::workspace::Workspace::open(&root).unwrap();
 
@@ -1588,7 +1588,7 @@ fn rg23_panicking_viewer_surface_degrades_only_its_pane_and_preserves_unsaved_wo
     use crate::wake::Wake;
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("crashy.txt"), "baseline\n").unwrap();
     std::fs::write(root.join("healthy.md"), "# Healthy Pane\n").unwrap();
     let ws = crate::workspace::Workspace::open(&root).unwrap();

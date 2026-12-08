@@ -9,7 +9,7 @@ use core::prelude::v1::test;
 #[gpui::test]
 fn a_file_window_shows_one_file_and_saves_it_as_it_is_edited(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("notes.md"), "# Notes\n").unwrap();
     std::fs::write(root.join("other.md"), "# Other\n").unwrap();
     let (view, cx) = setup(cx);
@@ -144,7 +144,7 @@ fn a_file_window_shows_one_file_and_saves_it_as_it_is_edited(cx: &mut TestAppCon
 #[gpui::test]
 fn file_window_markdown_source_panel_toggles_and_syncs(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("notes.md"), "# Notes\n").unwrap();
     let (view, cx) = setup(cx);
     view.update_in(cx, |s, w, cx| {
@@ -182,7 +182,7 @@ fn file_window_markdown_source_panel_toggles_and_syncs(cx: &mut TestAppContext) 
 fn file_window_html_page_asks_for_folder_access(cx: &mut TestAppContext) {
     use crate::file_bench::workbench::pane::ItemKind;
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("tasks.md"), "- [ ] ship\n").unwrap();
     std::fs::write(
         root.join("gantt.html"),
@@ -228,7 +228,7 @@ fn file_window_html_page_asks_for_folder_access(cx: &mut TestAppContext) {
 #[gpui::test]
 fn file_window_html_chat_drawer_splits_without_affecting_project_panes(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(
         root.join("report.html"),
         "<!doctype html><html><body><h1>Q4 Revenue</h1></body></html>\n",
@@ -294,7 +294,7 @@ fn file_window_html_dom_picker_and_js_error_self_heal_stage_into_local_agent_cha
 ) {
     use crate::file_bench::viewers::html::tools::HtmlToolMode;
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let html_src = concat!(
         "<!doctype html>\n",
         "<html>\n",
@@ -427,7 +427,7 @@ fn file_window_html_dom_picker_and_js_error_self_heal_stage_into_local_agent_cha
 #[gpui::test]
 fn file_window_html_screenshot_and_annotations_copy_png_and_stage_to_chat(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(
         root.join("report.html"),
         "<!doctype html><html><body><div class=\"card\">KPI</div></body></html>\n",

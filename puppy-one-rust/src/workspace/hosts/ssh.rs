@@ -907,7 +907,7 @@ mod integration_tests {
     #[tokio::test]
     async fn a_folder_is_reached_only_with_the_clouds_certificate_for_this_device() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("note.md"), "hello").unwrap();
         let ca = new_key();
         let host_key = new_key();
@@ -1115,7 +1115,7 @@ mod integration_tests {
             return;
         };
         let temp = tempfile::tempdir().unwrap();
-        let work = temp.path().canonicalize().unwrap();
+        let work = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let root = work.join("Shared");
         let app_data = work.join("AppData");
         std::fs::create_dir_all(&root).unwrap();
@@ -1299,7 +1299,7 @@ mod integration_tests {
     #[tokio::test]
     async fn commands_and_terminals_run_in_the_folder() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let (ca, host_key, user) = (new_key(), new_key(), new_key());
         let host = HostSsh::new(
             Arc::new(HostIdentity {

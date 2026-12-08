@@ -14,7 +14,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 #[gpui::test]
 fn file_header_buttons_toggle_the_bound_markdown_editor(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().canonicalize().unwrap().join("note.md");
+    let path = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("note.md");
     std::fs::write(&path, "# Bound\n").unwrap();
     let (view, cx) = setup(cx);
     super::file_window_parity::bind(&view, cx, path);
@@ -75,7 +75,7 @@ fn file_header_buttons_toggle_the_bound_markdown_editor(cx: &mut TestAppContext)
 #[gpui::test]
 fn file_header_csv_settings_drive_the_live_document(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().canonicalize().unwrap().join("data.csv");
+    let path = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("data.csv");
     std::fs::write(&path, "name,value\nfirst,1\n").unwrap();
     let (view, cx) = setup(cx);
     super::file_window_parity::bind(&view, cx, path);
@@ -154,7 +154,7 @@ fn file_header_csv_settings_drive_the_live_document(cx: &mut TestAppContext) {
 #[gpui::test]
 fn file_settings_keyboard_navigates_and_restores_its_trigger(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().canonicalize().unwrap().join("keyboard.csv");
+    let path = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("keyboard.csv");
     std::fs::write(&path, "name,value\nfirst,1\n").unwrap();
     let (view, cx) = setup(cx);
     super::file_window_parity::bind(&view, cx, path.clone());

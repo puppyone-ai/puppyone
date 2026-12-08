@@ -4,7 +4,7 @@ use crate::workspace::{Workspace, testing::Memory};
 use std::sync::{Arc, atomic::Ordering};
 
 fn switch_root(r: &mut Runtime, path: &std::path::Path) {
-    let root = path.canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(path).unwrap();
     r.begin(Intent::OpenFolder(root.clone()), &Wake::default());
     wait(r, |r| {
         r.workspace

@@ -686,7 +686,7 @@ mod integration_tests {
     #[test]
     fn bubblewrap_binds_the_folder_writable_and_hides_credentials() {
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
+        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         for dir in [".ssh", ".cache", ".codex", "Notes"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
@@ -741,7 +741,7 @@ mod e2e_native_tests {
     fn a_command_in_the_seatbelt_stays_in_its_folder() {
         let mechanism = Mechanism::detect().expect("macOS seatbelt unavailable");
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
+        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let root = home.join("folder");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(home.join(".ssh")).unwrap();

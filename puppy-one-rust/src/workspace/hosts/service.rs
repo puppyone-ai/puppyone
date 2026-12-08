@@ -716,7 +716,7 @@ mod integration_tests {
     #[test]
     fn this_computer_shares_a_folder_through_the_apps_person() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("notes");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
         std::fs::create_dir(&root).unwrap();
         let keys: Keys = {
             let shared = Arc::new(MemoryKeys::default());
@@ -825,7 +825,7 @@ mod integration_tests {
     #[test]
     fn sharing_outlives_the_app_and_follows_who_is_signed_in() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("notes");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
         std::fs::create_dir(&root).unwrap();
         let dir = temp.path().join("host");
         let shared = Arc::new(MemoryKeys::default());

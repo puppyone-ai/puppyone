@@ -208,7 +208,7 @@ fn linked_checkout_at<'a>(
     remote: &str,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, Linked) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("local.md"), "# Local\n").unwrap();
     std::fs::create_dir(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/guide.md"), "# Guide\n").unwrap();

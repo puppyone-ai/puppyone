@@ -1404,7 +1404,7 @@ mod integration_tests {
     #[test]
     fn one_apps_lifecycle_steps_queue_and_other_apps_stay_independent() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         for name in ["one", "two"] {
@@ -1462,7 +1462,7 @@ mod integration_tests {
     #[test]
     fn static_files_and_local_servers_run_once_trusted() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site/assets")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(root.join("site/assets/app.js"), "console.log(1)").unwrap();
@@ -1657,7 +1657,7 @@ http.createServer((req, res) => {\
     #[test]
     fn an_existing_url_connects_without_a_command_or_a_prompt() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::write(
             root.join("connected.puppyoneapp"),
             r#"{"type":"puppyone.app","version":1,"name":"Connected","launch":{"kind":"existing-url","url":"https://example.com/slides"}}"#,
@@ -1681,7 +1681,7 @@ http.createServer((req, res) => {\
     #[test]
     fn apps_run_side_by_side_and_a_changed_manifest_replaces_only_its_own() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(root.join("first.puppyoneapp"), local_server("first")).unwrap();
@@ -1731,7 +1731,7 @@ http.createServer((req, res) => {\
     #[test]
     fn a_changed_package_script_needs_fresh_trust_behind_an_unchanged_manifest() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::write(
             root.join("package-app.puppyoneapp"),
             r#"{"type":"puppyone.app","version":1,"name":"Package app","launch":{"kind":"local-server",

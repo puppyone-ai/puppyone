@@ -729,7 +729,7 @@ mod integration_tests {
     #[test]
     fn the_last_folder_or_file_on_the_command_line_is_the_target() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("a.md"), "# A\n").unwrap();
         std::fs::create_dir(root.join("notes")).unwrap();
         let parse = |args: &[&str]| parse_launch_args(args.iter().map(OsString::from), &root);

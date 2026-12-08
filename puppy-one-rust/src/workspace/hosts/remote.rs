@@ -626,7 +626,7 @@ mod integration_tests {
     #[test]
     fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("note.md"), "hello").unwrap();
         let cloud = fake(root.clone());
         let hosts = Hosts::new(cloud.clone());
@@ -716,7 +716,7 @@ mod integration_tests {
     #[test]
     fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("note.md"), "hello").unwrap();
         let cloud = fake(root.clone());
         let hosts = Hosts::new(cloud.clone());
@@ -773,7 +773,7 @@ mod integration_tests {
     #[test]
     fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let cloud = fake(root.clone());
         let hosts = Hosts::new(cloud.clone());
         let (events, received) = std::sync::mpsc::channel();
@@ -822,7 +822,7 @@ mod integration_tests {
     #[test]
     fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let cloud = fake(root.clone());
         let hosts = Hosts::new(cloud.clone());
         runtime().block_on(async {

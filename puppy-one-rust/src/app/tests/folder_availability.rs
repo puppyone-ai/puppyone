@@ -8,7 +8,7 @@ use core::prelude::v1::test;
 #[gpui::test]
 fn a_renamed_folder_is_found_again_from_the_homepage(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let notes = root.join("Notes");
     std::fs::create_dir(&notes).unwrap();
     let (view, cx) = setup(cx);
@@ -66,7 +66,7 @@ fn a_renamed_folder_is_found_again_from_the_homepage(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_whose_folder_moved_says_so_and_follows_it(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let notes = root.join("Notes");
     std::fs::create_dir(&notes).unwrap();
     std::fs::write(notes.join("a.md"), "# A\n").unwrap();
@@ -162,7 +162,7 @@ fn a_late_answer_never_replaces_a_newer_one(cx: &mut TestAppContext) {
     use super::home::FolderStatus;
     use crate::platform::folder_availability::State;
     let temp = tempfile::tempdir().unwrap();
-    let notes = temp.path().canonicalize().unwrap().join("Notes");
+    let notes = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&notes).unwrap();
     let (view, cx) = setup(cx);
     view.update_in(cx, |s, w, cx| s.open_project(notes.clone(), w, cx));

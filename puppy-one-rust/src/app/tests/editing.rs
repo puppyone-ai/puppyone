@@ -244,7 +244,7 @@ fn workbench_tabs_splits_and_project_switch_retain_the_same_native_history(
     });
     view.update(cx, |s, cx| {
         s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(first.path().canonicalize().unwrap()))
+            d.begin(Intent::OpenFolder(crate::platform::paths::canonical_user_path(first.path()).unwrap()))
         })
     });
     settle(&view, cx, &|s, cx| s.files(cx).active_slot() == slot);
@@ -909,7 +909,7 @@ fn csv_references_use_real_workspace_and_follow_directory_rebinds(cx: &mut TestA
     });
     settle(&view, cx, |s, cx| {
         s.files(cx).workspace.as_ref().is_some_and(|w| {
-            w.local_root() == Some(second.path().canonicalize().unwrap().as_path())
+            w.local_root() == Some(crate::platform::paths::canonical_user_path(second.path()).unwrap().as_path())
         })
     });
     view.update(cx, |s, cx| {
@@ -947,7 +947,7 @@ fn csv_references_use_real_workspace_and_follow_directory_rebinds(cx: &mut TestA
 fn finder_drops_open_only_one_file_of_this_workspace(cx: &mut TestAppContext) {
     let (view, vcx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::create_dir(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/a.md"), "a").unwrap();
     std::fs::write(root.join("b.md"), "b").unwrap();

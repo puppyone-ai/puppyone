@@ -235,7 +235,7 @@ mod integration_tests {
     #[tokio::test]
     async fn the_files_protocol_rechecks_git_consent_after_a_real_commit() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         repository(&root);
         std::fs::write(root.join("note.md"), "hello\n").unwrap();
         let folders = Arc::new(One {
@@ -402,7 +402,7 @@ mod integration_tests {
     #[test]
     fn constructing_a_sandbox_adapter_cannot_run_git_and_missing_sandbox_has_no_fallback() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         repository(&root);
         std::fs::write(root.join("note.md"), "must remain unstaged").unwrap();
         let adapter = SandboxedGit(Arc::new(FolderSandbox {
@@ -431,7 +431,7 @@ mod e2e_native_tests {
         use crate::workspace::hosts::exec::Mechanism;
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
+        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let root = home.join("Notes");
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(home.join("Documents")).unwrap();

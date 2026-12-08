@@ -406,7 +406,7 @@ mod integration_tests {
     }
     fn fixture() -> Fixture {
         let root = tempfile::tempdir().unwrap();
-        let parent = root.path().canonicalize().unwrap().join("projects");
+        let parent = crate::platform::paths::canonical_user_path(root.path()).unwrap().join("projects");
         std::fs::create_dir(&parent).unwrap();
         Fixture {
             journal: parent.with_file_name("operations"),
