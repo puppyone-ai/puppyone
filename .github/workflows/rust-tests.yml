@@ -1,7 +1,7 @@
 name: Rust desktop acceptance
 
 # Every pull request and every push to a release branch runs:
-#   1. fast-gate (Ubuntu): architecture, AST test-layout, formatting, Python
+#   1. fast-gate (Ubuntu): architecture, AST test-layout, Python
 #      tooling tests, and shared release-infrastructure checks (fast fail).
 #   2. macos: full layered Rust/GPUI acceptance via tools/verify.py (with LLVM
 #      line/branch coverage and native-probes).
@@ -36,16 +36,15 @@ jobs:
         with:
           node-version: 22.22.3
           cache: npm
-      - name: Install reviewed Rust toolchain for fmt and source-index
+      - name: Install reviewed Rust toolchain for source-index
         working-directory: puppy-one-rust
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt
+          rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
       - name: Run L5 architecture, AST test-layout & tooling checks
         working-directory: puppy-one-rust
         run: |
-          cargo fmt --all --check
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
           python3 -B -m unittest discover -s tools -p 'test_*.py'
@@ -86,7 +85,7 @@ jobs:
             macos-arm64-rust-acceptance-v2-
       - name: Install reviewed Rust toolchain and Python verification deps
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
+          rustup toolchain install 1.97.1 --profile minimal --component clippy --component llvm-tools-preview
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml

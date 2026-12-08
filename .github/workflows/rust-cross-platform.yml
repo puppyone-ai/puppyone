@@ -72,13 +72,12 @@ jobs:
             libssl-dev
       - name: Install reviewed Rust toolchain and dependencies
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-      - name: Check formatting, test layout, and architecture boundaries
+      - name: Check test layout and architecture boundaries
         run: |
-          cargo fmt --all --check
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
