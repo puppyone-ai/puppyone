@@ -7,6 +7,16 @@ fn main() {
         return;
     }
 
+    // Match macOS/Linux's 8 MiB main-thread stack on Windows (MSVC defaults to
+    // 1 MiB, which overflows `__chkstk` in deep GPUI view trees inside Win32
+    // `WndProc` paint callbacks).
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        println!("cargo:rustc-link-arg-bin=puppy-one-rust=/STACK:8388608");
+    } else if target_env == "gnu" {
+        println!("cargo:rustc-link-arg-bin=puppy-one-rust=-Wl,--stack,8388608");
+    }
+
     embed_windows_icon();
 }
 
