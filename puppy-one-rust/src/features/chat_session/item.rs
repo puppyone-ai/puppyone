@@ -142,10 +142,16 @@ impl UnifiedChatItem {
     }
 
     #[cfg(feature = "dev-capture")]
-    pub fn visual_fixture_chat_sync(synced: bool, window: &mut Window, cx: &mut App) -> Self {
+    pub fn visual_fixture_chat_sync_variant(
+        variant: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         use gpui::AppContext as _;
         Self::new(
-            cx.new(|cx| UnifiedChatConversation::visual_fixture_chat_sync(synced, window, cx)),
+            cx.new(|cx| {
+                UnifiedChatConversation::visual_fixture_chat_sync_variant(variant, window, cx)
+            }),
             PathBuf::new(),
         )
     }
@@ -158,9 +164,7 @@ impl AgentBenchItem for UnifiedChatItem {
 
     fn snapshot(&self, cx: &App) -> ItemSnapshot {
         match self.conversation.read(cx).presentation() {
-            Some(presentation) => {
-                present_agent_chat_workbench_item(presentation, tr("agent.name"))
-            }
+            Some(presentation) => present_agent_chat_workbench_item(presentation, tr("agent.name")),
             None => {
                 let title = tr("agent.header.newChat").to_string();
                 ItemSnapshot {
@@ -256,7 +260,9 @@ impl AgentBenchItem for UnifiedChatItem {
                     let runtime = runtime.clone();
                     store.update(cx, |store, cx| {
                         store.change(
-                            |p| p.agent_routing = p.agent_routing.select_runtime(runtime.as_deref()),
+                            |p| {
+                                p.agent_routing = p.agent_routing.select_runtime(runtime.as_deref())
+                            },
                             cx,
                         )
                     });

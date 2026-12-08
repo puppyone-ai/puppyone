@@ -305,8 +305,9 @@ fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentati
         .or_else(|| provider.and_then(|p| p.icon_key.clone()));
     let title = snapshot
         .title_hint
-        .clone()
-        .filter(|s| !s.trim().is_empty())
+        .as_deref()
+        .and_then(crate::agent::contract::display_state::sanitize_session_title)
+        .map(str::to_owned)
         .or_else(|| runtime_label.clone())
         .unwrap_or_else(|| t("agent.header.newChat").to_owned());
     let status = if snapshot.error.is_some() || snapshot.diagnostic.is_some() {

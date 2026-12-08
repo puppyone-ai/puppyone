@@ -143,7 +143,8 @@ pub(in crate::app) struct Sessions {
     /// late completions never steal `shown` or wake an abandoned Cloud Card.
     nav_generation: u64,
     /// Latest coarse P3 status per remote `(device_id_lower, remote_session_id)`.
-    remote_states: HashMap<(String, String), crate::workspace::hosts::status_client::RemoteSessionState>,
+    remote_states:
+        HashMap<(String, String), crate::workspace::hosts::status_client::RemoteSessionState>,
     /// Unread markers for remote sessions (`Finished` while not shown).
     remote_unread: HashSet<(String, String)>,
     /// Dev captures: sessions shown as running, waiting or unread.
@@ -260,8 +261,9 @@ impl Sessions {
                     next_unread.insert(key);
                 }
             }
-            let (dev_changed, removed_ids) =
-                self.library.reconcile_remote_host_sessions(dev_id, &entries);
+            let (dev_changed, removed_ids) = self
+                .library
+                .reconcile_remote_host_sessions(dev_id, &entries);
             changed |= dev_changed;
             for sid in removed_ids {
                 self.unread.remove(&sid);
@@ -289,8 +291,7 @@ impl Sessions {
                 self.recent.retain(|r| r != &sid);
             }
         }
-        let states_changed =
-            self.remote_states != next_states || self.remote_unread != next_unread;
+        let states_changed = self.remote_states != next_states || self.remote_unread != next_unread;
         self.remote_states = next_states;
         self.remote_unread = next_unread;
         if changed {
@@ -1478,17 +1479,16 @@ impl Sessions {
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
         if let Machine::Remote(ref device_id) = machine {
-            let folder_id = crate::features::hosts::read(cx)
-                .and_then(|c| {
-                    let dev = c
-                        .devices()
-                        .iter()
-                        .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
-                    dev.folders
-                        .iter()
-                        .find(|f| f.state == "active" && f.agent())
-                        .map(|f| f.id.clone())
-                });
+            let folder_id = crate::features::hosts::read(cx).and_then(|c| {
+                let dev = c
+                    .devices()
+                    .iter()
+                    .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
+                dev.folders
+                    .iter()
+                    .find(|f| f.state == "active" && f.agent())
+                    .map(|f| f.id.clone())
+            });
             let Some(folder_id) = folder_id else {
                 return;
             };
@@ -1910,7 +1910,8 @@ impl Sessions {
             .get(&key)
             .map(|existing| existing.to_cloud_appearance());
         let mut next_appearance = identity.to_cloud_appearance();
-        let appearance_changed = key != "local" && prev_appearance.as_ref() != Some(&next_appearance);
+        let appearance_changed =
+            key != "local" && prev_appearance.as_ref() != Some(&next_appearance);
 
         self.library.set_computer_identity(key.clone(), identity);
         self.persist();
@@ -1944,10 +1945,8 @@ impl Sessions {
                             appearance: Some(next_appearance),
                             ..Default::default()
                         },
-                    ) && !matches!(
-                        err,
-                        crate::workspace::cloud::services::Error::Status(422)
-                    ) {
+                    ) && !matches!(err, crate::workspace::cloud::services::Error::Status(422))
+                    {
                         po_platform::diagnosticln!(
                             "[cloud] failed to persist project appearance for {project_id}: {err:?}"
                         );
@@ -2134,6 +2133,34 @@ impl Sessions {
             }
             card.name = name.map(str::to_owned);
             self.library.insert_first(card);
+        }
+        cx.notify();
+    }
+
+    /// Dev captures (`chat-card-fixture:kyoto`): reconciles Cloud sessions with
+    /// raw `[Slack · …]\n…` titles so offscreen captures verify both B1 (multiple
+    /// thread cards + Slack badges + active blue dot) and B5 (prefix stripping).
+    pub(in crate::app) fn lab_slack_cloud_cards(
+        &mut self,
+        project_id: &str,
+        sessions: &[crate::workspace::cloud::agent::Session],
+        running_thread: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loaded = false;
+        self.library.reconcile_cloud_sessions(project_id, sessions);
+        if let Some(running) = running_thread {
+            for session in self
+                .library
+                .cards
+                .iter()
+                .flat_map(|c| &c.sessions)
+                .filter(|s| s.cloud_project.as_deref() == Some(project_id))
+            {
+                if session.thread_id() == Some(running) {
+                    self.lab.insert(session.id.clone(), Mark::Running);
+                }
+            }
         }
         cx.notify();
     }
@@ -2350,8 +2377,8 @@ fn follow_tab(
         session.cloud_project = cloud_project.clone();
         changed = true;
     }
-    let remote_target = Machine::remote_target_from_tab_root(&tab.root)
-        .map(|(d, f)| (d.to_owned(), f.to_owned()));
+    let remote_target =
+        Machine::remote_target_from_tab_root(&tab.root).map(|(d, f)| (d.to_owned(), f.to_owned()));
     let remote_device = remote_target.as_ref().map(|(d, _)| d.clone());
     let remote_folder = remote_target.as_ref().map(|(_, f)| f.clone());
     if session.remote_device != remote_device {
@@ -2362,8 +2389,8 @@ fn follow_tab(
         session.remote_folder = remote_folder;
         changed = true;
     }
-    let folder =
-        (cloud_project.is_none() && remote_target.is_none() && tab.root != home).then(|| tab.root.clone());
+    let folder = (cloud_project.is_none() && remote_target.is_none() && tab.root != home)
+        .then(|| tab.root.clone());
     if session.folder != folder {
         session.folder = folder;
         changed = true;

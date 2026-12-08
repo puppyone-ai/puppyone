@@ -1,7 +1,7 @@
 //! User prompt bubble renderer (`AgentMessagePart` for `part.kind == "user"`).
+use super::super::elements::mention_chip;
 use super::super::markdown;
 use super::super::theme::AgentTheme;
-use super::super::elements::mention_chip;
 use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::prompt_mentions::{
@@ -39,7 +39,7 @@ impl TranscriptModel {
             .as_deref()
             .and_then(|tid| self.input.chat_run_origins.get(tid));
         let text = if chat_origin.is_some() {
-            strip_chat_origin_prefix(&part.text)
+            crate::agent::contract::display_state::strip_chat_origin_prefix(&part.text).to_owned()
         } else {
             part.text.clone()
         };
@@ -242,7 +242,7 @@ impl TranscriptModel {
         let message_row = if let Some(origin) = chat_origin {
             let asker = origin.asker_label.trim();
             let display_name = if asker.is_empty() {
-                sender_name.unwrap_or("Someone")
+                sender_name.unwrap_or_else(|| t("native.chatApps.unknownAsker"))
             } else {
                 asker
             };
@@ -297,7 +297,6 @@ impl TranscriptModel {
                 .justify_end()
                 .gap(px(6.))
                 .mb(px(4.))
-                .child(avatar_with_badge)
                 .child(
                     div()
                         .text_size(px(m.left.meta))
@@ -305,8 +304,10 @@ impl TranscriptModel {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(a.text_muted)
                         .child(label),
-                );
+                )
+                .child(avatar_with_badge);
             let column = v_flex()
+                .w_full()
                 .min_w_0()
                 .max_w_full()
                 .items_end()
@@ -345,6 +346,7 @@ impl TranscriptModel {
                         .child(name.to_owned()),
                 );
             let column = v_flex()
+                .w_full()
                 .min_w_0()
                 .max_w_full()
                 .items_end()
@@ -377,20 +379,6 @@ impl TranscriptModel {
             message_row.into_any_element()
         }
     }
-}
-
-/// Strips the backend gateway's `[Slack · #channel · Alex]\n` prefix line when
-/// the speaker header already renders the platform badge and asker name.
-fn strip_chat_origin_prefix(text: &str) -> String {
-    if let Some((first, rest)) = text.split_once('\n')
-        && first.starts_with('[')
-        && first.ends_with(']')
-        && first.contains(" · ")
-        && !rest.trim().is_empty()
-    {
-        return rest.to_owned();
-    }
-    text.to_owned()
 }
 
 /// Deterministic tone index matching `crate::workspace::cloud::machines::mark_tone`

@@ -87,20 +87,23 @@ pub(crate) fn error_diagnostic_lines(chat: &CloudAgentState, error: String) -> V
 }
 
 fn hosted_title_hint(chat: &CloudAgentState, history: &CloudHistory) -> String {
+    let clean = |raw: &str| {
+        crate::agent::contract::display_state::sanitize_session_title(raw).map(str::to_owned)
+    };
     let titled = |id: &str| {
         history
             .sessions
             .iter()
             .find(|s| s.id == id)
-            .and_then(|s| s.title.clone())
-            .filter(|t| !t.is_empty())
+            .and_then(|s| s.title.as_deref().and_then(clean))
     };
     chat.runs
         .first()
-        .map(|run| run.prompt.chars().take(80).collect::<String>())
-        .filter(|t| !t.is_empty())
+        .and_then(|run| {
+            crate::agent::contract::display_state::session_title_from_prompt(&run.prompt)
+        })
         .or_else(|| chat.session_id.as_deref().and_then(titled))
-        .or_else(|| chat.seed_title.clone().filter(|t| !t.trim().is_empty()))
+        .or_else(|| chat.seed_title.as_deref().and_then(clean))
         .unwrap_or_else(|| LABEL.into())
 }
 
@@ -350,10 +353,7 @@ impl AgentSessionPort for CloudHostedSessionPort {
             .map(|r| r.state.as_str())
             .filter(|s| matches!(*s, "conflict" | "outcome_unknown" | "failed"))
             .map(str::to_owned);
-        let exceptional_code = chat
-            .runs
-            .last()
-            .and_then(|r| r.snapshot.code.clone());
+        let exceptional_code = chat.runs.last().and_then(|r| r.snapshot.code.clone());
         let diagnostic = chat.error.clone().map(|error| SessionDiagnostic {
             label_key: Some(error_label_key(chat.error_status, chat.error_code).to_owned()),
             summary: error.clone(),
@@ -452,7 +452,10 @@ impl AgentSessionPort for CloudHostedSessionPort {
         Ok(self.bridge.display.read(after_revision))
     }
 
-    fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         let id = self.bridge.next_listener.fetch_add(1, Ordering::SeqCst);
         self.bridge.listeners.lock().unwrap().push((id, wake));
         let listeners = self.bridge.listeners.clone();
@@ -638,11 +641,9 @@ impl AgentSessionPort for CloudAgentSessionPort {
             | SessionControlAction::AnswerQuestion { .. }
             | SessionControlAction::ResolveQuestion { .. }
             | SessionControlAction::SetControls { .. }
-            | SessionControlAction::Retry => {
-                Err(SessionPortError::unsupported(
-                    "Cloud hosted runs do not support live steer or interactive question answers yet.",
-                ))
-            }
+            | SessionControlAction::Retry => Err(SessionPortError::unsupported(
+                "Cloud hosted runs do not support live steer or interactive question answers yet.",
+            )),
         }
     }
 
@@ -662,7 +663,11 @@ impl AgentSessionPort for CloudAgentSessionPort {
 pub(super) fn map_session(session: CloudSession) -> SessionSummary {
     SessionSummary {
         id: session.id,
-        title: session.title,
+        title: session
+            .title
+            .as_deref()
+            .and_then(crate::agent::contract::display_state::sanitize_session_title)
+            .map(str::to_owned),
         provider_id: Some("cloud-pi".into()),
         visibility: SessionVisibility::from_wire(session.visibility.as_deref()),
         owner_user_id: session.owner_user_id,

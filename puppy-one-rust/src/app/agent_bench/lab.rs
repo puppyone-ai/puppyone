@@ -5,8 +5,8 @@
 use super::*;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::features::agent_bench::LabTabs;
-use crate::features::chat_session::UnifiedChatItem;
 use crate::features::chat_session::HistoryBrowserEvent;
+use crate::features::chat_session::UnifiedChatItem;
 use crate::features::desktop_agent::lab_history_browser;
 use crate::features::terminal::TerminalView;
 
@@ -148,16 +148,16 @@ impl AgentBenchLauncher {
     /// conversation showing the IM speaker badge and composer sync toggle.
     pub(crate) fn capture_chat_sync(
         &mut self,
-        synced: bool,
+        variant: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(workbench) = self.workbench.upgrade() else {
             return false;
         };
-        let item: Rc<dyn AgentBenchItem> = Rc::new(UnifiedChatItem::visual_fixture_chat_sync(
-            synced, window, cx,
-        ));
+        let item: Rc<dyn AgentBenchItem> = Rc::new(
+            UnifiedChatItem::visual_fixture_chat_sync_variant(variant, window, cx),
+        );
         workbench.update(cx, |w, cx| w.lab_single(item, cx));
         true
     }

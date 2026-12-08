@@ -14,7 +14,10 @@ use crate::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
 use crate::features::chat_session::AgentSessionControlId;
-use crate::features::session_ports::{AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime};
+use crate::features::session_ports::{
+    AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer,
+    JsonPort, WindowUiRuntime,
+};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -634,10 +637,8 @@ impl UnifiedChatConversation {
             runtime.clone(),
         );
         drop(controller.initialize(false));
-        let port = crate::features::session_ports::LocalHostSessionPort::new(
-            controller.clone(),
-            runtime,
-        );
+        let port =
+            crate::features::session_ports::LocalHostSessionPort::new(controller.clone(), runtime);
         let mut panel = Self::over_port(std::sync::Arc::new(port), window, cx);
         panel.fixture_engine = Some(Rc::new(controller));
         panel
@@ -785,12 +786,7 @@ impl UnifiedChatConversation {
 
     /// Applies the lab's UI state once its conversation is attached.
     pub(super) fn apply_lab_state(&mut self, cx: &mut Context<Self>) {
-        let Some((lab, controller)) = self
-            .setup
-            .lab
-            .clone()
-            .zip(self.fixture_engine())
-        else {
+        let Some((lab, controller)) = self.setup.lab.clone().zip(self.fixture_engine()) else {
             return;
         };
         let state = controller.get_snapshot();
@@ -824,18 +820,18 @@ impl UnifiedChatConversation {
         cx.notify();
     }
 
-    /// Dev captures (`chat-sync-fixture`): a Cloud built-in conversation linked
-    /// to a Slack channel, rendering both the IM speaker avatar badge and the
-    /// composer thread sync toggle pill.
-    pub(crate) fn visual_fixture_chat_sync(
-        synced: bool,
+    /// Dev captures (`chat-sync-fixture:<variant>`): rich Slack conversation
+    /// variants (`on`, `off`, `kyoto-approval`, `kyoto-threads`, `kyoto-off`,
+    /// `kyoto-long`).
+    pub(crate) fn visual_fixture_chat_sync_variant(
+        variant: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         use crate::agent::contract::session_port::{
-            AgentSessionPort, DisplayRead, DurableRun, DurableRunState, MachineCapabilities,
-            RunEvent, RunSessions, RunSource, SessionControlAction, SessionPortError,
-            SessionStatus, SessionSummary, SessionVisibility, SubmitTurn,
+            AgentSessionPort, DisplayRead, DurableRun, DurableRunState, DurableToolCall,
+            MachineCapabilities, RunEvent, RunSessions, RunSource, SessionControlAction,
+            SessionPortError, SessionStatus, SessionSummary, SessionVisibility, SubmitTurn,
         };
         use crate::features::chat_session::{
             ChatMessageOrigin, ChatSyncState, UnifiedSessionController,
@@ -844,8 +840,123 @@ impl UnifiedChatConversation {
         use std::collections::HashMap;
         use std::sync::Arc;
 
+        let variant = variant.to_owned();
+        let initial_synced = !matches!(variant.as_str(), "off" | "kyoto-off");
+        let channel_name: String = match variant.as_str() {
+            "kyoto-approval" | "kyoto-threads" | "kyoto-off" => "#kyoto-trip".into(),
+            "kyoto-long" => "#kyoto-spring-2026-family-itinerary-planning-channel".into(),
+            _ => "#launch".into(),
+        };
+        let runs: Vec<DurableRun> = match variant.as_str() {
+            "kyoto-approval" => vec![
+                DurableRun {
+                    id: "run-slack-1".into(),
+                    session_id: "sess-kyoto-3".into(),
+                    request_id: "req-slack-1".into(),
+                    prompt: "[Slack · #kyoto-trip · 小林]\n把第三天改成岚山，再看看嵯峨野小火车要不要预约"
+                        .into(),
+                    state: DurableRunState::Succeeded,
+                    sequence: 2,
+                    assistant_text: "改好了：竹林 → 天龙寺 → 渡月桥。小火车旺季要提前一个月在网上订。"
+                        .into(),
+                    created_at: "2026-12-08T00:00:00Z".into(),
+                    updated_at: "2026-12-08T00:01:00Z".into(),
+                    sender_id: Some("user-lin".into()),
+                    sender_name: Some("小林".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                },
+                DurableRun {
+                    id: "run-slack-2".into(),
+                    session_id: "sess-kyoto-3".into(),
+                    request_id: "req-slack-2".into(),
+                    prompt: "[Slack · #kyoto-trip · 阿杰]\n酒店也换到岚山附近吧".into(),
+                    state: DurableRunState::WaitingApproval,
+                    sequence: 4,
+                    tools: vec![DurableToolCall {
+                        call_id: "call-rm-1".into(),
+                        name: "要删掉 旧酒店.md".into(),
+                        input: json!({"path": "旧酒店.md"}),
+                        state: "waiting".into(),
+                        output_text: String::new(),
+                        media: Vec::new(),
+                        is_error: false,
+                    }],
+                    created_at: "2026-12-08T00:02:00Z".into(),
+                    updated_at: "2026-12-08T00:02:30Z".into(),
+                    sender_id: Some("user-lin".into()),
+                    sender_name: Some("小林".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                },
+            ],
+            "kyoto-threads" | "kyoto-off" | "kyoto-long" => vec![
+                DurableRun {
+                    id: "run-slack-3".into(),
+                    session_id: "sess-kyoto-1".into(),
+                    request_id: "req-slack-3".into(),
+                    prompt: "[Slack · #kyoto-trip · 阿杰]\n小火车帮我订第三天上午的，4 个人".into(),
+                    state: DurableRunState::Succeeded,
+                    sequence: 2,
+                    assistant_text: "第三天上午有两班还有 4 个连座：9:02 和 10:02。订哪一班？".into(),
+                    created_at: "2026-12-08T00:00:00Z".into(),
+                    updated_at: "2026-12-08T00:01:00Z".into(),
+                    sender_id: Some("user-lin".into()),
+                    sender_name: Some("小林".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                },
+                DurableRun {
+                    id: "run-slack-4".into(),
+                    session_id: "sess-kyoto-1".into(),
+                    request_id: "req-slack-4".into(),
+                    prompt: "[Slack · #kyoto-trip · 小雨]\n10:02 吧，早上去竹林".into(),
+                    state: DurableRunState::Succeeded,
+                    sequence: 4,
+                    assistant_text: "好的，已记下 10:02 这班，出发前先逛竹林小径。".into(),
+                    created_at: "2026-12-08T00:02:00Z".into(),
+                    updated_at: "2026-12-08T00:03:00Z".into(),
+                    sender_id: Some("user-lin".into()),
+                    sender_name: Some("小林".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                },
+            ],
+            _ => vec![DurableRun {
+                id: "run-slack-1".into(),
+                session_id: "sess-slack-1".into(),
+                request_id: "req-slack-1".into(),
+                prompt: "[Slack · #launch · Alex]\nUpdate pricing.md to $29".into(),
+                state: DurableRunState::Succeeded,
+                sequence: 2,
+                assistant_text: "Updated `pricing.md` monthly price to $29.".into(),
+                created_at: "2026-12-08T00:00:00Z".into(),
+                updated_at: "2026-12-08T00:01:00Z".into(),
+                sender_id: Some("user-alex".into()),
+                sender_name: Some("Alex".into()),
+                visibility: SessionVisibility::Project,
+                ..Default::default()
+            }],
+        };
+        let session_id = runs
+            .first()
+            .map(|r| r.session_id.clone())
+            .unwrap_or_else(|| "sess-slack-1".into());
+        let origin_entries: Vec<(String, String)> = match variant.as_str() {
+            "kyoto-approval" => vec![
+                ("run-slack-1".into(), "小林".into()),
+                ("run-slack-2".into(), "阿杰".into()),
+            ],
+            "kyoto-threads" | "kyoto-off" | "kyoto-long" => vec![
+                ("run-slack-3".into(), "阿杰".into()),
+                ("run-slack-4".into(), "小雨".into()),
+            ],
+            _ => vec![("run-slack-1".into(), "Alex".into())],
+        };
+
         struct ChatSyncLabPort {
             sessions: RunSessions,
+            runs: Vec<DurableRun>,
         }
         impl AgentSessionPort for ChatSyncLabPort {
             fn capabilities(&self) -> MachineCapabilities {
@@ -880,21 +991,7 @@ impl UnifiedChatConversation {
         }
         impl RunSource for ChatSyncLabPort {
             fn get_runs(&self, _session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-                Ok(vec![DurableRun {
-                    id: "run-slack-1".into(),
-                    session_id: "sess-slack-1".into(),
-                    request_id: "req-slack-1".into(),
-                    prompt: "[Slack · #launch · Alex]\nUpdate pricing.md to $29".into(),
-                    state: DurableRunState::Succeeded,
-                    sequence: 2,
-                    assistant_text: "Updated `pricing.md` monthly price to $29.".into(),
-                    created_at: "2026-12-08T00:00:00Z".into(),
-                    updated_at: "2026-12-08T00:01:00Z".into(),
-                    sender_id: Some("user-alex".into()),
-                    sender_name: Some("Alex".into()),
-                    visibility: SessionVisibility::Project,
-                    ..Default::default()
-                }])
+                Ok(self.runs.clone())
             }
             fn poll_events(
                 &self,
@@ -908,14 +1005,15 @@ impl UnifiedChatConversation {
         let (wake, rx) = po_contracts::wake::Wake::channel();
         let controller = UnifiedSessionController::new(
             Arc::new(ChatSyncLabPort {
-                sessions: RunSessions::new(Some("user-alex".into())),
+                sessions: RunSessions::new(Some("user-lin".into())),
+                runs,
             }),
-            Some("sess-slack-1".into()),
-            Some("user-alex".into()),
+            Some(session_id),
+            Some("user-lin".into()),
             wake,
         );
         let mut conv = Self::new(controller, rx, None, window, cx);
-        let synced_flag = Rc::new(Cell::new(synced));
+        let synced_flag = Rc::new(Cell::new(initial_synced));
         let flag_read = synced_flag.clone();
         let provider = Rc::new(move |_sid: &str, _cx: &gpui::App| {
             let sync = Some(ChatSyncState {
@@ -923,23 +1021,26 @@ impl UnifiedChatConversation {
                 app_name: "Slack".into(),
                 logo_asset: "integrations/slack.png",
                 logo_fills: false,
-                chat_name: "#launch".into(),
+                chat_name: channel_name.clone(),
                 synced: flag_read.get(),
                 active: true,
                 can_toggle: true,
+                can_approve_in_chat: true,
             });
             let mut origins = HashMap::new();
-            origins.insert(
-                "run-slack-1".into(),
-                ChatMessageOrigin {
-                    platform_wire: "slack".into(),
-                    app_name: "Slack".into(),
-                    logo_asset: "integrations/slack.png",
-                    logo_fills: false,
-                    asker_label: "Alex".into(),
-                    chat_name: "#launch".into(),
-                },
-            );
+            for (run_id, asker) in &origin_entries {
+                origins.insert(
+                    run_id.clone(),
+                    ChatMessageOrigin {
+                        platform_wire: "slack".into(),
+                        app_name: "Slack".into(),
+                        logo_asset: "integrations/slack.png",
+                        logo_fills: false,
+                        asker_label: asker.clone(),
+                        chat_name: channel_name.clone(),
+                    },
+                );
+            }
             (sync, origins)
         });
         let weak = cx.weak_entity();

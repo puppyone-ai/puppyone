@@ -292,6 +292,10 @@ pub struct SessionLink {
     pub muted: bool,
     #[serde(default = "yes")]
     pub active: bool,
+    /// True when the signed-in user can also approve pending tool calls directly
+    /// inside the linked chat (Slack owner with a linked Slack account).
+    #[serde(default)]
+    pub can_approve_in_chat: bool,
 }
 
 /// Attribution for one Run submitted from a chat app.
@@ -325,8 +329,15 @@ pub struct Link {
     #[serde(default)]
     pub connection_id: Option<String>,
     pub expires_at: String,
-    /// `waiting`, `knocked`, `done` (Slack installed) or `expired`.
+    /// `waiting`, `knocked`, `done` (Slack installed), `failed` (Slack install
+    /// failed) or `expired`.
     pub state: String,
+    /// When `state == "failed"`: `taken`, `cancelled`, `expired`, or `slack_error`.
+    #[serde(default)]
+    pub failure: Option<String>,
+    /// Slack workspace name involved in the failure, when known (`taken`, `cancelled`).
+    #[serde(default)]
+    pub failure_team: Option<String>,
     #[serde(default)]
     pub conversation: Option<Chat>,
     #[serde(default)]

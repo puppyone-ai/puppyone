@@ -6,7 +6,7 @@
 use super::dialog::TILE_MARK;
 use super::invite::{Mark, action, copy_icon};
 use super::*;
-use crate::features::cloud::{AddFlow, CHAT_NAME_MAX, ChatStage, FlowError};
+use crate::features::cloud::{AddFlow, CHAT_NAME_MAX, ChatStage, FlowError, SlackInstallFailure};
 use crate::ui::components::{IconButton, QrCode, Select, SelectOption, SettingRow, Switch};
 use crate::ui::form_input::TextInput;
 use crate::workspace::cloud::chat_apps::{Change, Chat, Platform, Stopped, WhoCanAsk};
@@ -495,6 +495,133 @@ impl WindowCloud {
                 remaining % 60
             )))
     }
+    /// The Slack install failure reason card (`#v=fail&s=5`, `s=6`):
+    /// soft danger fill and border, bold reason title, muted explanation, and
+    /// right-aligned next-step button(s) that restart OAuth via `renew`.
+    fn slack_failed_card(
+        &self,
+        reason: &SlackInstallFailure,
+        busy: bool,
+        t: Theme,
+    ) -> Stateful<Div> {
+        let entity = self.chats.clone();
+        let retry_btn = |id: &'static str, label_key: &'static str, variant: ButtonVariant| {
+            let entity = entity.clone();
+            marked(
+                id,
+                action(id, tr(label_key), variant)
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| entity.update(cx, |c, cx| c.renew(cx))),
+            )
+        };
+        let (title, body, buttons): (String, String, Vec<AnyElement>) = match reason {
+            SlackInstallFailure::Taken { team } => (
+                match team {
+                    Some(name) => tf(
+                        "native.chatApps.slackTakenTitle",
+                        &[("workspace", name.clone().into())],
+                    ),
+                    None => tr("native.chatApps.slackTakenTitleGeneric"),
+                },
+                tr("native.chatApps.slackTakenBody"),
+                vec![
+                    retry_btn(
+                        "cloud-chat-slack-retry",
+                        "native.chatApps.tryAgain",
+                        ButtonVariant::Ghost,
+                    )
+                    .into_any_element(),
+                    retry_btn(
+                        "cloud-chat-slack-switch",
+                        "native.chatApps.switchWorkspace",
+                        ButtonVariant::FilledPrimary,
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            SlackInstallFailure::Cancelled { team } => (
+                tr("native.chatApps.slackCancelledTitle"),
+                tf(
+                    "native.chatApps.slackCancelledBody",
+                    &[(
+                        "workspace",
+                        team.clone().unwrap_or_else(|| "Slack".into()).into(),
+                    )],
+                ),
+                vec![
+                    retry_btn(
+                        "cloud-chat-slack-retry",
+                        "native.chatApps.tryAgain",
+                        ButtonVariant::FilledPrimary,
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            SlackInstallFailure::Expired => (
+                tr("native.chatApps.slackExpiredTitle"),
+                tr("native.chatApps.slackExpiredBody"),
+                vec![
+                    retry_btn(
+                        "cloud-chat-slack-open-again",
+                        "native.chatApps.openAgain",
+                        ButtonVariant::FilledPrimary,
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            SlackInstallFailure::SlackError => (
+                tr("native.chatApps.slackErrorTitle"),
+                tr("native.chatApps.slackErrorBody"),
+                vec![
+                    retry_btn(
+                        "cloud-chat-slack-retry",
+                        "native.chatApps.tryAgain",
+                        ButtonVariant::FilledPrimary,
+                    )
+                    .into_any_element(),
+                ],
+            ),
+        };
+        let reason_sel = format!("cloud-chat-slack-failed:{}", reason.wire());
+        v_flex()
+            .id("cloud-chat-slack-failed")
+            .debug_selector(|| "cloud-chat-slack-failed".into())
+            .mt(px(10.))
+            .p(px(14.))
+            .rounded(px(12.))
+            .bg(theme::mix(t.danger, t.overlay, 0.07))
+            .border_1()
+            .border_color(theme::alpha(t.danger, 0.26))
+            .child(
+                div()
+                    .debug_selector(move || reason_sel.clone())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .line_height(px(19.5))
+                    .whitespace_normal()
+                    .child(title),
+            )
+            .child(
+                v_flex()
+                    .mt(px(4.))
+                    .gap(px(2.))
+                    .children(body.lines().map(|line| {
+                        div()
+                            .text_color(t.muted)
+                            .line_height(px(19.5))
+                            .whitespace_normal()
+                            .child(line.to_owned())
+                    })),
+            )
+            .child(
+                h_flex()
+                    .mt(px(12.))
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(8.))
+                    .children(buttons),
+            )
+    }
     fn lapsed_row(&self, line: &'static str, button: &'static str, t: Theme) -> Stateful<Div> {
         let entity = self.chats.clone();
         h_flex()
@@ -684,6 +811,17 @@ impl WindowCloud {
                     t,
                 )
             }
+            ChatStage::InstallFailed(reason) => self.step(
+                1,
+                Mark::Failed,
+                tr("native.chatApps.slackNotAddedTitle"),
+                Some(
+                    self.slack_failed_card(reason, flow.busy, t)
+                        .into_any_element(),
+                ),
+                true,
+                t,
+            ),
             ChatStage::Lapsed if flow.connection.is_none() => self.step(
                 1,
                 Mark::Now,

@@ -234,7 +234,8 @@ impl Hub {
                 if existing
                     .title
                     .as_deref()
-                    .is_none_or(|t| t.trim().is_empty())
+                    .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                    .is_none()
                 {
                     existing.title = prompt_title;
                 }
@@ -365,8 +366,7 @@ impl Hub {
                         // Older/strict servers require `agent_id` on `/agents/sessions`
                         // and return 400/404/405/422; don't surface a false error banner
                         // when `project_agents()` already succeeded with 0 surfaces.
-                        let unsupported_fallback =
-                            matches!(e.status, Some(400 | 404 | 405 | 422));
+                        let unsupported_fallback = matches!(e.status, Some(400 | 404 | 405 | 422));
                         if agents.is_empty() {
                             error = discovery_error
                                 .take()
@@ -563,10 +563,7 @@ impl Hub {
     }
     /// Allocates an actor id for a Personal BYO tab and optionally claims
     /// `session_id` in `hub.open` so duplicate-open and History guards stay accurate.
-    pub(crate) fn register_open_actor(
-        &self,
-        session_id: Option<&str>,
-    ) -> Result<u64, String> {
+    pub(crate) fn register_open_actor(&self, session_id: Option<&str>) -> Result<u64, String> {
         let actor = self.next_actor.fetch_add(1, Ordering::SeqCst);
         if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
             if self.open_elsewhere(actor).contains(sid) {

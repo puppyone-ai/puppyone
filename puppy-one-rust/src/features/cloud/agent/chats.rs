@@ -1,22 +1,21 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
-use crate::features::session_ports::CloudByoSessionPort;
-use crate::features::session_ports::{ByoSessionRecord, ByoSessionSummary};
 use super::picker::{attach_cloud_picker, capture_byo_exec_context};
-use crate::features::session_ports::{
-    CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL,
-    HOSTED_INSTALLATION_ID as INSTALLATION_ID, HOSTED_RUNTIME_ID, Hub,
-    hosted_storage_dir as storage_dir,
-};
-use crate::features::session_ports::HostedHistory;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
+use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
 use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
-use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
+use crate::features::session_ports::CloudByoSessionPort;
+use crate::features::session_ports::HostedHistory;
+use crate::features::session_ports::{ByoSessionRecord, ByoSessionSummary};
+use crate::features::session_ports::{
+    CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL, HOSTED_INSTALLATION_ID as INSTALLATION_ID,
+    HOSTED_RUNTIME_ID, Hub, hosted_storage_dir as storage_dir,
+};
 use crate::wake::Wake;
 use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{
@@ -228,7 +227,11 @@ impl HostedChats {
     /// tombstone so other devices remove it and never resurrect it.
     pub fn remove_byo_session(&self, project_id: &str, session_id: &str) {
         if let Some(hub) = self.hub_for(project_id) {
-            crate::features::session_ports::remove_byo_session(hub.dir(), hub.storage(), session_id);
+            crate::features::session_ports::remove_byo_session(
+                hub.dir(),
+                hub.storage(),
+                session_id,
+            );
             hub.notify_history_changed();
             if let Some(pa) = hub.personal_agent_client() {
                 let project_id = project_id.to_owned();
@@ -349,7 +352,12 @@ impl HostedChats {
         let current_user = hub.current_user().map(str::to_owned);
         let media_source = self.media_sources.get(&project_id).cloned();
         let initial_sid = session.as_ref().map(|s| s.id.clone());
-        let port = Arc::new(CloudHostedSessionPort::new(hub.clone(), key, session, shared)?);
+        let port = Arc::new(CloudHostedSessionPort::new(
+            hub.clone(),
+            key,
+            session,
+            shared,
+        )?);
         let prompt = initial_prompt.unwrap_or_default();
         port.submit_initial_with_attachments(prompt, initial_attachments);
         let (wake, changes) = Wake::channel();
@@ -399,41 +407,44 @@ impl HostedChats {
         let exec_ctx = capture_byo_exec_context(project_id, cx);
         let byo_port = match restore_session_id {
             Some(sid) => {
-                let (record, needs_cloud_hydrate) =
-                    if let Some(local) = crate::features::session_ports::load_byo_session(hub.dir(), hub.storage(), sid) {
-                        (local, false)
-                    } else if let Some(summary) =
-                        crate::features::session_ports::byo_session_summary(hub.dir(), hub.storage(), sid)
-                    {
-                        let mut rec = ByoSessionRecord::fallback(
-                            summary.session_id,
+                let (record, needs_cloud_hydrate) = if let Some(local) =
+                    crate::features::session_ports::load_byo_session(hub.dir(), hub.storage(), sid)
+                {
+                    (local, false)
+                } else if let Some(summary) = crate::features::session_ports::byo_session_summary(
+                    hub.dir(),
+                    hub.storage(),
+                    sid,
+                ) {
+                    let mut rec = ByoSessionRecord::fallback(
+                        summary.session_id,
+                        project_id.to_owned(),
+                        summary.cli,
+                        Some(&summary.title),
+                    );
+                    rec.runtime_id = summary.runtime_id;
+                    if !summary.created_at.trim().is_empty() {
+                        rec.created_at = summary.created_at;
+                    }
+                    if !summary.updated_at.trim().is_empty() {
+                        rec.updated_at = summary.updated_at;
+                    }
+                    rec.updated_at_ms = summary.updated_at_ms;
+                    if let Some(psid) = summary.provider_session_id {
+                        rec.provider_sessions.insert(summary.cli, psid);
+                    }
+                    (rec, true)
+                } else {
+                    (
+                        ByoSessionRecord::fallback(
+                            sid.to_owned(),
                             project_id.to_owned(),
-                            summary.cli,
-                            Some(&summary.title),
-                        );
-                        rec.runtime_id = summary.runtime_id;
-                        if !summary.created_at.trim().is_empty() {
-                            rec.created_at = summary.created_at;
-                        }
-                        if !summary.updated_at.trim().is_empty() {
-                            rec.updated_at = summary.updated_at;
-                        }
-                        rec.updated_at_ms = summary.updated_at_ms;
-                        if let Some(psid) = summary.provider_session_id {
-                            rec.provider_sessions.insert(summary.cli, psid);
-                        }
-                        (rec, true)
-                    } else {
-                        (
-                            ByoSessionRecord::fallback(
-                                sid.to_owned(),
-                                project_id.to_owned(),
-                                fallback_cli.unwrap_or(CliAgentId::Codex),
-                                fallback_title,
-                            ),
-                            true,
-                        )
-                    };
+                            fallback_cli.unwrap_or(CliAgentId::Codex),
+                            fallback_title,
+                        ),
+                        true,
+                    )
+                };
                 Arc::new(CloudByoSessionPort::from_restored(
                     hub.clone(),
                     record,
@@ -612,7 +623,12 @@ impl HostedChats {
             .filter(|s| !excluded.contains(&s.id))
             .map(|s| crate::agent::contract::dto::SessionMetadata {
                 id: s.id,
-                title: s.title.unwrap_or_else(|| LABEL.into()),
+                title: s
+                    .title
+                    .as_deref()
+                    .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| LABEL.into()),
                 updated_at: s.updated_at,
                 updated_at_known: Some(true),
                 runtime_id: Some(HOSTED_RUNTIME_ID.into()),
@@ -621,7 +637,9 @@ impl HostedChats {
             .collect();
         for byo in crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage()) {
             if excluded.contains(&byo.session_id)
-                || combined.iter().any(|existing| existing.id == byo.session_id)
+                || combined
+                    .iter()
+                    .any(|existing| existing.id == byo.session_id)
             {
                 continue;
             }
@@ -702,6 +720,7 @@ fn attach_chat_app_sync(
                 synced: link.synced,
                 active: link.active,
                 can_toggle: can_manage,
+                can_approve_in_chat: link.can_approve_in_chat,
             }
         });
         let origins = idx

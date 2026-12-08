@@ -1,14 +1,14 @@
 //! `AgentComposerToolbar`: capability-driven bottom row of the composer card
 //! (`[leading capability slot] … [session picker | runtime badge][send/stop]`),
 //! backed by the shared primitives in [`crate::features::chat_session::composer`].
-use super::super::theme::AgentTheme;
 use super::super::pickers::session_menu::COMPOSER_ACTION;
+use super::super::theme::AgentTheme;
 use super::{ComposerEvent, ComposerInput, ComposerView};
+use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
 use crate::features::chat_session::{
     ChatSyncToggle, PrimaryActionState, VisibilityToggle, composer_primary_button,
     composer_runtime_badge,
 };
-use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::metric;
 use crate::ui::appearance::ActiveAppearance;
@@ -70,6 +70,8 @@ impl ComposerView {
             1 => items.pop(),
             _ => Some(
                 h_flex()
+                    .min_w_0()
+                    .flex_shrink(1.)
                     .items_center()
                     .gap(px(6.))
                     .children(items)

@@ -140,10 +140,13 @@ enum Step {
     ChatsFixture(bool),
     /// `slack-pick:<channel>`: that channel picked in Slack's list.
     SlackPick(String),
-    /// `chat-card-fixture`: ADE sidebar with a Slack-origin Cloud session card.
-    ChatCardFixture,
-    /// `chat-sync-fixture[:on|:off]`: Cloud conversation with Slack avatar badge and sync toggle.
-    ChatSyncFixture(bool),
+    /// `slack-fail:<taken|cancelled|expired|slack_error>`: Slack install failure state.
+    SlackFail(String),
+    /// `chat-card-fixture[:kyoto]`: ADE sidebar with Slack-origin Cloud session cards.
+    ChatCardFixture(String),
+    /// `chat-sync-fixture[:on|:off|:kyoto-approval|:kyoto-threads|:kyoto-off|:kyoto-long]`:
+    /// Cloud conversation with Slack avatar badge, optional approval hint, and sync toggle.
+    ChatSyncFixture(String),
     /// `agents-add[:<place>]`: the Agents dialog on the list of where an
     /// Agent can come in from, or on that place's steps.
     AgentsAdd(String),
@@ -279,8 +282,13 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agents" => Step::Agents(arg.to_string()),
                 "chats-fixture" => Step::ChatsFixture(arg.trim() == "slack"),
                 "slack-pick" => Step::SlackPick(arg.trim().trim_start_matches('#').to_owned()),
-                "chat-card-fixture" => Step::ChatCardFixture,
-                "chat-sync-fixture" => Step::ChatSyncFixture(arg.trim() != "off"),
+                "slack-fail" => Step::SlackFail(arg.trim().to_owned()),
+                "chat-card-fixture" => Step::ChatCardFixture(arg.trim().to_owned()),
+                "chat-sync-fixture" => Step::ChatSyncFixture(if arg.trim().is_empty() {
+                    "on".into()
+                } else {
+                    arg.trim().to_owned()
+                }),
                 "agents-add" => Step::AgentsAdd(arg.to_string()),
                 "agents-panel" => Step::AgentsPanel,
                 "computer-peek" => Step::ComputerPeek,
@@ -917,42 +925,128 @@ impl Shell {
                 };
                 chats.update(cx, |c, cx| c.select_channel(&id, cx));
             }
-            Step::ChatCardFixture => {
+            Step::SlackFail(kind) => {
+                use crate::features::cloud::SlackInstallFailure;
+                let reason = match kind.as_str() {
+                    "taken" => SlackInstallFailure::Taken {
+                        team: Some("Acme".into()),
+                    },
+                    "cancelled" => SlackInstallFailure::Cancelled {
+                        team: Some("Acme".into()),
+                    },
+                    "expired" => SlackInstallFailure::Expired,
+                    _ => SlackInstallFailure::SlackError,
+                };
+                let chats = self.cloud.read(cx).chats.clone();
+                chats.update(cx, |c, cx| c.capture_slack_fail(reason, cx));
+            }
+            Step::ChatCardFixture(variant) => {
+                use crate::workspace::cloud::agent::Session as CloudSession;
                 use crate::workspace::cloud::chat_apps::{ChatSessions, Platform, SessionLink};
                 self.command(
                     Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
                     window,
                     cx,
                 );
-                self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
-                self.agent.sessions.update(cx, |s, cx| {
-                    let card_id =
-                        s.ensure_cloud_session_card("lab-puppy-issues", "sess-slack-1", cx);
-                    s.rename_card(&card_id, "Update pricing from #launch", cx);
-                });
-                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| {
-                    idx.set_fixture_sessions(
-                        "lab-puppy-issues",
-                        ChatSessions {
-                            can_manage: true,
-                            sessions: vec![SessionLink {
-                                thread_id: "th-slack-1".into(),
-                                conversation_id: "conv-slack-1".into(),
-                                session_id: "sess-slack-1".into(),
-                                platform: Platform::Slack,
-                                chat_name: "#launch".into(),
-                                chat_kind: "group".into(),
-                                synced: true,
-                                muted: false,
-                                active: true,
-                            }],
-                            runs: Vec::new(),
-                        },
-                        cx,
-                    );
-                });
+                if variant == "kyoto" {
+                    self.agent.sidebar.update(cx, |s, cx| s.lab_cloud_kyoto(cx));
+                    let make_session = |id: &str, title: &str, updated_at: &str| CloudSession {
+                        id: id.into(),
+                        agent_id: "agent-1".into(),
+                        title: Some(title.into()),
+                        mode: "cloud_pi".into(),
+                        visibility: Some("project".into()),
+                        owner_user_id: Some("user-lin".into()),
+                        owner_name: Some("小林".into()),
+                        updated_at: updated_at.into(),
+                    };
+                    let remote_sessions = vec![
+                        make_session(
+                            "sess-kyoto-1",
+                            "[Slack · #kyoto-trip · 阿杰]\n订嵯峨野小火车",
+                            "2026-12-08T10:05:00Z",
+                        ),
+                        make_session(
+                            "sess-kyoto-2",
+                            "[Slack · #kyoto-trip · 阿杰]\n酒店换到岚山附近",
+                            "2026-12-08T10:04:00Z",
+                        ),
+                        make_session(
+                            "sess-kyoto-3",
+                            "[Slack · #kyoto-trip · 小林]\n把第三天改成岚山",
+                            "2026-12-08T10:03:00Z",
+                        ),
+                        make_session("sess-kyoto-4", "排第一天", "2026-12-08T10:02:00Z"),
+                        make_session("sess-kyoto-5", "比较三家酒店", "2026-12-08T10:01:00Z"),
+                    ];
+                    self.agent.sessions.update(cx, |s, cx| {
+                        s.lab_slack_cloud_cards(
+                            "lab-kyoto-trip",
+                            &remote_sessions,
+                            Some("sess-kyoto-1"),
+                            cx,
+                        );
+                    });
+                    let slack_link = |idx: usize, sid: &str| SessionLink {
+                        thread_id: format!("th-kyoto-{idx}"),
+                        conversation_id: "conv-kyoto".into(),
+                        session_id: sid.into(),
+                        platform: Platform::Slack,
+                        chat_name: "#kyoto-trip".into(),
+                        chat_kind: "group".into(),
+                        synced: true,
+                        muted: false,
+                        active: true,
+                        can_approve_in_chat: true,
+                    };
+                    crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| {
+                        idx.set_fixture_sessions(
+                            "lab-kyoto-trip",
+                            ChatSessions {
+                                can_manage: true,
+                                sessions: vec![
+                                    slack_link(1, "sess-kyoto-1"),
+                                    slack_link(2, "sess-kyoto-2"),
+                                    slack_link(3, "sess-kyoto-3"),
+                                ],
+                                runs: Vec::new(),
+                            },
+                            cx,
+                        );
+                    });
+                } else {
+                    self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+                    self.agent.sessions.update(cx, |s, cx| {
+                        let card_id =
+                            s.ensure_cloud_session_card("lab-puppy-issues", "sess-slack-1", cx);
+                        s.rename_card(&card_id, "Update pricing from #launch", cx);
+                    });
+                    crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| {
+                        idx.set_fixture_sessions(
+                            "lab-puppy-issues",
+                            ChatSessions {
+                                can_manage: true,
+                                sessions: vec![SessionLink {
+                                    thread_id: "th-slack-1".into(),
+                                    conversation_id: "conv-slack-1".into(),
+                                    session_id: "sess-slack-1".into(),
+                                    platform: Platform::Slack,
+                                    chat_name: "#launch".into(),
+                                    chat_kind: "group".into(),
+                                    synced: true,
+                                    muted: false,
+                                    active: true,
+                                    can_approve_in_chat: true,
+                                }],
+                                runs: Vec::new(),
+                            },
+                            cx,
+                        );
+                    });
+                }
             }
-            Step::ChatSyncFixture(synced) => {
+            Step::ChatSyncFixture(variant) => {
+                let variant = variant.clone();
                 self.command(
                     Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
                     window,
@@ -961,7 +1055,7 @@ impl Shell {
                 if !self
                     .agent
                     .launcher
-                    .update(cx, |l, cx| l.capture_chat_sync(*synced, window, cx))
+                    .update(cx, |l, cx| l.capture_chat_sync(&variant, window, cx))
                 {
                     return false;
                 }

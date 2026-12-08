@@ -1323,7 +1323,9 @@ impl AgentSidebar {
             )
             .child(
                 h_flex()
-                    .when(!pinned, |d| d.debug_selector(move || badge_selector.clone()))
+                    .when(!pinned, |d| {
+                        d.debug_selector(move || badge_selector.clone())
+                    })
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(4.))
@@ -1757,16 +1759,15 @@ impl AgentSidebar {
         let selector = format!("agent-sidebar-show-more-{machine_key}");
         let group = SharedString::from(format!("agent-sidebar-show-more-group-{machine_key}"));
         let hover_bg = t.hover;
-        let text_inset = if self.layout.mode == LeftSidebarLayout::TwoLine
-            && self.hide_computer_logo(cx)
-        {
-            metric::SIDEBAR_ROW_CONTENT_LEFT
-                + SECTION_ICON_ALIGN_INSET
-                + TWO_LINE_COMPACT_DOT_SLOT
-                + TWO_LINE_COMPACT_GAP
-        } else {
-            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
-        };
+        let text_inset =
+            if self.layout.mode == LeftSidebarLayout::TwoLine && self.hide_computer_logo(cx) {
+                metric::SIDEBAR_ROW_CONTENT_LEFT
+                    + SECTION_ICON_ALIGN_INSET
+                    + TWO_LINE_COMPACT_DOT_SLOT
+                    + TWO_LINE_COMPACT_GAP
+            } else {
+                metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
+            };
         let glyph = if expanded {
             Icon::new("chevron-up")
                 .small()
@@ -2634,9 +2635,7 @@ impl AgentSidebar {
                     MachineMeta::Local { .. }
                     | MachineMeta::Remote { .. }
                     | MachineMeta::Creating { .. } => false,
-                    MachineMeta::Cloud { entry, .. } => {
-                        self.is_cloud_connecting(s, &entry.id, cx)
-                    }
+                    MachineMeta::Cloud { entry, .. } => self.is_cloud_connecting(s, &entry.id, cx),
                 };
                 self.render_section_machine_heading(s, meta, connecting, true, t, cx)
             }
@@ -2689,6 +2688,21 @@ impl AgentSidebar {
             entry("lab-to-do", "To-Do-List"),
         ];
         self.lab_cloud = Some((entries, "lab-puppy-issues".into()));
+        self.mark_dirty(cx);
+    }
+
+    #[cfg(feature = "dev-capture")]
+    pub(in crate::app) fn lab_cloud_kyoto(&mut self, cx: &mut Context<Self>) {
+        let entries = vec![CloudEntry {
+            id: "lab-kyoto-trip".into(),
+            name: "京都五日游".into(),
+            org: None,
+            updated: None,
+            can_rename: false,
+            can_delete: false,
+            appearance: None,
+        }];
+        self.lab_cloud = Some((entries, "lab-kyoto-trip".into()));
         self.mark_dirty(cx);
     }
 

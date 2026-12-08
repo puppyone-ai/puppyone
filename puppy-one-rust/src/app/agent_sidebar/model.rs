@@ -313,6 +313,7 @@ impl AgentSidebar {
         };
         let title: SharedString = card
             .title()
+            .and_then(crate::agent::contract::display_state::sanitize_session_title)
             .map_or_else(|| fallback_title.to_owned(), str::to_owned)
             .into();
         let shown = s.shown() == Some(card.id.as_str());
@@ -367,9 +368,7 @@ impl AgentSidebar {
             None
         };
 
-        let (owner_name, owner_tone_key) = if is_teammate
-            && let Some(session) = front
-        {
+        let (owner_name, owner_tone_key) = if is_teammate && let Some(session) = front {
             let name = session
                 .owner_name
                 .as_deref()
@@ -384,11 +383,7 @@ impl AgentSidebar {
                         .map(|uid| uid.chars().take(8).collect())
                 })
                 .unwrap_or_else(|| tr("cloud.agent.sender.teammate").to_owned());
-            let tone = session
-                .owner_user_id
-                .as_deref()
-                .unwrap_or(&name)
-                .to_owned();
+            let tone = session.owner_user_id.as_deref().unwrap_or(&name).to_owned();
             (Some(name), Some(tone))
         } else {
             (None, None)

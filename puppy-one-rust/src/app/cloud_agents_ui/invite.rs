@@ -15,12 +15,13 @@ const NODE_GAP: f32 = 12.;
 /// `line-height: 1.5` at the dialog's 13px.
 const LINE: f32 = 19.5;
 
-/// A step's number: the one at hand, one still to come, or done.
+/// A step's number: the one at hand, one still to come, done, or failed.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mark {
     Now,
     Later,
     Done,
+    Failed,
 }
 
 /// A command in the invite: 30px, 8px corners, the dialog's 13px at 500.
@@ -157,6 +158,10 @@ impl WindowCloud {
                     .bg(theme::alpha(t.success, 0.14))
                     .text_color(t.success)
                     .child(Icon::new("check").with_size(px(12.)).stroke(3.)),
+                Mark::Failed => d
+                    .bg(theme::alpha(t.danger, 0.16))
+                    .text_color(t.danger)
+                    .child(Icon::new("x").with_size(px(12.)).stroke(2.5)),
             });
         div()
             .relative()
@@ -189,6 +194,9 @@ impl WindowCloud {
                                         d.font_weight(FontWeight::MEDIUM).text_color(t.muted)
                                     }
                                     Mark::Done => d.text_color(t.muted),
+                                    Mark::Failed => {
+                                        d.font_weight(FontWeight::SEMIBOLD).text_color(t.text)
+                                    }
                                 })
                                 .child(title),
                         )

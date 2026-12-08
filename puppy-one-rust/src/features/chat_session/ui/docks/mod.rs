@@ -2,11 +2,11 @@
 //! pending interactions sit above the composer and cannot scroll away. The
 //! container hands them a [`DocksInput`] and hears the person's decision as
 //! a [`DockEvent`]; the docks keep the answers being written.
-use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Approval, Question};
 use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
+use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use std::collections::HashMap;
 
 mod approval;
@@ -27,6 +27,9 @@ pub struct DocksInput {
     pub questions: usize,
     pub question_resolving: bool,
     pub runtime_label: String,
+    /// True when the pending approval belongs to a Slack-linked conversation
+    /// where the signed-in user can also approve directly inside Slack.
+    pub can_approve_in_slack: bool,
 }
 impl DocksInput {
     pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
@@ -38,6 +41,7 @@ impl DocksInput {
             questions: state.projection.questions.len(),
             question_resolving: view.question_resolving,
             runtime_label: view.runtime.runtime_label.clone(),
+            can_approve_in_slack: false,
         }
     }
 }

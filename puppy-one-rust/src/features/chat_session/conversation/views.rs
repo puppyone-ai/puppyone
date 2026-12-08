@@ -51,11 +51,31 @@ impl UnifiedChatConversation {
         cx: &mut Context<Self>,
     ) {
         let input = self.composer_input(chat, cx);
+        let chat_sync = input.chat_sync.clone();
         self.composer
             .update(cx, |c, cx| c.set_input(input, window, cx));
         self.sync_transcript(chat, cx);
-        let ChatRead { agent, view, .. } = chat;
-        let docks = DocksInput::of(agent, view);
+        let ChatRead {
+            session,
+            agent,
+            view,
+        } = chat;
+        let mut docks = DocksInput::of(agent, view);
+        if let (Some(sync), Some(approval)) = (&chat_sync, &view.approval)
+            && sync.platform_wire == "slack"
+            && sync.active
+            && sync.can_approve_in_chat
+        {
+            let run_in_slack = sync.synced
+                || self
+                    .chat_sync_provider
+                    .as_ref()
+                    .zip(session.session_id.as_deref())
+                    .is_some_and(|(provider, sid)| {
+                        provider(sid, cx).1.contains_key(&approval.turn_id)
+                    });
+            docks.can_approve_in_slack = run_in_slack;
+        }
         self.docks.update(cx, |d, cx| d.set_input(docks, cx));
         let (icon, label) = (
             view.runtime.runtime_icon_key.clone(),
