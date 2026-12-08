@@ -913,3 +913,296 @@ fn legacy_conversation_not_in_sqlite_resumes_via_native_history_without_writing_
         reopened.close().await.unwrap();
     });
 }
+
+/// Starts a conversation for another computer (remote guest 999) on a host
+/// backed by `db_path`, answers one prompt, and shuts the host down.
+async fn record_remote_started_conversation(db_path: &std::path::Path, root: &str) -> String {
+    let host = create_service_harness(HarnessOptions {
+        chat_records: Some(Rc::new(ChatRecordStore::open(db_path.to_path_buf()))),
+        answer_turns: true,
+        ..Default::default()
+    });
+    let (remote_proxy, _) = create_sender(999);
+    host.service
+        .register_remote_guest(999, vec![root.to_owned()]);
+    let created = host
+        .service
+        .create_session(&remote_proxy, &json!({ "runtimeId": "codex" }), root)
+        .await
+        .unwrap();
+    let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        host.last_adapter().options.sandbox_folder_root,
+        Some(std::path::PathBuf::from(root)),
+        "started sandboxed for the other computer"
+    );
+    host.service
+        .start_turn(
+            &remote_proxy,
+            &json!({ "sessionId": session_id, "prompt": "Tidy the shared notes" }),
+            None,
+        )
+        .await
+        .unwrap();
+    host.service.close_all().await.unwrap();
+    session_id
+}
+
+/// The sandbox is sticky across restarts on both ways back in: resuming by id,
+/// and opening the recorded conversation then sending a follow-up.
+#[test]
+fn a_conversation_started_for_another_computer_reopens_sandboxed_after_restart() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let root = "/workspace/shared";
+        let session_id = record_remote_started_conversation(&db_path, root).await;
+
+        let store = ChatRecordStore::open(db_path.clone());
+        let row = store
+            .get_session(session_id.clone(), None)
+            .await
+            .unwrap()
+            .expect("recorded");
+        assert!(row.sandboxed, "the row carries the sticky sandbox flag");
+        store.close().await.unwrap();
+
+        // Restart 1: this computer's own window resumes by id.
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            ..Default::default()
+        });
+        let (local_ui, _) = create_sender(900);
+        let resumed = host
+            .service
+            .resume_session(&local_ui, &json!({ "sessionId": session_id }), root)
+            .await
+            .unwrap();
+        assert_eq!(resumed["session"]["id"], session_id.as_str());
+        assert_eq!(
+            host.last_adapter().options.sandbox_folder_root,
+            Some(std::path::PathBuf::from(root)),
+            "resumed by the local window, still sandboxed"
+        );
+        host.service.close_all().await.unwrap();
+
+        // Restart 2: the local window opens the record (no CLI), then follows up.
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let opened = host
+            .service
+            .open_session(
+                &local_ui,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                root,
+            )
+            .await
+            .unwrap();
+        assert_eq!(opened["status"], "opened");
+        assert!(host.adapters.borrow().is_empty());
+        host.service
+            .resume_session(
+                &local_ui,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                root,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            host.last_adapter().options.sandbox_folder_root,
+            Some(std::path::PathBuf::from(root)),
+            "opened then followed up by the local window, still sandboxed"
+        );
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// A recorded conversation whose native history lives in another source scope
+/// (another `CODEX_HOME`, another WorkBuddy region) is refused before resume.
+#[test]
+fn a_recorded_conversation_from_another_history_source_is_refused_before_resume() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let store = ChatRecordStore::open(db_path.clone());
+        store
+            .create_session(crate::agent::application::ports::ChatSessionRecord {
+                id: "recorded-1".into(),
+                workspace_root: "/workspace".into(),
+                provider_id: "codex".into(),
+                provider_session_id: Some("thread-1".into()),
+                title: "Old profile chat".into(),
+                title_source: "auto".into(),
+                model: None,
+                selection: json!({}),
+                sandboxed: false,
+                source_scope_id: Some("profile-a".into()),
+                last_state: "completed".into(),
+                last_sequence: 0,
+                created_at: "2026-12-08T00:00:00.000Z".into(),
+                updated_at: "2026-12-08T00:00:00.000Z".into(),
+                archived_at: None,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        store.close().await.unwrap();
+
+        // The harness's native history reports the "default" scope.
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(50);
+        let error = host
+            .service
+            .resume_session(
+                &owner,
+                &json!({ "sessionId": "recorded-1", "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.contains("history source changed"),
+            "unexpected error: {}",
+            error.message
+        );
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// The `sessions` row follows the live title and its source, and reopening
+/// restores both.
+#[test]
+fn the_recorded_title_follows_the_live_title_and_survives_a_restart() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(60);
+        let created = host
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+        host.service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": session_id, "prompt": "Fix the login redirect bug" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host.adapter(0).emit(json!({
+            "type": "session.updated",
+            "providerSessionId": "thread-1",
+            "payload": { "title": "Login redirect fix" },
+        }));
+        settle().await;
+        let live_title = host
+            .service
+            .open_session(
+                &owner,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap()["snapshot"]["session"]["title"]
+            .clone();
+        assert_eq!(live_title, "Login redirect fix");
+        host.service.close_all().await.unwrap();
+
+        let store = ChatRecordStore::open(db_path.clone());
+        let row = store
+            .get_session(session_id.clone(), None)
+            .await
+            .unwrap()
+            .expect("recorded");
+        assert_eq!(row.title, "Login redirect fix");
+        assert_eq!(row.title_source, "auto");
+        store.close().await.unwrap();
+
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path))),
+            ..Default::default()
+        });
+        let reopened = host
+            .service
+            .open_session(
+                &owner,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened["snapshot"]["session"]["title"],
+            "Login redirect fix"
+        );
+        host.service.close_all().await.unwrap();
+    });
+}
+
+/// A tab that never gets a prompt leaves nothing in `chats.sqlite`.
+#[test]
+fn a_tab_that_never_gets_a_prompt_writes_no_row() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(70);
+        host.service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let used = host
+            .service
+            .create_session(&owner, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let used_id = used["session"]["id"].as_str().unwrap().to_owned();
+        host.service
+            .start_turn(
+                &owner,
+                &json!({ "sessionId": used_id, "prompt": "Only this one is a conversation" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host.service.close_all().await.unwrap();
+
+        let store = ChatRecordStore::open(db_path);
+        let rows = store
+            .list_sessions(ListChatSessionsQuery::default())
+            .await
+            .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![used_id.as_str()]);
+        let loaded = store
+            .load_session_with_events(used_id.clone(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            loaded.events.first().map(|e| e.kind.as_str()),
+            Some("session.started"),
+            "events buffered before the first prompt are kept"
+        );
+        let seqs: Vec<i64> = loaded.events.iter().map(|e| e.sequence).collect();
+        assert_eq!(seqs, (1..=loaded.events.len() as i64).collect::<Vec<_>>());
+        store.close().await.unwrap();
+    });
+}

@@ -142,7 +142,20 @@ pub struct ChatSessionRecord {
     pub provider_id: String,
     pub provider_session_id: Option<String>,
     pub title: String,
+    /// `TitleSource::as_str()`: a user rename is never overwritten by an
+    /// automatic summary after a restart.
+    pub title_source: String,
     pub model: Option<String>,
+    /// Routing selection handed back to the resolver on resume
+    /// (`selectedEffort`, `selectedMode`, `modelBindingRevision`,
+    /// `capabilityRevision`, … with the catalog's key names). Always an object.
+    pub selection: Value,
+    /// Sticky: a conversation started for another computer runs sandboxed for
+    /// good. Writers can raise it, never lower it.
+    pub sandboxed: bool,
+    /// Native history source scope; resume is refused when it changed
+    /// (`HISTORY_SOURCE_CHANGED`).
+    pub source_scope_id: Option<String>,
     pub last_state: String,
     pub last_sequence: i64,
     pub created_at: String,
@@ -156,7 +169,12 @@ pub struct ChatSessionRecord {
 pub struct ChatSessionPatch {
     pub provider_session_id: Option<Option<String>>,
     pub title: Option<String>,
+    pub title_source: Option<String>,
     pub model: Option<Option<String>>,
+    pub selection: Option<Value>,
+    /// `Some(true)` raises the sticky flag; `Some(false)` never lowers it.
+    pub sandboxed: Option<bool>,
+    pub source_scope_id: Option<Option<String>>,
     pub last_state: Option<String>,
     pub updated_at: Option<String>,
     pub archived_at: Option<Option<String>>,

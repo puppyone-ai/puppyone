@@ -523,13 +523,18 @@ fn db_create_session(conn: &mut Connection, session: &ChatSessionRecord) -> Resu
     tx.execute(
         "INSERT INTO sessions (
             id, workspace_root, provider_id, provider_session_id,
-            title, model, last_state, last_sequence,
+            title, title_source, model, selection, sandboxed, source_scope_id,
+            last_state, last_sequence,
             created_at, updated_at, archived_at, deleted_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         ON CONFLICT(id) DO UPDATE SET
             provider_session_id = COALESCE(excluded.provider_session_id, sessions.provider_session_id),
             title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE sessions.title END,
+            title_source = excluded.title_source,
             model = COALESCE(excluded.model, sessions.model),
+            selection = excluded.selection,
+            sandboxed = MAX(sessions.sandboxed, excluded.sandboxed),
+            source_scope_id = COALESCE(excluded.source_scope_id, sessions.source_scope_id),
             last_state = excluded.last_state,
             updated_at = CASE WHEN excluded.updated_at > sessions.updated_at THEN excluded.updated_at ELSE sessions.updated_at END",
         params![
@@ -538,7 +543,11 @@ fn db_create_session(conn: &mut Connection, session: &ChatSessionRecord) -> Resu
             session.provider_id,
             session.provider_session_id,
             session.title,
+            session.title_source,
             session.model,
+            selection_text(&session.selection),
+            session.sandboxed,
+            session.source_scope_id,
             session.last_state,
             session.last_sequence.max(0),
             session.created_at,
@@ -579,10 +588,35 @@ fn apply_session_patch_in_tx(
             params![title, session_id],
         )?;
     }
+    if let Some(title_source) = &patch.title_source {
+        tx.execute(
+            "UPDATE sessions SET title_source = ?1 WHERE id = ?2",
+            params![title_source, session_id],
+        )?;
+    }
     if let Some(model) = &patch.model {
         tx.execute(
             "UPDATE sessions SET model = ?1 WHERE id = ?2",
             params![model, session_id],
+        )?;
+    }
+    if let Some(selection) = &patch.selection {
+        tx.execute(
+            "UPDATE sessions SET selection = ?1 WHERE id = ?2",
+            params![selection_text(selection), session_id],
+        )?;
+    }
+    // Sticky: raised, never lowered.
+    if patch.sandboxed == Some(true) {
+        tx.execute(
+            "UPDATE sessions SET sandboxed = 1 WHERE id = ?1",
+            params![session_id],
+        )?;
+    }
+    if let Some(source_scope_id) = &patch.source_scope_id {
+        tx.execute(
+            "UPDATE sessions SET source_scope_id = ?1 WHERE id = ?2",
+            params![source_scope_id, session_id],
         )?;
     }
     if let Some(last_state) = &patch.last_state {
@@ -799,17 +833,39 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatSessionRecord
         provider_id: row.get(2)?,
         provider_session_id: row.get(3)?,
         title: row.get(4)?,
-        model: row.get(5)?,
-        last_state: row.get(6)?,
-        last_sequence: row.get(7)?,
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
-        archived_at: row.get(10)?,
-        deleted_at: row.get(11)?,
+        title_source: row.get(5)?,
+        model: row.get(6)?,
+        selection: selection_value(&row.get::<_, String>(7)?),
+        sandboxed: row.get(8)?,
+        source_scope_id: row.get(9)?,
+        last_state: row.get(10)?,
+        last_sequence: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+        archived_at: row.get(14)?,
+        deleted_at: row.get(15)?,
     })
 }
 
-const SESSION_COLUMNS: &str = "id, workspace_root, provider_id, provider_session_id, title, model, last_state, last_sequence, created_at, updated_at, archived_at, deleted_at";
+const SESSION_COLUMNS: &str = "id, workspace_root, provider_id, provider_session_id, title, title_source, model, selection, sandboxed, source_scope_id, last_state, last_sequence, created_at, updated_at, archived_at, deleted_at";
+
+/// `selection` is always stored as a JSON object.
+fn selection_text(selection: &Value) -> String {
+    if selection.is_object() {
+        selection.to_string()
+    } else {
+        "{}".into()
+    }
+}
+
+/// An unreadable `selection` falls back to an empty object: routing then uses
+/// defaults, which never loosens the sandbox or the history-source guard.
+fn selection_value(raw: &str) -> Value {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Default::default()))
+}
 
 fn db_get_session(
     conn: &Connection,
@@ -964,7 +1020,11 @@ mod integration_tests {
             provider_id: "codex".into(),
             provider_session_id: Some("thread-1".into()),
             title: "Sample chat".into(),
+            title_source: "provisional".into(),
             model: Some("gpt-5".into()),
+            selection: json!({}),
+            sandboxed: false,
+            source_scope_id: Some("default".into()),
             last_state: "idle".into(),
             last_sequence: 0,
             created_at: "2026-12-08T00:00:00.000Z".into(),
@@ -1065,6 +1125,70 @@ mod integration_tests {
             assert_eq!(loaded.events[0].sequence, 1);
             assert_eq!(loaded.events[1].sequence, 2);
 
+            store.close().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn routing_metadata_round_trips_and_the_sandbox_flag_is_never_lowered() {
+        run_local(async {
+            let dir = tempfile::tempdir().unwrap();
+            let store = ChatRecordStore::open(dir.path().join("chats.sqlite"));
+            let mut row = sample_session("session-1");
+            row.sandboxed = true;
+            row.title_source = "custom".into();
+            row.source_scope_id = Some("codex-home-a".into());
+            row.selection = json!({ "selectedEffort": "high", "modelBindingRevision": "b1" });
+            store.create_session(row.clone()).await.unwrap();
+
+            // Neither an upsert nor a patch can lower the sticky flag.
+            let mut lowered = row.clone();
+            lowered.sandboxed = false;
+            store.create_session(lowered).await.unwrap();
+            store
+                .update_session(
+                    "session-1".into(),
+                    ChatSessionPatch {
+                        sandboxed: Some(false),
+                        selection: Some(json!({ "selectedEffort": "low" })),
+                        title_source: Some("auto".into()),
+                        source_scope_id: Some(Some("codex-home-b".into())),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let read = store
+                .get_session("session-1".into(), None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(read.sandboxed, "the sandbox flag is sticky");
+            assert_eq!(read.title_source, "auto");
+            assert_eq!(read.source_scope_id.as_deref(), Some("codex-home-b"));
+            assert_eq!(read.selection, json!({ "selectedEffort": "low" }));
+
+            // A patch raises it.
+            store
+                .create_session(sample_session("session-2"))
+                .await
+                .unwrap();
+            store
+                .update_session(
+                    "session-2".into(),
+                    ChatSessionPatch {
+                        sandboxed: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let raised = store
+                .get_session("session-2".into(), None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(raised.sandboxed);
             store.close().await.unwrap();
         });
     }

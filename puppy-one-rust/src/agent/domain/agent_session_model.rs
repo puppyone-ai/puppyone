@@ -98,9 +98,13 @@ pub struct SessionState {
     /// Ensures a non-blocking "chat records unavailable" warning is emitted at
     /// most once per session.
     pub record_warning_emitted: bool,
-    /// `true` when metadata or events for this session have changed since the
-    /// last `chats.sqlite` flush.
-    pub record_dirty: bool,
+    /// `true` once this conversation's `sessions` row exists in `chats.sqlite`.
+    /// The row is written at the first prompt, so a tab that never gets one
+    /// leaves nothing behind.
+    pub record_row_written: bool,
+    /// The row metadata last written to `chats.sqlite`; a flush rewrites the
+    /// row whenever the live metadata (title, routing, sandbox…) differs.
+    pub record_written_meta: Option<Value>,
     /// Next 1-based contiguous record `sequence` to assign in `chats.sqlite`.
     pub record_next_sequence: i64,
     /// Unflushed canonical events (with streaming deltas coalesced) waiting
@@ -234,7 +238,8 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             sandboxed: false,
             record_backed: false,
             record_warning_emitted: false,
-            record_dirty: false,
+            record_row_written: false,
+            record_written_meta: None,
             record_next_sequence: 1,
             record_pending_events: Vec::new(),
             record_flush_timer: None,

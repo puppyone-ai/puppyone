@@ -43,7 +43,11 @@ fn migrate_v1(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             provider_id TEXT NOT NULL,
             provider_session_id TEXT,
             title TEXT NOT NULL DEFAULT '',
+            title_source TEXT NOT NULL DEFAULT 'placeholder',
             model TEXT,
+            selection TEXT NOT NULL DEFAULT '{}',
+            sandboxed INTEGER NOT NULL DEFAULT 0,
+            source_scope_id TEXT,
             last_state TEXT NOT NULL DEFAULT 'idle',
             last_sequence INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
@@ -578,6 +582,82 @@ mod integration_tests {
                 )
                 .unwrap();
             assert_eq!(count, fixture.expected_event_count);
+            drop(conn);
+
+            // The current reader decodes every column of every published version.
+            let loaded = crate::agent::application::tests_support::run_local(async {
+                let store = super::super::chat_record_store::ChatRecordStore::open(db_path.clone());
+                let loaded =
+                    crate::agent::application::ports::ChatRecords::load_session_with_events(
+                        &store,
+                        fixture.expected_session_id.into(),
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .expect("fixture session readable");
+                crate::agent::application::ports::ChatRecords::close(&store)
+                    .await
+                    .unwrap();
+                loaded
+            });
+            assert_eq!(loaded.events.len() as i64, fixture.expected_event_count);
+            assert!(loaded.session.sandboxed);
+            assert_eq!(loaded.session.title_source, "custom");
+            assert_eq!(
+                loaded.session.source_scope_id.as_deref(),
+                Some("codex-home-fixture")
+            );
+            assert_eq!(loaded.session.selection["selectedEffort"], "high");
+        }
+    }
+
+    /// A published fixture is the schema that shipped: it must equal what the
+    /// migration chain builds at that version, so a later edit to a shipped
+    /// step (instead of a new step) fails here.
+    #[test]
+    fn published_fixtures_match_the_schema_the_migrations_build() {
+        fn schema(conn: &Connection) -> Vec<(String, String)> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name, sql FROM sqlite_master
+                     WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+                     ORDER BY name",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                let sql: String = row.get(1)?;
+                Ok((
+                    row.get(0)?,
+                    sql.split_whitespace().collect::<Vec<_>>().join(" "),
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+        }
+        for fixture in PUBLISHED_FIXTURES {
+            let dir = tempfile::tempdir().unwrap();
+            let built_path = dir.path().join("built.sqlite");
+            let steps: Vec<Migration> = MIGRATIONS
+                .iter()
+                .copied()
+                .filter(|m| m.version <= fixture.version)
+                .collect();
+            let OpenOutcome::ReadWrite { conn: built, .. } =
+                open_and_migrate_with(&built_path, &steps).unwrap()
+            else {
+                panic!("expected ReadWrite");
+            };
+            let seeded = Connection::open(dir.path().join("fixture.sqlite")).unwrap();
+            seeded.execute_batch(fixture.sql).unwrap();
+            assert_eq!(
+                schema(&seeded),
+                schema(&built),
+                "fixture v{} no longer matches migrations up to v{}",
+                fixture.version,
+                fixture.version
+            );
         }
     }
 }

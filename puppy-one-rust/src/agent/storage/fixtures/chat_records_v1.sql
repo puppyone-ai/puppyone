@@ -10,7 +10,11 @@ CREATE TABLE sessions (
     provider_id TEXT NOT NULL,
     provider_session_id TEXT,
     title TEXT NOT NULL DEFAULT '',
+    title_source TEXT NOT NULL DEFAULT 'placeholder',
     model TEXT,
+    selection TEXT NOT NULL DEFAULT '{}',
+    sandboxed INTEGER NOT NULL DEFAULT 0,
+    source_scope_id TEXT,
     last_state TEXT NOT NULL DEFAULT 'idle',
     last_sequence INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -40,7 +44,8 @@ CREATE TABLE events (
 
 INSERT INTO sessions (
     id, workspace_root, provider_id, provider_session_id,
-    title, model, last_state, last_sequence,
+    title, title_source, model, selection, sandboxed, source_scope_id,
+    last_state, last_sequence,
     created_at, updated_at, archived_at, deleted_at
 ) VALUES (
     'fixture-v1-session-1',
@@ -48,7 +53,11 @@ INSERT INTO sessions (
     'codex',
     'native-fixture-thread-1',
     'Inspect workspace files',
+    'custom',
     'gpt-5',
+    '{"selectedEffort":"high","selectedMode":"plan","modelBindingRevision":"binding-1","capabilityRevision":"caps-1"}',
+    1,
+    'codex-home-fixture',
     'completed',
     7,
     '2026-12-08T00:00:00.000Z',

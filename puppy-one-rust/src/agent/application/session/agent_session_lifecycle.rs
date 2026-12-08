@@ -209,10 +209,19 @@ impl AgentSessionLifecycle {
         );
         let mut record_backed = false;
         let mut record_next_sequence = 1i64;
+        let mut record_row_written = false;
+        let mut record_written_meta = None;
+        let mut record_pending_events = Vec::new();
         let persisted = match retired {
             Some(retired) => {
-                record_backed = retired.state().record_backed;
-                record_next_sequence = retired.state().record_next_sequence;
+                {
+                    let mut state = retired.state_mut();
+                    record_backed = state.record_backed;
+                    record_next_sequence = state.record_next_sequence;
+                    record_row_written = state.record_row_written;
+                    record_written_meta = state.record_written_meta.take();
+                    record_pending_events = std::mem::take(&mut state.record_pending_events);
+                }
                 Some(persisted_record_from_session(&retired))
             }
             None => match &requested_session_id {
@@ -239,6 +248,7 @@ impl AgentSessionLifecycle {
                     };
                     if let Some(loaded) = from_records {
                         record_backed = true;
+                        record_row_written = true;
                         record_next_sequence = loaded.session.last_sequence + 1;
                         Some(persisted_value_from_chat_record(
                             &loaded,
@@ -341,11 +351,13 @@ impl AgentSessionLifecycle {
             state.model_binding_revision = persisted["modelBindingRevision"]
                 .as_str()
                 .map(str::to_string);
-            state.source_scope_id = persisted["sourceScopeId"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| (!record_backed).then(|| "default".into()));
+            state.source_scope_id = Some(
+                persisted["sourceScopeId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default")
+                    .to_string(),
+            );
             // A conversation started for another computer stays sandboxed for
             // good, and anything reopened on another computer's behalf starts
             // sandboxed: a native process outside the sandbox never takes its turns.
@@ -353,6 +365,9 @@ impl AgentSessionLifecycle {
                 persisted["sandboxed"] == Value::Bool(true) || store.is_remote_guest(owner_id);
             state.record_backed = record_backed;
             state.record_next_sequence = record_next_sequence.max(1);
+            state.record_row_written = record_row_written;
+            state.record_written_meta = record_written_meta;
+            state.record_pending_events = record_pending_events;
         }
         store.add(&session)?;
         let thread_id = session.provider_session_id();
@@ -711,8 +726,8 @@ impl AgentSessionLifecycle {
             runtime_id: loaded.session.provider_id.clone(),
             runtime: Some(descriptor),
             model: loaded.session.model.clone(),
-            effort: None,
-            mode: None,
+            effort: selection_text(&loaded.session.selection, "selectedEffort"),
+            mode: selection_text(&loaded.session.selection, "selectedMode"),
             events: replay_events,
             sequence: loaded.session.last_sequence,
             created_at: Some(loaded.session.created_at.clone()),
@@ -721,14 +736,38 @@ impl AgentSessionLifecycle {
         })?;
         session.set_lease_owner(lease_owner);
         {
+            let display_name = session.runtime_display_name();
             let mut state = session.state_mut();
+            state.title_source = crate::agent::domain::session_title::TitleSource::from_persisted(
+                Some(loaded.session.title_source.as_str()),
+                &state.title,
+                &display_name,
+            );
+            state.title_needs_refinement = state.title_source
+                == crate::agent::domain::session_title::TitleSource::Placeholder
+                || (state.title_source
+                    == crate::agent::domain::session_title::TitleSource::ProvisionalPrompt
+                    && crate::agent::domain::session_title::is_low_signal_prompt(&state.title));
             state.provider_session_id = loaded.session.provider_session_id.clone();
             state.updated_at = loaded.session.updated_at.clone();
-            state.source_scope_id = None;
+            state.model_binding_revision =
+                selection_text(&loaded.session.selection, "modelBindingRevision");
+            state.source_scope_id = Some(
+                loaded
+                    .session
+                    .source_scope_id
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "default".into()),
+            );
             state.history_coverage = Some("complete".into());
             state.native_persistence_confirmed = loaded.session.provider_session_id.is_some();
-            state.sandboxed = store.is_remote_guest(owner_id);
+            // A conversation started for another computer stays sandboxed for
+            // good, and anything reopened on another computer's behalf starts
+            // sandboxed: a native process outside the sandbox never takes its turns.
+            state.sandboxed = loaded.session.sandboxed || store.is_remote_guest(owner_id);
             state.record_backed = true;
+            state.record_row_written = true;
             state.record_next_sequence = loaded.session.last_sequence + 1;
             if let Some(model) = loaded.session.model.as_deref().filter(|m| !m.is_empty()) {
                 state.models = vec![json!({
@@ -748,6 +787,10 @@ impl AgentSessionLifecycle {
             "type": "adapter.exited",
             "reason": AGENT_IDLE_DISCONNECT_REASON,
         }))?;
+        // Opening alone rewrites nothing: the row already holds this metadata.
+        let opened_meta =
+            crate::agent::application::agent_event_journal::record_row_metadata(&session);
+        session.state_mut().record_written_meta = Some(opened_meta);
         if let Some(records) = self.runtime.chat_records() {
             let health = records.health();
             if !health.is_ready() {
@@ -769,6 +812,15 @@ fn replay_envelopes_from_chat_record(loaded: &LoadedChatRecord) -> Vec<Value> {
         .collect()
 }
 
+fn selection_text(selection: &Value, key: &str) -> Option<String> {
+    selection[key]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// The catalog-shaped record the resume path reads. Every routing and safety
+/// field the catalog carries comes from the `sessions` row.
 fn persisted_value_from_chat_record(loaded: &LoadedChatRecord, runtime: Value) -> Value {
     let s = &loaded.session;
     Obj::new()
@@ -778,11 +830,27 @@ fn persisted_value_from_chat_record(loaded: &LoadedChatRecord, runtime: Value) -
         .set("runtime", runtime)
         .set("provider", s.provider_id.as_str())
         .set("providerSessionId", s.provider_session_id.clone())
+        .set("sourceScopeId", s.source_scope_id.clone())
         .set("title", s.title.as_str())
+        .set("titleSource", s.title_source.as_str())
         .set("createdAt", s.created_at.as_str())
         .set("updatedAt", s.updated_at.as_str())
         .set("terminalState", s.last_state.as_str())
         .set("selectedModel", s.model.clone())
+        .set(
+            "selectedEffort",
+            selection_text(&s.selection, "selectedEffort"),
+        )
+        .set("selectedMode", selection_text(&s.selection, "selectedMode"))
+        .opt(
+            "modelBindingRevision",
+            selection_text(&s.selection, "modelBindingRevision"),
+        )
+        .opt(
+            "capabilityRevision",
+            selection_text(&s.selection, "capabilityRevision"),
+        )
+        .opt("sandboxed", s.sandboxed.then_some(true))
         .set("lastSequence", s.last_sequence)
         .set("events", replay_envelopes_from_chat_record(loaded))
         .set("availability", "available")

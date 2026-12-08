@@ -64,9 +64,10 @@ impl AgentEventJournal {
         self.records.as_ref()
     }
 
-    /// Registers a newly started conversation in `chats.sqlite` (`sessions`
-    /// row) and marks the live session as record-backed. Never blocks chat if
-    /// the database is unavailable or read-only.
+    /// Marks a newly started conversation as recorded in `chats.sqlite`. The
+    /// `sessions` row itself is written by the first flush that carries a
+    /// prompt, so a tab that never gets one leaves nothing behind. Never blocks
+    /// chat if the database is unavailable or read-only.
     pub fn register_session(&self, session: &SessionRef) {
         let Some(records) = self.records.clone() else {
             return;
@@ -74,7 +75,6 @@ impl AgentEventJournal {
         {
             let mut state = session.state_mut();
             state.record_backed = true;
-            state.record_dirty = true;
             if state.record_next_sequence < 1 {
                 state.record_next_sequence = 1;
             }
@@ -82,18 +82,7 @@ impl AgentEventJournal {
         let health = records.health();
         if !health.is_ready() {
             self.warn_records_unavailable(session, &health, None);
-            return;
         }
-        let row = session_record_from_live(session);
-        let pending = records.create_session(row);
-        let journal = self.clone();
-        let target = session.clone();
-        spawn_local(async move {
-            if let Err(error) = pending.await {
-                let current = records.health();
-                journal.warn_records_unavailable(&target, &current, Some(&error.message));
-            }
-        });
     }
 
     /// Surfaces a non-blocking warning in the session timeline (at most once)
@@ -268,7 +257,6 @@ impl AgentEventJournal {
         let bounded = bound_record_event_payload(envelope);
         let should_flush_now = {
             let mut state = session.state_mut();
-            state.record_dirty = true;
             let merged = if is_stream_delta_event(&bounded) {
                 state
                     .record_pending_events
@@ -319,8 +307,10 @@ impl AgentEventJournal {
         });
     }
 
-    /// Flushes all buffered coalesced events and latest session metadata for
-    /// `session` to `chats.sqlite` in one transaction.
+    /// Flushes all buffered coalesced events and the latest session metadata
+    /// for `session` to `chats.sqlite`. The first flush that carries a prompt
+    /// writes the `sessions` row; later flushes rewrite the row whenever its
+    /// metadata (title, routing, sandbox, …) changed, even without new events.
     pub async fn flush_records(&self, session: &SessionRef) {
         let Some(records) = self.records.clone() else {
             return;
@@ -328,27 +318,21 @@ impl AgentEventJournal {
         if !session.state().record_backed {
             return;
         }
-        let (session_id, start_sequence, batch, was_dirty, patch) = {
-            let mut state = session.state_mut();
-            if let Some(timer) = state.record_flush_timer.take() {
-                timer.abort();
-            }
-            let batch = std::mem::take(&mut state.record_pending_events);
-            let was_dirty = std::mem::take(&mut state.record_dirty);
-            let start_sequence = state.record_next_sequence;
-            state.record_next_sequence += batch.len() as i64;
-            let patch = ChatSessionPatch {
-                provider_session_id: state.provider_session_id.clone().map(Some),
-                title: Some(state.title.clone()),
-                model: Some(state.selected_model.clone()),
-                last_state: Some(terminal_state_from_control(&session.actor.control())),
-                updated_at: Some(state.updated_at.clone()),
-                archived_at: None,
-                deleted_at: None,
-            };
-            (state.id.clone(), start_sequence, batch, was_dirty, patch)
+        if let Some(timer) = session.state_mut().record_flush_timer.take() {
+            timer.abort();
+        }
+        let meta = record_row_metadata(session);
+        let (row_written, has_prompt, nothing_new) = {
+            let state = session.state();
+            (
+                state.record_row_written,
+                state.record_pending_events.iter().any(is_prompt_event),
+                state.record_pending_events.is_empty()
+                    && state.record_written_meta.as_ref() == Some(&meta),
+            )
         };
-        if batch.is_empty() && !was_dirty {
+        // A tab that never got a prompt writes nothing.
+        if (!row_written && !has_prompt) || (row_written && nothing_new) {
             return;
         }
         let health = records.health();
@@ -356,6 +340,36 @@ impl AgentEventJournal {
             self.warn_records_unavailable(session, &health, None);
             return;
         }
+        let (session_id, start_sequence, batch, updated_at) = {
+            let mut state = session.state_mut();
+            let batch = std::mem::take(&mut state.record_pending_events);
+            let start_sequence = state.record_next_sequence;
+            state.record_next_sequence += batch.len() as i64;
+            (
+                state.id.clone(),
+                start_sequence,
+                batch,
+                state.updated_at.clone(),
+            )
+        };
+        if !row_written {
+            let row = session_record_from_live(session, &meta, start_sequence - 1);
+            if let Err(error) = records.create_session(row).await {
+                // Keep the batch so the next flush can retry the row and events.
+                {
+                    let mut state = session.state_mut();
+                    let newer = std::mem::take(&mut state.record_pending_events);
+                    state.record_pending_events = batch;
+                    state.record_pending_events.extend(newer);
+                    state.record_next_sequence = start_sequence;
+                }
+                let current = records.health();
+                self.warn_records_unavailable(session, &current, Some(&error.message));
+                return;
+            }
+            session.state_mut().record_row_written = true;
+        }
+        let patch = record_row_patch(&meta, updated_at);
         let result = if batch.is_empty() {
             records.update_session(session_id, patch).await
         } else {
@@ -364,9 +378,12 @@ impl AgentEventJournal {
                 .await
                 .map(drop)
         };
-        if let Err(error) = result {
-            let current = records.health();
-            self.warn_records_unavailable(session, &current, Some(&error.message));
+        match result {
+            Ok(()) => session.state_mut().record_written_meta = Some(meta),
+            Err(error) => {
+                let current = records.health();
+                self.warn_records_unavailable(session, &current, Some(&error.message));
+            }
         }
     }
 
@@ -468,17 +485,84 @@ fn should_flush_immediately(event: &Value) -> bool {
     }
 }
 
-fn session_record_from_live(session: &SessionRef) -> ChatSessionRecord {
+/// A conversation has content once a turn starts; only then is it recorded.
+fn is_prompt_event(event: &Value) -> bool {
+    matches!(event.event_type(), "turn.started" | "user.message")
+}
+
+/// The `sessions` row metadata a flush keeps in step with the live session.
+pub fn record_row_metadata(session: &SessionRef) -> Value {
+    let last_state = terminal_state_from_control(&session.actor.control());
+    let state = session.state();
+    let mut selection = serde_json::Map::new();
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            selection.insert(key.into(), Value::String(value));
+        }
+    };
+    put("selectedEffort", state.selected_effort.clone());
+    put("selectedMode", state.selected_mode.clone());
+    put("modelBindingRevision", state.model_binding_revision.clone());
+    put(
+        "capabilityRevision",
+        state
+            .capabilities
+            .as_ref()
+            .and_then(|c| c.get("revision"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    );
+    json!({
+        "providerSessionId": state.provider_session_id,
+        "title": state.title,
+        "titleSource": state.title_source.as_str(),
+        "model": state.selected_model,
+        "selection": Value::Object(selection),
+        "sandboxed": state.sandboxed,
+        "sourceScopeId": state.source_scope_id,
+        "lastState": last_state,
+    })
+}
+
+fn meta_text(meta: &Value, key: &str) -> Option<String> {
+    meta[key].as_str().map(str::to_string)
+}
+
+fn record_row_patch(meta: &Value, updated_at: String) -> ChatSessionPatch {
+    ChatSessionPatch {
+        provider_session_id: meta_text(meta, "providerSessionId").map(Some),
+        title: meta_text(meta, "title"),
+        title_source: meta_text(meta, "titleSource"),
+        model: Some(meta_text(meta, "model")),
+        selection: Some(meta["selection"].clone()),
+        sandboxed: Some(meta["sandboxed"] == Value::Bool(true)),
+        source_scope_id: meta_text(meta, "sourceScopeId").map(Some),
+        last_state: meta_text(meta, "lastState"),
+        updated_at: Some(updated_at),
+        archived_at: None,
+        deleted_at: None,
+    }
+}
+
+fn session_record_from_live(
+    session: &SessionRef,
+    meta: &Value,
+    last_sequence: i64,
+) -> ChatSessionRecord {
     let state = session.state();
     ChatSessionRecord {
         id: state.id.clone(),
         workspace_root: state.workspace_root.clone(),
         provider_id: state.runtime_id.clone(),
-        provider_session_id: state.provider_session_id.clone(),
-        title: state.title.clone(),
-        model: state.selected_model.clone(),
-        last_state: terminal_state_from_control(&session.actor.control()),
-        last_sequence: (state.record_next_sequence - 1).max(0),
+        provider_session_id: meta_text(meta, "providerSessionId"),
+        title: meta_text(meta, "title").unwrap_or_default(),
+        title_source: meta_text(meta, "titleSource").unwrap_or_else(|| "placeholder".into()),
+        model: meta_text(meta, "model"),
+        selection: meta["selection"].clone(),
+        sandboxed: meta["sandboxed"] == Value::Bool(true),
+        source_scope_id: meta_text(meta, "sourceScopeId"),
+        last_state: meta_text(meta, "lastState").unwrap_or_else(|| "idle".into()),
+        last_sequence: last_sequence.max(0),
         created_at: state.created_at.clone(),
         updated_at: state.updated_at.clone(),
         archived_at: None,
