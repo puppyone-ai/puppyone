@@ -35,6 +35,9 @@
 //! message lapsed), `agents-overdue` (the Agent let in has not connected in time),
 //! `agent-chat:<runtime id>` (a new chat on a detected
 //! Agent), `agent-settled` (its session prepared or failed),
+//! `agent-menu:<runtime id>` (the launcher's session menu open on a detected
+//! Agent, which reads its models), `agent-models` (that read has landed),
+//! `agent-menu-close` (that menu closed again),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
@@ -164,6 +167,13 @@ enum Step {
     Blur,
     /// `agent-chat:<runtime id>`: a new chat on a detected Agent.
     AgentChat(String),
+    /// `agent-menu:<runtime id>`: the launcher's session menu open on a
+    /// detected Agent.
+    AgentMenu(String),
+    /// `agent-models`: the active Agent's model check has landed.
+    AgentModels,
+    /// `agent-menu-close`: the launcher's session menu closed.
+    AgentMenuClose,
     /// `agent-settled`: the chat's session is prepared, or failed.
     AgentSettled,
     /// `agent-prompt:<text>`: the active chat sends `text`.
@@ -296,6 +306,9 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "blur" => Step::Blur,
                 "agent-chat" => Step::AgentChat(arg.to_string()),
                 "agent-settled" => Step::AgentSettled,
+                "agent-menu" => Step::AgentMenu(arg.to_string()),
+                "agent-models" => Step::AgentModels,
+                "agent-menu-close" => Step::AgentMenuClose,
                 "agent-prompt" => Step::AgentPrompt(arg.to_string()),
                 "agent-idle" => Step::AgentIdle,
                 "agent-history" => Step::AgentHistory,
@@ -657,6 +670,24 @@ impl Shell {
                     .launcher
                     .update(cx, |w, cx| w.capture_new_chat(runtime_id, window, cx))
                 {
+                    return false;
+                }
+            }
+            Step::AgentMenu(runtime_id) => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_agent_menu(runtime_id, cx))
+                {
+                    return false;
+                }
+            }
+            Step::AgentMenuClose => self
+                .agent
+                .launcher
+                .update(cx, |l, cx| l.capture_close_menu(cx)),
+            Step::AgentModels => {
+                if !self.agent.launcher.read(cx).capture_models_checked(cx) {
                     return false;
                 }
             }
