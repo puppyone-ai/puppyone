@@ -1,7 +1,7 @@
 //! `AgentApprovalDock`: the request on top of the approval queue, its
 //! command, scope and the decisions the runtime offers.
-use super::super::theme::AgentTheme;
 use super::super::elements::{ButtonTone, agent_button};
+use super::super::theme::AgentTheme;
 use super::{DockEvent, DocksView};
 use crate::agent::contract::dto::{Approval, RecordRef};
 use crate::localization::{Arg, bidi_isolate, t, tf};
@@ -247,6 +247,19 @@ impl DocksView {
                             .child(status),
                     ),
             )
+            .when(self.data.can_approve_in_slack, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "agent-approval-slack-hint".into())
+                        .mt(px(3.))
+                        .pl(px(32.))
+                        .text_size(px(m.left.meta))
+                        .line_height(px(m.left.meta * 1.45))
+                        .text_color(a.text_muted)
+                        .whitespace_normal()
+                        .child(t("native.chatApps.approveInSlackOrHere")),
+                )
+            })
             .when(show_details, |d| d.child(details))
             .child(footer)
             .child(crate::ui::scrollbar::vertical(

@@ -33,6 +33,46 @@ const WAITING_REFRESH: Duration = Duration::from_secs(3);
 const WAIT: Duration = Duration::from_secs(10 * 60);
 pub const NAME_MAX: usize = 64;
 
+/// Why a Slack OAuth install failed in the browser, written on the link by the
+/// backend callback so Desktop stops waiting on the next poll and explains why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlackInstallFailure {
+    /// The Slack workspace is already connected to another PuppyOne team.
+    Taken { team: Option<String> },
+    /// The user clicked Cancel on Slack's authorization page.
+    Cancelled { team: Option<String> },
+    /// The install link expired or was already used.
+    Expired,
+    /// Slack returned an error or failed to exchange the token.
+    SlackError,
+}
+
+impl SlackInstallFailure {
+    pub(crate) fn from_link(link: &Link) -> Self {
+        let team = link
+            .failure_team
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        match link.failure.as_deref() {
+            Some("taken") => Self::Taken { team },
+            Some("cancelled") => Self::Cancelled { team },
+            Some("expired") => Self::Expired,
+            _ => Self::SlackError,
+        }
+    }
+
+    pub fn wire(&self) -> &'static str {
+        match self {
+            Self::Taken { .. } => "taken",
+            Self::Cancelled { .. } => "cancelled",
+            Self::Expired => "expired",
+            Self::SlackError => "slack_error",
+        }
+    }
+}
+
 /// Where adding stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stage {
@@ -40,6 +80,8 @@ pub enum Stage {
     Add,
     /// Slack's browser install is under way.
     Installing,
+    /// Slack's browser install failed with a known reason; stop waiting at once.
+    InstallFailed(SlackInstallFailure),
     /// WeCom's ID and secret were sent; the bot is connecting.
     Connecting,
     /// The link or code is out; the chat may knock.
@@ -542,6 +584,15 @@ impl CloudChats {
                 self.end_wait(cx);
                 self.pick(cx);
             }
+            ("failed", Stage::Installing) => {
+                // Failed in the browser: bring PuppyOne back to the front, stop
+                // polling immediately, and show the reason and next-step buttons.
+                cx.activate(true);
+                flow.stage = Stage::InstallFailed(SlackInstallFailure::from_link(&link));
+                flow.error = None;
+                flow.started = None;
+                self.end_wait(cx);
+            }
             ("expired", Stage::Waiting | Stage::Installing) => {
                 if flow.stage == Stage::Installing {
                     flow.error = Some(FlowError::SlackNotAdded);
@@ -962,6 +1013,7 @@ impl CloudChats {
                             row.bound = Some(crate::workspace::cloud::chat_apps::Bound {
                                 here: false,
                                 state: Some("active".into()),
+                                removed: false,
                                 conversation_id: None,
                             });
                         }
@@ -1029,6 +1081,17 @@ impl CloudChats {
             .map(|c| c.id.clone());
         if let Some(flow) = &mut self.flow
             && flow.platform == Platform::Slack
+            && matches!(flow.stage, Stage::InstallFailed(_))
+        {
+            flow.error = None;
+            flow.started = None;
+            flow.connection = None;
+            flow.stage = Stage::Add;
+            self.begin(None, cx);
+            return;
+        }
+        if let Some(flow) = &mut self.flow
+            && flow.platform == Platform::Slack
             && connection.is_none()
         {
             flow.stage = Stage::Add;
@@ -1036,6 +1099,18 @@ impl CloudChats {
             return;
         }
         self.begin(connection, cx);
+    }
+    /// Dev captures (`slack-fail:<reason>`): places the Slack add flow directly
+    /// into an install-failure state, matching what `follow()` produces when the
+    /// server reports `state = "failed"`.
+    #[cfg(feature = "dev-capture")]
+    pub fn capture_slack_fail(&mut self, reason: SlackInstallFailure, cx: &mut Context<Self>) {
+        self.managing = None;
+        let mut flow = AddFlow::new(Platform::Slack);
+        flow.stage = Stage::InstallFailed(reason);
+        self.flow = Some(flow);
+        self.end_wait(cx);
+        cx.notify();
     }
     /// "Add another chat": back to the start in the same app.
     pub fn add_another(&mut self, cx: &mut Context<Self>) {
@@ -2050,5 +2125,64 @@ mod component_tests {
         let other = Client::new(Arc::new(Server::default()));
         chats.update(cx, |c, cx| c.attach_client("p2", other, cx));
         chats.read_with(cx, |c, _| assert!(c.flow.is_none() && c.chats.is_empty()));
+    }
+
+    #[gpui::test]
+    fn slack_install_failure_stops_waiting_and_renew_restarts_oauth(cx: &mut TestAppContext) {
+        let cases = [
+            (
+                "taken",
+                Some("Acme"),
+                SlackInstallFailure::Taken {
+                    team: Some("Acme".into()),
+                },
+            ),
+            (
+                "cancelled",
+                Some("Acme"),
+                SlackInstallFailure::Cancelled {
+                    team: Some("Acme".into()),
+                },
+            ),
+            ("expired", None, SlackInstallFailure::Expired),
+            ("slack_error", None, SlackInstallFailure::SlackError),
+        ];
+        for (wire, team, expected) in cases {
+            let (server, chats) = setup(cx);
+            chats.update(cx, |c, cx| {
+                c.open_add(cx);
+                c.choose(Platform::Slack, cx);
+                c.slack_add(cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(stage(&chats, cx), Stage::Installing);
+            assert!(chats.read_with(cx, |c, _| c.flow.as_ref().unwrap().waiting()));
+
+            let mut failed = link("failed", "slack");
+            failed["purpose"] = "slack_install".into();
+            failed["failure"] = wire.into();
+            if let Some(team_name) = team {
+                failed["failure_team"] = team_name.into();
+            }
+            *server.link.lock().unwrap() = failed;
+            poll(&chats, cx);
+
+            chats.read_with(cx, |c, _| {
+                let flow = c.flow.as_ref().unwrap();
+                assert_eq!(flow.stage, Stage::InstallFailed(expected.clone()));
+                assert!(!flow.waiting());
+                assert!(flow.error.is_none());
+            });
+
+            // Renew restarts a fresh OAuth install right away.
+            chats.update(cx, |c, cx| c.renew(cx));
+            cx.run_until_parked();
+            assert_eq!(stage(&chats, cx), Stage::Installing);
+            assert_eq!(server.started.lock().unwrap().len(), 2);
+            assert_eq!(
+                server.started.lock().unwrap()[1],
+                json!({"platform": "slack"})
+            );
+        }
     }
 }

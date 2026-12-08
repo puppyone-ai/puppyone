@@ -259,6 +259,10 @@ pub struct Bound {
     pub here: bool,
     #[serde(default)]
     pub state: Option<String>,
+    /// PuppyOne was removed from the channel there; picking it brings the
+    /// chat back ("Add again"). False from an older Cloud.
+    #[serde(default)]
+    pub removed: bool,
     #[serde(default)]
     pub conversation_id: Option<String>,
 }
@@ -292,6 +296,10 @@ pub struct SessionLink {
     pub muted: bool,
     #[serde(default = "yes")]
     pub active: bool,
+    /// True when the signed-in user can also approve pending tool calls directly
+    /// inside the linked chat (Slack owner with a linked Slack account).
+    #[serde(default)]
+    pub can_approve_in_chat: bool,
 }
 
 /// Attribution for one Run submitted from a chat app.
@@ -325,8 +333,15 @@ pub struct Link {
     #[serde(default)]
     pub connection_id: Option<String>,
     pub expires_at: String,
-    /// `waiting`, `knocked`, `done` (Slack installed) or `expired`.
+    /// `waiting`, `knocked`, `done` (Slack installed), `failed` (Slack install
+    /// failed) or `expired`.
     pub state: String,
+    /// When `state == "failed"`: `taken`, `cancelled`, `expired`, or `slack_error`.
+    #[serde(default)]
+    pub failure: Option<String>,
+    /// Slack workspace name involved in the failure, when known (`taken`, `cancelled`).
+    #[serde(default)]
+    pub failure_team: Option<String>,
     #[serde(default)]
     pub conversation: Option<Chat>,
     #[serde(default)]
@@ -641,7 +656,8 @@ mod unit_tests {
                      "members": 8, "bound": null},
                     {"id": "C2", "name": "general", "private": false, "member": true,
                      "members": null,
-                     "bound": {"here": false, "state": "active", "conversation_id": "x"}}
+                     "bound": {"here": false, "state": "active", "removed": true,
+                               "conversation_id": "x"}}
                 ]}),
                 {
                     let mut c = chat();
@@ -656,7 +672,12 @@ mod unit_tests {
         let listed = client.channels("p1", "w1").unwrap();
         assert_eq!(listed.workspace_name, "Acme");
         assert_eq!(listed.channels[0].members, Some(8));
-        assert!(listed.channels[1].bound.as_ref().is_some_and(|b| !b.here));
+        assert!(
+            listed.channels[1]
+                .bound
+                .as_ref()
+                .is_some_and(|b| !b.here && b.removed)
+        );
         assert_eq!(listed.missing_scopes, ["channels:join"]);
         let chat = client
             .bind("p1", "w1", "C1", WhoCanAsk::Members, "zh-Hans")

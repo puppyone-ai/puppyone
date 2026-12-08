@@ -114,7 +114,9 @@ impl SnapshotDisplayFeed {
         if empty("values") && empty("collections") {
             return false;
         }
-        state.kept.push_back(DisplayPatch::from_validated_value(patch));
+        state
+            .kept
+            .push_back(DisplayPatch::from_validated_value(patch));
         if state.kept.len() > KEPT_DISPLAY_PATCHES {
             state.kept.pop_front();
         }
@@ -320,10 +322,11 @@ impl RunSessions {
         let active = last.is_some_and(|r| r.state.is_active());
         SessionStatus {
             session_id: Some(session_id.to_owned()),
-            // A session is named by its first prompt.
-            title_hint: first
-                .map(|r| r.prompt.chars().take(80).collect::<String>())
-                .filter(|title| !title.trim().is_empty()),
+            // A session is named by its first prompt (with any chat-app
+            // `[Slack · #channel · Name]` attribution header stripped).
+            title_hint: first.and_then(|r| {
+                crate::agent::contract::display_state::session_title_from_prompt(&r.prompt)
+            }),
             runs_empty: runs.is_empty(),
             running: active,
             stopping: active && last.is_some_and(|r| r.stop_requested),
@@ -344,7 +347,10 @@ impl RunSessions {
                 .filter(|r| !r.state.is_active())
                 .and_then(|r| r.error_code.clone()),
             team: TeamSessionMeta {
-                visibility: if runs.iter().any(|r| r.visibility == SessionVisibility::Project) {
+                visibility: if runs
+                    .iter()
+                    .any(|r| r.visibility == SessionVisibility::Project)
+                {
                     SessionVisibility::Project
                 } else {
                     SessionVisibility::Private

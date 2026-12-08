@@ -14,6 +14,8 @@ struct ChatServer {
     chats: Vec<Value>,
     connections: Vec<Value>,
     link_state: String,
+    link_failure: Option<String>,
+    link_failure_team: Option<String>,
     link_connection: Option<Value>,
     /// Slack: a workspace's channels to pick from.
     channels: Option<Value>,
@@ -44,6 +46,8 @@ fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> O
         json!({"id": "l1", "purpose": "knock", "platform": "telegram",
             "expires_at": crate::clock::iso_string(crate::clock::now_ms() + 600_000),
             "state": s.link_state,
+            "failure": s.link_failure,
+            "failure_team": s.link_failure_team,
             "connection": s.link_connection,
             "conversation": s.chats.iter().find(|c| c["state"] == "asking").cloned()})
     };
@@ -52,6 +56,8 @@ fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> O
             "connections": s.connections, "platforms": ["telegram", "slack", "wecom"]}),
         ("POST", "/links") => {
             s.link_state = "waiting".into();
+            s.link_failure = None;
+            s.link_failure_team = None;
             if request.body.as_ref().and_then(|b| b["platform"].as_str()) == Some("slack") {
                 json!({
                     "link": link(&s),
@@ -1164,5 +1170,457 @@ fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
         )
         .len(),
         2
+    );
+}
+
+/// Slack install failures (`taken`, `cancelled`, `expired`, `slack_error`) stop
+/// the waiting spinner immediately, render the reason card and the exact button
+/// set for each failure, and clicking the action restarts OAuth via `renew`.
+#[gpui::test]
+fn slack_install_failure_stops_waiting_and_shows_reason_and_buttons(cx: &mut TestAppContext) {
+    let cases: [(&str, Option<&str>, &str, &[&str], &[&str]); 4] = [
+        (
+            "taken",
+            Some("Acme"),
+            "cloud-chat-slack-switch",
+            &["cloud-chat-slack-retry", "cloud-chat-slack-switch"],
+            &["cloud-chat-slack-open-again"],
+        ),
+        (
+            "cancelled",
+            Some("Acme"),
+            "cloud-chat-slack-retry",
+            &["cloud-chat-slack-retry"],
+            &["cloud-chat-slack-switch", "cloud-chat-slack-open-again"],
+        ),
+        (
+            "expired",
+            None,
+            "cloud-chat-slack-open-again",
+            &["cloud-chat-slack-open-again"],
+            &["cloud-chat-slack-retry", "cloud-chat-slack-switch"],
+        ),
+        (
+            "slack_error",
+            None,
+            "cloud-chat-slack-retry",
+            &["cloud-chat-slack-retry"],
+            &["cloud-chat-slack-switch", "cloud-chat-slack-open-again"],
+        ),
+    ];
+
+    for (wire, team, primary_btn, expected_btns, absent_btns) in cases {
+        let server: Shared = Arc::new(Mutex::new(ChatServer {
+            manage: true,
+            ..Default::default()
+        }));
+        let (view, cx) = open(cx, server.clone());
+        roster(&view, cx);
+        add_from_seat(cx, "agents-add:slack");
+
+        let add = cx
+            .debug_bounds("cloud-chat-slack-add")
+            .expect("Slack step 1 shows Add to Slack button");
+        cx.simulate_click(add.center(), Modifiers::none());
+        settle_cloud(&view, cx, "slack installing", &|s, cx| {
+            s.cloud
+                .read(cx)
+                .chats
+                .read(cx)
+                .flow
+                .as_ref()
+                .is_some_and(|f| f.stage == crate::features::cloud::ChatStage::Installing)
+        });
+        draw(cx);
+        assert!(
+            cx.debug_bounds("cloud-chat-waiting").is_some(),
+            "{wire}: spinner row should show while Installing"
+        );
+
+        // Server records failure on the install link; next poll stops waiting.
+        {
+            let mut s = server.lock().unwrap();
+            s.link_state = "failed".into();
+            s.link_failure = Some(wire.into());
+            s.link_failure_team = team.map(str::to_owned);
+        }
+        view.update(cx, |s, cx| {
+            s.cloud
+                .update(cx, |c, cx| c.chats.update(cx, |c, cx| c.refresh(cx)))
+        });
+        settle_cloud(&view, cx, "slack install failed", &|s, cx| {
+            s.cloud
+                .read(cx)
+                .chats
+                .read(cx)
+                .flow
+                .as_ref()
+                .is_some_and(|f| {
+                    matches!(
+                        &f.stage,
+                        crate::features::cloud::ChatStage::InstallFailed(reason)
+                            if reason.wire() == wire
+                    ) && !f.waiting()
+                })
+        });
+        draw(cx);
+
+        assert!(
+            cx.debug_bounds("cloud-chat-waiting").is_none(),
+            "{wire}: waiting spinner must disappear once failed"
+        );
+        assert!(
+            cx.debug_bounds("cloud-chat-slack-failed").is_some(),
+            "{wire}: failure card must render"
+        );
+        let reason_sel: &'static str =
+            Box::leak(format!("cloud-chat-slack-failed:{wire}").into_boxed_str());
+        assert!(
+            cx.debug_bounds(reason_sel).is_some(),
+            "{wire}: failure reason selector must match"
+        );
+        for btn in expected_btns {
+            assert!(
+                cx.debug_bounds(btn).is_some(),
+                "{wire}: expected button {btn} must render"
+            );
+        }
+        for btn in absent_btns {
+            assert!(
+                cx.debug_bounds(btn).is_none(),
+                "{wire}: unexpected button {btn} must not render"
+            );
+        }
+
+        // Clicking the primary button calls renew() and restarts OAuth install.
+        let before_links = writes(&server)
+            .iter()
+            .filter(|(m, p, _)| m == "POST" && p == "/links")
+            .count();
+        let btn_bounds = cx.debug_bounds(primary_btn).unwrap();
+        cx.simulate_click(btn_bounds.center(), Modifiers::none());
+        settle_cloud(&view, cx, "slack restarted after failure", &|s, cx| {
+            s.cloud
+                .read(cx)
+                .chats
+                .read(cx)
+                .flow
+                .as_ref()
+                .is_some_and(|f| f.stage == crate::features::cloud::ChatStage::Installing)
+        });
+        draw(cx);
+        let after_links = writes(&server)
+            .iter()
+            .filter(|(m, p, _)| m == "POST" && p == "/links")
+            .count();
+        assert_eq!(
+            after_links,
+            before_links + 1,
+            "{wire}: clicking {primary_btn} must start a new Slack install link"
+        );
+        assert!(cx.debug_bounds("cloud-chat-waiting").is_some());
+    }
+}
+
+/// ADE Slack parity (B2/B3/B4/B5):
+/// - Sidebar card title strips `[Slack · #kyoto-trip · 小林]\n` prefix;
+/// - Composer sync toggle keeps the channel name visible both ON and OFF;
+/// - Missing `asker_label` falls back to localized `native.chatApps.unknownAsker`;
+/// - Approval card renders the muted Slack hint ONLY when `can_approve_in_chat` is true.
+#[gpui::test]
+fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let base = cloud_project_responder();
+    let responder = with_catalog(Arc::new(move |request| {
+        if request.path == "/projects/project-a/chat-apps/sessions" {
+            return Ok(json!({
+                "can_manage": true,
+                "sessions": [
+                    {
+                        "thread_id": "th-kyoto-1",
+                        "conversation_id": "conv-kyoto",
+                        "session_id": "sess-kyoto-approve",
+                        "platform": "slack",
+                        "chat_name": "#kyoto-trip",
+                        "chat_kind": "group",
+                        "synced": true,
+                        "muted": false,
+                        "active": true,
+                        "can_approve_in_chat": true
+                    },
+                    {
+                        "thread_id": "th-design-1",
+                        "conversation_id": "conv-design",
+                        "session_id": "sess-slack-no-approve",
+                        "platform": "slack",
+                        "chat_name": "#design",
+                        "chat_kind": "group",
+                        "synced": true,
+                        "muted": false,
+                        "active": true,
+                        "can_approve_in_chat": false
+                    }
+                ],
+                "runs": [
+                    {
+                        "run_id": "run-anon-1",
+                        "session_id": "sess-kyoto-approve",
+                        "platform": "slack",
+                        "asker_label": null,
+                        "chat_name": "#kyoto-trip"
+                    },
+                    {
+                        "run_id": "run-approve-1",
+                        "session_id": "sess-kyoto-approve",
+                        "platform": "slack",
+                        "asker_label": "阿杰",
+                        "chat_name": "#kyoto-trip"
+                    },
+                    {
+                        "run_id": "run-no-approve-1",
+                        "session_id": "sess-slack-no-approve",
+                        "platform": "slack",
+                        "asker_label": "阿杰",
+                        "chat_name": "#design"
+                    }
+                ]
+            }));
+        }
+        if request.path == "/projects/project-a/chat-apps/sessions/sess-kyoto-approve/sync"
+            && request.method == reqwest::Method::PATCH
+        {
+            let synced = request
+                .body
+                .as_ref()
+                .and_then(|b| b["synced"].as_bool())
+                .unwrap_or(false);
+            return Ok(json!({
+                "thread_id": "th-kyoto-1",
+                "conversation_id": "conv-kyoto",
+                "session_id": "sess-kyoto-approve",
+                "platform": "slack",
+                "chat_name": "#kyoto-trip",
+                "chat_kind": "group",
+                "synced": synced,
+                "muted": false,
+                "active": true,
+                "can_approve_in_chat": true
+            }));
+        }
+        if request.path == "/agents/sessions/sess-kyoto-approve/runs" {
+            return Ok(json!({"data": [
+                {
+                    "id": "run-anon-1",
+                    "project_id": "project-a",
+                    "agent_id": "agent-1",
+                    "session_id": "sess-kyoto-approve",
+                    "request_id": "req-anon-1",
+                    "prompt": "[Slack · #kyoto-trip · someone]\n把第三天改成岚山",
+                    "state": "succeeded",
+                    "sequence": 2,
+                    "snapshot": {"text": "改好了。"},
+                    "created_at": "2026-12-08T00:00:00Z",
+                    "updated_at": "2026-12-08T00:01:00Z"
+                },
+                {
+                    "id": "run-approve-1",
+                    "project_id": "project-a",
+                    "agent_id": "agent-1",
+                    "session_id": "sess-kyoto-approve",
+                    "request_id": "req-approve-1",
+                    "prompt": "[Slack · #kyoto-trip · 阿杰]\n删掉旧酒店.md",
+                    "state": "waiting_approval",
+                    "sequence": 4,
+                    "snapshot": {"text": ""},
+                    "tools": [{
+                        "call_id": "call-1",
+                        "name": "bash",
+                        "input": {"command": "rm 旧酒店.md"},
+                        "state": "waiting"
+                    }],
+                    "created_at": "2026-12-08T00:02:00Z",
+                    "updated_at": "2026-12-08T00:02:30Z"
+                }
+            ]}));
+        }
+        if request.path == "/agents/sessions/sess-slack-no-approve/runs" {
+            return Ok(json!({"data": [
+                {
+                    "id": "run-no-approve-1",
+                    "project_id": "project-a",
+                    "agent_id": "agent-1",
+                    "session_id": "sess-slack-no-approve",
+                    "request_id": "req-no-approve-1",
+                    "prompt": "[Slack · #design · 阿杰]\n删掉草稿",
+                    "state": "waiting_approval",
+                    "sequence": 2,
+                    "snapshot": {"text": ""},
+                    "tools": [{
+                        "call_id": "call-2",
+                        "name": "bash",
+                        "input": {"command": "rm draft.md"},
+                        "state": "waiting"
+                    }],
+                    "created_at": "2026-12-08T00:03:00Z",
+                    "updated_at": "2026-12-08T00:03:30Z"
+                }
+            ]}));
+        }
+        base(request)
+    }));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "catalog loaded", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .projects()
+            .iter()
+            .any(|e| e.id == "project-a")
+    });
+
+    // B5: verify `Library::reconcile_cloud_sessions` strips `[Slack · …]\n`
+    // headers so raw backend titles never leak onto sidebar cards.
+    let mut lib = crate::app::sessions::Library::default();
+    let raw_sessions = vec![
+        crate::workspace::cloud::agent::Session {
+            id: "sess-kyoto-approve".into(),
+            agent_id: "agent-1".into(),
+            title: Some("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山".into()),
+            mode: "cloud_pi".into(),
+            visibility: Some("project".into()),
+            owner_user_id: Some("user-1".into()),
+            owner_name: Some("小林".into()),
+            updated_at: "2026-12-08T00:02:30Z".into(),
+        },
+        crate::workspace::cloud::agent::Session {
+            id: "sess-slack-no-approve".into(),
+            agent_id: "agent-1".into(),
+            title: Some("[Slack · #design · 阿杰]\n删掉草稿".into()),
+            mode: "cloud_pi".into(),
+            visibility: Some("project".into()),
+            owner_user_id: Some("user-1".into()),
+            owner_name: Some("小林".into()),
+            updated_at: "2026-12-08T00:03:30Z".into(),
+        },
+    ];
+    assert!(lib.reconcile_cloud_sessions("project-a", &raw_sessions));
+    let titles: Vec<String> = lib
+        .cards
+        .iter()
+        .filter_map(|c| c.title().map(str::to_owned))
+        .collect();
+    assert_eq!(titles, vec!["把第三天改成岚山", "删掉草稿"]);
+
+    let wait_ui = |view: &Entity<Shell>,
+                   cx: &mut VisualTestContext,
+                   what: &str,
+                   ready: &dyn Fn(&mut VisualTestContext) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            view.update_in(cx, |s, w, cx| s.receive(w, cx));
+            cx.run_until_parked();
+            draw(cx);
+            if ready(cx) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+
+    let (approve_card_id, no_approve_card_id) = view.update_in(cx, |s, window, cx| {
+        s.open_cloud_entry("project-a".into(), window, cx);
+        let no_approve = s.agent.sessions.update(cx, |sess, cx| {
+            sess.ensure_cloud_session_card("project-a", "sess-slack-no-approve", cx)
+        });
+        s.open_cloud_link(
+            "project-a".into(),
+            Some("sess-kyoto-approve".into()),
+            window,
+            cx,
+        );
+        let approve = s.agent.sessions.update(cx, |sess, cx| {
+            sess.ensure_cloud_session_card("project-a", "sess-kyoto-approve", cx)
+        });
+        (approve, no_approve)
+    });
+    settle_cloud(&view, cx, "kyoto chat sessions loaded", &|_, cx| {
+        crate::features::cloud::read_global_chat_sessions(cx)
+            .and_then(|idx| idx.session_link("project-a", "sess-kyoto-approve"))
+            .is_some()
+    });
+    settle_cloud(&view, cx, "approve card shown", &|s, cx| {
+        s.agent.sessions.read(cx).shown() == Some(approve_card_id.as_str())
+    });
+    wait_ui(&view, cx, "approval dock rendered", &|cx| {
+        cx.debug_bounds("agent-approval-slack-hint").is_some()
+            && cx
+                .debug_bounds("agent-user-chat-origin:run-anon-1:user")
+                .is_some()
+    });
+
+    // B2 check: unknown asker renders header using localized fallback key (non-empty).
+    assert!(
+        cx.debug_bounds("agent-user-chat-origin:run-anon-1:user")
+            .is_some()
+    );
+    assert!(!crate::localization::t("native.chatApps.unknownAsker").is_empty());
+
+    // B3 check: sync toggle shows channel name both ON and OFF.
+    assert!(cx.debug_bounds("chat-sync-toggle:on").is_some());
+    assert!(
+        cx.debug_bounds("chat-sync-name").is_some(),
+        "Channel name must show when sync toggle is ON"
+    );
+    let toggle = cx.debug_bounds("chat-sync-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    settle_cloud(&view, cx, "sync toggled off", &|_, cx| {
+        crate::features::cloud::read_global_chat_sessions(cx)
+            .and_then(|idx| idx.session_link("project-a", "sess-kyoto-approve"))
+            .is_some_and(|link| !link.synced)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-sync-toggle:off").is_some());
+    assert!(
+        cx.debug_bounds("chat-sync-name").is_some(),
+        "Channel name must still show when sync toggle is OFF"
+    );
+
+    // B4 check: Slack approval hint stays visible for Slack-origin run when can_approve_in_chat=true,
+    // and disappears on a Slack session where can_approve_in_chat=false.
+    assert!(cx.debug_bounds("agent-approval-slack-hint").is_some());
+    view.update_in(cx, |s, window, cx| {
+        s.open_cloud_link(
+            "project-a".into(),
+            Some("sess-slack-no-approve".into()),
+            window,
+            cx,
+        );
+    });
+    settle_cloud(&view, cx, "second card shown", &|s, cx| {
+        s.agent.sessions.read(cx).shown() == Some(no_approve_card_id.as_str())
+    });
+    wait_ui(&view, cx, "second approval rendered", &|cx| {
+        cx.debug_bounds("agent-approval:accept").is_some()
+            && cx.debug_bounds("agent-approval-slack-hint").is_none()
+    });
+    assert!(
+        cx.debug_bounds("agent-approval-slack-hint").is_none(),
+        "Slack approval hint must NOT show when can_approve_in_chat is false"
     );
 }

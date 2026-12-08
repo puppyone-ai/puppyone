@@ -29,6 +29,9 @@ pub struct ChatSyncState {
     pub synced: bool,
     pub active: bool,
     pub can_toggle: bool,
+    /// True when the signed-in user can also approve pending tool calls in the
+    /// linked chat (Slack owner with a matched Slack account).
+    pub can_approve_in_chat: bool,
 }
 
 /// Platform badge button inside the composer toolbar (`[Slack ●]` / `[Slack Off]`).
@@ -131,6 +134,8 @@ impl RenderOnce for ChatSyncToggle {
         let mut pill = h_flex()
             .id("chat-sync-toggle")
             .debug_selector(|| "chat-sync-toggle".into())
+            .min_w_0()
+            .flex_shrink(1.)
             .h(px(COMPOSER_ACTION))
             .px(px(7.))
             .gap(px(5.))
@@ -146,25 +151,38 @@ impl RenderOnce for ChatSyncToggle {
             .child(
                 div()
                     .debug_selector(move || state_sel.into())
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(5.))
                     .child(logo_el)
-                    .when(state.synced && state.active, |d| {
-                        d.child(div().size(px(5.)).rounded_full().bg(t_pal.accent))
-                    })
-                    // Where this conversation goes: the channel's own name.
-                    .when(state.synced && !state.chat_name.is_empty(), |d| {
+                    // Where this conversation goes: always show the channel name
+                    // (both ON and OFF), truncating long names to keep toolbar room.
+                    .when(!state.chat_name.is_empty(), |d| {
                         d.child(
                             div()
                                 .debug_selector(|| "chat-sync-name".into())
+                                .min_w_0()
                                 .max_w(px(CHAT_NAME_MAX_W))
                                 .truncate()
                                 .child(state.chat_name.clone()),
                         )
                     })
+                    .when(state.synced && state.active, |d| {
+                        d.child(
+                            div()
+                                .size(px(5.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(t_pal.accent),
+                        )
+                    })
                     .when(!state.synced, |d| {
-                        d.child(t("native.chatApps.threadPostOffBadge"))
+                        d.child(
+                            div()
+                                .flex_none()
+                                .child(t("native.chatApps.threadPostOffBadge")),
+                        )
                     }),
             );
 

@@ -366,8 +366,7 @@ impl Library {
                 continue;
             };
             let existing = self.computer_identities.get(&entry.id);
-            let hydrated =
-                ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
+            let hydrated = ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
             if existing != Some(&hydrated) {
                 self.computer_identities.insert(entry.id.clone(), hydrated);
                 changed = true;
@@ -584,8 +583,7 @@ impl Library {
             let remote_title = remote
                 .title
                 .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
                 .map(str::to_owned);
             let is_shared = remote.is_shared();
             let remote_updated = (!remote.updated_at.is_empty())
@@ -682,8 +680,7 @@ impl Library {
             let remote_title = remote
                 .title
                 .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
                 .map(str::to_owned);
             let updated_ms = (!remote.occurred_at.is_empty())
                 .then(|| crate::clock::date_parse(&remote.occurred_at))

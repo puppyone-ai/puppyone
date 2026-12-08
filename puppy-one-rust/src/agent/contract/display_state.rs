@@ -45,10 +45,66 @@ pub fn is_placeholder_session_title(title: &str, display_name: &str) -> bool {
         })
 }
 
+/// Returns `true` when `line` is the backend chat-app gateway's attribution
+/// header (`[Slack · #channel · Name]`, `[Telegram · …]`, `[WeCom · …]`, or an
+/// 80-char SQL-truncated `[Slack · …` prefix without a closing `]`).
+fn is_chat_origin_header(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains(" · ") {
+        return true;
+    }
+    matches!(
+        trimmed.strip_prefix('['),
+        Some(rest)
+            if rest.starts_with("Slack · ")
+                || rest.starts_with("Telegram · ")
+                || rest.starts_with("WeCom · ")
+                || rest.starts_with("企业微信 · ")
+    )
+}
+
+/// Strips a leading backend gateway attribution line (`[Slack · #channel · Name]\n`)
+/// from a message body when non-empty body text follows it.
+pub fn strip_chat_origin_prefix(text: &str) -> &str {
+    if let Some((first, rest)) = text.split_once('\n')
+        && first.trim().starts_with('[')
+        && first.trim().ends_with(']')
+        && first.contains(" · ")
+        && !rest.trim().is_empty()
+    {
+        return rest;
+    }
+    text
+}
+
+/// Strips a leading backend gateway attribution header from a prompt or title.
+/// Returns `""` when `text` consists solely of the (possibly truncated) header.
+pub fn strip_chat_origin_title(text: &str) -> &str {
+    let trimmed = text.trim();
+    if let Some((first, rest)) = trimmed.split_once('\n') {
+        if is_chat_origin_header(first) {
+            return rest.trim();
+        }
+    } else if is_chat_origin_header(trimmed) {
+        return "";
+    }
+    trimmed
+}
+
+/// Strips any leading backend chat-app attribution header (`[Slack · …]`) and
+/// returns the first non-empty line suitable for a sidebar card or tab title.
+pub fn sanitize_session_title(title: &str) -> Option<&str> {
+    strip_chat_origin_title(title)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+}
+
 /// A conversation named by its prompt: the first non-empty line with
 /// whitespace collapsed, at most 80 characters.
 pub fn session_title_from_prompt(prompt: &str) -> Option<String> {
     const MAX: usize = 80;
+    let prompt = strip_chat_origin_title(prompt);
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX {
@@ -160,6 +216,10 @@ pub fn is_low_signal_prompt(prompt: &str) -> bool {
 /// trims dangling punctuation, and breaks cleanly at word/CJK boundaries within
 /// [`PROVISIONAL_TITLE_MAX_COLS`].
 pub fn clean_provisional_title(prompt: &str) -> Option<String> {
+    let prompt = strip_chat_origin_title(prompt);
+    if prompt.is_empty() {
+        return None;
+    }
     let candidate = pick_best_prompt_line(prompt)?;
     let cleaned = strip_title_markdown_and_noise(&candidate);
     let cleaned = trim_title_outer_quotes_and_trailing_punct(&cleaned);
@@ -367,8 +427,29 @@ fn is_title_noise_punct(c: char) -> bool {
     c.is_ascii_punctuation()
         || matches!(
             c,
-            '？' | '！' | '。' | '，' | '、' | '；' | '：' | '…' | '—' | '–' | '·' | '～'
-                | '（' | '）' | '【' | '】' | '《' | '》' | '「' | '」' | '“' | '”' | '‘' | '’'
+            '？' | '！'
+                | '。'
+                | '，'
+                | '、'
+                | '；'
+                | '：'
+                | '…'
+                | '—'
+                | '–'
+                | '·'
+                | '～'
+                | '（'
+                | '）'
+                | '【'
+                | '】'
+                | '《'
+                | '》'
+                | '「'
+                | '」'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
         )
         || is_title_emoji(c)
 }
@@ -692,5 +773,39 @@ mod unit_tests {
         let next = previous.clone();
         let patch = create_agent_display_patch(&previous, &next);
         assert_eq!(patch["collections"], json!({}));
+    }
+
+    #[test]
+    fn chat_origin_headers_are_stripped_from_titles_and_prompts() {
+        assert_eq!(
+            strip_chat_origin_prefix("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山"),
+            "把第三天改成岚山"
+        );
+        assert_eq!(
+            sanitize_session_title("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山\n补充细节"),
+            Some("把第三天改成岚山")
+        );
+        assert_eq!(
+            clean_provisional_title("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山"),
+            Some("把第三天改成岚山".to_owned())
+        );
+        assert_eq!(
+            session_title_from_prompt("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山"),
+            Some("把第三天改成岚山".to_owned())
+        );
+        assert_eq!(sanitize_session_title("[Slack · #kyoto-trip · 小林]"), None);
+        assert_eq!(
+            sanitize_session_title("[Slack · #a-very-long-channel-name-truncated-at-80-chars"),
+            None
+        );
+        assert_eq!(
+            clean_provisional_title("[Slack · #a-very-long-channel-name-truncated-at-80-chars"),
+            None
+        );
+        // Normal bracketed titles without gateway attribution stay intact.
+        assert_eq!(
+            sanitize_session_title("[WIP] Update deployment docs"),
+            Some("[WIP] Update deployment docs")
+        );
     }
 }
