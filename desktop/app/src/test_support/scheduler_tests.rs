@@ -52,8 +52,10 @@ fn timed_foreground_blocks_complete_while_real_workers_schedule_tasks() {
         cx.quit();
         done.send(()).unwrap();
     });
+    // A real inversion hangs forever. 20,000 cross-thread handoffs on a busy
+    // CI runner have taken more than 10 s, so the watchdog allows a minute.
     completed
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(60))
         .expect("timed GPUI blocks deadlocked against real worker wakeups");
     owner.join().unwrap();
 }
