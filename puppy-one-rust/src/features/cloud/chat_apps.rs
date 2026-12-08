@@ -1013,6 +1013,7 @@ impl CloudChats {
                             row.bound = Some(crate::workspace::cloud::chat_apps::Bound {
                                 here: false,
                                 state: Some("active".into()),
+                                removed: false,
                                 conversation_id: None,
                             });
                         }

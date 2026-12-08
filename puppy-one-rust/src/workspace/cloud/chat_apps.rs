@@ -259,6 +259,10 @@ pub struct Bound {
     pub here: bool,
     #[serde(default)]
     pub state: Option<String>,
+    /// PuppyOne was removed from the channel there; picking it brings the
+    /// chat back ("Add again"). False from an older Cloud.
+    #[serde(default)]
+    pub removed: bool,
     #[serde(default)]
     pub conversation_id: Option<String>,
 }
@@ -652,7 +656,8 @@ mod unit_tests {
                      "members": 8, "bound": null},
                     {"id": "C2", "name": "general", "private": false, "member": true,
                      "members": null,
-                     "bound": {"here": false, "state": "active", "conversation_id": "x"}}
+                     "bound": {"here": false, "state": "active", "removed": true,
+                               "conversation_id": "x"}}
                 ]}),
                 {
                     let mut c = chat();
@@ -667,7 +672,12 @@ mod unit_tests {
         let listed = client.channels("p1", "w1").unwrap();
         assert_eq!(listed.workspace_name, "Acme");
         assert_eq!(listed.channels[0].members, Some(8));
-        assert!(listed.channels[1].bound.as_ref().is_some_and(|b| !b.here));
+        assert!(
+            listed.channels[1]
+                .bound
+                .as_ref()
+                .is_some_and(|b| !b.here && b.removed)
+        );
         assert_eq!(listed.missing_scopes, ["channels:join"]);
         let chat = client
             .bind("p1", "w1", "C1", WhoCanAsk::Members, "zh-Hans")

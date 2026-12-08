@@ -30,8 +30,9 @@ pub(super) enum Seat {
 }
 pub(super) fn seat(channel: &SlackChannel) -> Seat {
     match &channel.bound {
-        // A channel still knocking here is let in by picking it.
-        Some(b) if b.here && b.state.as_deref() != Some("asking") => Seat::Here,
+        // A channel still knocking here is let in by picking it, and one it
+        // was removed from there is brought back by picking it ("Add again").
+        Some(b) if b.here && b.state.as_deref() != Some("asking") && !b.removed => Seat::Here,
         Some(b) if !b.here => Seat::Elsewhere,
         _ => Seat::Free(channel.members),
     }
@@ -461,6 +462,7 @@ mod tests {
             bound: bound.map(|(here, state)| Bound {
                 here,
                 state: Some(state.into()),
+                removed: false,
                 conversation_id: None,
             }),
         }
@@ -479,6 +481,14 @@ mod tests {
             seat(&channel("kyoto", Some((false, "active")))),
             Seat::Elsewhere
         );
+        // Removed from it in Slack: "Add again" picks it like a free one.
+        let mut removed = channel("kyoto", Some((true, "active")));
+        removed.bound.as_mut().unwrap().removed = true;
+        assert_eq!(seat(&removed), Seat::Free(Some(8)));
+        // Removed while another project has it: still that project's.
+        let mut elsewhere = channel("kyoto", Some((false, "active")));
+        elsewhere.bound.as_mut().unwrap().removed = true;
+        assert_eq!(seat(&elsewhere), Seat::Elsewhere);
     }
 
     #[test]
