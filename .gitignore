@@ -43,3 +43,14 @@ yarn-error.log*
 
 # Per-user PuppyOne workspace state; the app writes it on demand.
 /.puppyone/
+
+# Rust: core/, desktop/ and their shared folders.
+/target/
+/artifacts/
+**/__pycache__/
+/vendor/*
+!/vendor/gpui-base/
+!/vendor/russh/
+!/vendor/vt100/
+!/vendor/gpui-pre-scheduler/
+!/vendor/gpui-pre/

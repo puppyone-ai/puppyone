@@ -37,13 +37,11 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - name: Install reviewed Rust toolchain for source-index
-        working-directory: puppy-one-rust
         run: |
           rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
       - name: Run L5 architecture, AST test-layout & tooling checks
-        working-directory: puppy-one-rust
         run: |
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
@@ -60,9 +58,6 @@ jobs:
     timeout-minutes: ${{ inputs.full && 180 || 120 }}
     env:
       CARGO_INCREMENTAL: "0"
-    defaults:
-      run:
-        working-directory: puppy-one-rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -77,11 +72,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.cargo/bin/cargo-llvm-cov
-            puppy-one-rust/target
-            puppy-one-rust/tools/source-index/target
-          key: macos-arm64-rust-acceptance-v2-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/tools/source-index/Cargo.lock') }}-${{ github.sha }}
+            target
+            tools/source-index/target
+          key: macos-arm64-rust-acceptance-v2-${{ hashFiles('Cargo.lock', 'tools/source-index/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            macos-arm64-rust-acceptance-v2-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/tools/source-index/Cargo.lock') }}-
+            macos-arm64-rust-acceptance-v2-${{ hashFiles('Cargo.lock', 'tools/source-index/Cargo.lock') }}-
             macos-arm64-rust-acceptance-v2-
       - name: Install reviewed Rust toolchain and Python verification deps
         run: |
@@ -121,7 +116,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rust-macos-acceptance
-          path: puppy-one-rust/artifacts/
+          path: artifacts/
           retention-days: 14
 
   # The required status check on main.
