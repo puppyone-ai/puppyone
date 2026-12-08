@@ -838,6 +838,33 @@ impl AgentSessionLifecycle {
             "coverage": "complete",
             "reason": null,
         }))?;
+        // A record that ends inside a turn was cut off: the app closed or
+        // crashed mid-turn. The host that ran that turn is gone, so nothing
+        // will ever finish it. Record it as interrupted; otherwise its outcome
+        // stays unknown and the conversation can never continue.
+        // It worked until its last recorded event, not until this reopening.
+        let execution = session.typed_control().execution;
+        let cut_off = execution.active_turn_id.or(execution.uncertain_turn_id);
+        if let Some(turn_id) = cut_off.filter(|t| !t.is_empty()) {
+            let at = |event: &crate::agent::application::ports::ChatEventRecord| {
+                crate::clock::date_parse(&event.emitted_at)
+            };
+            let started = loaded
+                .events
+                .iter()
+                .find(|e| e.kind == "turn.started" && e.turn_id.as_deref() == Some(&turn_id))
+                .and_then(at);
+            let last = loaded.events.last().and_then(at);
+            let worked = started.zip(last).map(|(a, b)| (b - a).max(0));
+            self.runtime.journal().emit(
+                &session,
+                json!({
+                    "type": "turn.interrupted",
+                    "turnId": turn_id,
+                    "payload": { "status": "interrupted", "durationMs": worked },
+                }),
+            );
+        }
         session.actor.dispatch(json!({
             "type": "adapter.exited",
             "reason": AGENT_IDLE_DISCONNECT_REASON,

@@ -1581,3 +1581,104 @@ fn the_recorded_title_is_the_prompt_even_when_the_cli_never_announces_the_turn()
         store.close().await.unwrap();
     });
 }
+
+/// The app closed (or crashed) in the middle of a turn, so the record ends
+/// inside it. Reopening records that turn as interrupted, still without
+/// starting the CLI, and the conversation continues on the next prompt.
+#[test]
+fn a_conversation_cut_off_mid_turn_reopens_interrupted_and_continues() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let host1 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner1, _) = create_sender(90);
+        let created = host1
+            .service
+            .create_session(&owner1, &json!({ "runtimeId": "codex" }), "/workspace")
+            .await
+            .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap().to_owned();
+        host1
+            .service
+            .start_turn(
+                &owner1,
+                &json!({ "sessionId": session_id, "prompt": "An endless question" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host1.service.close_all().await.unwrap();
+
+        let host2 = create_service_harness(HarnessOptions {
+            chat_records: Some(Rc::new(ChatRecordStore::open(db_path.clone()))),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner2, _) = create_sender(91);
+        let opened = host2
+            .service
+            .open_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        let execution = &opened["snapshot"]["control"]["execution"];
+        assert_eq!(execution["certainty"], "confirmed", "{execution}");
+        assert!(execution["uncertainTurnId"].is_null(), "{execution}");
+        assert!(execution["activeTurnId"].is_null(), "{execution}");
+        assert!(host2.adapters.borrow().is_empty(), "opening starts no CLI");
+
+        let resumed = host2
+            .service
+            .resume_session(
+                &owner2,
+                &json!({ "sessionId": session_id, "runtimeId": "codex" }),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed["control"]["connection"]["status"], "connected");
+        host2
+            .service
+            .start_turn(
+                &owner2,
+                &json!({ "sessionId": session_id, "prompt": "Next question" }),
+                None,
+            )
+            .await
+            .unwrap();
+        host2.service.close_all().await.unwrap();
+
+        let store = ChatRecordStore::open(db_path);
+        let loaded = store
+            .load_session_with_events(session_id, Some("/workspace".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let kinds: Vec<&str> = loaded.events.iter().map(|e| e.kind.as_str()).collect();
+        let cut = kinds.iter().position(|k| *k == "turn.interrupted");
+        let next = loaded.events.iter().position(|e| {
+            e.kind == "turn.started" && e.envelope["payload"]["prompt"] == "Next question"
+        });
+        assert!(
+            cut.is_some() && next.is_some() && cut < next,
+            "the cut-off turn is closed before the next one starts: {kinds:?}"
+        );
+        assert!(
+            kinds[next.unwrap()..].contains(&"assistant.completed"),
+            "the next question is answered: {kinds:?}"
+        );
+        // It worked until its last recorded event, not until the reopening.
+        let worked = &loaded.events[cut.unwrap()].envelope["payload"]["durationMs"];
+        assert!(worked.as_i64().is_some_and(|ms| ms < 60_000), "{worked}");
+        let seqs: Vec<i64> = loaded.events.iter().map(|e| e.sequence).collect();
+        assert_eq!(seqs, (1..=loaded.events.len() as i64).collect::<Vec<_>>());
+        store.close().await.unwrap();
+    });
+}
