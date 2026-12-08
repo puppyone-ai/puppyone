@@ -10,6 +10,18 @@ from coverage_report import measure, failures
 from test_runner import CARGO, ROOT, execute, isolated_test_environment, source_hashes, validate_result
 
 
+# Each test runs in exactly one shard: libtest filters and `--skip`s match
+# substrings of the test path.
+APP_TESTS = 'app::integration_tests::'
+OWN_SHARDS = ('a', 'c', 'h', 'p')
+WORKSPACE_SHARDS = [
+    ('rest', ['--skip', 'app::']),
+    ('app', ['app::', '--skip', APP_TESTS]),
+    *((f'app-{letter}', [APP_TESTS + letter]) for letter in OWN_SHARDS),
+    ('app-other', [APP_TESTS, *(arg for letter in OWN_SHARDS for arg in ('--skip', APP_TESTS + letter))]),
+]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, default=ROOT / 'fixtures/coverage-baseline.json')
@@ -34,7 +46,13 @@ def verify(args, env):
         # before compiling one measured snapshot; keep dependency caches.
         ('clean-workspace', [CARGO, 'llvm-cov', 'clean', '--workspace']),
         ('source-index-tests', [CARGO, 'test', '--locked', '--offline', '--manifest-path', 'tools/source-index/Cargo.toml']),
-        ('workspace', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', '--skip', 'e2e_native_tests', '--test-threads=4']),
+        # The app's shell tests leave threads behind (GPUI test apps never run
+        # their quit handlers), and macOS stops one process at 4096 threads.
+        # Run them in shards; profiles accumulate across runs (`--no-report`).
+        *(
+            (f'workspace-{name}', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', *filters, '--skip', 'e2e_native_tests', '--test-threads=4'])
+            for name, filters in WORKSPACE_SHARDS
+        ),
     ]
     native = importlib.util.spec_from_file_location('native', ROOT / 'tools/verify-native-dependencies.py')
     module = importlib.util.module_from_spec(native)
