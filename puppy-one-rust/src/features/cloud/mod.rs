@@ -34,10 +34,10 @@ pub use crate::features::session_ports::{
 pub use agent::{HostedChats, hosted_installation};
 #[allow(unused_imports)]
 pub use agent_compute::{
-    CloudSetupCardModel, PersonalAgentSelection, cli_runtime, cloud_active_installation,
-    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_setup_card_model,
+    CloudStatusRow, PersonalAgentSelection, cli_runtime, cloud_active_installation,
+    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_status_row_model,
     cloud_trigger_summary, cloud_visible_installations, global_personal_agent,
-    is_cloud_setup_blocking_input, render_cloud_setup_card,
+    render_cloud_status_row,
 };
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
@@ -50,6 +50,8 @@ pub use catalog::{
 pub use chat_apps::lab_client as lab_chats_client;
 pub use chat_apps::{
     AddFlow, CloudChats, FlowError, NAME_MAX as CHAT_NAME_MAX, Stage as ChatStage,
+    global_sessions as global_chat_sessions, platform_logo as chat_platform_logo,
+    platform_name as chat_platform_name, read_global_sessions as read_global_chat_sessions,
 };
 #[allow(unused_imports)]
 pub use clients::personal_agent_client;

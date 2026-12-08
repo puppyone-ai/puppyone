@@ -23,22 +23,23 @@ pub fn bind_keys(cx: &mut App) {
     crate::ui::components::bind_menu_keys(cx);
     crate::ui::components::bind_hints(cx);
 }
-/// The caller supplies display text for the stable item ids (`edit`, `undo`,
-/// `redo`, `cut`, `copy`, `paste`, `selectAll`), keeping copy out of this primitive.
-pub fn edit_menu() -> Menu {
-    // `role: "editMenu"` with Electron's labels.
+/// The caller supplies display text for the stable item keys (`native.menu.edit`,
+/// `native.menu.undo`, `native.menu.redo`, `native.menu.cut`, `native.menu.copy`,
+/// `native.menu.paste`, `native.menu.pasteAndMatchStyle`, `native.menu.selectAll`),
+/// keeping copy out of this primitive.
+pub fn edit_menu(label: impl Fn(&str) -> SharedString) -> Menu {
     Menu {
         disabled: false,
-        name: "Edit".into(),
+        name: label("native.menu.edit"),
         items: vec![
-            MenuItem::os_action("Undo", Undo, OsAction::Undo),
-            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::os_action(label("native.menu.undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(label("native.menu.redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("Cut", Cut, OsAction::Cut),
-            MenuItem::os_action("Copy", Copy, OsAction::Copy),
-            MenuItem::os_action("Paste", Paste, OsAction::Paste),
-            MenuItem::action("Paste and Match Style", Paste),
-            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(label("native.menu.cut"), Cut, OsAction::Cut),
+            MenuItem::os_action(label("native.menu.copy"), Copy, OsAction::Copy),
+            MenuItem::os_action(label("native.menu.paste"), Paste, OsAction::Paste),
+            MenuItem::action(label("native.menu.pasteAndMatchStyle"), Paste),
+            MenuItem::os_action(label("native.menu.selectAll"), SelectAll, OsAction::SelectAll),
         ],
     }
 }

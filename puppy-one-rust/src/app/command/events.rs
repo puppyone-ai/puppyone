@@ -79,8 +79,12 @@ impl Shell {
             }
         }
         let apply = |s: &mut Self, shown: &CoreShown, cx: &mut Context<Self>| {
-            s.agent
-                .apply_preferences(shown.hidden.clone(), shown.routing.clone(), shown.payments, cx);
+            s.agent.apply_preferences(
+                shown.hidden.clone(),
+                shown.routing.clone(),
+                shown.payments,
+                cx,
+            );
             s.context
                 .apply_preferences(shown.layout, shown.icons.clone(), cx);
             cx.notify();
@@ -131,9 +135,7 @@ impl Shell {
             .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         self.agent
             .apply_workspace_view(is_agent, workspace.as_ref(), cx);
-        if !is_agent
-            && let Some(root) = workspace.as_deref().and_then(|ws| ws.local_root())
-        {
+        if !is_agent && let Some(root) = workspace.as_deref().and_then(|ws| ws.local_root()) {
             self.context.set_local_root(root.to_owned(), cx);
         }
         self.sidebar
@@ -791,7 +793,14 @@ impl Shell {
             crate::platform::diagnostics::note(
                 "[create-entry] blocked",
                 &[
-                    ("quitting", if self.files(cx).is_quitting() { "true" } else { "false" }),
+                    (
+                        "quitting",
+                        if self.files(cx).is_quitting() {
+                            "true"
+                        } else {
+                            "false"
+                        },
+                    ),
                     ("modal", if self.modal(cx) { "true" } else { "false" }),
                     ("available", if kind.available() { "true" } else { "false" }),
                 ],
@@ -857,7 +866,10 @@ impl Shell {
             return;
         }
         let Some(ws) = self.files(cx).workspace.clone() else {
-            crate::platform::diagnostics::note("[create-entry] blocked", &[("reason", "no_workspace")]);
+            crate::platform::diagnostics::note(
+                "[create-entry] blocked",
+                &[("reason", "no_workspace")],
+            );
             return;
         };
         if ws.lost() {
@@ -898,11 +910,9 @@ impl Shell {
             return;
         }
         if !self.session.active_context.matches_local(&root) {
-            self.session
-                .active_context
-                .browse_workspace(super::super::active_context::WorkspaceTarget::Local(
-                    root.clone(),
-                ));
+            self.session.active_context.browse_workspace(
+                super::super::active_context::WorkspaceTarget::Local(root.clone()),
+            );
         }
         if self.is_agent_view(cx) {
             self.explorer.session.update(cx, |e, cx| {
@@ -1053,6 +1063,8 @@ impl Shell {
                 hub.refresh_history();
             }
         });
+        crate::features::cloud::global_chat_sessions(cx)
+            .update(cx, |idx, cx| idx.refresh_project(&project_id, cx));
     }
     /// Whether `project_id` already has a live, authorized `Arc<Workspace>` in
     /// `WorkspacePool` (0ms warm hit without waking compute).
@@ -1076,11 +1088,9 @@ impl Shell {
         if self.file_mode() || !self.is_agent_view(cx) {
             return;
         }
-        self.agent
-            .launcher
-            .update(cx, |l, cx| {
-                l.ensure_cloud_chat_plane(&project_id, cx);
-            });
+        self.agent.launcher.update(cx, |l, cx| {
+            l.ensure_cloud_chat_plane(&project_id, cx);
+        });
         if self.agent.launcher.read(cx).is_cloud_live(&project_id)
             && self.hosted_project(cx).as_deref() == Some(project_id.as_str())
         {
@@ -1147,11 +1157,9 @@ impl Shell {
             l.ensure_cloud_chat_plane(&project_id, cx);
         });
         if !self.session.active_context.matches_cloud(&project_id) {
-            self.session
-                .active_context
-                .browse_workspace(super::super::active_context::WorkspaceTarget::Cloud(
-                    project_id.clone(),
-                ));
+            self.session.active_context.browse_workspace(
+                super::super::active_context::WorkspaceTarget::Cloud(project_id.clone()),
+            );
         }
         let nav_gen = self.session.active_context.generation();
         crate::platform::diagnostics::note(
@@ -1188,8 +1196,7 @@ impl Shell {
             if !self.agent.launcher.read(cx).is_cloud_live(&project_id)
                 && let Some(ws) = self.files(cx).workspace.clone()
             {
-                self.agent
-                    .enter_workspace(&ws, self.is_agent_view(cx), cx);
+                self.agent.enter_workspace(&ws, self.is_agent_view(cx), cx);
             }
             return;
         }
@@ -1316,7 +1323,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.wire(&self.agent.bench.clone(), Self::agent_bench_event, window, cx);
+        self.wire(
+            &self.agent.bench.clone(),
+            Self::agent_bench_event,
+            window,
+            cx,
+        );
         self.wire(
             &self.agent.launcher.clone(),
             Self::agent_launcher_event,
@@ -1495,20 +1507,11 @@ impl Shell {
                 let blank_tab = self.agent.bench.read(cx).active_blank_launcher();
                 match machine {
                     sessions::Machine::Cloud(project_id) => {
-                        if !*new_chat
-                            && let Some((group, tab)) = blank_tab
-                        {
+                        if !*new_chat && let Some((group, tab)) = blank_tab {
                             let slot =
                                 super::super::agent_bench::LauncherSlot::of(group, Some(tab));
                             self.agent.launcher.update(cx, |l, cx| {
-                                l.set_draft_cloud(
-                                    slot,
-                                    group,
-                                    tab,
-                                    project_id.clone(),
-                                    window,
-                                    cx,
-                                );
+                                l.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
                             });
                         }
                         let wake_compute = !matches!(surface, InspectComputerSurface::Settings);
@@ -1597,6 +1600,28 @@ impl Shell {
             }
             AgentSidebarEvent::SyncRemoteSessions(device_id) => {
                 self.sync_remote_sessions(device_id.clone(), cx);
+                return;
+            }
+            AgentSidebarEvent::AddToChat(project_id, platform) => {
+                let target = platform.map(crate::app::cloud_agents_ui::AddTarget::Chat);
+                let project_id = project_id.clone();
+                let project_name = self
+                    .cloud
+                    .read(cx)
+                    .catalog
+                    .read(cx)
+                    .projects()
+                    .iter()
+                    .find(|e| e.id == project_id)
+                    .map(|e| e.name.clone())
+                    .unwrap_or_else(|| {
+                        crate::localization::t("cloud.home.location.cloud").to_owned()
+                    });
+                self.open_cloud_entry(project_id.clone(), window, cx);
+                self.cloud.update(cx, |c, cx| {
+                    c.open_agents_add_for_project(project_id, project_name, target, window, cx)
+                });
+                cx.notify();
                 return;
             }
             AgentSidebarEvent::RefreshCloudCatalog => {
@@ -1704,8 +1729,7 @@ impl Shell {
             AgentBenchEvent::OpenAgentUrl(url) => {
                 if self.is_agent_view(cx) {
                     self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                    self.sidebar
-                        .update(cx, |s, cx| s.open_url(url.clone(), cx));
+                    self.sidebar.update(cx, |s, cx| s.open_url(url.clone(), cx));
                 } else {
                     cx.open_url(url);
                 }
@@ -1749,7 +1773,10 @@ impl Shell {
                 title, owner_name, ..
             } => {
                 if !self.is_agent_view(cx) {
-                    let seed = match owner_name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+                    let seed = match owner_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
                     {
                         Some(name) => crate::localization::tf(
                             "cloud.agent.task.forkSeed",
@@ -1889,8 +1916,11 @@ impl Shell {
             }
             SidebarEvent::ComputeSurfaceOpened => {
                 if self.is_agent_view(cx)
-                    && let Some(project_id) =
-                        self.session.active_context.hosted_project().map(str::to_owned)
+                    && let Some(project_id) = self
+                        .session
+                        .active_context
+                        .hosted_project()
+                        .map(str::to_owned)
                 {
                     self.wake_cloud_compute(
                         project_id,
@@ -1984,13 +2014,23 @@ impl Shell {
         self.file.is_none()
             && (lifecycle.hosted(cx).as_deref() == Some(project)
                 || (lifecycle.files(cx).cloud_opening().is_some()
-                    && lifecycle.record.cloud.as_deref() == Some(project)))
+                    && lifecycle.record.cloud.as_deref() == Some(project))
+                || (self.is_agent_view(cx)
+                    && self
+                        .agent
+                        .launcher
+                        .read(cx)
+                        .effective_cloud_project()
+                        .as_deref()
+                        == Some(project)))
     }
     /// The app's link to a Cloud project (and one of its hosted Agent
-    /// conversations): this window opens the project as the Homepage does,
-    /// then shows the conversation in the right sidebar. A project that
-    /// cannot be opened (not signed in, no access) says so as any opening
-    /// does and shows no conversation.
+    /// conversations): in ADE View, switches to that Cloud Machine via
+    /// [`Self::open_cloud_entry`] and opens the linked session's Card; in IDE
+    /// View, opens the project as the Homepage does, then shows the
+    /// conversation in the right sidebar. A project that cannot be opened (not
+    /// signed in, no access) says so as any opening does and shows no
+    /// conversation.
     pub fn open_cloud_link(
         &mut self,
         project: String,
@@ -1999,14 +2039,23 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.set_popover(None, cx);
+        if self.is_agent_view(cx)
+            && !self.file_mode()
+            && crate::features::cloud::account::broker_and_binding(cx).is_some()
+        {
+            self.open_cloud_entry(project.clone(), window, cx);
+            if let Some(session_id) = session {
+                self.agent.sessions.update(cx, |s, cx| {
+                    s.open_cloud_session(&project, &session_id, window, cx);
+                });
+                self.sync_session_view(cx);
+            }
+            cx.notify();
+            return;
+        }
         let shown = self.hosted_project(cx).as_deref() == Some(project.as_str());
-        let entered = self
-            .agent
-            .launcher
-            .read(cx)
-            .hosted_project()
-            .as_deref()
-            == Some(project.as_str());
+        let entered =
+            self.agent.launcher.read(cx).hosted_project().as_deref() == Some(project.as_str());
         if shown && entered {
             if let Some(session) = session {
                 self.sidebar
@@ -2077,11 +2126,7 @@ impl Shell {
         }
         cx.notify();
     }
-    pub(in crate::app) fn open_cloud_silently(
-        &mut self,
-        project: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::app) fn open_cloud_silently(&mut self, project: String, cx: &mut Context<Self>) {
         if let Err(error) = self
             .session
             .project
@@ -2682,7 +2727,12 @@ fn resolve_cloud_agent_file_relative(
             return Some(row.path.clone());
         }
         // 2. Strip common Cloud container workspace roots.
-        for prefix in ["/workspace/", "/app/", "/project/", "/home/ubuntu/workspace/"] {
+        for prefix in [
+            "/workspace/",
+            "/app/",
+            "/project/",
+            "/home/ubuntu/workspace/",
+        ] {
             if let Some(rest) = rel_str.strip_prefix(prefix) {
                 rel_str = rest;
                 break;
@@ -2824,7 +2874,10 @@ mod integration_tests {
             Some(PathBuf::from("Archived/H.md"))
         );
         // Path traversal is rejected.
-        assert_eq!(resolve_cloud_agent_file_relative("../secret.txt", &rows), None);
+        assert_eq!(
+            resolve_cloud_agent_file_relative("../secret.txt", &rows),
+            None
+        );
     }
 
     #[test]

@@ -24,6 +24,8 @@ pub struct ChatInputs {
     pub bot_id: Entity<TextInput>,
     pub secret: Entity<TextInput>,
     pub rename: Entity<TextInput>,
+    /// Slack: narrows the channels to pick from.
+    pub channel_search: Entity<TextInput>,
     /// The chat whose name is being edited.
     pub renaming: Option<String>,
 }
@@ -39,7 +41,9 @@ impl ChatInputs {
             input.submit_on_enter = true;
             input
         });
-        for input in [&bot_id, &secret, &rename] {
+        let channel_search = cx
+            .new(|cx| TextInput::new(tr("native.chatApps.searchChannels"), false, 80, window, cx));
+        for input in [&bot_id, &secret, &rename, &channel_search] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         cx.subscribe_in(&rename, window, |s: &mut WindowCloud, _, event, _, cx| {
@@ -52,6 +56,7 @@ impl ChatInputs {
             bot_id,
             secret,
             rename,
+            channel_search,
             renaming: None,
         }
     }
@@ -68,6 +73,7 @@ pub(super) fn limit_label(limit: Option<u32>) -> String {
 pub(super) fn who_label(who: WhoCanAsk) -> String {
     tr(match who {
         WhoCanAsk::Owner => "native.chatApps.onlyMe",
+        WhoCanAsk::Members => "native.chatApps.members",
         WhoCanAsk::Anyone => "native.chatApps.anyone",
     })
 }
@@ -88,12 +94,20 @@ pub(super) fn chat_status(chat: &Chat, now: i64) -> String {
             .unwrap_or_else(|| tr("native.chatApps.noRecent"))
     }
 }
+/// A Slack channel whose workspace lets it follow a thread without a mention.
+fn follows_threads(chat: &Chat) -> bool {
+    chat.platform == Platform::Slack
+        && chat.group()
+        && (chat.has_scope("channels:history") || chat.has_scope("groups:history"))
+}
 /// The fixed line about what it reads there.
 pub(super) fn reads_line(chat: &Chat) -> String {
     tr(if !chat.group() {
         "native.chatApps.readsDm"
     } else if chat.platform == Platform::Telegram {
         "native.chatApps.readsTelegram"
+    } else if follows_threads(chat) {
+        "native.chatApps.readsSlackThreads"
     } else {
         "native.chatApps.readsMention"
     })
@@ -141,6 +155,8 @@ pub(super) fn ask_hint(chat: &Chat) -> &'static str {
         "native.chatApps.direct"
     } else if chat.platform == Platform::Telegram {
         "native.chatApps.replyOrMention"
+    } else if follows_threads(chat) {
+        "native.chatApps.mentionSlack"
     } else {
         "native.chatApps.mention"
     }
@@ -333,6 +349,9 @@ impl WindowCloud {
         if let ChatStage::In(chat) = &flow.stage {
             return self.chat_in(chat, cx);
         }
+        if flow.platform == Platform::Slack && !flow.legacy {
+            return self.slack_flow(&flow, cx);
+        }
         let slack_ready = chats.slack_ready().is_some();
         let total = flow.steps(slack_ready);
         let knocked = matches!(flow.stage, ChatStage::Knocked(_));
@@ -382,16 +401,71 @@ impl WindowCloud {
             )));
         }
         if let Some(error) = flow.error {
-            column = column.child(div().text_color(t.danger).child(tr(match error {
+            column = column.child(div().text_color(t.danger).child(self.flow_error_text(
+                error,
+                flow.platform,
+                cx,
+            )));
+        }
+        column.into_any_element()
+    }
+    /// What went wrong, in a line.
+    pub(super) fn flow_error_text(&self, error: FlowError, platform: Platform, cx: &App) -> String {
+        let mention = || self.chats.read(cx).mention(platform).to_owned();
+        match error {
+            FlowError::ChannelPrivate => tf(
+                "native.chatApps.channelPrivate",
+                &[("mention", mention().into())],
+            ),
+            other => tr(match other {
                 FlowError::WeComRejected => "native.chatApps.wecomRejected",
                 FlowError::WeComElsewhere => "native.chatApps.wecomElsewhere",
                 FlowError::WeComTaken => "native.chatApps.wecomTaken",
                 FlowError::SlackNotAdded => "native.chatApps.slackFailed",
                 FlowError::NotManager => "native.chatApps.onlyManagers",
-                FlowError::Failed => "cloud.share.agent.changeFailed",
-            })));
+                FlowError::ChannelTaken => "native.chatApps.channelTaken",
+                FlowError::ChannelArchived => "native.chatApps.channelArchived",
+                FlowError::SlackReconnect => "native.chatApps.slackPickReconnect",
+                FlowError::SlackBusy => "native.chatApps.slackBusy",
+                FlowError::Failed | FlowError::ChannelPrivate => "cloud.share.agent.changeFailed",
+            }),
         }
-        column.into_any_element()
+    }
+    /// Slack: add it to a workspace (the first time), then pick a channel.
+    fn slack_flow(&self, flow: &AddFlow, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
+        let body = if flow.stage == ChatStage::Pick {
+            self.slack_picker(flow, cx)
+        } else {
+            let mut steps = v_flex()
+                .gap(px(4.))
+                .child(self.slack_add_step(flow, cx))
+                .child(self.step(
+                    2,
+                    Mark::Later,
+                    tr("native.chatApps.pickStep"),
+                    None,
+                    false,
+                    t,
+                ));
+            if let Some(error) = flow.error {
+                steps = steps.child(div().text_color(t.danger).child(self.flow_error_text(
+                    error,
+                    flow.platform,
+                    cx,
+                )));
+            }
+            steps.into_any_element()
+        };
+        v_flex()
+            .id("cloud-chat-add")
+            .debug_selector(|| "cloud-chat-add".into())
+            .min_w_0()
+            .gap(px(14.))
+            .text_size(px(theme::ty().ui.meta))
+            .children(self.add_back(cx))
+            .child(body)
+            .into_any_element()
     }
     /// What step `n` shows once it is behind: a tick and what happened.
     fn done_step(&self, n: usize, title: String, t: Theme) -> Div {
@@ -566,7 +640,7 @@ impl WindowCloud {
             t,
         )
     }
-    fn slack_add_step(&self, flow: &AddFlow, cx: &mut Context<Self>) -> Div {
+    pub(super) fn slack_add_step(&self, flow: &AddFlow, cx: &mut Context<Self>) -> Div {
         let t = cx.palette();
         let entity = self.chats.clone();
         match &flow.stage {
@@ -1001,6 +1075,17 @@ impl WindowCloud {
                     .text_color(t.subtle)
                     .child(tf(how, &[("mention", mention.into())])),
             )
+            .when(chat.platform == Platform::Slack && !chat.owner_known, |d| {
+                d.child(
+                    div()
+                        .id("cloud-chat-owner-unknown")
+                        .debug_selector(|| "cloud-chat-owner-unknown".into())
+                        .text_center()
+                        .text_size(px(theme::ty().ui.caption))
+                        .text_color(t.subtle)
+                        .child(tr("native.chatApps.slackOwnerUnknown")),
+                )
+            })
             .child(
                 h_flex()
                     .mt(px(6.))
@@ -1191,11 +1276,13 @@ impl WindowCloud {
                 })
         };
         let current_who = chat.who_can_ask;
+        let choices = WhoCanAsk::choices(chat.platform);
         let who = {
             let (entity, id) = (entity.clone(), id.clone());
             Select::new("cloud-chat-who", who_label(current_who), move |_| {
-                [WhoCanAsk::Owner, WhoCanAsk::Anyone]
-                    .into_iter()
+                choices
+                    .iter()
+                    .copied()
                     .map(|w| {
                         let (entity, id) = (entity.clone(), id.clone());
                         SelectOption::new(who_label(w))
@@ -1240,6 +1327,10 @@ impl WindowCloud {
                 "native.chatApps.anyoneHint",
                 &[("chat", chat_title(chat).into())],
             )),
+            WhoCanAsk::Members => Some(tf(
+                "native.chatApps.membersHint",
+                &[("chat", chat_title(chat).into())],
+            )),
             // After a take over the new owner's chat account is unknown.
             WhoCanAsk::Owner if !chat.owner_known => Some(tf(
                 "native.chatApps.ownerUnknownHint",
@@ -1281,7 +1372,40 @@ impl WindowCloud {
                         )),
                     ))
                     .control(limit),
-            );
+            )
+            // A Cloud that keeps a language per chat: it speaks that one there.
+            .when_some(chat.locale.clone(), |d, current| {
+                let (entity, id) = (entity.clone(), id.clone());
+                let language =
+                    Select::new("cloud-chat-language", language_name(&current), move |_| {
+                        CHAT_LANGUAGES
+                            .into_iter()
+                            .map(|code| {
+                                let (entity, id) = (entity.clone(), id.clone());
+                                SelectOption::new(language_name(code))
+                                    .selected(code == current)
+                                    .on_select(move |_, cx| {
+                                        entity.update(cx, |c, cx| {
+                                            c.change(
+                                                &id,
+                                                Change {
+                                                    locale: Some(code),
+                                                    ..Default::default()
+                                                },
+                                                cx,
+                                            )
+                                        })
+                                    })
+                            })
+                            .collect()
+                    })
+                    .disabled(frozen || busy);
+                d.child(
+                    SettingRow::new("")
+                        .label_element(label(tr("native.chatApps.language"), None))
+                        .control(marked("cloud-chat-language", language)),
+                )
+            });
         let owner = chat.owner_name.clone().unwrap_or_default();
         let facts = v_flex()
             .id("cloud-chat-facts")
@@ -1297,6 +1421,40 @@ impl WindowCloud {
             } else {
                 tf("native.chatApps.worksAs", &[("name", owner.into())])
             });
+        let slack_reconnect = chats.needs_slack_reconnect(chat).then(|| {
+            let (entity, chat_id) = (entity.clone(), id.clone());
+            h_flex()
+                .id("cloud-chat-slack-reconnect")
+                .debug_selector(|| "cloud-chat-slack-reconnect".into())
+                .gap(px(10.))
+                .items_center()
+                .justify_between()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(t.control)
+                .border_1()
+                .border_color(t.border_subtle)
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(ty.caption))
+                        .line_height(px(16.))
+                        .text_color(t.subtle)
+                        .child(tr("native.chatApps.slackReconnect")),
+                )
+                .child(marked(
+                    "cloud-chat-slack-reinstall",
+                    action(
+                        "cloud-chat-slack-reinstall",
+                        tr("native.chatApps.reconnectSlack"),
+                        ButtonVariant::Outline,
+                    )
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |c, cx| c.reinstall_slack(&chat_id, cx))
+                    }),
+                ))
+        });
         let remove = {
             let (entity, keep, id) = (entity.clone(), entity.clone(), id.clone());
             if confirming {
@@ -1367,6 +1525,7 @@ impl WindowCloud {
             )
             .child(rows)
             .child(facts)
+            .children(slack_reconnect)
             .when(change_failed, |d| {
                 d.child(hint(tr("cloud.share.agent.changeFailed")).text_color(t.danger))
             })
@@ -1458,8 +1617,17 @@ impl WindowCloud {
     }
 }
 
+/// The languages it can speak in a chat, each named in itself.
+const CHAT_LANGUAGES: [&str; 2] = ["zh", "en"];
+fn language_name(code: &str) -> String {
+    match code {
+        "zh" => "中文".into(),
+        _ => "English".into(),
+    }
+}
+
 /// A command tests and the end-to-end driver can find by name.
-fn marked(id: &'static str, element: impl IntoElement) -> Div {
+pub(super) fn marked(id: &'static str, element: impl IntoElement) -> Div {
     div().debug_selector(move || id.into()).child(element)
 }
 
@@ -1637,8 +1805,6 @@ mod unit_tests {
 
     #[test]
     fn every_chat_string_exists_in_every_language() {
-        let catalog: serde_json::Value =
-            serde_json::from_str(include_str!("../../../assets/native-locales.json")).unwrap();
         let source = include_str!("chat_apps.rs").to_owned()
             + include_str!("../../features/cloud/chat_apps.rs")
             + include_str!("../window_cloud.rs");
@@ -1651,9 +1817,12 @@ mod unit_tests {
             .filter(|key| key.len() > "native.chatApps.".len())
             .collect();
         assert!(keys.len() > 80);
-        for (locale, entries) in catalog["catalogs"].as_object().unwrap() {
+        for (code, _) in crate::localization::Locale::choices() {
+            let locale = crate::localization::Locale { code: code.into() };
             for key in &keys {
-                assert!(entries.get(*key).is_some(), "{locale} lacks {key}");
+                let value = locale.text(key);
+                assert_ne!(value, *key, "{code} lacks {key}");
+                assert!(!value.trim().is_empty(), "{code} has empty {key}");
             }
         }
     }

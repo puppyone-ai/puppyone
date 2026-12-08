@@ -517,3 +517,128 @@ fn requested_submenu_stays_open_until_the_pointer_moves_onto_a_plain_row(cx: &mu
         "moving onto a plain row must close the requested submenu"
     );
 }
+
+struct NestedSubmenuHarness {
+    calls: Rc<Cell<usize>>,
+}
+impl Render for NestedSubmenuHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let calls = self.calls.clone();
+        div().size_full().child(
+            PopoverMenu::new("nested-submenu")
+                .open(true)
+                .trigger(Button::new("open-nested").label("Open"))
+                .menu(move |menu, _, _| {
+                    let calls = calls.clone();
+                    menu.w(px(180.))
+                        .item(MenuItem::new("File").id("file-group").submenu(move |_, _| {
+                            let calls = calls.clone();
+                            Menu::new("file-sub").item(
+                                MenuItem::new("New Window")
+                                    .id("new-window")
+                                    .on_click(move |_, _| calls.set(calls.get() + 1)),
+                            )
+                        }))
+                        .item(MenuItem::new("Theme").id("theme-group").submenu(|_, _| {
+                            Menu::new("theme-sub")
+                                .item(MenuItem::new("Visual Variant").id("theme-pack").submenu(
+                                    |_, _| {
+                                        Menu::new("theme-pack-sub")
+                                            .item(MenuItem::new("Neutral").id("theme-neutral"))
+                                    },
+                                ))
+                                .item(MenuItem::new("Open Folder").id("theme-folder"))
+                        }))
+                }),
+        )
+    }
+}
+
+#[gpui::test]
+fn hovering_into_submenu_and_nested_submenu_keeps_them_open_past_grace_period(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let calls = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, _| NestedSubmenuHarness {
+        calls: calls.clone(),
+    });
+    draw(cx);
+
+    // 1. Single-level submenu: hover trigger -> jump directly into submenu ->
+    // wait well past the grace period -> submenu must stay open and clickable.
+    let file_row = cx.debug_bounds("menu-item:File").unwrap();
+    cx.simulate_mouse_move(file_row.center(), None, Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let new_window = cx
+        .debug_bounds("menu-item:New Window")
+        .expect("File submenu must open on hover");
+    cx.simulate_mouse_move(new_window.center(), None, Modifiers::none());
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("menu-item:New Window").is_some(),
+        "submenu must remain open while the pointer hovers inside it"
+    );
+
+    // 2. Nested depth-2 submenu (Theme -> Visual Variant -> Neutral):
+    let theme_row = cx.debug_bounds("menu-item:Theme").unwrap();
+    cx.simulate_mouse_move(theme_row.center(), None, Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let pack_row = cx
+        .debug_bounds("menu-item:Visual Variant")
+        .expect("Theme submenu must open on hover");
+    cx.simulate_mouse_move(pack_row.center(), None, Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let neutral_row = cx
+        .debug_bounds("menu-item:Neutral")
+        .expect("nested Visual Variant submenu must open on hover");
+    cx.simulate_mouse_move(neutral_row.center(), None, Modifiers::none());
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("menu-item:Visual Variant").is_some(),
+        "depth-1 submenu must stay open while hovering its depth-2 child"
+    );
+    assert!(
+        cx.debug_bounds("menu-item:Neutral").is_some(),
+        "depth-2 submenu must stay open while hovered"
+    );
+
+    // 3. Leaving all menus into empty space closes the entire submenu chain
+    // after the grace period.
+    cx.simulate_mouse_move(point(px(900.), px(500.)), None, Modifiers::none());
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("menu-item:Neutral").is_none(),
+        "depth-2 submenu must close after pointer leaves into empty space"
+    );
+    assert!(
+        cx.debug_bounds("menu-item:Visual Variant").is_none(),
+        "depth-1 submenu must close after pointer leaves into empty space"
+    );
+
+    // 4. Re-open File submenu, hover onto item, wait past grace period, and click.
+    cx.simulate_mouse_move(file_row.center(), None, Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let new_window = cx.debug_bounds("menu-item:New Window").unwrap();
+    cx.simulate_mouse_move(new_window.center(), None, Modifiers::none());
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    draw(cx);
+    cx.simulate_click(new_window.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(calls.get(), 1, "clicking hovered submenu item must run action");
+}

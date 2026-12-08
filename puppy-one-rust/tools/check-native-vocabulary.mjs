@@ -1,4 +1,4 @@
-// User-facing vocabulary gate for the native-only copy (assets/native-locales.json).
+// User-facing vocabulary gate for the native-only copy (assets/native-locales/*.json).
 //
 // Reads the generated rules (`scripts/user-vocabulary-rules.json`) and matcher
 // (`scripts/check-user-vocabulary.mjs`) directly from this repository. The
@@ -6,18 +6,24 @@
 //
 // Usage: node tools/check-native-vocabulary.mjs [--prune]
 import path from 'node:path';
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(root, '..');
 const baselinePath = 'tools/native-vocabulary-baseline.json';
+const nativeLocalesDir = path.join(root, 'assets/native-locales');
 const {findVocabularyViolations, compareVocabularyBaseline, rulesPath} =
   await import(pathToFileURL(path.join(repoRoot, 'scripts/check-user-vocabulary.mjs')).href);
 const {rules} = JSON.parse(readFileSync(path.join(repoRoot, rulesPath), 'utf8'));
-const {catalogs} = JSON.parse(readFileSync(path.join(root, 'assets/native-locales.json'), 'utf8'));
-const violations = findVocabularyViolations(rules, Object.entries(catalogs)
-  .map(([locale, catalog]) => ({file: `assets/native-locales.json#${locale}`, catalog})));
+const localeEntries = readdirSync(nativeLocalesDir)
+  .filter((name) => name.endsWith('.json'))
+  .sort()
+  .map((name) => ({
+    file: `assets/native-locales/${name}`,
+    catalog: JSON.parse(readFileSync(path.join(nativeLocalesDir, name), 'utf8')),
+  }));
+const violations = findVocabularyViolations(rules, localeEntries);
 const baseline = JSON.parse(readFileSync(path.join(root, baselinePath), 'utf8'));
 const {current, added, stale} = compareVocabularyBaseline(baseline.violations, violations);
 

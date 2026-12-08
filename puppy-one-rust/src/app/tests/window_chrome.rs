@@ -330,7 +330,12 @@ fn app_menu_about_and_check_for_updates_follow_the_product_menu(cx: &mut TestApp
         assert_eq!(names[0], crate::app::windows::application_name());
         assert_eq!(
             [&names[2], &names[3], &names[5], &names[6]],
-            ["Edit", "View", "Window", "Help"]
+            [
+                crate::localization::t("native.menu.edit"),
+                crate::localization::t("native.menu.view"),
+                crate::localization::t("native.menu.window"),
+                crate::localization::t("native.menu.help"),
+            ]
         );
         let file: Vec<String> = menus[1]
             .items
@@ -341,12 +346,17 @@ fn app_menu_about_and_check_for_updates_follow_the_product_menu(cx: &mut TestApp
             })
             .collect();
         assert_eq!(file.len(), 3, "{file:?}");
-        assert_eq!(file[2], "Close Window");
+        assert_eq!(file[2], crate::localization::t("native.menu.closeWindow"));
     } else {
         assert_eq!(names.len(), 6, "{names:?}");
         assert_eq!(
             [&names[1], &names[2], &names[4], &names[5]],
-            ["Edit", "View", "Window", "Help"]
+            [
+                crate::localization::t("native.menu.edit"),
+                crate::localization::t("native.menu.view"),
+                crate::localization::t("native.menu.window"),
+                crate::localization::t("native.menu.help"),
+            ]
         );
         let file: Vec<String> = menus[0]
             .items
@@ -356,7 +366,11 @@ fn app_menu_about_and_check_for_updates_follow_the_product_menu(cx: &mut TestApp
                 _ => None,
             })
             .collect();
-        assert!(file.iter().any(|n| n == "Close Window"), "{file:?}");
+        assert!(
+            file.iter()
+                .any(|n| n == crate::localization::t("native.menu.closeWindow")),
+            "{file:?}"
+        );
     }
     // About is the system's panel, never a dialog of the window.
     command(&view, cx, Command::About);
@@ -365,7 +379,7 @@ fn app_menu_about_and_check_for_updates_follow_the_product_menu(cx: &mut TestApp
     command(&view, cx, Command::CheckForUpdates);
     assert!(cx.has_pending_prompt());
     view.read_with(cx, |s, cx| assert!(s.dialogs.read(cx).is_empty()));
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer(crate::localization::t("native.update.manual.ok"));
     assert!(!cx.has_pending_prompt());
 }
 #[gpui::test]

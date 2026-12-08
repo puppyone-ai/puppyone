@@ -65,9 +65,12 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # The file index and volume serial number of a `cap_std` `Metadata` (`platform::fs`).
 cap-primitives = "3.4"
+windows-core = "=0.61.2"
 windows = { version = "=0.61.3", features = [
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinHttp",
@@ -77,7 +80,9 @@ windows = { version = "=0.61.3", features = [
     "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
@@ -86,6 +91,7 @@ windows = { version = "=0.61.3", features = [
     "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_Ime",
     "Win32_UI_Shell",
@@ -97,3 +103,6 @@ windows = { version = "=0.61.3", features = [
 test-support = ["po-contracts/test-support"]
 dev-capture = []
 native-probes = ["dev-capture"]
+
+[build-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

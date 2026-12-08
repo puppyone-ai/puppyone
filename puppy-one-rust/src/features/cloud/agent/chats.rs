@@ -134,8 +134,8 @@ impl HostedChats {
         isolated_root
     }
 
-    /// The hosted location over `hub`.
-    #[cfg(test)]
+    /// The hosted location over `hub` (tests and dev captures).
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn open_hub(&mut self, hub: Arc<Hub>) {
         let root = PathBuf::from(format!("puppyone-cloud-agent-test-{}", hub.project()));
         self.by_project
@@ -355,10 +355,12 @@ impl HostedChats {
         let (wake, changes) = Wake::channel();
         let port_dyn: Arc<dyn AgentSessionPort> = port;
         let controller = UnifiedSessionController::new(port_dyn, initial_sid, current_user, wake);
+        let project_for_sync = project_id.clone();
         let conversation = cx.new(|cx| {
             let mut conv =
                 UnifiedChatConversation::new(controller, changes, media_source, window, cx);
             attach_cloud_picker(&mut conv, hub, None, window, cx);
+            attach_chat_app_sync(&mut conv, project_for_sync, window, cx);
             conv
         });
         {
@@ -659,4 +661,79 @@ impl HostedChats {
         let hub = self.hub_for(project_id)?;
         Some(cx.new(|cx| HistoryBrowser::new(Rc::new(HostedHistory(hub)), true, window, cx)))
     }
+}
+
+/// Wires bidirectional chat-thread sync state and IM speaker attribution ONLY
+/// onto built-in Cloud Agent conversations (`chat_with_hub`). Never attached to
+/// Cloud BYO (Claude Code / Codex) or Local conversations.
+fn attach_chat_app_sync(
+    conv: &mut UnifiedChatConversation,
+    project_id: String,
+    window: &mut Window,
+    cx: &mut gpui::Context<UnifiedChatConversation>,
+) {
+    use crate::features::chat_session::{ChatMessageOrigin, ChatSyncState};
+    use crate::features::cloud::{
+        chat_platform_logo, chat_platform_name, global_chat_sessions, read_global_chat_sessions,
+    };
+
+    let index = global_chat_sessions(cx);
+    let pid_refresh = project_id.clone();
+    index.update(cx, |idx, cx| idx.refresh_project(&pid_refresh, cx));
+    cx.observe_in(&index, window, |s, _, window, cx| {
+        s.refresh_chat_sync(window, cx);
+    })
+    .detach();
+
+    let pid_read = project_id.clone();
+    let provider = Rc::new(move |session_id: &str, cx: &App| {
+        let Some(idx) = read_global_chat_sessions(cx) else {
+            return (None, std::collections::HashMap::new());
+        };
+        let can_manage = idx.can_manage(&pid_read);
+        let sync = idx.session_link(&pid_read, session_id).map(|link| {
+            let (logo_asset, logo_fills) = chat_platform_logo(link.platform);
+            ChatSyncState {
+                platform_wire: link.platform.wire().to_owned(),
+                app_name: chat_platform_name(link.platform),
+                logo_asset,
+                logo_fills,
+                chat_name: link.chat_name.clone(),
+                synced: link.synced,
+                active: link.active,
+                can_toggle: can_manage,
+            }
+        });
+        let origins = idx
+            .run_origins_for_project(&pid_read)
+            .into_iter()
+            .filter(|(_, r)| r.session_id == session_id)
+            .map(|(run_id, r)| {
+                let (logo_asset, logo_fills) = chat_platform_logo(r.platform);
+                (
+                    run_id,
+                    ChatMessageOrigin {
+                        platform_wire: r.platform.wire().to_owned(),
+                        app_name: chat_platform_name(r.platform),
+                        logo_asset,
+                        logo_fills,
+                        asker_label: r.asker_label.unwrap_or_default(),
+                        chat_name: r.chat_name,
+                    },
+                )
+            })
+            .collect();
+        (sync, origins)
+    });
+
+    let pid_toggle = project_id;
+    let on_toggle = Rc::new(
+        move |session_id: &str, synced: bool, _window: &mut Window, cx: &mut App| {
+            global_chat_sessions(cx).update(cx, |idx, cx| {
+                idx.set_sync(&pid_toggle, session_id, synced, cx)
+            });
+        },
+    );
+
+    conv.set_chat_sync_hooks(provider, on_toggle, window, cx);
 }

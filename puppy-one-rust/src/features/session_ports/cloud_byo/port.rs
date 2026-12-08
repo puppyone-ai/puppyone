@@ -177,7 +177,7 @@ impl Drop for ByoCore {
 }
 
 /// Pure Channel 1 driver for a Personal BYO Agent VM conversation
-/// (`Codex`, `Claude Code`, `OpenCode`, `Pi`).
+/// (`Codex`, `Claude Code`, `GitHub Copilot`).
 #[derive(Clone)]
 pub struct CloudByoSessionPort {
     core: Arc<ByoCore>,

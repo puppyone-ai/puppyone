@@ -269,6 +269,15 @@ impl TranscriptModel {
             hasher.update(b"detail-all:");
             hasher.update(key.as_bytes());
         }
+        if let Some(tid) = row.row.turn_id.as_deref()
+            && let Some(origin) = self.input.chat_run_origins.get(tid)
+        {
+            hasher.update(origin.platform_wire.as_bytes());
+            hasher.update(&[0]);
+            hasher.update(origin.asker_label.as_bytes());
+            hasher.update(&[0]);
+            hasher.update(origin.chat_name.as_bytes());
+        }
         if matches!(row.row.kind.as_str(), "turn-summary" | TURN_LIVE_KIND) {
             hasher.update(&[
                 u8::from(self.open_turn_timelines.contains(&row.row.id)),

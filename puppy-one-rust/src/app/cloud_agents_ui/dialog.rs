@@ -49,14 +49,18 @@ impl WindowCloud {
         let change_failed = agents.change_failed || agents.decision_failed;
         // The title on the project's name, as the invite's mockup sets it:
         // 15px at 600 beside the name at the dialog's 13px.
+        let adding_in = chats.flow.as_ref().map(|f| f.platform);
         let title = if choosing {
-            "native.agentsAdd.title"
+            tr("native.agentsAdd.title").to_string()
         } else if inviting {
-            "native.agentInvite.title"
-        } else if adding_chat {
-            "native.chatApps.addTitle"
+            tr("native.agentInvite.title").to_string()
+        } else if let Some(platform) = adding_in {
+            tf(
+                "native.chatApps.addToApp",
+                &[("app", super::chat_apps::app_name(platform).into())],
+            )
         } else {
-            "cloud.share.agent.title"
+            tr("cloud.share.agent.title").to_string()
         };
         let heading = h_flex()
             .items_baseline()
@@ -73,7 +77,7 @@ impl WindowCloud {
                     .line_height(px(22.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .child(tr(title)),
+                    .child(title),
             )
             .child(
                 div()

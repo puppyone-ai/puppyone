@@ -1,5 +1,6 @@
 pub mod claude;
 pub mod codex;
+pub mod copilot;
 pub mod cursor;
 #[cfg(all(test, feature = "live-tests"))]
 #[path = "live_tests.rs"]

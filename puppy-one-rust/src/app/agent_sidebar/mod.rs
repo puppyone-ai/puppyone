@@ -97,6 +97,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Lazily fetches real session titles over Channel 1 (`list_sessions`) when
     /// the user expands a remote physical computer in the sidebar.
     SyncRemoteSessions(String),
+    /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
+    /// straight on one app's steps, or the list of apps (`None`).
+    AddToChat(String, Option<crate::workspace::cloud::chat_apps::Platform>),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
@@ -271,9 +274,13 @@ impl AgentSidebar {
         let host_status_feed = crate::features::hosts::host_status_feed(cx);
         cx.observe(&host_status_feed, |s, _, cx| s.mark_dirty(cx))
             .detach();
+        let chat_sessions = crate::features::cloud::global_chat_sessions(cx);
+        cx.observe(&chat_sessions, |s, _, cx| s.mark_dirty(cx))
+            .detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
             if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
                 s.account_menu_open = false;
+                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| idx.clear(cx));
             } else {
                 s.ensure_cloud_loaded(cx);
             }
@@ -475,9 +482,8 @@ impl AgentSidebar {
     }
 
     fn clear_drag_hover(&mut self, cx: &mut Context<Self>) {
-        let changed = self.drag.active.is_some()
-            || self.drag.target.is_some()
-            || self.drag.spring.is_some();
+        let changed =
+            self.drag.active.is_some() || self.drag.target.is_some() || self.drag.spring.is_some();
         self.drag.active = None;
         self.drag.target = None;
         self.drag.spring = None;
@@ -1481,15 +1487,16 @@ impl AgentSidebar {
                 let files_id = project_id.clone();
                 let screen_id = project_id.clone();
                 let settings_id = project_id.clone();
+                let chat_id = project_id.clone();
                 let delete_id = project_id.clone();
                 let weak_inspect_files = this.clone();
                 let weak_inspect_screen = this.clone();
                 let weak_inspect_settings = this.clone();
+                let weak_add_to_chat = this.clone();
                 let weak_customize = this.clone();
                 let weak_new_machine = this.clone();
                 let weak_delete = this.clone();
-                let screen_on =
-                    crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
+                let screen_on = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
                 menu = menu.item(
                     MenuItem::new(tr("puppytwo.computer.openFiles"))
                         .selector("agent-sidebar-inspect-files")
@@ -1544,6 +1551,7 @@ impl AgentSidebar {
                                 });
                             }),
                     )
+                    .item(add_to_chat_item(chat_id, weak_add_to_chat, cx))
                     .separator()
                     .item(
                         MenuItem::new(tr("puppytwo.sidebar.newChat"))
@@ -1769,18 +1777,14 @@ impl Render for AgentSidebar {
             .relative()
             .flex_1()
             .min_h_0()
-            .on_drag_move::<CardDrag>(cx.listener(
-                |s, e: &DragMoveEvent<CardDrag>, _, cx| {
-                    let card_id = e.drag(cx).card.clone();
-                    s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
-                },
-            ))
-            .on_drag_move::<PaneDrag>(cx.listener(
-                |s, e: &DragMoveEvent<PaneDrag>, window, cx| {
-                    let tab = e.drag(cx).tab;
-                    s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
-                },
-            ))
+            .on_drag_move::<CardDrag>(cx.listener(|s, e: &DragMoveEvent<CardDrag>, _, cx| {
+                let card_id = e.drag(cx).card.clone();
+                s.on_card_drag_move(&card_id, e.bounds, e.event.position, cx);
+            }))
+            .on_drag_move::<PaneDrag>(cx.listener(|s, e: &DragMoveEvent<PaneDrag>, window, cx| {
+                let tab = e.drag(cx).tab;
+                s.on_pane_drag_move(tab, e.bounds, e.event.position, window, cx);
+            }))
             .on_drop(cx.listener(|s, drag: &CardDrag, _, cx| {
                 s.handle_card_drop(drag, cx);
             }))
@@ -1844,6 +1848,48 @@ impl Render for AgentSidebar {
             .children(customize_sheet)
             .children(unlock_dialog)
     }
+}
+
+/// "Add to chat" on a Cloud Machine: each chat app this Cloud offers in a
+/// submenu, so one press lands on that app's steps; the list of apps while
+/// they are not known yet.
+fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -> MenuItem {
+    let platforms = crate::features::cloud::read_global_chat_sessions(cx)
+        .map(|index| index.platforms().to_vec())
+        .unwrap_or_default();
+    let item = MenuItem::new(tr("native.chatApps.addToChat"))
+        .selector("agent-sidebar-add-to-chat")
+        .icon("message-circle");
+    let open = move |weak: &WeakEntity<AgentSidebar>,
+                     project: &str,
+                     platform: Option<crate::workspace::cloud::chat_apps::Platform>,
+                     cx: &mut App| {
+        let _ = weak.update(cx, |s, cx| {
+            s.menu = None;
+            cx.emit(AgentSidebarEvent::AddToChat(project.to_owned(), platform));
+            cx.notify();
+        });
+    };
+    if platforms.is_empty() {
+        return item.on_click(move |_, cx| open(&weak, &project, None, cx));
+    }
+    item.submenu(move |_, _| {
+        Menu::new("agent-sidebar-add-to-chat-apps")
+            .variant(MenuVariant::SidebarAction)
+            .w(px(204.))
+            .items(platforms.iter().map(|&platform| {
+                let (weak, project) = (weak.clone(), project.clone());
+                let (logo, fills) = crate::features::cloud::chat_platform_logo(platform);
+                MenuItem::new(crate::features::cloud::chat_platform_name(platform))
+                    .selector(format!("agent-sidebar-add-to-chat:{}", platform.wire()))
+                    .icon_element(
+                        img(logo)
+                            .size(px(if fills { 14. } else { 13. }))
+                            .flex_none(),
+                    )
+                    .on_click(move |_, cx| open(&weak, &project, Some(platform), cx))
+            }))
+    })
 }
 
 /// Column wrapper placing [`AgentSidebar`] in the start pane (with optional

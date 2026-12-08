@@ -307,7 +307,7 @@ impl EditorArea {
                         tr(if hosted {
                             "native.start.dropCloud"
                         } else {
-                            "native.start.dropLocal"
+                            crate::platform::conventions::Conventions::current().local_drop_hint_key
                         }),
                         t,
                     )

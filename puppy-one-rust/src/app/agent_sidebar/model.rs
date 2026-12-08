@@ -57,6 +57,7 @@ pub(super) struct CardPresentation {
     pub owner_tone_key: Option<String>,
     pub is_locked_own: bool,
     pub is_shared_team: bool,
+    pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
     /// Optional compact cross-machine status/origin label (`"来自其他电脑"`, `"未知"`, `"等你批准"`, `"等你回答"`).
     pub remote_badge: Option<SharedString>,
@@ -342,6 +343,29 @@ impl AgentSidebar {
         let is_locked_own =
             is_team_cloud && !is_teammate && !draft && front.is_some_and(|c| !c.shared);
         let is_shared_team = is_team_cloud && !draft && front.is_some_and(|c| c.shared);
+        // Only built-in Cloud Agent sessions (never Local, never Cloud BYO Claude/Codex)
+        // can carry a chat app origin badge.
+        let chat_origin = if !draft
+            && let Some(session) = front
+            && !matches!(
+                session.saved.as_ref(),
+                Some(crate::features::agent_bench::RetainedItem::Chat {
+                    runtime_id,
+                    thread,
+                    ..
+                }) if crate::features::cloud::is_byo_retained(
+                    runtime_id.as_deref(),
+                    thread.as_deref(),
+                )
+            )
+            && let (Some(pid), Some(sid)) = (session.cloud_project.as_deref(), session.thread_id())
+        {
+            crate::features::cloud::read_global_chat_sessions(cx)
+                .and_then(|idx| idx.session_link(pid, sid))
+                .map(|link| (link.platform, link.chat_name.clone()))
+        } else {
+            None
+        };
 
         let (owner_name, owner_tone_key) = if is_teammate
             && let Some(session) = front
@@ -404,6 +428,7 @@ impl AgentSidebar {
             owner_tone_key,
             is_locked_own,
             is_shared_team,
+            chat_origin,
             updated_at_ms: card.updated_at_ms(),
             remote_badge,
         }

@@ -110,6 +110,23 @@ pub fn agent_code(code: &str) -> Option<&'static str> {
     AGENT_REASONS.iter().copied().find(|r| *r == code)
 }
 
+/// Allowlisted refusals from picking a Slack channel (`chat-apps`), each
+/// answered with its own line.
+pub const CHAT_APP_REASONS: &[&str] = &[
+    "chat_app_channel_private",
+    "chat_app_channel_taken",
+    "chat_app_channel_archived",
+    "chat_app_channel_not_found",
+    "chat_app_reconnect_needed",
+    "chat_app_connection_not_ready",
+    "chat_app_rate_limited",
+];
+
+/// The allowlisted chat-app refusal code, if any.
+pub fn chat_app_code(code: &str) -> Option<&'static str> {
+    CHAT_APP_REASONS.iter().copied().find(|r| *r == code)
+}
+
 /// The allowlisted spelling of `code`, if any.
 pub fn allowlisted(code: &str) -> Option<&'static str> {
     REASONS.iter().copied().find(|r| *r == code)

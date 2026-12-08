@@ -97,6 +97,14 @@ impl UnifiedChatConversation {
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
             ComposerEvent::PickFiles => self.pick_files(window, cx),
             ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
+            ComposerEvent::SetChatSync(synced) => {
+                if let (Some(toggle), Some(sid)) = (
+                    self.chat_sync_toggle.clone(),
+                    self.session.snapshot().session_id,
+                ) {
+                    toggle(&sid, *synced, window, cx);
+                }
+            }
             ComposerEvent::Command(name) => self.set_draft(format!("/{name} "), Vec::new()),
         }
         cx.notify();

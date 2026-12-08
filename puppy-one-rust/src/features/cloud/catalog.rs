@@ -173,6 +173,18 @@ pub fn owner_of(project: &str, cx: &App) -> Option<String> {
     }
 }
 
+/// `project`'s name as the account's catalog shows it (`Trash can`).
+pub fn name_of(project: &str, cx: &App) -> Option<String> {
+    let catalog = cx.try_global::<Service>()?.0.read(cx);
+    match &catalog.state {
+        State::Ready(entries) => entries
+            .iter()
+            .find(|entry| entry.id == project)
+            .map(|entry| entry.name.clone()),
+        _ => None,
+    }
+}
+
 fn parse_time(value: &serde_json::Value) -> Option<i64> {
     let text = value.as_str()?;
     chrono::DateTime::parse_from_rfc3339(text)

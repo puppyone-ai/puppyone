@@ -127,6 +127,7 @@ impl PersonalAgentStore {
                             }
                             entry.last_error = Some(format_oauth_error(err));
                         }
+                        entry.sign_in_requested = None;
                         cx.notify();
                     });
                     return;
@@ -185,6 +186,7 @@ impl PersonalAgentStore {
                         entry.auth_in_flight = None;
                     }
                     entry.last_error = Some(format_oauth_error(OAuthFlowError::BrowserOpen(err)));
+                    entry.sign_in_requested = None;
                     cx.notify();
                 });
                 return;
@@ -254,7 +256,7 @@ impl PersonalAgentStore {
                         );
                     }
                     Err(OAuthFlowError::Relay(LoopbackRelayError::Cancelled)) => {
-                        // User explicitly cancelled; keep UI clean.
+                        // Cancelled or superseded by a newer sign-in; keep UI clean.
                     }
                     Err(err) => {
                         if matches!(&err, OAuthFlowError::Api(api) if is_not_running_conflict(api))
@@ -264,6 +266,9 @@ impl PersonalAgentStore {
                         entry.last_error = Some(format_oauth_error(err));
                     }
                 }
+                if still_matching {
+                    entry.sign_in_requested = None;
+                }
                 cx.notify();
             });
         })
@@ -272,10 +277,11 @@ impl PersonalAgentStore {
 
     /// Cancels any in-flight OAuth listener or device-code poller for `project_id`.
     pub fn cancel_oauth_login(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        if let Some(entry) = self.projects.get_mut(project_id)
-            && let Some(active) = entry.auth_in_flight.take()
-        {
-            active.cancel.cancel();
+        if let Some(entry) = self.projects.get_mut(project_id) {
+            entry.sign_in_requested = None;
+            if let Some(active) = entry.auth_in_flight.take() {
+                active.cancel.cancel();
+            }
             cx.notify();
         }
     }

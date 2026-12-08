@@ -197,9 +197,15 @@ impl Keyboard {
         if let Some(coordinator) = &self.coordinator {
             coordinator.update(cx, |s, cx| {
                 if s.active.as_ref() != row || s.entered != entered {
+                    let switched = s.active.as_ref() != row;
                     s.epoch += 1;
                     s.active = row.cloned();
                     s.entered = entered;
+                    if switched {
+                        s.hovered_bridge = None;
+                        s.hovered_submenu = None;
+                        s.child = None;
+                    }
                     cx.notify();
                 }
             });
@@ -220,9 +226,7 @@ impl Keyboard {
     pub(super) fn close_submenu(&self, window: &mut Window, cx: &mut App) -> bool {
         if let Some(parent) = &self.parent {
             parent.coordinator.update(cx, |s, cx| {
-                s.epoch += 1;
-                s.active = None;
-                s.entered = false;
+                s.clear_active();
                 cx.notify();
             });
             parent.trigger.focus(window, cx);

@@ -64,10 +64,11 @@ pub use session::{
 };
 #[allow(unused_imports)]
 pub use conversation::{
-    BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, DiagnosticsBlock,
-    DraftRuntimeOverride, PrimaryActionState, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar,
-    TaskBarStatus, TaskOwner, TaskVisibility, UnifiedChatConversation, UnifiedChatEvent,
-    VisibilityToggle, composer_primary_button, composer_runtime_badge, reconnecting_notice,
+    BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, ChatSyncProvider, ChatSyncState,
+    ChatSyncToggle, ChatSyncToggleHook, DiagnosticsBlock, DraftRuntimeOverride,
+    PrimaryActionState, ReadOnlyTaskDock, StatusCard, StatusTone, TaskBar, TaskBarStatus,
+    TaskOwner, TaskVisibility, UnifiedChatConversation, UnifiedChatEvent, VisibilityToggle,
+    composer_primary_button, composer_runtime_badge, reconnecting_notice,
 };
 #[allow(unused_imports)]
 pub use item::{
@@ -124,4 +125,4 @@ pub use ui::pickers::{PickerEvent, SessionPickers};
 pub use ui::provider_notices::ProviderNoticesView;
 pub use ui::theme::AgentTheme;
 #[allow(unused_imports)]
-pub use ui::transcript::{TranscriptEvent, TranscriptInput, TranscriptView};
+pub use ui::transcript::{ChatMessageOrigin, TranscriptEvent, TranscriptInput, TranscriptView};

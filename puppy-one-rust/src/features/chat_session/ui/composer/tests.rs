@@ -51,6 +51,7 @@ fn describe(event: &ComposerEvent) -> String {
         ComposerEvent::PickFiles => "pick files".into(),
         ComposerEvent::Command(name) => format!("command {name}"),
         ComposerEvent::SetShared(shared) => format!("shared {shared}"),
+        ComposerEvent::SetChatSync(synced) => format!("chat-sync {synced}"),
     }
 }
 

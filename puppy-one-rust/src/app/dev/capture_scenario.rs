@@ -24,9 +24,11 @@
 //! fixture Agents, nobody asking to join, Claude Code thinking or just done, or nobody yet;
 //! `invite`: nobody until the message
 //! goes out, then Claude Code asks to join), `agents:<more|invite>` (their dialog),
-//! `chats-fixture` (its chat apps: Telegram, Slack and WeCom, none added yet),
+//! `chats-fixture` (its chat apps: Telegram, Slack and WeCom, none added yet;
+//! `chats-fixture:slack`: a Slack workspace already in, with channels to pick),
 //! `agents-add[:<agent|slack|telegram|wecom>]` (the Agents dialog on where an
-//! Agent can come in from, or on that place's steps), `agents-panel`
+//! Agent can come in from, or on that place's steps), `slack-pick:<channel>`
+//! (a Slack channel picked, once the channels are read), `agents-panel`
 //! (the list under the Header's Agents entry), `computer-peek` (the Header
 //! Computer button's live preview), `agents-copy` (the invite copied),
 //! `agents-allow` (the first asking Agent let in), `agents-lapse` (the
@@ -38,6 +40,8 @@
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
 //! Spaces and cards), `cloud-fixture` (its Cloud Machines),
+//! `cloud-byo:<menu|needs|preparing|code|authorize|failed|ready>` (a new
+//! chat on a fixture cloud computer, its own CLI at that state),
 //! `sidebar-search:<words>` (its search holds the words), `scroll-y:<by>,<x>,<y>` (a
 //! wheel at a window point), `scroll-x:<by>,<x>,<y>` (a
 //! horizontal wheel at a window point), `sidebar-layout:<layout>` (the ADE
@@ -131,8 +135,15 @@ enum Step {
     AgentsFixture(String),
     /// `agents:<opener>`: the Agents dialog (`more` its roster, `invite` the invite).
     Agents(String),
-    /// `chats-fixture`: the hosted project's chat apps, none added yet.
-    ChatsFixture,
+    /// `chats-fixture`: the hosted project's chat apps, none added yet
+    /// (`:slack`: with a Slack workspace in).
+    ChatsFixture(bool),
+    /// `slack-pick:<channel>`: that channel picked in Slack's list.
+    SlackPick(String),
+    /// `chat-card-fixture`: ADE sidebar with a Slack-origin Cloud session card.
+    ChatCardFixture,
+    /// `chat-sync-fixture[:on|:off]`: Cloud conversation with Slack avatar badge and sync toggle.
+    ChatSyncFixture(bool),
     /// `agents-add[:<place>]`: the Agents dialog on the list of where an
     /// Agent can come in from, or on that place's steps.
     AgentsAdd(String),
@@ -170,6 +181,8 @@ enum Step {
     SidebarFixture,
     /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
     CloudFixture,
+    /// A new chat on a fixture cloud computer, its own CLI at a state.
+    CloudByo(String),
     /// `sidebar-search:<words>`: the ADE sidebar's search holds the words.
     SidebarSearch(String),
 }
@@ -264,7 +277,10 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "pin" => Step::Pin(path()),
                 "agents-fixture" => Step::AgentsFixture(arg.to_string()),
                 "agents" => Step::Agents(arg.to_string()),
-                "chats-fixture" => Step::ChatsFixture,
+                "chats-fixture" => Step::ChatsFixture(arg.trim() == "slack"),
+                "slack-pick" => Step::SlackPick(arg.trim().trim_start_matches('#').to_owned()),
+                "chat-card-fixture" => Step::ChatCardFixture,
+                "chat-sync-fixture" => Step::ChatSyncFixture(arg.trim() != "off"),
                 "agents-add" => Step::AgentsAdd(arg.to_string()),
                 "agents-panel" => Step::AgentsPanel,
                 "computer-peek" => Step::ComputerPeek,
@@ -287,6 +303,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "cloud-fixture" => Step::CloudFixture,
+                "cloud-byo" => Step::CloudByo(arg.to_string()),
                 "sidebar-search" => Step::SidebarSearch(arg.to_string()),
                 other => {
                     po_platform::diagnosticln!("Unknown capture step {other:?}");
@@ -687,6 +704,16 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::CloudFixture => self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx)),
+            Step::CloudByo(state) => {
+                let state = state.clone();
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_cloud_byo(&state, cx))
+                {
+                    return false;
+                }
+            }
             Step::SidebarSearch(words) => {
                 let words = words.clone();
                 self.agent
@@ -866,14 +893,78 @@ impl Shell {
                 self.cloud
                     .update(cx, |c, cx| c.press_agents(opener, window, cx));
             }
-            Step::ChatsFixture => {
-                let client = crate::features::cloud::lab_chats_client();
+            Step::ChatsFixture(slack) => {
+                let client = crate::features::cloud::lab_chats_client(*slack);
                 self.cloud.update(cx, |c, cx| {
                     c.capture_hosted = true;
                     c.chats.update(cx, |chats, cx| {
                         chats.attach_client("lab-project", client, cx)
                     })
                 });
+            }
+            Step::SlackPick(name) => {
+                let chats = self.cloud.read(cx).chats.clone();
+                let id = chats.read(cx).flow.as_ref().and_then(|f| {
+                    f.channels
+                        .as_ref()?
+                        .channels
+                        .iter()
+                        .find(|c| &c.name == name)
+                        .map(|c| c.id.clone())
+                });
+                let Some(id) = id else {
+                    return false;
+                };
+                chats.update(cx, |c, cx| c.select_channel(&id, cx));
+            }
+            Step::ChatCardFixture => {
+                use crate::workspace::cloud::chat_apps::{ChatSessions, Platform, SessionLink};
+                self.command(
+                    Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+                    window,
+                    cx,
+                );
+                self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+                self.agent.sessions.update(cx, |s, cx| {
+                    let card_id =
+                        s.ensure_cloud_session_card("lab-puppy-issues", "sess-slack-1", cx);
+                    s.rename_card(&card_id, "Update pricing from #launch", cx);
+                });
+                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| {
+                    idx.set_fixture_sessions(
+                        "lab-puppy-issues",
+                        ChatSessions {
+                            can_manage: true,
+                            sessions: vec![SessionLink {
+                                thread_id: "th-slack-1".into(),
+                                conversation_id: "conv-slack-1".into(),
+                                session_id: "sess-slack-1".into(),
+                                platform: Platform::Slack,
+                                chat_name: "#launch".into(),
+                                chat_kind: "group".into(),
+                                synced: true,
+                                muted: false,
+                                active: true,
+                            }],
+                            runs: Vec::new(),
+                        },
+                        cx,
+                    );
+                });
+            }
+            Step::ChatSyncFixture(synced) => {
+                self.command(
+                    Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+                    window,
+                    cx,
+                );
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_chat_sync(*synced, window, cx))
+                {
+                    return false;
+                }
             }
             Step::AgentsAdd(place) => {
                 use crate::app::cloud_agents_ui::AddTarget;

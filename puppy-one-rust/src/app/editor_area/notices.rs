@@ -16,7 +16,8 @@ impl EditorArea {
         cx: &App,
     ) -> Option<AnyElement> {
         use crate::{
-            localization::t as tr,
+            localization::{t as tr, tf},
+            platform::conventions::Conventions,
             ui::components::{
                 FloatingNotice, NoticeAction, NoticePlacement, NoticeStack, NoticeTone,
             },
@@ -89,10 +90,14 @@ impl EditorArea {
         if docs.local_overwrite_notice.is_some() {
             let undo_area = self.weak.clone();
             let dismiss_area = self.weak.clone();
+            let undo_shortcut = Conventions::current().format_primary_shortcut("Z");
             items.push(
                 FloatingNotice::new(
                     "editor-local-overwrite-notice",
-                    tr("native.editor.updatedFromDiskUndo"),
+                    tf(
+                        "native.editor.updatedFromDiskUndo",
+                        &[("shortcut", undo_shortcut.into())],
+                    ),
                 )
                 .tone(NoticeTone::Neutral)
                 .action(NoticeAction::new(

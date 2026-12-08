@@ -301,6 +301,21 @@ impl WindowCloud {
         let chats = self.chats.read(cx);
         chats.available() && chats.can_manage
     }
+    /// Opens the Agents / Add-to-chat dialog explicitly scoped to `project_id`
+    /// (used from ADE View's Cloud Machine `⋯` menu, where `session.hosted`
+    /// may not match the clicked Cloud Machine).
+    pub(in crate::app) fn open_agents_add_for_project(
+        &mut self,
+        project_id: String,
+        project_name: String,
+        target: Option<AddTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.agents_project_override = Some((project_id, project_name));
+        self.sync_cloud_agents(cx);
+        self.open_agents_add(target, window, cx);
+    }
     /// The Agents dialog on the list, or straight on a place's steps; with
     /// no chat apps to pick from, on the invite.
     pub(in crate::app) fn open_agents_add(
@@ -312,7 +327,10 @@ impl WindowCloud {
         self.agents_panel = false;
         self.show_popover(None, cx);
         self.agents.update(cx, |a, cx| a.open_roster(cx));
-        match target.or_else(|| (!self.can_choose(cx)).then_some(AddTarget::Agent)) {
+        let wait_for_chats = self.agents_project_override.is_some() && !self.chats.read(cx).known;
+        match target
+            .or_else(|| (!self.can_choose(cx) && !wait_for_chats).then_some(AddTarget::Agent))
+        {
             Some(target) => self.pick_add(target, cx),
             None => self.agents_choosing = true,
         }
@@ -415,8 +433,6 @@ mod unit_tests {
     /// Every row names how it is asked, and every line is in every language.
     #[test]
     fn every_line_exists_in_every_language() {
-        let catalog: serde_json::Value =
-            serde_json::from_str(include_str!("../../../assets/native-locales.json")).unwrap();
         let source = include_str!("add.rs").to_owned() + include_str!("../editor_start.rs");
         let keys: std::collections::BTreeSet<&str> = source
             .match_indices("\"native.agentsAdd.")
@@ -427,9 +443,12 @@ mod unit_tests {
             .filter(|key| key.len() > "native.agentsAdd.".len())
             .collect();
         assert!(keys.len() >= 10);
-        for (locale, entries) in catalog["catalogs"].as_object().unwrap() {
+        for (code, _) in crate::localization::Locale::choices() {
+            let locale = crate::localization::Locale { code: code.into() };
             for key in &keys {
-                assert!(entries.get(*key).is_some(), "{locale} lacks {key}");
+                let value = locale.text(key);
+                assert_ne!(value, *key, "{code} lacks {key}");
+                assert!(!value.trim().is_empty(), "{code} has empty {key}");
             }
         }
     }

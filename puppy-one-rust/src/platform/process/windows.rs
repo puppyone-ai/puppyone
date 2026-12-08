@@ -195,3 +195,133 @@ pub(super) fn terminate_pid(pid: u32, _grouped: bool, _force: bool) -> bool {
         ok
     }
 }
+
+fn is_console_helper_exe(exe_utf16: &[u16]) -> bool {
+    let len = exe_utf16
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(exe_utf16.len());
+    let name = String::from_utf16_lossy(&exe_utf16[..len]);
+    name.eq_ignore_ascii_case("conhost.exe") || name.eq_ignore_ascii_case("openconsole.exe")
+}
+
+/// Returns a non-helper child PID of `shell_pid` when an interactive command is
+/// running under the ConPTY shell, or `shell_pid` when only the shell itself is
+/// active (matching Unix `tcgetpgrp` semantics for close-confirmation).
+pub(super) fn foreground_child_pid(shell_pid: u32) -> i32 {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    if shell_pid == 0 {
+        return 0;
+    }
+    // SAFETY: standard ToolHelp process snapshot; handle is closed before returning.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return shell_pid as i32;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut child_pid = None;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32ParentProcessID == shell_pid
+                    && entry.th32ProcessID != shell_pid
+                    && !is_console_helper_exe(&entry.szExeFile)
+                {
+                    child_pid = Some(entry.th32ProcessID);
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        child_pid.unwrap_or(shell_pid) as i32
+    }
+}
+
+/// Best-effort subtree termination for a ConPTY shell whose descendants are not
+/// already bound to a dedicated Job Object.
+pub(super) fn terminate_descendants(root_pid: u32) {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    if root_pid == 0 {
+        return;
+    }
+    let mut edges: Vec<(u32, u32)> = Vec::new();
+    // SAFETY: standard ToolHelp snapshot; closed immediately after collection.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if !is_console_helper_exe(&entry.szExeFile) {
+                    edges.push((entry.th32ParentProcessID, entry.th32ProcessID));
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    let mut stack = vec![root_pid];
+    let mut descendants = Vec::new();
+    while let Some(parent) = stack.pop() {
+        for &(ppid, pid) in &edges {
+            if ppid == parent && pid != root_pid && !descendants.contains(&pid) {
+                descendants.push(pid);
+                stack.push(pid);
+            }
+        }
+    }
+    for pid in descendants.into_iter().rev() {
+        let _ = terminate_pid(pid, false, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_child_pid_detects_live_child_and_clears_after_exit() {
+        let mut parent = Command::new("cmd.exe");
+        hide_console_std(&mut parent);
+        parent.args(["/C", "ping -n 6 127.0.0.1 >nul"]);
+        let mut child = parent.spawn().expect("spawn cmd.exe");
+        let parent_pid = child.id();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut detected = false;
+        while std::time::Instant::now() < deadline {
+            let fg = foreground_child_pid(parent_pid);
+            if fg > 0 && fg != parent_pid as i32 {
+                detected = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        assert!(
+            detected,
+            "expected foreground_child_pid to detect ping.exe child of cmd.exe ({parent_pid})"
+        );
+
+        terminate_descendants(parent_pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(foreground_child_pid(parent_pid), parent_pid as i32);
+    }
+}

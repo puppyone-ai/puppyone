@@ -27,6 +27,7 @@ mod add;
 mod chat_apps;
 mod dialog;
 mod invite;
+mod slack_channels;
 pub(super) use add::{AddTarget, Pick, add_list, your_agents};
 pub(super) use chat_apps::{ChatInputs, chat_title};
 #[cfg(test)]
@@ -1664,6 +1665,7 @@ impl WindowCloud {
             return;
         }
         self.agents_choosing = false;
+        self.agents_project_override = None;
         self.close_dialog(DialogKey::Agents, cx);
         self.focus_window(window, cx);
         self.refresh(cx);
@@ -1672,10 +1674,16 @@ impl WindowCloud {
     /// else forgets them, and their dialog goes with them. An open dialog
     /// answers a request itself; the Header's card waits until it closes.
     pub(super) fn sync_cloud_agents(&mut self, cx: &mut Context<Self>) {
-        let project = self.hosted().filter(|_| {
-            !self.session().opening && !self.session().file_mode && self.cloud_enabled(cx)
-        });
-        let name = self.session().name.clone();
+        let (project, name) = if let Some((id, name)) = self.agents_project_override.clone() {
+            (self.cloud_enabled(cx).then_some(id), name)
+        } else {
+            (
+                self.hosted().filter(|_| {
+                    !self.session().opening && !self.session().file_mode && self.cloud_enabled(cx)
+                }),
+                self.session().name.clone(),
+            )
+        };
         let open = self.dialog_open(DialogKey::Agents, cx);
         let before = self.agents.read(cx).scope_key().map(str::to_owned);
         self.agents.update(cx, |a, cx| {
@@ -1718,8 +1726,9 @@ impl WindowCloud {
             });
         let listed = !agents.agents.is_empty() || !agents.requests.is_empty();
         let pending = agents.manageable && !agents.requests.is_empty();
+        let chats_loading = self.agents_project_override.is_some() && !chats.known;
         let gone = agents.project_name().is_none()
-            || (!listed && !chats_here && !agents.manageable && agents.known);
+            || (!listed && !chats_here && !chats_loading && !agents.manageable && agents.known);
         if let Some((scope, project_id, mapped)) = write_through {
             crate::features::cloud::global_home_details(cx).update(cx, |c, cx| {
                 c.record_cloud_agents(&scope, &project_id, mapped, cx);

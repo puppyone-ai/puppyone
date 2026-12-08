@@ -5,7 +5,8 @@ use super::super::theme::AgentTheme;
 use super::super::pickers::session_menu::COMPOSER_ACTION;
 use super::{ComposerEvent, ComposerInput, ComposerView};
 use crate::features::chat_session::{
-    PrimaryActionState, VisibilityToggle, composer_primary_button, composer_runtime_badge,
+    ChatSyncToggle, PrimaryActionState, VisibilityToggle, composer_primary_button,
+    composer_runtime_badge,
 };
 use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
 use crate::localization::{Arg, bidi_isolate, t, tf};
@@ -51,6 +52,15 @@ impl ComposerView {
             items.push(
                 VisibilityToggle::new(is_shared, move |shared, _, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(ComposerEvent::SetShared(shared)));
+                })
+                .into_any_element(),
+            );
+        }
+        if let Some(chat_sync) = view.chat_sync.clone() {
+            let weak = cx.weak_entity();
+            items.push(
+                ChatSyncToggle::new(chat_sync, move |synced, _, cx| {
+                    let _ = weak.update(cx, |_, cx| cx.emit(ComposerEvent::SetChatSync(synced)));
                 })
                 .into_any_element(),
             );

@@ -10,7 +10,7 @@
 //!     compute/model-connections layer regardless of whether it runs locally,
 //!     remotely, or in the cloud.
 //!   - [`ProviderBillingMode::BringOwn`]: Third-party CLI providers (Codex,
-//!     Claude Code, OpenCode, Pi, Cursor, Hermes, WorkBuddy), using the user's
+//!     Claude Code, GitHub Copilot, OpenCode, Pi, Cursor, Hermes, WorkBuddy), using the user's
 //!     own credentials/billing regardless of host.
 use serde::{Deserialize, Serialize};
 
@@ -74,16 +74,24 @@ pub const CANONICAL_PROVIDERS: &[CanonicalProvider] = &[
         display_name: "OpenCode",
         icon_key: "opencode",
         billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: Some("cloud-byo-opencode"),
-        aliases: &["opencode-native", "opencode", "cloud-byo-opencode"],
+        cloud_byo_id: None,
+        aliases: &["opencode-native", "opencode"],
     },
     CanonicalProvider {
         canonical_id: "pi",
         display_name: "Pi",
         icon_key: "pi",
         billing: ProviderBillingMode::BringOwn,
-        cloud_byo_id: Some("cloud-byo-pi"),
-        aliases: &["pi", "cloud-byo-pi"],
+        cloud_byo_id: None,
+        aliases: &["pi"],
+    },
+    CanonicalProvider {
+        canonical_id: "github-copilot",
+        display_name: "GitHub Copilot",
+        icon_key: "github-copilot",
+        billing: ProviderBillingMode::BringOwn,
+        cloud_byo_id: Some("cloud-byo-copilot"),
+        aliases: &["github-copilot", "copilot", "cloud-byo-copilot"],
     },
     CanonicalProvider {
         canonical_id: "cursor",
@@ -177,9 +185,10 @@ mod unit_tests {
             "cloud-byo-claude",
             "opencode-native",
             "opencode",
-            "cloud-byo-opencode",
             "pi",
-            "cloud-byo-pi",
+            "github-copilot",
+            "copilot",
+            "cloud-byo-copilot",
             "cursor",
             "hermes",
             "workbuddy-china",
