@@ -795,8 +795,10 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         v.controller().set_draft("Run build".into());
         v.submit(window, cx);
     });
+    // Wait for the display too: approving targets the turn it shows, and on
+    // a slow machine the display can lag behind the submit's answer.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !ctrl.snapshot().waiting_approval() {
+    while !ctrl.snapshot().waiting_approval() || shown_turns(&ctrl).is_empty() {
         assert!(Instant::now() < deadline, "timed out waiting for approval");
         vcx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));

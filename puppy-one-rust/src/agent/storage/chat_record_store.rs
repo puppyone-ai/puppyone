@@ -22,8 +22,10 @@ use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::clock;
 use crate::rusqlite::{self, Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
 enum Command {
@@ -81,9 +83,151 @@ enum Command {
     },
 }
 
-struct Inner {
-    commands: mpsc::UnboundedSender<Command>,
+/// What the worker is asked to do for one store.
+enum Job {
+    Open {
+        store: u64,
+        path: PathBuf,
+        migrations: Option<Vec<Migration>>,
+        health: Arc<Mutex<ChatRecordStoreHealth>>,
+        opened: std::sync::mpsc::Sender<()>,
+    },
+    /// Boxed: some commands carry a whole session row.
+    Run { store: u64, command: Box<Command> },
+    /// The store was dropped: close its connection.
+    Forget { store: u64 },
+}
+
+/// The one worker thread that serves every store in this process. The app
+/// opens one store per Agent host; a test process opens many, and a thread
+/// for each would add up. `None` when the thread could not start.
+fn worker() -> Option<mpsc::UnboundedSender<Job>> {
+    static WORKER: OnceLock<Option<mpsc::UnboundedSender<Job>>> = OnceLock::new();
+    WORKER
+        .get_or_init(|| {
+            let (jobs, mut rx) = mpsc::unbounded_channel::<Job>();
+            let spawned = std::thread::Builder::new()
+                .name("puppyone-chat-records".into())
+                .spawn(move || {
+                    let mut stores: HashMap<u64, WorkerState> = HashMap::new();
+                    while let Some(job) = rx.blocking_recv() {
+                        match job {
+                            Job::Open {
+                                store,
+                                path,
+                                migrations,
+                                health,
+                                opened,
+                            } => {
+                                let state = open_state(&path, migrations.as_deref(), health);
+                                stores.insert(store, state);
+                                let _ = opened.send(());
+                            }
+                            // A closed or forgotten store has no state: the
+                            // command's reply drops and the caller sees the
+                            // worker stopped.
+                            Job::Run { store, command } => {
+                                if let Some(state) = stores.get_mut(&store)
+                                    && !state.handle(*command)
+                                {
+                                    stores.remove(&store);
+                                }
+                            }
+                            Job::Forget { store } => {
+                                stores.remove(&store);
+                            }
+                        }
+                    }
+                });
+            match spawned {
+                Ok(_) => Some(jobs),
+                Err(error) => {
+                    po_platform::diagnosticln!(
+                        "puppyone chat records unavailable: Unable to start chat records worker thread: {error}"
+                    );
+                    None
+                }
+            }
+        })
+        .clone()
+}
+
+/// Opens (and migrates) one store's database on the worker thread.
+fn open_state(
+    path: &std::path::Path,
+    migrations: Option<&[Migration]>,
     health: Arc<Mutex<ChatRecordStoreHealth>>,
+) -> WorkerState {
+    let open_result = match migrations {
+        Some(migrations) => open_and_migrate_with(path, migrations),
+        None => open_and_migrate(path),
+    };
+    let (conn, writable) = match open_result {
+        Ok(OpenOutcome::ReadWrite {
+            conn,
+            migrated_from,
+            ..
+        }) => {
+            if let Some(from) = migrated_from {
+                po_platform::diagnosticln!(
+                    "puppyone chat records migrated {} from schema v{from}",
+                    path.display()
+                );
+            }
+            (Some(conn), true)
+        }
+        Ok(OpenOutcome::ReadOnlyNewerSchema {
+            conn,
+            db_version,
+            app_version,
+        }) => {
+            po_platform::diagnosticln!(
+                "puppyone chat records opened read-only ({}): database schema v{db_version} is newer than app schema v{app_version}",
+                path.display()
+            );
+            set_health(
+                &health,
+                ChatRecordStoreHealth::ReadOnlyNewerSchema {
+                    db_version,
+                    app_version,
+                },
+            );
+            (Some(conn), false)
+        }
+        Err(error) => {
+            po_platform::diagnosticln!(
+                "puppyone chat records unavailable ({}): {}",
+                path.display(),
+                error.message
+            );
+            set_health(
+                &health,
+                ChatRecordStoreHealth::Unavailable {
+                    reason: error.message,
+                },
+            );
+            (None, false)
+        }
+    };
+    WorkerState {
+        conn,
+        writable,
+        health,
+    }
+}
+
+struct Inner {
+    id: u64,
+    jobs: Option<mpsc::UnboundedSender<Job>>,
+    health: Arc<Mutex<ChatRecordStoreHealth>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(Job::Forget { store: self.id });
+        }
+    }
 }
 
 /// Sole reader/writer of `<user_data>/agent-runtime/chats.sqlite`.
@@ -105,94 +249,32 @@ impl ChatRecordStore {
     }
 
     fn open_inner(path: PathBuf, custom_migrations: Option<Vec<Migration>>) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
+        static NEXT_STORE: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_STORE.fetch_add(1, Ordering::Relaxed);
         let health = Arc::new(Mutex::new(ChatRecordStoreHealth::Ready));
-        let worker_health = health.clone();
-        let (init_tx, init_rx) = std::sync::mpsc::channel::<()>();
-
-        let spawned = std::thread::Builder::new()
-            .name("puppyone-chat-records".into())
-            .spawn(move || {
-                let open_result = match custom_migrations.as_deref() {
-                    Some(migrations) => open_and_migrate_with(&path, migrations),
-                    None => open_and_migrate(&path),
-                };
-                let (mut conn, writable) = match open_result {
-                    Ok(OpenOutcome::ReadWrite {
-                        conn,
-                        migrated_from,
-                        ..
-                    }) => {
-                        if let Some(from) = migrated_from {
-                            po_platform::diagnosticln!(
-                                "puppyone chat records migrated {} from schema v{from}",
-                                path.display()
-                            );
-                        }
-                        (Some(conn), true)
-                    }
-                    Ok(OpenOutcome::ReadOnlyNewerSchema {
-                        conn,
-                        db_version,
-                        app_version,
-                    }) => {
-                        po_platform::diagnosticln!(
-                            "puppyone chat records opened read-only ({}): database schema v{db_version} is newer than app schema v{app_version}",
-                            path.display()
-                        );
-                        set_health(
-                            &worker_health,
-                            ChatRecordStoreHealth::ReadOnlyNewerSchema {
-                                db_version,
-                                app_version,
-                            },
-                        );
-                        (Some(conn), false)
-                    }
-                    Err(error) => {
-                        po_platform::diagnosticln!(
-                            "puppyone chat records unavailable ({}): {}",
-                            path.display(),
-                            error.message
-                        );
-                        set_health(
-                            &worker_health,
-                            ChatRecordStoreHealth::Unavailable {
-                                reason: error.message,
-                            },
-                        );
-                        (None, false)
-                    }
-                };
-                let _ = init_tx.send(());
-
-                let mut state = WorkerState {
-                    conn: conn.take(),
-                    writable,
-                    health: worker_health,
-                };
-                while let Some(command) = rx.blocking_recv() {
-                    if !state.handle(command) {
-                        break;
-                    }
+        let jobs = worker();
+        match &jobs {
+            Some(jobs) => {
+                let (opened, wait) = std::sync::mpsc::channel::<()>();
+                let sent = jobs.send(Job::Open {
+                    store: id,
+                    path,
+                    migrations: custom_migrations,
+                    health: health.clone(),
+                    opened,
+                });
+                if sent.is_ok() {
+                    let _ = wait.recv();
                 }
-            });
-
-        match spawned {
-            Ok(_) => {
-                let _ = init_rx.recv();
             }
-            Err(error) => {
-                let reason = format!("Unable to start chat records worker thread: {error}");
-                po_platform::diagnosticln!("puppyone chat records unavailable: {reason}");
-                set_health(&health, ChatRecordStoreHealth::Unavailable { reason });
-            }
+            None => set_health(
+                &health,
+                ChatRecordStoreHealth::Unavailable {
+                    reason: "Unable to start chat records worker thread.".into(),
+                },
+            ),
         }
-
-        Self(Arc::new(Inner {
-            commands: tx,
-            health,
-        }))
+        Self(Arc::new(Inner { id, jobs, health }))
     }
 
     /// Returns the store's current health status.
@@ -209,7 +291,14 @@ impl ChatRecordStore {
         build: impl FnOnce(oneshot::Sender<AgentResult<T>>) -> Command,
     ) -> Pending<T> {
         let (reply, rx) = oneshot::channel();
-        if self.0.commands.send(build(reply)).is_err() {
+        let sent = self.0.jobs.as_ref().is_some_and(|jobs| {
+            jobs.send(Job::Run {
+                store: self.0.id,
+                command: Box::new(build(reply)),
+            })
+            .is_ok()
+        });
+        if !sent {
             return Box::pin(async {
                 Err(AgentError::new("Chat records store worker is closed."))
             });
@@ -316,7 +405,14 @@ impl ChatRecords for ChatRecordStore {
 
     fn close(&self) -> Pending<()> {
         let (reply, rx) = oneshot::channel();
-        if self.0.commands.send(Command::Close { reply }).is_err() {
+        let sent = self.0.jobs.as_ref().is_some_and(|jobs| {
+            jobs.send(Job::Run {
+                store: self.0.id,
+                command: Box::new(Command::Close { reply }),
+            })
+            .is_ok()
+        });
+        if !sent {
             return Box::pin(async { Ok(()) });
         }
         Box::pin(async move {
@@ -1129,6 +1225,31 @@ mod integration_tests {
             assert_eq!(loaded.events[1].sequence, 2);
 
             store.close().await.unwrap();
+        });
+    }
+
+    /// Every store in a process shares one worker thread: each keeps its
+    /// own database, and closing or dropping one leaves the others working.
+    #[test]
+    fn stores_share_one_worker_and_each_keeps_its_own_database() {
+        run_local(async {
+            let dir = tempfile::tempdir().unwrap();
+            let a = ChatRecordStore::open(dir.path().join("a/chats.sqlite"));
+            let b = ChatRecordStore::open(dir.path().join("b/chats.sqlite"));
+            let c = ChatRecordStore::open(dir.path().join("c/chats.sqlite"));
+            a.create_session(sample_session("in-a")).await.unwrap();
+            b.create_session(sample_session("in-b")).await.unwrap();
+            c.create_session(sample_session("in-c")).await.unwrap();
+            assert!(a.get_session("in-b".into(), None).await.unwrap().is_none());
+
+            a.close().await.unwrap();
+            assert!(a.get_session("in-a".into(), None).await.is_err());
+            drop(c);
+            assert!(b.get_session("in-b".into(), None).await.unwrap().is_some());
+
+            // A dropped store's file opens again with its rows.
+            let c = ChatRecordStore::open(dir.path().join("c/chats.sqlite"));
+            assert!(c.get_session("in-c".into(), None).await.unwrap().is_some());
         });
     }
 
