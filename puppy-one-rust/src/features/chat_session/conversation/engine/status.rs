@@ -8,7 +8,7 @@ use super::super::{
 use crate::agent::contract::session_port::SessionCommand;
 use crate::agent::contract::dto::TurnRecovery;
 use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness};
-use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage};
+use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;

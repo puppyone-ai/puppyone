@@ -4,18 +4,18 @@ use super::session_feed::wait_for;
 use super::support::{Deferred, Deferreds};
 use crate::agent::agent_error::AgentError;
 use crate::agent::application::tests::harness::run;
-use crate::features::desktop_agent::application::agent_client_port::{
+use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, AgentFile, AgentFileSource,
 };
-use crate::features::desktop_agent::application::agent_controller_state::AgentControllerState;
-use crate::features::desktop_agent::application::agent_error::agent_operation_error;
-use crate::features::desktop_agent::application::agent_reference_draft_manager::{
+use crate::features::session_ports::local::engine::agent_controller_state::AgentControllerState;
+use crate::features::session_ports::local::engine::agent_error::agent_operation_error;
+use crate::features::session_ports::local::engine::agent_reference_draft_manager::{
     AgentReferenceDraftManager, AgentReferenceDraftManagerOptions,
 };
-use crate::features::desktop_agent::application::agent_reference_preview_store::AgentReferenceVisualPreview;
-use crate::features::desktop_agent::application::agent_session_controller::AgentControllerStore;
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
-use crate::features::desktop_agent::fixtures::{json_of, typed};
+use crate::features::session_ports::local::engine::agent_reference_preview_store::AgentReferenceVisualPreview;
+use crate::features::session_ports::local::engine::agent_session_controller::AgentControllerStore;
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::fixtures::{json_of, typed};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;

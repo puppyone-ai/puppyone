@@ -5,7 +5,8 @@
 //! The chat's single session client (`features/chat_session/session`) only
 //! talks to that interface; each module here implements it for one kind of
 //! machine and owns nothing but the way there and back:
-//! - [`local`]: this computer's in-process `po-agent` host;
+//! - [`local`]: this computer's in-process `po-agent` engine (the window's
+//!   client of the Agent host, moved here from `desktop_agent`);
 //! - [`remote_host`]: another computer over SSH;
 //! - [`cloud_hosted`]: PuppyOne Cloud's hosted Agent (`cloud-pi`);
 //! - [`cloud_byo`]: a personal cloud computer running the user's own CLI Agent;
@@ -40,7 +41,25 @@ pub use cloud_hosted::{
 };
 #[cfg(test)]
 pub(crate) use cloud_hosted::{CloudAgentState, error_diagnostic_lines, error_label_key};
-pub use local::LocalHostSessionPort;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use local::{
+    AGENT_HISTORY_CATALOG_TIMEOUT_MS, AGENT_HISTORY_RUNTIME_TIMEOUT_MS, Deferred, FakeClient,
+    JsonEdit, TokioUiRuntime, edit_projection, install_for_test, test_host, typed,
+};
+#[allow(unused_imports)]
+pub use local::{
+    AgentClient, AgentClientPort, AgentControllerRegistry, AgentFile, AgentFileSource,
+    AgentHostClient, AgentReferenceVisualPreview, AgentSessionController, Cleanup,
+    ConversationHistoryController, LocalHostSessionPort, UiRuntime, WindowUiRuntime, agent_host,
+    create_agent_file_visual_preview, create_project_agent_client_provider, object_url_bytes,
+    resolve_agent_workspace_provider_path,
+};
+#[cfg(feature = "dev-capture")]
+pub use local::{DisplayDraft, JsonAgent, JsonAnswer, JsonPort};
+#[cfg(any(test, feature = "dev-capture"))]
+#[allow(unused_imports)]
+pub use local::{StatePatch, create_agent_error};
 #[allow(unused_imports)]
 pub use memory::{
     MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,

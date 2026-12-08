@@ -1,5 +1,5 @@
 //! `ui/agentErrorPresentation.ts`.
-use crate::features::desktop_agent::ErrorDescriptor;
+use crate::agent::contract::session_port::ErrorDescriptor;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 
 /// `AgentErrorPresentation`.

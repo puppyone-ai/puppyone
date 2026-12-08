@@ -5,9 +5,9 @@ use super::project_agent_client::create_project_agent_client_provider;
 use crate::agent::application::agent_requests::AgentRequests;
 use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
-use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::application::ui_runtime::UiRuntime;
+use crate::features::session_ports::local::engine::agent_client_port::AgentClientPort;
+use crate::features::session_ports::local::engine::agent_session_controller::AgentSessionController;
+use crate::features::session_ports::local::engine::ui_runtime::UiRuntime;
 use std::rc::Rc;
 
 /// A host whose fake provider answers every prompt and finishes its turn,

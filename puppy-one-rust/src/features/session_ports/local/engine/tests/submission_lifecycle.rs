@@ -7,19 +7,19 @@ use crate::agent::domain::agent_control_view::project_agent_control_view;
 use crate::agent::domain::agent_session_control::{
     create_agent_session_control, reduce_agent_session_control,
 };
-use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-use crate::features::desktop_agent::application::agent_controller_state::{
+use crate::features::session_ports::local::engine::agent_client_port::AgentClientPort;
+use crate::features::session_ports::local::engine::agent_controller_state::{
     AgentControllerState, StatePatch,
 };
-use crate::features::desktop_agent::application::agent_reference_draft_manager::{
+use crate::features::session_ports::local::engine::agent_reference_draft_manager::{
     AgentReferenceDraftManager, AgentReferenceDraftManagerOptions,
 };
-use crate::features::desktop_agent::application::agent_session_controller::AgentControllerStore;
-use crate::features::desktop_agent::application::agent_turn_submission_coordinator::{
+use crate::features::session_ports::local::engine::agent_session_controller::AgentControllerStore;
+use crate::features::session_ports::local::engine::agent_turn_submission_coordinator::{
     AgentTurnSubmissionCoordinator, AgentTurnSubmissionCoordinatorOptions,
 };
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
-use crate::features::desktop_agent::fixtures::{projection_json, projection_of, typed};
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::fixtures::{projection_json, projection_of, typed};
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, Shared};
 use serde_json::{Value, json};

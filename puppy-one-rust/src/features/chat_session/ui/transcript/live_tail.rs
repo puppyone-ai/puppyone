@@ -8,7 +8,7 @@ use super::view::{
     on_transcript_click,
 };
 use crate::agent::contract::dto::{AgentProjection, ConnectionStatus, Part, Turn};
-use crate::features::desktop_agent::AgentSubmissionStage;
+use crate::agent::contract::session_port::AgentSubmissionStage;
 use crate::features::chat_session::domain::activity_presentation::{
     format_agent_duration, output_for_activity,
 };

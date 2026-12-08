@@ -5,7 +5,7 @@
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Approval, Question};
-use crate::features::desktop_agent::AgentControllerState;
+use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use std::collections::HashMap;
 

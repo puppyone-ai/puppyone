@@ -2,9 +2,9 @@
 use crate::agent::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::dto::{SessionFailure, SessionFrame};
 use crate::agent::contract::protocol::{AgentOperation, AgentRequest};
-use crate::features::desktop_agent::application::agent_client_port::{AgentClientPort, Cleanup};
-use crate::features::desktop_agent::application::ui_runtime::{UiRuntime, microtask};
-use crate::features::desktop_agent::fixtures::{JsonAnswer as ClientFuture, read_answer};
+use crate::features::session_ports::local::engine::agent_client_port::{AgentClientPort, Cleanup};
+use crate::features::session_ports::local::engine::ui_runtime::{UiRuntime, microtask};
+use crate::features::session_ports::local::fixtures::{JsonAnswer as ClientFuture, read_answer};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -192,7 +192,7 @@ impl AgentClientPort for FakeClient {
     fn request(
         &self,
         request: AgentRequest,
-    ) -> crate::features::desktop_agent::application::agent_client_port::ClientFuture {
+    ) -> crate::features::session_ports::local::engine::agent_client_port::ClientFuture {
         let operation = request.operation();
         let call = self.call(operation.method(), request.transport());
         Box::pin(async move { read_answer(operation, &call.await?) })

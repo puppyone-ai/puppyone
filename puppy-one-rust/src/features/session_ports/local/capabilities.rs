@@ -49,7 +49,7 @@ pub fn derive_local_machine_capabilities(state: &AgentControllerState) -> Machin
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::agent::contract::dto::{
         Capabilities, Mode, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,

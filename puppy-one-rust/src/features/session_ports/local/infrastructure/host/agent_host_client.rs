@@ -6,11 +6,11 @@ use crate::agent::contract::dto::SessionFrame;
 use crate::agent::contract::protocol::StageFile;
 use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
 use crate::agent::host::agent_host::AgentHostHandle;
-use crate::features::desktop_agent::application::agent_client_port::{
+use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, Cleanup, ClientFuture,
 };
-use crate::features::desktop_agent::application::agent_error::agent_operation_error;
-use crate::features::desktop_agent::application::ui_runtime::UiRuntime;
+use crate::features::session_ports::local::engine::agent_error::agent_operation_error;
+use crate::features::session_ports::local::engine::ui_runtime::UiRuntime;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

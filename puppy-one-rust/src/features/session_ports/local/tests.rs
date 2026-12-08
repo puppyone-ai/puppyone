@@ -6,7 +6,7 @@ use crate::agent::contract::session_port::conformance::{Fixture, check_port};
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentSessionPort, ReplicaStatus, SessionCommand, SessionCommandOutcome,
 };
-use crate::features::desktop_agent::{TokioUiRuntime, UiRuntime, test_host};
+use super::{TokioUiRuntime, UiRuntime, test_host};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};

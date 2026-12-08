@@ -9,8 +9,8 @@ use crate::agent::contract::dto::{
     Approval, Capability, DraftReference, Model, PromptMention, Question,
     ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness, SlashCommand,
 };
-use crate::features::desktop_agent::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus};
-use crate::features::desktop_agent::ErrorDescriptor;
+use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus};
+use crate::agent::contract::session_port::ErrorDescriptor;
 use crate::features::chat_session::domain::backend_routing::{
     list_agent_runtimes, list_visible_agent_runtimes,
 };

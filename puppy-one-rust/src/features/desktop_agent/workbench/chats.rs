@@ -10,21 +10,14 @@ use crate::features::chat_session::{
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
     UnifiedChatItem, parse_agent_chat_history_target,
 };
-use crate::features::desktop_agent::application::agent_client_port::{
-    AgentClient as _, AgentClientPort,
-};
-use crate::features::desktop_agent::application::agent_controller_registry::AgentControllerRegistry;
-use crate::features::desktop_agent::application::agent_controller_state::AgentControllerPhase;
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
-use crate::features::desktop_agent::application::ui_runtime::UiRuntime;
-use crate::features::desktop_agent::infrastructure::host::{
-    agent_host_client::AgentHostClient, agent_host_global::agent_host,
-    project_agent_client::create_project_agent_client_provider, window_runtime::WindowUiRuntime,
-};
+use crate::agent::contract::session_port::AgentControllerPhase;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
+use crate::features::session_ports::{
+    AgentClient as _, AgentClientPort, AgentControllerRegistry, AgentHostClient,
+    AgentSessionController, ConversationHistoryController, LocalHostSessionPort, UiRuntime,
+    WindowUiRuntime, agent_host, create_project_agent_client_provider,
+};
 use crate::features::settings::AgentRoutingPreferences;
-use crate::features::session_ports::LocalHostSessionPort;
 use crate::features::settings::PreferencesStore;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
@@ -655,9 +648,7 @@ impl AgentChats {
     /// Dev captures: every chat of `root` is prepared, or failed.
     #[cfg(feature = "dev-capture")]
     pub fn capture_settled(&self, root: &Path, cx: &App) -> bool {
-        use crate::features::desktop_agent::application::agent_controller_state::{
-            AgentControllerPhase, AgentSessionPreparation,
-        };
+        use crate::agent::contract::session_port::{AgentControllerPhase, AgentSessionPreparation};
         self.live_panels(Some(root)).iter().all(|panel| {
             let Some(state) = panel.read(cx).engine_state() else {
                 return true;
@@ -721,8 +712,8 @@ mod integration_tests {
     use crate::agent::host::agent_host::{
         AgentHostHandle, AgentHostServices, window_root_authorizer,
     };
-    use crate::features::desktop_agent::application::agent_controller_state::AgentSessionPreparation;
-    use crate::features::desktop_agent::infrastructure::host::agent_host_global::install_for_test;
+    use crate::agent::contract::session_port::AgentSessionPreparation;
+    use crate::features::session_ports::install_for_test;
     use gpui::{AppContext as _, TestAppContext, VisualTestContext};
     use std::rc::Rc;
 

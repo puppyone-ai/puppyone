@@ -11,13 +11,10 @@ use crate::features::chat_session::domain::view_model::{
     AgentChatViewModel, AgentChatViewOptions, derive_agent_chat_runtime,
     derive_agent_chat_view_model,
 };
-use crate::features::desktop_agent::{
-    AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause,
-    AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation,
-    AgentSubmissionStage, ReplicaStatus,
-};
-use crate::features::desktop_agent::{ErrorDescriptor, create_agent_error};
-use crate::features::desktop_agent::{JsonEdit, edit_projection, typed};
+use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus};
+use crate::agent::contract::session_port::ErrorDescriptor;
+use crate::features::session_ports::create_agent_error;
+use crate::features::session_ports::{JsonEdit, edit_projection, typed};
 use crate::localization::t;
 use serde_json::{Value, json};
 

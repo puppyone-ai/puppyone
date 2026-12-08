@@ -5,12 +5,12 @@ use super::project_agent_client::create_project_agent_client_provider;
 use crate::agent::application::agent_requests::AgentRequests;
 use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness, run};
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
-use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-use crate::features::desktop_agent::application::agent_controller_state::{
+use crate::features::session_ports::local::engine::agent_client_port::AgentClientPort;
+use crate::features::session_ports::local::engine::agent_controller_state::{
     AgentSessionPreparation, ReplicaStatus,
 };
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::engine::agent_session_controller::AgentSessionController;
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
 use std::rc::Rc;
 
 fn start_host() -> AgentHostHandle {

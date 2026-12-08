@@ -3,10 +3,11 @@
 //! [`controller`] (durable receipts, sequence-resumed event reads, Stop and
 //! approvals against the exact run) and the [`port`] that exposes them.
 mod controller;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 mod port;
 mod projection;
-#[cfg(test)]
-mod tests;
 mod transcript_cache;
 
 #[cfg(test)]

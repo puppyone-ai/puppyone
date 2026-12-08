@@ -3,7 +3,7 @@ use crate::agent::contract::dto::SessionMetadata;
 use crate::features::chat_session::{
     ConversationHistorySource, HistoryBrowser, HistoryBrowserEvent,
 };
-use crate::features::desktop_agent::fixtures::typed;
+use crate::features::session_ports::typed;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -73,11 +73,11 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 
 fn controller_source(
     cx: &mut TestAppContext,
-    client: &Rc<crate::features::desktop_agent::application::tests::fake_client::FakeClient>,
-) -> crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController{
-    use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-    use crate::features::desktop_agent::application::conversation_history_controller::ConversationHistoryController;
-    use crate::features::desktop_agent::infrastructure::host::window_runtime::WindowUiRuntime;
+    client: &Rc<crate::features::session_ports::FakeClient>,
+) -> crate::features::session_ports::ConversationHistoryController{
+    use crate::features::session_ports::AgentClientPort;
+    use crate::features::session_ports::ConversationHistoryController;
+    use crate::features::session_ports::WindowUiRuntime;
     let port: Rc<dyn AgentClientPort> = client.clone();
     cx.update(|cx| {
         let runtime = WindowUiRuntime::create(cx);
@@ -91,8 +91,8 @@ fn controller_source(
 }
 
 fn history_client()
--> Rc<crate::features::desktop_agent::application::tests::fake_client::FakeClient> {
-    use crate::features::desktop_agent::application::tests::fake_client::FakeClient;
+-> Rc<crate::features::session_ports::FakeClient> {
+    use crate::features::session_ports::FakeClient;
     let client = FakeClient::new();
     client.resolve(
         "discoverAgentRuntimes",
@@ -106,7 +106,7 @@ fn history_client()
 fn stalled_runtime_inspection_and_catalog_requests_end_loading_at_their_deadlines(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::desktop_agent::application::conversation_history_controller::{
+    use crate::features::session_ports::{
         AGENT_HISTORY_CATALOG_TIMEOUT_MS, AGENT_HISTORY_RUNTIME_TIMEOUT_MS,
     };
     for (method, deadline) in [
@@ -174,7 +174,7 @@ fn stalled_runtime_inspection_and_catalog_requests_end_loading_at_their_deadline
 fn initial_native_scan_keeps_the_browser_loading_until_the_recovered_row_is_published(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::desktop_agent::application::tests::support::Deferred;
+    use crate::features::session_ports::Deferred;
     let client = history_client();
     client.resolve("discoverAgentRuntimes", json!({"runtimes": [{
         "descriptor": {"id": "codex", "displayName": "Codex", "ownership": {"session": "runtime"}},

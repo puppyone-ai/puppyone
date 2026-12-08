@@ -16,7 +16,7 @@ use super::live_tail::live_tail;
 use super::scroll_state::ScrollBridge;
 use super::transcript_rows::PendingTranscriptSubmission;
 use crate::agent::contract::dto::{AgentProjection, Part};
-use crate::features::desktop_agent::{AgentControllerState, AgentSubmissionStage};
+use crate::agent::contract::session_port::{AgentControllerState, AgentSubmissionStage};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::rich_text::DocumentSelection;
 use gpui::{prelude::*, *};

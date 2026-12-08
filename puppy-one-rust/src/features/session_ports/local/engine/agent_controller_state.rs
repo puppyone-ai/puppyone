@@ -13,7 +13,7 @@ use crate::agent::contract::dto::{
 pub use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentControllerState, AgentDisplayRecovery, AgentDisplayRecoveryCause,
     AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, AgentSessionPreparation,
-    AgentSubmissionStage, ReplicaStatus, StateName, StopRequest, StopRequestStatus,
+    ReplicaStatus, StateName, StopRequest, StopRequestStatus,
 };
 use std::sync::Arc;
 

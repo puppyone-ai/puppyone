@@ -1,9 +1,10 @@
 //! A personal cloud computer running the user's own CLI Agent (Codex, Claude
 //! Code, OpenCode, Pi) behind [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort).
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 mod port;
 mod store;
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 pub(crate) use port::apply_byo_stream_update;

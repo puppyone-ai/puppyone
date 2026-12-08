@@ -215,7 +215,7 @@ fn label(tail: &super::live_tail::LiveTail) -> Option<String> {
 #[test]
 fn the_live_tail_says_preparing_then_thinking_and_yields_to_streaming_text() {
     use super::live_tail::{RunStatus, agent_run_status_code, agent_submission_status_label};
-    use crate::features::desktop_agent::AgentSubmissionStage;
+    use crate::agent::contract::session_port::AgentSubmissionStage;
     crate::localization::set_current("en");
     let idle = projected(vec![]);
     assert_eq!(agent_run_status_code(&idle, true), None);

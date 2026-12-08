@@ -17,5 +17,5 @@ pub mod agent_turn_submission_coordinator;
 pub mod conversation_history_controller;
 pub mod session_ui_state_store;
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;
 pub mod ui_runtime;

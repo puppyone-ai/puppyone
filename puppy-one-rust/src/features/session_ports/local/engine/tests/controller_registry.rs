@@ -2,11 +2,11 @@
 use super::session_feed::settle;
 use crate::agent::agent_error::AgentResult;
 use crate::agent::application::tests::harness::run;
-use crate::features::desktop_agent::application::agent_controller_registry::{
+use crate::features::session_ports::local::engine::agent_controller_registry::{
     AgentControllerRegistry, RegisteredController,
 };
-use crate::features::desktop_agent::application::agent_session_lifecycle::CloseOutcome;
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::engine::agent_session_lifecycle::CloseOutcome;
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, Shared};
 use std::cell::{Cell, RefCell};

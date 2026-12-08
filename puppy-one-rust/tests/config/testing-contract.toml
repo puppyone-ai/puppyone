@@ -35,6 +35,7 @@ canonical = [
 "src/features/local_agents/" = "agent"
 "src/features/agent_presence" = "agent"
 "src/features/chat_session/" = "chat"
+"src/features/session_ports/" = "chat"
 "src/cloud/" = "cloud"
 "src/workspace/cloud/" = "cloud"
 "src/features/cloud/" = "cloud"

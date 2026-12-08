@@ -6,19 +6,19 @@ use crate::agent::application::tests::harness::{
     Harness, HarnessOptions, create_service_harness, run, run_paused,
 };
 use crate::agent::runtime::sender::Sender;
-use crate::features::desktop_agent::application::agent_client_port::AgentClientPort;
-use crate::features::desktop_agent::application::agent_controller_state::{
+use crate::features::session_ports::local::engine::agent_client_port::AgentClientPort;
+use crate::features::session_ports::local::engine::agent_controller_state::{
     AgentControllerPhase, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy,
     AgentDisplayRecoveryStage as Stage, ReplicaStatus,
 };
-use crate::features::desktop_agent::application::agent_error::agent_operation_error;
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::application::agent_session_replica::{
+use crate::features::session_ports::local::engine::agent_error::agent_operation_error;
+use crate::features::session_ports::local::engine::agent_session_controller::AgentSessionController;
+use crate::features::session_ports::local::engine::agent_session_replica::{
     ATTACH_TIMEOUT_MS, CONTROL_REQUEST_TIMEOUT_MS, RECOVERY_DEGRADED_DELAY_MS,
     RECOVERY_RECONNECTING_DELAY_MS, RECOVERY_RETRY_BASE_MS, RECOVERY_STABILITY_WINDOW_MS,
     WATERMARK_IDLE_MS,
 };
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -191,7 +191,7 @@ impl FeedHarness {
 
     pub fn projection(&self) -> Value {
         self.controller.store().read(|state| {
-            crate::features::desktop_agent::fixtures::projection_json(&state.projection)
+            crate::features::session_ports::local::fixtures::projection_json(&state.projection)
         })
     }
 
@@ -304,7 +304,7 @@ fn termination_of_a_healthy_display_is_not_a_recovery_incident() {
             .send(json!({ "kind": "released" }))
             .expect("release");
         let closed = closing.await;
-        let crate::features::desktop_agent::application::agent_session_lifecycle::CloseOutcome::Terminated(receipt) = closed else {
+        let crate::features::session_ports::local::engine::agent_session_lifecycle::CloseOutcome::Terminated(receipt) = closed else {
             panic!("a termination receipt: {closed:?}");
         };
         assert_eq!(receipt.rest.text("kind"), Some("released"));
@@ -411,7 +411,7 @@ fn ends_a_missing_runtime_instance_instead_of_retrying_it_as_a_history_gap() {
         h.initialize().await;
         h.bridge.reject(
             "readAgentSessionWatermark",
-            agent_operation_error(crate::features::desktop_agent::fixtures::typed(json!({
+            agent_operation_error(crate::features::session_ports::local::fixtures::typed(json!({
                 "schemaVersion": 1, "code": "SESSION_NOT_FOUND", "message": "The runtime instance has ended.",
                 "retryable": false, "actions": [],
             }))),
@@ -968,7 +968,7 @@ async fn hold_recovery(
     method: &'static str,
 ) -> (
     tokio::sync::oneshot::Sender<()>,
-    crate::features::desktop_agent::application::ui_runtime::Task<()>,
+    crate::features::session_ports::local::engine::ui_runtime::Task<()>,
 ) {
     let invoke = h.bridge.implementation(method);
     let (finish, late) = tokio::sync::oneshot::channel::<()>();

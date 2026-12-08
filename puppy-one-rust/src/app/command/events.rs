@@ -2729,7 +2729,7 @@ fn resolve_cloud_agent_file_relative(
 /// subdirectories (e.g. `puppy-one-rust/src/...`), and finally a bounded BFS
 /// suffix match for short filenames mentioned in chat (`table.rs`, `agent_theme.rs`).
 fn resolve_local_agent_file_relative(root: &std::path::Path, candidate: &str) -> Option<PathBuf> {
-    use crate::features::desktop_agent::resolve_agent_workspace_provider_path as resolve;
+    use crate::features::session_ports::resolve_agent_workspace_provider_path as resolve;
     let rel = resolve(&root.to_string_lossy(), candidate)?;
     let rel_path = PathBuf::from(&rel);
     let direct = root.join(&rel_path);

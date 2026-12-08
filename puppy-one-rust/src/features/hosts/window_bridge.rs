@@ -301,7 +301,7 @@ pub fn start_window_agent_bridge(cx: &mut App) {
         return;
     }
     let scope = shared_agent_scope(cx);
-    let handle = match crate::features::desktop_agent::agent_host(cx) {
+    let handle = match crate::features::session_ports::agent_host(cx) {
         Ok(handle) => handle,
         Err(error) => {
             po_platform::diagnosticln!("Unable to start Window Agent bridge: {error}");

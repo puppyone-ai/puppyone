@@ -3,7 +3,6 @@
 use super::super::theme::AgentTheme;
 use super::{ComposerEvent, ComposerView};
 use crate::agent::contract::dto::{DraftReference, ReferenceStatus};
-use crate::features::desktop_agent::object_url_bytes;
 use crate::localization::{Arg, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
@@ -96,6 +95,8 @@ impl ComposerView {
             let name = reference.display_name.clone();
             let preview = self.data.previews.get(&id).cloned();
             let image: Option<ImageSource> = preview.and_then(|url| {
+                // An image the machine handed over inline (`data:`), or a
+                // file on this computer.
                 if let Some(rest) = url.strip_prefix("data:")
                     && let Some((mime_part, b64)) = rest.split_once(";base64,")
                 {
@@ -103,7 +104,19 @@ impl ComposerView {
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(b64.trim().as_bytes())
                         .ok()?;
-                    let format = match mime_part.trim().to_ascii_lowercase().as_str() {
+                    let mime = mime_part.trim().to_ascii_lowercase();
+                    if mime == "image/svg+xml" {
+                        let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
+                        let buf = image::RgbaImage::from_raw(
+                            raster.pixel_width,
+                            raster.pixel_height,
+                            raster.bgra,
+                        )?;
+                        return Some(ImageSource::Render(std::sync::Arc::new(
+                            RenderImage::new(vec![image::Frame::new(buf)]),
+                        )));
+                    }
+                    let format = match mime.as_str() {
                         "image/jpeg" => ImageFormat::Jpeg,
                         "image/gif" => ImageFormat::Gif,
                         "image/webp" => ImageFormat::Webp,
@@ -113,54 +126,25 @@ impl ComposerView {
                         format, bytes,
                     ))));
                 }
-                match object_url_bytes(&url) {
-                    Some(bytes) => {
-                        let is_svg = reference.mime.as_deref() == Some("image/svg+xml")
-                            || name.to_ascii_lowercase().ends_with(".svg");
-                        if is_svg {
-                            let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-                            let buf = image::RgbaImage::from_raw(
-                                raster.pixel_width,
-                                raster.pixel_height,
-                                raster.bgra,
-                            )?;
-                            return Some(ImageSource::Render(std::sync::Arc::new(
-                                RenderImage::new(vec![image::Frame::new(buf)]),
-                            )));
-                        }
-                        let format = match reference.mime.as_deref().unwrap_or_default() {
-                            "image/jpeg" => ImageFormat::Jpeg,
-                            "image/gif" => ImageFormat::Gif,
-                            "image/webp" => ImageFormat::Webp,
-                            _ => ImageFormat::Png,
-                        };
-                        Some(ImageSource::from(std::sync::Arc::new(Image::from_bytes(
-                            format,
-                            (*bytes).clone(),
-                        ))))
-                    }
-                    None => {
-                        let path = PathBuf::from(url);
-                        let is_svg = reference.mime.as_deref() == Some("image/svg+xml")
-                            || path
-                                .extension()
-                                .and_then(|ext| ext.to_str())
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-                        if is_svg {
-                            let bytes = std::fs::read(&path).ok()?;
-                            let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-                            let buf = image::RgbaImage::from_raw(
-                                raster.pixel_width,
-                                raster.pixel_height,
-                                raster.bgra,
-                            )?;
-                            Some(ImageSource::Render(std::sync::Arc::new(RenderImage::new(
-                                vec![image::Frame::new(buf)],
-                            ))))
-                        } else {
-                            Some(ImageSource::from(path))
-                        }
-                    }
+                let path = PathBuf::from(url);
+                let is_svg = reference.mime.as_deref() == Some("image/svg+xml")
+                    || path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
+                if is_svg {
+                    let bytes = std::fs::read(&path).ok()?;
+                    let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
+                    let buf = image::RgbaImage::from_raw(
+                        raster.pixel_width,
+                        raster.pixel_height,
+                        raster.bgra,
+                    )?;
+                    Some(ImageSource::Render(std::sync::Arc::new(RenderImage::new(
+                        vec![image::Frame::new(buf)],
+                    ))))
+                } else {
+                    Some(ImageSource::from(path))
                 }
             });
             let group = SharedString::from(format!("panel-visual-attachment-{id}"));

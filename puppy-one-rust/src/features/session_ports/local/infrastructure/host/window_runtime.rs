@@ -1,6 +1,6 @@
 //! The window executor as the Renderer controllers' [`UiRuntime`]: tasks run
 //! on GPUI's foreground executor and timers on its scheduler.
-use crate::features::desktop_agent::application::ui_runtime::UiRuntime;
+use crate::features::session_ports::local::engine::ui_runtime::UiRuntime;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, BackgroundExecutor, ForegroundExecutor};
 use std::rc::Rc;

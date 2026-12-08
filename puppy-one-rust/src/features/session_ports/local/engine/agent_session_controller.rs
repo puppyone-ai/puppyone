@@ -42,11 +42,11 @@ use crate::agent::contract::protocol::{
 use crate::features::chat_session::QuestionResolution;
 #[cfg(test)]
 use crate::features::chat_session::AgentViewportGeometry;
-use crate::features::desktop_agent::domain::agent_provider_routing::{
+use crate::features::session_ports::local::domain::agent_provider_routing::{
     agent_provider_id_for_model, agent_provider_id_for_selection, choose_agent_model,
     choose_agent_provider,
 };
-use crate::features::desktop_agent::domain::agent_session_open_error::agent_session_open_error;
+use crate::features::session_ports::local::domain::agent_session_open_error::agent_session_open_error;
 use crate::features::session_transport::{ManagedOperationScope, wait_for_scoped_operation};
 use futures_util::FutureExt;
 use futures_util::future::LocalBoxFuture;

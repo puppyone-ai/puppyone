@@ -158,8 +158,8 @@ for path in (root / 'src/agent').rglob('*.rs'):
     if re.search(r'\b(?:gpui|wry)\s*::|crate::features', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: Agent host depends on presentation')
 for folder in [
-    'src/features/desktop_agent/domain',
-    'src/features/desktop_agent/application',
+    'src/features/session_ports/local/domain',
+    'src/features/session_ports/local/engine',
     'src/features/chat_session/domain',
 ]:
     for path in (root / folder).rglob('*.rs'):
@@ -177,7 +177,8 @@ for path in (root / 'src/features/chat_session/ui').rglob('*.rs'):
 # The Agent window works on the contract's types (`agent::contract::dto`,
 # `agent::contract::protocol`); JSON stays in the contract, and in the Cloud
 # Agent's API client.
-for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+window_agent = ['src/features/desktop_agent', 'src/features/chat_session', 'src/features/session_ports/local']
+for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):
             continue
@@ -211,7 +212,7 @@ for path in (root / 'src/agent').rglob('*.rs'):
         continue
     if provider_name.search(code(path)):
         errors.append(f'{path.relative_to(root)}: names a concrete runtime outside a runtime implementation, composition root or migration edge')
-for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):
             continue
@@ -222,12 +223,22 @@ for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
 # and NEVER reaches into `desktop_agent`; neither `chat_session` nor
 # `desktop_agent` imports `features::cloud` (outside tests).
 hosted_agent = re.compile(r'features\s*::\s*cloud\b|workspace\s*::\s*cloud\s*::\s*agent\b')
-for folder in ['src/features/desktop_agent', 'src/features/chat_session']:
+for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):
             continue
         if hosted_agent.search(code(path)):
             errors.append(f'{path.relative_to(root)}: shared chat/local-host code imports features::cloud; depend on AgentSessionPort instead')
+# One path for every chat: the chat (`features/chat_session`) reaches every
+# machine through its session client and `AgentSessionPort`, never a
+# machine's adapter (`features/session_ports`) or engine (`desktop_agent`);
+# only its tests and recorded fixtures build one.
+machine_side = re.compile(r'features\s*::\s*(?:session_ports|desktop_agent)\b')
+for path in (root / 'src/features/chat_session').rglob('*.rs'):
+    if fixture(path):
+        continue
+    if machine_side.search(code(path)):
+        errors.append(f'{path.relative_to(root)}: the chat reaches a machine only through its session client; depend on AgentSessionPort, not an adapter')
 local_driver = re.compile(r'features\s*::\s*desktop_agent\b')
 for path in (root / 'src/features/cloud').rglob('*.rs'):
     if local_driver.search(code(path)):

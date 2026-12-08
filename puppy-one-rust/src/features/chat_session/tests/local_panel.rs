@@ -116,7 +116,8 @@ fn a_seeded_prompt_sends_once_when_ready_and_otherwise_stays_a_draft(cx: &mut Te
 /// reconnecting status before escalation`.
 #[gpui::test]
 fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{AgentDisplayRecovery, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy, AgentDisplayRecoveryStage as Stage, StatePatch};
+    use crate::agent::contract::session_port::{AgentDisplayRecovery, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy, AgentDisplayRecoveryStage as Stage};
+use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -195,8 +196,9 @@ fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestA
 /// Reconnect.
 #[gpui::test]
 fn a_failed_preparation_needs_attention_and_an_exit_offers_reconnect(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{AgentControllerPhase, StatePatch};
-    use crate::features::desktop_agent::create_agent_error;
+    use crate::agent::contract::session_port::AgentControllerPhase;
+use crate::features::session_ports::StatePatch;
+    use crate::features::session_ports::create_agent_error;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -244,7 +246,7 @@ fn a_failed_preparation_needs_attention_and_an_exit_offers_reconnect(cx: &mut Te
 fn an_incompatible_engine_offers_its_recovery_and_keeps_the_draft_editable(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::desktop_agent::StatePatch;
+    use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -461,7 +463,8 @@ fn an_unsent_draft_keeps_the_empty_chat(cx: &mut TestAppContext) {
 /// goes.
 #[gpui::test]
 fn startup_is_one_centered_loader_until_the_runtime_is_ready(cx: &mut TestAppContext) {
-    use crate::features::desktop_agent::{AgentControllerPhase, StatePatch};
+    use crate::agent::contract::session_port::AgentControllerPhase;
+use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");

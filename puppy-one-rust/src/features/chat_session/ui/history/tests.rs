@@ -1,6 +1,6 @@
 //! History presentation contracts exercised through actual GPUI frames and input.
 use super::*;
-use crate::features::desktop_agent::typed;
+use crate::features::session_ports::typed;
 use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};

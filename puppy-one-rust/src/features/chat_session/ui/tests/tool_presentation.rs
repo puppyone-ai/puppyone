@@ -8,7 +8,7 @@ use crate::features::chat_session::domain::tool_evidence::{
     AGENT_TOOL_EVIDENCE_LIMITS, collect_agent_tool_result_lines,
     create_agent_tool_evidence_preview, stringify_agent_tool_input,
 };
-use crate::features::desktop_agent::typed;
+use crate::features::session_ports::typed;
 use crate::text;
 use serde_json::{Map, Value, json};
 
@@ -75,7 +75,7 @@ fn serializes_wide_structured_input_within_an_aggregate_budget() {
     // A JSON tree cannot be cyclic; a nested copy stands in for `input.self`.
     input.insert("self".into(), Value::Object(input.clone()));
     let input: crate::agent::contract::dto::Record =
-        crate::features::desktop_agent::typed(Value::Object(input));
+        crate::features::session_ports::typed(Value::Object(input));
     let serialized = stringify_agent_tool_input(input.view()).expect("serialized");
     assert!(text::len16(&serialized) <= 32 * 1024);
     assert!(serialized.contains("truncated"));

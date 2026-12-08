@@ -8,7 +8,7 @@ use super::view_model::{
 };
 use crate::agent::contract::dto::Model;
 use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
-use crate::features::desktop_agent::AgentControllerState;
+use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::settings::AgentRoutePreference;
 
 /// What the Workbench item passes in (`preferredRuntimeId`, `preferredRoute`).

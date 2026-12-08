@@ -14,7 +14,7 @@ use crate::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
 use crate::features::chat_session::AgentSessionControlId;
-use crate::features::desktop_agent::{AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime};
+use crate::features::session_ports::{AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer, JsonPort, WindowUiRuntime};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -639,13 +639,16 @@ impl UnifiedChatConversation {
             runtime,
         );
         let mut panel = Self::over_port(std::sync::Arc::new(port), window, cx);
-        panel.fixture_engine = Some(controller);
+        panel.fixture_engine = Some(Rc::new(controller));
         panel
     }
 
     /// Tests and captures: the engine behind this chat.
     pub(crate) fn fixture_engine(&self) -> Option<AgentSessionController> {
-        self.fixture_engine.clone()
+        self.fixture_engine
+            .as_ref()?
+            .downcast_ref::<AgentSessionController>()
+            .cloned()
     }
 
     /// A panel over the recorded conversation (`populated`) or a fresh chat.

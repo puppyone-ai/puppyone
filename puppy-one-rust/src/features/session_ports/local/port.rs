@@ -10,6 +10,9 @@
 use super::capabilities::derive_local_machine_capabilities;
 use super::runs::RunLog;
 use super::snapshot::{backend_snapshot, durable_runs, session_summary};
+use super::{
+    AgentFile, AgentFileSource, AgentSessionController, UiRuntime, create_agent_file_visual_preview,
+};
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::protocol::{ApprovalDecision, StageFile};
 use crate::agent::contract::session_port::{
@@ -18,9 +21,6 @@ use crate::agent::contract::session_port::{
     SessionControlAction, SessionPortError, SessionSummary, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
-use crate::features::desktop_agent::{
-    AgentFile, AgentFileSource, AgentSessionController, UiRuntime, create_agent_file_visual_preview,
-};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
@@ -80,6 +80,8 @@ struct Engine {
     seen_draft: RefCell<(String, Vec<PromptMention>)>,
     draft_override: RefCell<Option<DraftOverride>>,
     draft_revision: Cell<u64>,
+    /// Object-URL previews as `data:` URLs, by object URL.
+    previews: RefCell<HashMap<String, String>>,
     unsubscribe: RefCell<Option<Box<dyn FnOnce()>>>,
     /// The port's key in [`ENGINES`].
     key: usize,
@@ -126,7 +128,7 @@ impl Engine {
             .iter()
             .filter_map(|r| {
                 let url = self.controller.get_reference_preview_url(&r.id)?;
-                Some((r.id.clone(), url))
+                Some((r.id.clone(), self.portable_preview(url, r.mime.as_deref())))
             })
             .collect();
         let latest = Latest {
@@ -146,6 +148,28 @@ impl Engine {
         for listener in listeners {
             listener();
         }
+    }
+
+    /// A preview the chat can load anywhere: an in-memory object URL of
+    /// this window becomes a `data:` URL (once per URL); file paths stay.
+    fn portable_preview(&self, url: String, mime: Option<&str>) -> String {
+        if !url.starts_with("blob:") {
+            return url;
+        }
+        if let Some(data) = self.previews.borrow().get(&url) {
+            return data.clone();
+        }
+        let Some(bytes) = super::object_url_bytes(&url) else {
+            return url;
+        };
+        use base64::Engine as _;
+        let data = format!(
+            "data:{};base64,{}",
+            mime.unwrap_or("image/png"),
+            base64::engine::general_purpose::STANDARD.encode(bytes.as_slice())
+        );
+        self.previews.borrow_mut().insert(url, data.clone());
+        data
     }
 
     /// Writes the chat's draft into the engine.
@@ -272,6 +296,7 @@ impl LocalHostSessionPort {
             seen_draft: RefCell::default(),
             draft_override: RefCell::default(),
             draft_revision: Cell::new(0),
+            previews: RefCell::default(),
             unsubscribe: RefCell::default(),
             key: Arc::as_ptr(&shared) as usize,
         });
@@ -371,12 +396,7 @@ fn agent_file(file: StageFile) -> AgentFile {
 
 /// Image previews for workspace files about to be added, as the composer
 /// shows them before the engine has read the files.
-fn workspace_previews(
-    paths: &[String],
-) -> Vec<(
-    String,
-    crate::features::desktop_agent::AgentReferenceVisualPreview,
-)> {
+fn workspace_previews(paths: &[String]) -> Vec<(String, super::AgentReferenceVisualPreview)> {
     paths
         .iter()
         .filter_map(|path| {
@@ -425,7 +445,11 @@ impl AgentSessionPort for LocalHostSessionPort {
         let mut run = accepted_run(session_id, turn.request_id.clone());
         run.prompt = text.clone();
         run.provider_id = turn.provider_id.clone();
-        self.shared.runs.lock().unwrap().start(run.clone(), &baseline);
+        self.shared
+            .runs
+            .lock()
+            .unwrap()
+            .start(run.clone(), &baseline);
         let mentions = turn.mentions;
         let request_id = turn.request_id;
         self.run(move |engine| {

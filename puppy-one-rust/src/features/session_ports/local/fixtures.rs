@@ -9,7 +9,7 @@ use crate::agent::contract::dto::{SessionFailure, SessionFrame};
 use crate::agent::contract::protocol::AgentRequest;
 use crate::agent::contract::protocol::{AgentOperation, AgentResponse};
 #[cfg(feature = "dev-capture")]
-use crate::features::desktop_agent::application::agent_client_port::{
+use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, Cleanup, ClientFuture,
 };
 use futures_util::future::LocalBoxFuture;

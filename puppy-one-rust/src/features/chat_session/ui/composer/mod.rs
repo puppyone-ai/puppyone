@@ -19,7 +19,7 @@ use super::pickers::session_menu::{composer_frame, composer_prompt, composer_too
 use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
 };
-use crate::features::desktop_agent::AgentControllerState;
+use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::prompt_mentions::{
     agent_prompt_mention_text, is_agent_media_reference, normalize_agent_prompt_mentions,
 };

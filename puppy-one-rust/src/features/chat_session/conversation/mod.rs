@@ -31,7 +31,7 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, SessionClosePolicy};
 use crate::features::agent_bench::CloseDecision;
 use crate::features::chat_session::{AgentChatViewModel, AgentSessionControlId, ComposerInput, ComposerView, CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView, SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource, can_submit, default_chat_view_model};
-use crate::features::desktop_agent::AgentControllerState;
+use crate::agent::contract::session_port::AgentControllerState;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
 use std::rc::Rc;
@@ -101,10 +101,10 @@ pub struct UnifiedChatConversation {
     /// Asks for the composer and views to be synced again on the next turn
     /// of the loop.
     pub(in crate::features::chat_session) refresh: tokio::sync::mpsc::UnboundedSender<()>,
-    /// Tests and captures: the engine behind a port-backed local chat.
+    /// Tests and captures: the engine behind a recorded local chat (the
+    /// fixture knows its type; the chat does not).
     #[cfg(any(test, feature = "dev-capture"))]
-    pub(in crate::features::chat_session) fixture_engine:
-        Option<crate::features::desktop_agent::AgentSessionController>,
+    pub(in crate::features::chat_session) fixture_engine: Option<Rc<dyn std::any::Any>>,
 }
 
 impl UnifiedChatConversation {

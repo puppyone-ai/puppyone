@@ -1,6 +1,6 @@
 //! Assertion and promise helpers of the product's Vitest suites.
 use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::features::desktop_agent::fixtures::JsonAnswer as ClientFuture;
+use crate::features::session_ports::local::fixtures::JsonAnswer as ClientFuture;
 use futures_util::FutureExt;
 use futures_util::future::Shared;
 use serde_json::Value;
@@ -116,7 +116,7 @@ pub trait StateJson {
 
 /// An error descriptor as the product's plain object.
 pub fn error_json(
-    error: &crate::features::desktop_agent::application::agent_error::ErrorDescriptor,
+    error: &crate::features::session_ports::local::engine::agent_error::ErrorDescriptor,
 ) -> Value {
     let mut value = serde_json::json!({ "code": error.code });
     if !error.params.is_empty() {
@@ -138,10 +138,10 @@ pub fn error_json(
 }
 
 impl StateJson
-    for crate::features::desktop_agent::application::agent_controller_state::AgentControllerState
+    for crate::features::session_ports::local::engine::agent_controller_state::AgentControllerState
 {
     fn to_value(&self) -> Value {
-        use crate::features::desktop_agent::application::agent_controller_state::StateName as _;
+        use crate::features::session_ports::local::engine::agent_controller_state::StateName as _;
         let text = |value: &Option<String>| value.clone().map_or(Value::Null, Value::from);
         let json = |value: &dyn erased::Json| value.json();
         let mut value = serde_json::json!({

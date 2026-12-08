@@ -4,7 +4,7 @@
 //! IPC checks; the Agent host authorizes a window's roots instead.)
 use crate::agent::contract::dto::{SessionFailure, SessionFrame, SessionMetadata};
 use crate::agent::contract::protocol::{AgentOperation, AgentRequest, AgentResponse};
-use crate::features::desktop_agent::application::agent_client_port::{
+use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, AgentClientProvider, Cleanup, ClientFuture, same_client,
 };
 use std::cell::RefCell;

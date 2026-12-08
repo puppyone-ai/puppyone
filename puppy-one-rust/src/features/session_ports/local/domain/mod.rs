@@ -1,4 +1,4 @@
-//! Pure Local Host (`desktop_agent`) domain logic:
+//! This computer's engine: pure domain logic —
 //! runtime provider routing, session-open error mapping, and local workspace
 //! path normalization.
 //!

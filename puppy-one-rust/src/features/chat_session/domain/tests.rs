@@ -3,7 +3,7 @@ use super::prompt_mentions::{
     PromptPart, agent_prompt_mention_text, is_agent_media_reference,
     normalize_agent_prompt_mentions, split_agent_prompt_mentions,
 };
-use crate::features::desktop_agent::typed;
+use crate::features::session_ports::typed;
 use crate::text;
 use serde_json::json;
 use std::collections::HashSet;

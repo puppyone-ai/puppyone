@@ -8,18 +8,18 @@ use super::support::{Deferred, Deferreds, StateJson as _, assert_match, j, match
 use crate::agent::agent_error::AgentError;
 use crate::agent::application::tests::harness::{run, run_paused};
 use crate::clock;
-use crate::features::desktop_agent::application::agent_client_port::{
+use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, AgentFile, AgentFileSource,
 };
-use crate::features::desktop_agent::application::agent_controller_state::{
+use crate::features::session_ports::local::engine::agent_controller_state::{
     AgentSessionPreparation, StopRequestStatus,
 };
-use crate::features::desktop_agent::application::agent_reference_preview_store::object_url_bytes;
-use crate::features::desktop_agent::application::agent_runtime_discovery_cache::AGENT_RUNTIME_DISCOVERY_CACHE_TTL_MS;
-use crate::features::desktop_agent::application::agent_session_controller::AgentSessionController;
-use crate::features::desktop_agent::application::agent_session_lifecycle::CloseOutcome;
-use crate::features::desktop_agent::application::ui_runtime::TokioUiRuntime;
-use crate::features::desktop_agent::fixtures::projection_json;
+use crate::features::session_ports::local::engine::agent_reference_preview_store::object_url_bytes;
+use crate::features::session_ports::local::engine::agent_runtime_discovery_cache::AGENT_RUNTIME_DISCOVERY_CACHE_TTL_MS;
+use crate::features::session_ports::local::engine::agent_session_controller::AgentSessionController;
+use crate::features::session_ports::local::engine::agent_session_lifecycle::CloseOutcome;
+use crate::features::session_ports::local::engine::ui_runtime::TokioUiRuntime;
+use crate::features::session_ports::local::fixtures::projection_json;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -973,7 +973,7 @@ fn opens_an_explicitly_selected_saved_conversation() {
         let opening = controller.open_saved_session("saved-session", "opencode");
         assert_eq!(
             controller.get_snapshot().phase,
-            crate::features::desktop_agent::AgentControllerPhase::Restoring,
+            crate::agent::contract::session_port::AgentControllerPhase::Restoring,
             "open_saved_session must leave Idle synchronously before the first async poll"
         );
         opening.await.expect("open");
