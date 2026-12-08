@@ -27,7 +27,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parent
+REPO = ROOT  # the Rust workspace is the repository root
 # The toolchain the release and acceptance workflows install.
 RUST = '1.97.1'
 LLVM_COV = '0.9.1'

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,11 +28,11 @@ CONTRACT_PATH = ROOT / "tests/config/testing-contract.toml"
 BASELINE_PATH = ROOT / "tests/config/legacy-layout-baseline.json"
 CARGO = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
 
-# Crate root entry points that are never referenced by a parent `mod` item.
-ROOT_ENTRY_FILES = {
-    "src/main.rs",
-    "src/lib.rs",
-}
+# Crate root entry points that are never referenced by a parent `mod` item:
+# each crate's src/main.rs or src/lib.rs (crates live in core/ and desktop/;
+# a bare src/ is the old one-tree layout).
+CRATE_SOURCE = re.compile(r"^(?:(?:core|desktop)/[^/]+/)?src/")
+ROOT_ENTRY = re.compile(r"^(?:(?:core|desktop)/[^/]+/)?src/(?:main|lib)\.rs$")
 
 
 def load_contract(path: Path = CONTRACT_PATH) -> dict:
@@ -137,13 +138,12 @@ def detect_layer(
     }
 
     matched: list[str] = []
-    # 1. Check Cargo integration test target files: crates/*/tests/<prefix>*.rs or tests/<prefix>*.rs
+    # 1. Check Cargo integration test target files: <core|desktop|crates>/*/tests/<prefix>*.rs or tests/<prefix>*.rs
     parts = rel_path.split("/")
-    if (len(parts) >= 4 and parts[0] == "crates" and parts[2] == "tests") or (
-        len(parts) >= 2 and parts[0] == "tests"
-    ):
+    in_crate = len(parts) >= 4 and parts[0] in ("core", "desktop", "crates") and parts[2] == "tests"
+    if in_crate or (len(parts) >= 2 and parts[0] == "tests"):
         stem = Path(parts[-1]).stem
-        target_name = parts[3] if (parts[0] == "crates" and len(parts) > 4) else stem
+        target_name = parts[3] if (in_crate and len(parts) > 4) else stem
         for prefix, layer_id in prefix_to_layer.items():
             if target_name.startswith(prefix) or stem.startswith(prefix):
                 if layer_id not in matched:
@@ -193,8 +193,8 @@ def validate_layout(
         # Check reachability of dedicated test files in src/ (must be mounted via `mod`)
         if (
             policy.get("require_reachable_test_files", True)
-            and rel_path.startswith("src/")
-            and rel_path not in ROOT_ENTRY_FILES
+            and CRATE_SOURCE.match(rel_path)
+            and not ROOT_ENTRY.match(rel_path)
             and f.get("verificationOnly", False)
             and rel_path not in reachable
         ):
@@ -262,7 +262,7 @@ def validate_layout(
             req_feat = lcfg.get("required_feature", "")
             active_feats = set(t.get("features", [])) | inherited_feats
             is_cargo_test_target = (
-                (len(parts) >= 4 and parts[0] == "crates" and parts[2] == "tests")
+                (len(parts) >= 4 and parts[0] in ("core", "desktop", "crates") and parts[2] == "tests")
                 or (len(parts) >= 2 and parts[0] == "tests")
             )
             if req_feat and not is_cargo_test_target and req_feat not in active_feats:

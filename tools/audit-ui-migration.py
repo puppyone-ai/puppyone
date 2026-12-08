@@ -68,7 +68,9 @@ files = sorted(p for p in git('ls-files', '-z', '--cached', '--others', '--exclu
                               '--', *roots).decode().split('\0') if p)
 head = git('rev-parse', 'HEAD').decode().strip()
 
-rust_sources = '\n'.join(p.read_text() for p in (root / 'src').rglob('*.rs'))
+import source_view  # noqa: E402
+sources = source_view.view(root)  # the Rust sources as one logical src/ tree
+rust_sources = '\n'.join(p.read_text() for p in (sources / 'src').rglob('*.rs'))
 test_names = set(re.findall(r'#\[(?:[\w:]+::)?test[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)', rust_sources))
 
 
@@ -102,7 +104,7 @@ for group in mapping['groups']:
     if status != 'excluded' and not group.get('targets'):
         errors.append(f"{name}: {status} groups need Rust targets")
     for target in group.get('targets', []):
-        if not (root / target).exists():
+        if not (sources / target).exists():
             errors.append(f"{name}: Rust target {target} does not exist")
     for item in group.get('evidence', []):
         check_evidence(name, item)

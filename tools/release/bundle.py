@@ -78,7 +78,7 @@ def assemble(app, binary, info, environment=None, resources=None):
         (ROOT / 'licenses/render-service/KATEX_LICENSE.txt', 'KATEX_LICENSE.txt'),
         (ROOT / 'README.md', 'README.md'),
         (ROOT / 'THIRD_PARTY.md', 'THIRD_PARTY.md'),
-        (ROOT.parent / 'LICENSE', 'LICENSE'),
+        (ROOT / 'LICENSE', 'LICENSE'),
         (ROOT / 'assets/agents/lobe-icons-license.txt', 'AGENT_ICONS_LICENSE.txt'),
     ]:
         shutil.copy2(source, resource_dir / destination)

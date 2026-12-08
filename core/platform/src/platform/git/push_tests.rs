@@ -27,7 +27,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
                 .or_default()
                 .push(row["args"].clone());
         }
-        if path == "src/cloud/publication/git.rs" {
+        if path == "core/workspace/src/cloud/publication/git.rs" {
             for row in file["pushBindings"]
                 .as_array()
                 .unwrap()
@@ -40,15 +40,15 @@ fn push_contract(index: &Value) -> Result<(), String> {
     }
     let expected = std::collections::BTreeMap::from([
         (
-            "src/platform/git.rs".into(),
+            "core/platform/src/platform/git.rs".into(),
             vec![
                 json!(["push"]),
                 json!(["push", {"borrow":{"path":"remote"}}, {"borrow":{"macro":"format","tokens":"\"{head}:refs/heads/{target}\""}}]),
             ],
         ),
-        ("src/workspace/hosts/git.rs".into(), vec![json!(["push"])]),
+        ("core/workspace/src/workspace/hosts/git.rs".into(), vec![json!(["push"])]),
         (
-            "src/cloud/publication/git.rs".into(),
+            "core/workspace/src/cloud/publication/git.rs".into(),
             vec![
                 // `--progress` only asks Git to report the transfer.
                 json!(["-c", {"borrow":{"path":"header"}}, "push", "--porcelain", "--progress", {"borrow":{"path":"lease"}}, {"path":"url"}, {"borrow":{"path":"refspec"}}]),
@@ -116,9 +116,9 @@ fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
             files.push(json!({"path":"src/new_sender.rs","verificationOnly":false,"excluded":[],"pushes":[{"line":1,"args":["push"]}]}));
         } else {
             let path = if mutation == 3 {
-                "src/cloud/publication/git.rs"
+                "core/workspace/src/cloud/publication/git.rs"
             } else {
-                "src/platform/git.rs"
+                "core/platform/src/platform/git.rs"
             };
             let file = files.iter_mut().find(|f| f["path"] == path).unwrap();
             if mutation == 3 {

@@ -582,7 +582,8 @@ fn main() {
     let root = env::args().nth(1).expect("source root");
     let root = Path::new(&root).canonicalize().unwrap();
     let mut files = Vec::new();
-    for directory in ["src", "crates", "tests"] {
+    // core/ and desktop/ hold the crates; src/ and crates/ are the old one-tree layout.
+    for directory in ["core", "desktop", "src", "crates", "tests"] {
         walk(&root, &root.join(directory), &mut files);
     }
     loop {

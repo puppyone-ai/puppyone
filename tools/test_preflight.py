@@ -2,7 +2,7 @@ import json
 import unittest
 from preflight import LLVM_COV, ROOT, RUST
 
-WORKFLOWS = ROOT.parent / '.github/workflows'
+WORKFLOWS = ROOT / '.github/workflows'
 
 
 class PreflightMatchesTheRunners(unittest.TestCase):

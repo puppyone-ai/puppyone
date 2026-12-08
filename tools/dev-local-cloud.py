@@ -180,7 +180,7 @@ def main() -> int:
     args, app_args = parser.parse_known_args()
 
     rust_root = Path(__file__).resolve().parent.parent
-    repo_root = rust_root.parent
+    repo_root = rust_root  # the Rust workspace is the repository root
     env = ensure_no_proxy(load_dev_env(repo_root))
 
     api_base = env.get("VITE_DESKTOP_CLOUD_API_URL", "http://localhost:9090/api/v1").rstrip("/")

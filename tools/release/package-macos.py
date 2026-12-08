@@ -71,7 +71,7 @@ def main():
     args = parser.parse_args()
 
     commit, dirty = identity.source_state(ROOT)
-    repo_root = ROOT.parent
+    repo_root = ROOT  # the Rust workspace is the repository root
     base_version = args.base_version or identity.product_version(
         repo_root if (repo_root / 'package.json').is_file() else product_root()
     )

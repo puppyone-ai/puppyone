@@ -10,7 +10,7 @@ import {readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const repoRoot = path.resolve(root, '..');
+const repoRoot = root; // the Rust workspace is the repository root
 const baselinePath = 'tools/native-vocabulary-baseline.json';
 const nativeLocalesDir = path.join(root, 'assets/native-locales');
 const {findVocabularyViolations, compareVocabularyBaseline, rulesPath} =

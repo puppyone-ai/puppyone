@@ -24,10 +24,13 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# The Rust sources as one logical src/ tree (see source_view.py).
+import source_view  # noqa: E402
+SOURCES = source_view.view(ROOT)
 LOCALES_MANIFEST = ROOT / "assets/locales.json"
 NATIVE_DIR = ROOT / "assets/native-locales"
 LEGACY_MONOLITH = ROOT / "assets/native-locales.json"
-LOCALIZATION_RS = ROOT / "src/localization.rs"
+LOCALIZATION_RS = SOURCES / "src/localization.rs"
 
 CJK_LOCALES = {"zh-Hans", "ja", "ko"}
 CJK_PROPER_NOUN_ALLOWLIST = {
@@ -184,7 +187,7 @@ def main() -> int:
             f"src/localization.rs defines inline catalog `{block}`; place native copy in assets/native-locales/{{locale}}.json"
         )
 
-    for rs in sorted((ROOT / "src").rglob("*.rs")):
+    for rs in sorted((SOURCES / "src").rglob("*.rs")):
         rel = str(rs.relative_to(ROOT)).replace("\\", "/")
         if any(part in rel for part in EXCLUDED_UI_PARTS):
             continue

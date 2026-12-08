@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate src/assets.rs from assets/icons, agents, brand, home, integrations
+"""Regenerate desktop/ui/src/assets.rs from assets/icons, agents, brand, home, integrations
 and the font files assets/typography/fonts.json bundles (assets/fonts).
 Run after tools/import-icons.mjs; --check fails when the table is stale."""
 import pathlib, sys
@@ -27,7 +27,7 @@ macro_rules! embedded {{
     ($($dir:literal / $name:literal),* $(,)?) => {{
         pub fn embedded(path: &str) -> Option<&'static [u8]> {{
             match path {{
-                $(concat!($dir, "/", $name) => Some(include_bytes!(concat!("../assets/", $dir, "/", $name)).as_slice()),)*
+                $(concat!($dir, "/", $name) => Some(include_bytes!(concat!("../../../assets/", $dir, "/", $name)).as_slice()),)*
                 _ => None,
             }}
         }}
@@ -102,8 +102,14 @@ mod integration_tests {{
     #[test]
     fn referenced_icons_exist() {{
         let mut missing = vec![];
-        let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("src");
-        let mut stack = vec![src];
+        // Every crate's src/ (core/*/src and desktop/*/src).
+        let sources_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let mut stack: Vec<_> = ["core", "desktop"]
+            .iter()
+            .flat_map(|layer| std::fs::read_dir(sources_root.join(layer)).unwrap().flatten())
+            .map(|krate| krate.path().join("src"))
+            .filter(|src| src.is_dir())
+            .collect();
         while let Some(dir) = stack.pop() {{
             for entry in std::fs::read_dir(dir).unwrap().flatten() {{
                 let path = entry.path();
@@ -145,7 +151,7 @@ mod integration_tests {{
     }}
 }}
 '''
-target = root / 'src/assets.rs'
+target = root / 'desktop/ui/src/assets.rs'
 if '--check' in sys.argv:
     if target.read_text() != source:
         raise SystemExit('Stale asset table: run python3 tools/generate-assets-rs.py')

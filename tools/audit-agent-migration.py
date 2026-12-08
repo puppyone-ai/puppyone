@@ -17,6 +17,8 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools'))
 from product_source import product_root  # noqa: E402
 source = args.source_root.resolve() if args.source_root else product_root()
+import source_view  # noqa: E402
+sources = source_view.view(root)  # the Rust sources as one logical src/ tree
 mapping_path = root / 'tools/agent-migration-map.json'
 mapping = json.loads(mapping_path.read_text())
 
@@ -41,7 +43,7 @@ for group in mapping['groups']:
     if group['status'] != 'partial' or not group['remaining']:
         raise SystemExit(f"Unreviewed completion claim: {group['name']}")
     for target in group['targets']:
-        if not (root / target).is_file():
+        if not (sources / target).is_file():
             raise SystemExit(f'Missing Rust target: {target}')
     for path in group['sources']:
         if path not in files or path in mapped:
@@ -78,7 +80,7 @@ report = {
     'policy': mapping['policy'],
     'counts': counts,
     'mappingSha256': hashlib.sha256(mapping_path.read_bytes()).hexdigest(),
-    'targetSha256': {p: hashlib.sha256((root / p).read_bytes()).hexdigest()
+    'targetSha256': {p: hashlib.sha256((sources / p).read_bytes()).hexdigest()
                      for p in sorted({p for g in mapping['groups'] for p in g['targets']})},
     'files': entries,
 }

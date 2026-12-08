@@ -5,16 +5,16 @@ mod buffer;
 mod model;
 // Shared primitives intentionally expose more functionality than this one lab uses.
 #[allow(dead_code)]
-#[path = "../../src/geometry.rs"]
+#[path = "../../../core/contracts/src/geometry.rs"]
 mod geometry;
 #[allow(dead_code)]
-#[path = "../../src/ui/input.rs"]
+#[path = "../../../desktop/ui/src/ui/input.rs"]
 mod input;
 #[allow(dead_code)]
-#[path = "../../src/theme.rs"]
+#[path = "../../../desktop/ui/src/theme.rs"]
 mod theme;
 #[allow(dead_code)]
-#[path = "../../src/typography.rs"]
+#[path = "../../../desktop/ui/src/typography.rs"]
 mod typography;
 use gpui::*;
 fn main() {

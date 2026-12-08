@@ -1,6 +1,6 @@
 # Layered test execution profiles for cargo-nextest.
 # Standard `cargo test` also supports every layer via `-- <layer_module>::`
-# (see puppy-one-rust/TESTING.md and tests/config/testing-contract.toml).
+# (see TESTING.md and tests/config/testing-contract.toml).
 
 [profile.default]
 fail-fast = false

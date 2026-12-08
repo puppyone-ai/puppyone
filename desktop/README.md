@@ -8,7 +8,7 @@
 ## 启动
 
 ```bash
-cd puppy-one-rust   # 仓库根目录下
+# 在仓库根目录下（Rust 工作区的根就是仓库根；`cargo run` 默认就是桌面 App）
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo run --release --locked
 ```
@@ -69,21 +69,23 @@ python3 tools/verify-ui-assets.py --binary /path/to/dev-capture/puppy-one-rust -
 
 ## 结构：crate 分层与窗口的 entity
 
-### Cargo workspace（`crates/`）
+### Cargo workspace（`core/` 与 `desktop/`）
 
-源码仍在 `src/`，各 crate 的 `lib.rs` 用 `#[path]` 挂载自己的模块（文件历史不动）；依赖方向由编译器强制，下层 crate 无法引用上层：
+仓库根目录就是 Rust 工作区：`core/` 是没有界面、桌面和手机共用的 PuppyOne Core；`desktop/` 是 GPUI 桌面 App。每个 crate 的源码在它自己的 `src/` 里；依赖方向由编译器强制，下层 crate 无法引用上层，`core/` 里的 crate 不依赖 gpui：
 
-| crate | 内容 | 依赖 |
-| --- | --- | --- |
-| `po-contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
-| `po-platform` | OS 适配（进程、文件、Git、存储、遥测、PDF、Office、主题、Agent CLI 活动）、本地化 | contracts |
-| `po-workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布） | platform |
-| `po-agent` | Agent 宿主：domain、application、provider runtime 与协议、transport、persistence、进程内 host | workspace |
-| `po-ui` | 组件库、theme、typography、内置资产 | workspace |
-| `po-editor` | 文档会话、编辑内核（Markdown / CSV / 代码 / 表格）、viewer、Web 内容宿主 | ui |
-| `po-app`（根包，二进制仍叫 `puppy-one-rust`） | `app/`（窗口组合）、`features/`、截图与 lab | 以上全部 |
+| crate | 位置 | 内容 | 依赖 |
+| --- | --- | --- | --- |
+| `po-contracts` | `core/contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
+| `po-platform` | `core/platform` | OS 适配（进程、文件、Git、存储、遥测、PDF、Office、主题、Agent CLI 活动）、本地化 | contracts |
+| `po-workspace` | `core/workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布） | platform |
+| `po-agent` | `desktop/agent` | 本机 Agent 宿主：domain、application、provider runtime 与协议、transport、persistence、进程内 host | workspace |
+| `po-ui` | `desktop/ui` | 组件库、theme、typography、内置资产 | workspace |
+| `po-file-bench` | `desktop/file-bench` | 文档会话、编辑内核（Markdown / CSV / 代码 / 表格）、viewer、Web 内容宿主 | ui |
+| `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`、截图与 lab | 以上全部 |
 
-窗口测试用到的下层测试替身（Cloud 登录与发布 fake、模板商店、Agent harness、编辑器探针）在各 crate 的 `test-support` feature 下；`cargo test` / `cargo clippy` 经 `default-members` 覆盖全部 crate。`tools/check-ui-boundaries.py` 检查每个源模块只被一个 crate 编译。改一个功能文件后的增量构建：debug 13s（拆分前 35s）、测试 19s（71s）、release 152s（440s）。
+下文的 `src/…` 路径是模块路径：每个模块的文件在它所属 crate 的 `src/` 下（例如 `src/features/…` 在 `desktop/app/src/features/…`，`src/platform/…` 在 `core/platform/src/platform/…`）。资源与测试数据（`assets/`、`fixtures/`）、工具（`tools/`）和打过补丁的第三方 crate（`vendor/`）在仓库根目录，各 crate 共用。
+
+窗口测试用到的下层测试替身（Cloud 登录与发布 fake、模板商店、Agent harness、编辑器探针）在各 crate 的 `test-support` feature 下。`cargo run` / `cargo build` 默认是桌面 App（`default-members`）；`cargo test --workspace` / `cargo clippy --workspace` 覆盖全部 crate。`tools/check-ui-boundaries.py` 检查每个 crate 根声明了自己 `src/` 下的全部模块。改一个功能文件后的增量构建：debug 13s（拆分前 35s）、测试 19s（71s）、release 152s（440s）。
 
 ### 窗口（`src/app/`）
 
@@ -179,8 +181,8 @@ macOS 使用独立的 `Puppyone Native Cloud Auth` Keychain service，按原生�
 本地验收使用内存凭据存储、真实 loopback TCP/HTTP、合成 Supabase 与 GPUI 公开状态投影；覆盖 20 路刷新/401、重放/期限/取消、错误 Host/Origin/PKCE、存储失败、退出竞争和恢复。**不等于真实 Keychain、系统浏览器/社会化登录或托管环境验收**；Windows/Linux 的安全存储未接入，同 profile 多进程并发未资格化。回调结果页目前为无脚本纯文本，错误诊断为原生英文；不宣称与 Web 结果页像素或完整本地化一致。
 
 ```bash
-cargo test --locked cloud::auth::
-cargo test --locked public_account_projection
+cargo test --locked --workspace cloud::auth::
+cargo test --locked --workspace public_account_projection
 python3 tools/check-auth-reference.py
 ```
 
@@ -402,7 +404,7 @@ python3 tools/import-localization.py --check
 python3 tools/generate-assets-rs.py --check
 python3 tools/import-agent-marks.py --check
 python3 tools/audit-ui-migration.py --check
-cargo test --locked
+cargo test --locked --workspace
 cargo clippy --all-targets --features dev-capture --locked -- -D warnings
 cargo build --release --locked
 # 帧耗时预算（Core Text 真实排版，release；仅 macOS）：

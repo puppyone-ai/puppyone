@@ -33,7 +33,7 @@ THIRD_PARTY_LICENSES = [
     (ROOT / 'licenses/render-service/KATEX_LICENSE.txt', 'KATEX_LICENSE.txt'),
     (ROOT / 'README.md', 'README.md'),
     (ROOT / 'THIRD_PARTY.md', 'THIRD_PARTY.md'),
-    (ROOT.parent / 'LICENSE', 'LICENSE'),
+    (ROOT / 'LICENSE', 'LICENSE'),
     (ROOT / 'assets/agents/lobe-icons-license.txt', 'AGENT_ICONS_LICENSE.txt'),
 ]
 
@@ -237,7 +237,7 @@ def _arch():
 
 def package(args):
     commit, dirty = identity.source_state(ROOT)
-    repo_root = ROOT.parent
+    repo_root = ROOT  # the Rust workspace is the repository root
     base_version = args.base_version or identity.product_version(repo_root)
     release = identity.release_identity(
         base_version, args.channel, commit, args.build_number, built_at=args.built_at, dirty=dirty

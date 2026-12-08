@@ -8,8 +8,11 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_paths  # noqa: E402
+import source_view  # noqa: E402
 
-root = Path(__file__).resolve().parents[1]
+# The rules name files in the one logical src/ tree; see source_view.py.
+real_root = Path(__file__).resolve().parents[1]
+root = source_view.view(real_root)
 errors = []
 # Window::draw returns an explicit frame-arena cleanup token. Discarding it
 # retains the rendered element tree, invalidating teardown tests and excluding
@@ -476,32 +479,33 @@ for path in (root / 'src').rglob('*.rs'):
                     'use ui::scroll_axis::HorizontalScrollState + horizontal_wheel_overlay '
                     '(or .restrict_scroll_to_axis()) so vertical wheel never drifts wide blocks sideways'
                 )
-# Crates: every source module belongs to one crate. `crates/*/lib.rs`
-# mount theirs from src/ by `#[path]` (an inline module mounts a subtree's
-# children), the window (`main.rs`) declares the rest; `bench.rs` holds the
-# test helpers both the editor's and the window's benchmarks build.
-mounted = {}
-for lib in sorted((root / 'crates').glob('*/lib.rs')):
-    for target, inline in re.findall(r'#\[path\s*=\s*"\.\./\.\./src/([^"]+)"\]\s*pub\s+mod\s+\w+\s*(\{[^}]*\})?',
-                                     lib.read_text(encoding="utf-8")):
-        names = ([f'{target}/{child}' for child in re.findall(r'mod\s+(\w+)\s*;', inline)] if inline
-                 else [re.sub(r'(/mod)?\.rs$', '', target)])
-        for name in names:
-            mounted.setdefault(name, []).append(lib.parent.name)
-for name in re.findall(r'^(?:#\[[^\]]*\]\s*)*mod\s+(\w+)\s*;', (root / 'src/main.rs').read_text(encoding="utf-8"), re.M):
-    if name != 'bench':
-        mounted.setdefault(name, []).append('the window')
-for entry in sorted((root / 'src').iterdir()):
-    name = entry.stem if entry.suffix == '.rs' else entry.name
-    if name not in ('main', 'bench') and (entry.suffix == '.rs' or entry.is_dir()) and name not in mounted:
-        errors.append(f'src/{entry.name}: mounted by no crate')
-for name, crates in sorted(mounted.items()):
-    if len(crates) > 1:
-        errors.append(f'src/{name}: compiled by {", ".join(crates)}')
-    parent, _, child = name.rpartition('/')
-    if parent and re.search(rf'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+{child}\s*;',
-                            (root / 'src' / parent / 'mod.rs').read_text(encoding="utf-8"), re.M):
-        errors.append(f'src/{name}: declared again by src/{parent}/mod.rs')
+# Crates: every source file belongs to the one crate whose src/ holds it
+# (core/*/src, desktop/*/src). Its crate root (src/lib.rs, or src/main.rs for
+# the app) declares each top-level module there, and an inline module
+# (`pub mod workspace { pub mod contracts; }`) each file of a folder another
+# crate continues; an undeclared file is silently never compiled. Crate roots
+# mount nothing from another crate, except the app's frame benchmarks, which
+# build po-file-bench's `bench.rs` helpers too.
+MOD_ITEM = r'^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*'
+for crate in source_view.crate_dirs(real_root):
+    src = crate / 'src'
+    crate_root = src / 'main.rs' if (src / 'main.rs').is_file() else src / 'lib.rs'
+    text = crate_root.read_text(encoding="utf-8")
+    declared = set(re.findall(MOD_ITEM + r'[;{]', text, re.M))
+    for entry in sorted(src.iterdir()):
+        name = entry.stem if entry.suffix == '.rs' else entry.name
+        if entry != crate_root and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
+            errors.append(f'{entry.relative_to(real_root)}: declared by no crate root')
+    for folder, body in re.findall(MOD_ITEM + r'\{([^}]*)\}', text, re.M):
+        if not (src / folder).is_dir():
+            continue  # an inline module of code (tests), not a folder
+        children = set(re.findall(MOD_ITEM + r';', body, re.M))
+        for entry in sorted((src / folder).iterdir()):
+            if (entry.suffix == '.rs' or entry.is_dir()) and (entry.stem if entry.suffix == '.rs' else entry.name) not in children:
+                errors.append(f'{entry.relative_to(real_root)}: not declared by {crate_root.relative_to(real_root)}')
+    for target in re.findall(r'#\[path\s*=\s*"([^"]*)"\]', text):
+        if target.startswith('..') and not target.endswith('file-bench/src/bench.rs'):
+            errors.append(f'{crate_root.relative_to(real_root)}: mounts {target} from another crate')
 # Unified Chat Session anti-regression guard: retired duplicate Chat UI,
 # legacy desktop_agent/ui/, and local-coupled compute.rs must never return.
 retired_chat_files = [
@@ -535,11 +539,11 @@ for path in view_files:
     if lines > 500:
         large_views.append(f'{path.relative_to(root)} ({lines})')
 if large_views:
-    print('Views over 500 lines: ' + ', '.join(sorted(large_views)))
+    print(source_view.physical('Views over 500 lines: ' + ', '.join(sorted(large_views)), real_root))
 import subprocess  # noqa: E402
 editor_arch = subprocess.run(
     [sys.executable, '-B', str(Path(__file__).resolve().parent / 'check-editor-architecture.py')],
-    cwd=root,
+    cwd=real_root,
     text=True,
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
@@ -547,10 +551,10 @@ editor_arch = subprocess.run(
 if editor_arch.returncode:
     errors.append(editor_arch.stdout.rstrip())
 else:
-    print(editor_arch.stdout.rstrip())
+    print(source_view.physical(editor_arch.stdout.rstrip(), real_root))
 editor_self_test = subprocess.run(
     [sys.executable, '-B', str(Path(__file__).resolve().parent / 'check-editor-architecture.py'), '--self-test'],
-    cwd=root,
+    cwd=real_root,
     text=True,
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
@@ -559,7 +563,7 @@ if editor_self_test.returncode:
     errors.append(editor_self_test.stdout.rstrip())
 platform_arch = subprocess.run(
     [sys.executable, '-B', str(Path(__file__).resolve().parent / 'check-platform-boundaries.py')],
-    cwd=root,
+    cwd=real_root,
     text=True,
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
@@ -567,10 +571,10 @@ platform_arch = subprocess.run(
 if platform_arch.returncode:
     errors.append(platform_arch.stdout.rstrip())
 else:
-    print(platform_arch.stdout.rstrip())
+    print(source_view.physical(platform_arch.stdout.rstrip(), real_root))
 platform_self_test = subprocess.run(
     [sys.executable, '-B', str(Path(__file__).resolve().parent / 'check-platform-boundaries.py'), '--self-test'],
-    cwd=root,
+    cwd=real_root,
     text=True,
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
@@ -583,7 +587,7 @@ if platform_self_test.returncode:
 # Multi-line results from the editor/platform guards keep their own baselines.
 import collections  # noqa: E402
 import json  # noqa: E402
-baseline_path = root / 'tools/ui-boundary-baseline.json'
+baseline_path = real_root / 'tools/ui-boundary-baseline.json'
 
 
 def baseline_key(error):
@@ -604,7 +608,7 @@ if '--update-baseline' in sys.argv:
 allowed = json.loads(baseline_path.read_text(encoding='utf-8'))['violations'] if baseline_path.exists() else {}
 errors = [e for e in errors if '\n' in e or counts[baseline_key(e)] > allowed.get(baseline_key(e), 0)]
 if errors:
-    raise SystemExit("\n".join(errors))
+    raise SystemExit(source_view.physical("\n".join(errors), real_root))
 fixed = sum(max(0, n - counts.get(k, 0)) for k, n in allowed.items())
 if fixed:
     print(f'{fixed} baseline exemption(s) are fixed; shrink tools/ui-boundary-baseline.json with --update-baseline.')

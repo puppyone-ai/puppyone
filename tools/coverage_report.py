@@ -4,15 +4,15 @@ from pathlib import Path
 
 
 def domain(path):
-    if path.startswith(('src/file_bench/', 'src/documents/')):
+    if path.startswith(('desktop/file-bench/src/file_bench/', 'desktop/file-bench/src/documents/',)):
         return 'editor'
-    if path.startswith(('src/agent/', 'src/features/desktop_agent/')):
+    if path.startswith(('desktop/agent/src/agent/', 'core/contracts/src/agent/', 'desktop/app/src/features/desktop_agent/',)):
         return 'agent'
-    if path.startswith(('src/app/', 'src/features/agent_bench/', 'src/features/desktop_terminal/')):
+    if path.startswith(('desktop/app/src/app/', 'desktop/app/src/features/agent_bench/', 'desktop/app/src/features/desktop_terminal/',)):
         return 'workbench'
-    if path.startswith('src/workspace/'):
+    if path.startswith(('core/workspace/src/workspace/', 'core/contracts/src/workspace/',)):
         return 'workspace'
-    if path.startswith('src/platform/'):
+    if path.startswith(('core/platform/src/platform/',)):
         return 'platform'
     return 'shared'
 

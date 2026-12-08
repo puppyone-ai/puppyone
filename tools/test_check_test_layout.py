@@ -20,7 +20,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/formats/markdown.rs",
+                    "path": "core/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -36,7 +36,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "src/ui/components/button.rs",
+                    "path": "desktop/ui/src/ui/components/button.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -52,7 +52,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "src/workspace/local.rs",
+                    "path": "core/workspace/src/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -68,7 +68,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "src/platform/pdf.rs",
+                    "path": "core/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -96,7 +96,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/workspace/local.rs",
+                    "path": "core/workspace/src/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -123,7 +123,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/formats/markdown.rs",
+                    "path": "core/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -156,7 +156,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/platform/pdf.rs",
+                    "path": "core/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -181,7 +181,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/workspace/acceptance.rs",
+                    "path": "core/workspace/src/workspace/acceptance.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["network"],
@@ -197,11 +197,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "src/workspace/mod.rs",
+                    "path": "core/workspace/src/workspace/mod.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "src/workspace/acceptance.rs",
+                            "path": "core/workspace/src/workspace/acceptance.rs",
                             "excluded": True,
                             "modName": "e2e_live_tests",
                             "features": ["live-tests"],
@@ -220,7 +220,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/platform/git/status_tests.rs",
+                    "path": "core/platform/src/platform/git/status_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["fs_io"],
@@ -236,11 +236,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "src/platform/git.rs",
+                    "path": "core/platform/src/platform/git.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "src/platform/git/status_tests.rs",
+                            "path": "core/platform/src/platform/git/status_tests.rs",
                             "excluded": True,
                             "modName": "status_tests",
                             "modNames": ["integration_tests", "status_tests"],
@@ -260,7 +260,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "src/workspace/forgotten_tests.rs",
+                    "path": "core/workspace/src/workspace/forgotten_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": [],
@@ -270,7 +270,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         }
         res = MOD.validate_layout(index, self.contract)
         self.assertFalse(res["passed"])
-        self.assertEqual(res["new_violations"][0][0], "orphan:src/workspace/forgotten_tests.rs")
+        self.assertEqual(res["new_violations"][0][0], "orphan:core/workspace/src/workspace/forgotten_tests.rs")
 
 
 if __name__ == "__main__":

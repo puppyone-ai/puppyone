@@ -25,7 +25,7 @@ for name, weight in [('Regular', 400), ('Bold', 700)]:
     assert font['name'].getDebugName(6) == f'Geist-{name}'
     font.flavor = None
     font.save(root / f'assets/Geist-{name}.ttf')
-shutil.copyfile(root.parent / 'assets/Geist-OFL.txt', root / 'assets/Geist-OFL.txt')
+shutil.copyfile(root.parent.parent / 'assets/Geist-OFL.txt', root / 'assets/Geist-OFL.txt')
 
 # GPUI matches real faces rather than synthesizing italic. Reuse the product's
 # complete Open Sans family for the rich-text content area.

@@ -34,6 +34,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_paths  # noqa: E402
+import source_view  # noqa: E402
 
 BASELINE_REL = "tools/platform-boundary-baseline.json"
 
@@ -383,8 +384,10 @@ def main() -> None:
         run_self_tests()
         return
 
-    root = Path(__file__).resolve().parents[1]
-    baseline_file = root / BASELINE_REL
+    # Rules and baseline keys name files in the one logical src/ tree (source_view.py).
+    real_root = Path(__file__).resolve().parents[1]
+    root = source_view.view(real_root)
+    baseline_file = real_root / BASELINE_REL
     violations = scan_repository(root)
 
     if args.init_baseline:
@@ -446,7 +449,7 @@ def main() -> None:
             + "\n  ".join(stale)
         )
     if errors:
-        sys.exit("\n".join(errors))
+        sys.exit(source_view.physical("\n".join(errors), real_root))
 
     print(
         f"Platform boundary verified: P1-P6 checked, {len(current_set)} baseline exemption(s)"
