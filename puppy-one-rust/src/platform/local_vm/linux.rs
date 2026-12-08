@@ -1,7 +1,6 @@
 //! Linux local VM backend (Lima on QEMU / reverse-sshfs).
 use super::Runtime;
 use crate::platform::unsupported::{Availability, Unsupported};
-use std::path::PathBuf;
 
 pub(super) fn vm_type() -> &'static str {
     "qemu"

@@ -131,6 +131,7 @@ pub fn render(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn render_with_actions(
     text: &str,
     t: Theme,

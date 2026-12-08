@@ -1083,7 +1083,7 @@ impl RenderCx<'_> {
         line = line.child(text);
         if source.start == 0
             && source.end == 0
-            && self.doc.len() == 0
+            && self.doc.is_empty()
             && !state.read_only
             && embed.is_none()
             && let Some(placeholder) = self.decorations.surface().placeholder.clone()

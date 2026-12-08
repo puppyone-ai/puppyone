@@ -14,7 +14,9 @@ use core::prelude::v1::test;
 use std::path::Path;
 
 fn settle(view: &Entity<Shell>, cx: &mut VisualTestContext, ready: &dyn Fn(&Shell, &App) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // A liveness wait, not a timing check: the whole suite in parallel can
+    // starve one window's workers for seconds (matches `settle_cloud`).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         view.update_in(cx, |s, w, cx| s.receive(w, cx));
         cx.run_until_parked();

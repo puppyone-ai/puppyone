@@ -96,6 +96,7 @@ pub fn agent_tool_glyph_active(status: &str) -> bool {
 
 /// `AgentActivityShell`'s `StatusIcon`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub enum StatusIcon {
     /// Running work shows its glyph's motion, not a second spinner.
     None,
@@ -113,6 +114,7 @@ pub enum StatusIcon {
     },
 }
 
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub fn status_icon(status: &str) -> StatusIcon {
     match status {
         "running" | "pending" | "in-progress" => StatusIcon::None,

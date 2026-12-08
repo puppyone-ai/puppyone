@@ -489,6 +489,7 @@ impl HostedChats {
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
     /// location `root` whose receipts persist under `key`; a History
     /// `session` opens it.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn chat(
         &mut self,
         root: &Path,
@@ -502,6 +503,7 @@ impl HostedChats {
 
     /// Creates a hosted chat tab and optionally submits an initial prompt right
     /// away (used by the L1 composer-first launcher).
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn chat_with_prompt(
         &mut self,
         root: &Path,
@@ -517,6 +519,7 @@ impl HostedChats {
     /// Creates a hosted chat tab with explicit team-channel visibility (`shared`)
     /// and optional initial prompt.
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn chat_with_options(
         &mut self,
         root: &Path,

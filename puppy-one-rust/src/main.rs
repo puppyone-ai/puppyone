@@ -411,7 +411,7 @@ mod integration_tests {
     #[test]
     fn the_architecture_boundaries_hold() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let output = std::process::Command::new("python3")
+        let output = crate::platform::process::python_command_for_test()
             .arg(root.join("tools/check-ui-boundaries.py"))
             .current_dir(root)
             .output()

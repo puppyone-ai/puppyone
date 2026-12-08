@@ -25,7 +25,7 @@ fn with_publish_dialog(test: impl FnOnce(&Entity<Shell>, &mut VisualTestContext,
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
     app.update(gpui_kit::init);
     let (temp, fake) = Fake::new();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     for args in [
         &["init", "-q", "-b", "main"][..],

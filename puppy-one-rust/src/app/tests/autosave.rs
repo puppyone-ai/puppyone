@@ -69,7 +69,7 @@ fn window_blur_writes_all_pending_editors_once_and_leaves_idle_editors_untouched
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     for name in ["first.txt", "second.txt", "idle.txt"] {
         std::fs::write(root.join(name), "saved").unwrap();
     }
@@ -172,7 +172,7 @@ fn retired_editor_drains_once_and_later_window_events_cannot_write_it_again(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let path = root.join("retired.txt");
     std::fs::write(&path, "saved").unwrap();
     let (view, cx) = setup(cx);

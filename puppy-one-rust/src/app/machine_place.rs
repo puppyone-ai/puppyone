@@ -163,6 +163,7 @@ pub(super) struct PlaceMenu {
 impl PlaceMenu {
     /// Unified cross-view [`MachineId`](crate::workspace::machine::MachineId)
     /// for this workspace location (shared between IDE View and ADE View).
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn machine_id(&self) -> crate::workspace::machine::MachineId {
         match self.place {
             Place::Local => crate::workspace::machine::MachineId::Local,

@@ -31,6 +31,7 @@ impl CloudScreen {
     /// - Left (high-frequency): Take/Release control + Screenshot
     /// - Right (low-frequency + hardware): `⋯` display menu (resolution & reconnect)
     ///   plus a breathing status LED and hardware power switch (sleep/wake display).
+    ///
     /// All buttons remain physically mounted across off/sleep/connecting states —
     /// unavailable buttons simply dim and become non-clickable.
     pub(super) fn screen_toolbar(

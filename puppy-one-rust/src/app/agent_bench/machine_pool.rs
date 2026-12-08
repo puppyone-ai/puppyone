@@ -180,6 +180,7 @@ impl MachinePool {
 
     /// Cancels an in-flight `Connecting` attempt for `project_id` (leaves an
     /// already-`Live` Cloud Machine hot in the pool).
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub(crate) fn cancel_connect(&mut self, project_id: &str) {
         if matches!(
             self.states.get(project_id),

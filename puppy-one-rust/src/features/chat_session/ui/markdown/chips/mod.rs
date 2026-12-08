@@ -313,7 +313,7 @@ mod component_tests {
 
         let draw_once = |cx: &mut VisualTestContext| {
             cx.update(|window, app| {
-                let _ = window.resize(size(px(680.), px(900.)));
+                window.resize(size(px(680.), px(900.)));
                 window.draw(app).clear(app);
             });
             cx.run_until_parked();

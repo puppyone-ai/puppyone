@@ -55,7 +55,7 @@ fn publication_context_owns_the_same_repository_domain_as_local_git() {
     use crate::platform::git::coordinator::{GLOBAL, Key};
     let (temp, fake) = Fake::new();
     let (coordinator, _) = coordinator(&fake);
-    let key = Key::Repository(fake.git_dir.canonicalize().unwrap());
+    let key = Key::Repository(crate::platform::paths::canonical_user_path(&fake.git_dir).unwrap());
     let context = coordinator.context(temp.path()).unwrap();
     assert!(
         GLOBAL

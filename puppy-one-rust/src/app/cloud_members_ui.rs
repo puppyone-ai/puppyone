@@ -22,6 +22,8 @@ use gpui_kit::{
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+type Handler = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 const MAX_FACES: usize = 3;
 const FACE_SIZE: f32 = 20.;
 const POPOVER_WIDTH: f32 = 280.;
@@ -484,7 +486,7 @@ pub(in crate::app) fn member_presence_popover(
     space_name: &str,
     anchor: MembersAnchor,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
-    on_customize_livery: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_customize_livery: Option<Handler>,
     cx: &App,
 ) -> AnyElement {
     let t = cx.palette();

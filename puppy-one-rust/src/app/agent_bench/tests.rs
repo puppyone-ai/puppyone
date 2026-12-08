@@ -2357,8 +2357,6 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     };
 
     launcher.update(cx, |l, cx| {
-        l.set_preference_store(prefs.clone(), cx);
-        l.show_local(PathBuf::from("/project"), cx);
         l.discovery_override = true;
         l.scanning = false;
         l.installations = vec![
@@ -2381,6 +2379,8 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
             .insert("codex".into(), codex_inspection);
         l.inspection_override
             .insert("cursor".into(), cursor_inspection);
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(PathBuf::from("/project"), cx);
         cx.notify();
     });
     workbench
@@ -2561,8 +2561,8 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
     let prefs = cx.update(|_, cx| {
         cx.new(|_| {
             let mut store = PreferencesStore::memory();
-            store.state.add_recent_projects(&[downloads.clone()], 100);
-            store.state.add_recent_projects(&[repo.clone()], 200);
+            store.state.add_recent_projects(std::slice::from_ref(&downloads), 100);
+            store.state.add_recent_projects(std::slice::from_ref(&repo), 200);
             store
         })
     });

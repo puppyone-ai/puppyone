@@ -518,7 +518,7 @@ pub fn save(dir: &Path, storage: &str, record: &ByoSessionRecord) {
     index.sessions.push(summary);
     index
         .sessions
-        .sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        .sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
     let evicted: Vec<String> = if index.sessions.len() > MAX_CATALOG_SESSIONS {
         index
             .sessions
@@ -547,7 +547,7 @@ pub fn list(dir: &Path, storage: &str) -> Vec<ByoSessionSummary> {
     let mut index = read_index(dir, storage);
     index
         .sessions
-        .sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        .sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
     index.sessions
 }
 
@@ -571,6 +571,7 @@ pub fn summary_for(dir: &Path, storage: &str, session_id: &str) -> Option<ByoSes
 /// - When cloud has a strictly newer `updated_at_ms` than the local copy,
 ///   updates index metadata and invalidates the stale local snapshot so the
 ///   next open hydrates the newest turns from cloud.
+///
 /// Returns `true` when the local index changed.
 pub fn merge_remote_summaries(
     dir: &Path,
@@ -630,7 +631,7 @@ pub fn merge_remote_summaries(
         if changed {
             index
                 .sessions
-                .sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+                .sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
             if index.sessions.len() > MAX_CATALOG_SESSIONS {
                 for evicted in index.sessions.drain(MAX_CATALOG_SESSIONS..) {
                     stale_snapshots.push(evicted.session_id);

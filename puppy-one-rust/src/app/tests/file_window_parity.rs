@@ -14,7 +14,7 @@ pub(super) fn bind(view: &Entity<Shell>, cx: &mut VisualTestContext, path: PathB
 
 fn check_legacy_encoding(cx: &mut TestAppContext, bytes: &[u8], encoding: TextEncoding) {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().canonicalize().unwrap().join("legacy.md");
+    let path = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("legacy.md");
     std::fs::write(&path, bytes).unwrap();
     let (view, cx) = setup(cx);
     bind(&view, cx, path.clone());
@@ -64,7 +64,7 @@ fn unavailable_and_oversized_file_windows_show_errors_without_opening_documents(
 ) {
     use file_mode::{MAX_EDITOR_BYTES, Shown};
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let large = root.join("large.md");
     std::fs::File::create(&large)
         .unwrap()
@@ -94,7 +94,7 @@ fn unavailable_and_oversized_file_windows_show_errors_without_opening_documents(
 #[gpui::test]
 fn file_window_ignores_project_commands_and_neighbour_navigation(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "# Bound\n").unwrap();
     std::fs::write(root.join("neighbour.md"), "# Neighbour\n").unwrap();
     let (view, cx) = setup(cx);
@@ -155,7 +155,7 @@ fn file_window_ignores_project_commands_and_neighbour_navigation(cx: &mut TestAp
 #[gpui::test]
 fn focus_revalidates_the_file_even_when_the_background_watch_is_paused(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().canonicalize().unwrap().join("note.md");
+    let path = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("note.md");
     std::fs::write(&path, "before focus\n").unwrap();
     let (view, cx) = setup(cx);
     bind(&view, cx, path.clone());

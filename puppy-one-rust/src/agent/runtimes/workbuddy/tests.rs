@@ -724,7 +724,7 @@ mod e2e_live_tests {
                     continue;
                 }
                 let folder = tempfile::tempdir().unwrap();
-                let root = folder.path().canonicalize().unwrap();
+                let root = crate::platform::paths::canonical_user_path(folder.path()).unwrap();
                 let mut options =
                     AcpAdapterOptions::new(readiness, &root.to_string_lossy(), descriptor);
                 options.app_version = "test".into();

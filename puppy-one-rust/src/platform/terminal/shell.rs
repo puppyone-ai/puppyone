@@ -25,14 +25,18 @@ pub struct ShellHost {
 }
 impl ShellHost {
     pub fn system(agent: Option<&AgentCommand>) -> Result<Self, String> {
-        let mut env: Environment = std::env::vars().collect();
+        let env: Environment = std::env::vars().collect();
         #[cfg(target_os = "windows")]
-        if let Some(preferred) = preferred_windows_shell() {
-            env.insert(
-                "PUPPYONE_WINDOWS_SHELL".into(),
-                preferred.to_string_lossy().into_owned(),
-            );
-        }
+        let env = {
+            let mut env = env;
+            if let Some(preferred) = preferred_windows_shell() {
+                env.insert(
+                    "PUPPYONE_WINDOWS_SHELL".into(),
+                    preferred.to_string_lossy().into_owned(),
+                );
+            }
+            env
+        };
         Self::build(agent, &env, current_platform())
     }
     pub fn with_colors(mut self, colors: super::environment::DefaultColors) -> Self {
@@ -233,23 +237,6 @@ pub fn serialize(agent: &AgentCommand, platform: &str, shell: &str) -> Result<St
     Ok(format!("{}\r", words.join(" ")))
 }
 
-#[cfg(test)]
-#[path = "shell/tests.rs"]
-mod unit_tests;
-
-#[cfg(test)]
-#[path = "shell"]
-mod integration_tests {
-    #[allow(unused_imports)]
-    use super::*;
-
-    #[cfg(target_os = "macos")]
-    mod pty_tests;
-
-    #[cfg(unix)]
-    mod bootstrap_tests;
-}
-
 pub(super) fn current_platform() -> &'static str {
     if cfg!(windows) {
         "win32"
@@ -313,4 +300,21 @@ pub(crate) fn default_interactive_shell() -> (std::path::PathBuf, Vec<String>) {
             .unwrap_or_else(|| std::path::PathBuf::from(fallback));
         (exe, vec!["-l".into()])
     }
+}
+
+#[cfg(test)]
+#[path = "shell/tests.rs"]
+mod unit_tests;
+
+#[cfg(test)]
+#[path = "shell"]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    mod pty_tests;
+
+    #[cfg(unix)]
+    mod bootstrap_tests;
 }

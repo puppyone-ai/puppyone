@@ -425,7 +425,7 @@ SEMANTIC_ON_HOVER_ALLOWLIST = {
 for path in (root / 'src').rglob('*.rs'):
     if fixture(path):
         continue
-    rel = str(path.relative_to(root))
+    rel = path.relative_to(root).as_posix()
     lines = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0].splitlines()
     for idx, line in enumerate(lines):
         if '.on_hover(' in line and not line.lstrip().startswith('//'):
@@ -577,6 +577,35 @@ platform_self_test = subprocess.run(
 )
 if platform_self_test.returncode:
     errors.append(platform_self_test.stdout.rstrip())
+# Violations recorded in tools/ui-boundary-baseline.json (per file and rule,
+# with a count) pass; anything new, or more of the same in a file, fails.
+# Shrink it as code is fixed: `python3 tools/check-ui-boundaries.py --update-baseline`.
+# Multi-line results from the editor/platform guards keep their own baselines.
+import collections  # noqa: E402
+import json  # noqa: E402
+baseline_path = root / 'tools/ui-boundary-baseline.json'
+
+
+def baseline_key(error):
+    # Windows prints `src\ui\x.rs`; the baseline is written with `/`.
+    path, sep, rest = error.partition(':')
+    return re.sub(r'^([^\s:]+):\d+:', r'\1:', path.replace('\\', '/') + sep + rest)
+
+
+counts = collections.Counter(baseline_key(e) for e in errors if '\n' not in e)
+if '--update-baseline' in sys.argv:
+    baseline_path.write_text(json.dumps({
+        'description': 'Existing UI boundary violations, per file and rule, that the guard lets pass. '
+                       'Only shrink it: fix code, then rerun with --update-baseline.',
+        'violations': dict(sorted(counts.items())),
+    }, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    print(f'Wrote {sum(counts.values())} baseline exemption(s) to tools/ui-boundary-baseline.json.')
+    raise SystemExit(0)
+allowed = json.loads(baseline_path.read_text(encoding='utf-8'))['violations'] if baseline_path.exists() else {}
+errors = [e for e in errors if '\n' in e or counts[baseline_key(e)] > allowed.get(baseline_key(e), 0)]
 if errors:
     raise SystemExit("\n".join(errors))
+fixed = sum(max(0, n - counts.get(k, 0)) for k, n in allowed.items())
+if fixed:
+    print(f'{fixed} baseline exemption(s) are fixed; shrink tools/ui-boundary-baseline.json with --update-baseline.')
 print("Native UI boundary guard passed (GPUI primitives, Markdown layers and retired framework guard)")

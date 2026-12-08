@@ -27,6 +27,9 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+/// Change listeners by subscription id.
+type Listeners = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
+
 /// Credentials & VM-state snapshot captured on the foreground thread before a
 /// Personal BYO turn executes in the background.
 #[derive(Clone)]
@@ -66,7 +69,7 @@ struct ByoCore {
     actor: u64,
     state: Mutex<ByoState>,
     exec_ctx: Mutex<ByoExecContext>,
-    listeners: Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>,
+    listeners: Mutex<Listeners>,
     next_listener: AtomicU64,
 }
 

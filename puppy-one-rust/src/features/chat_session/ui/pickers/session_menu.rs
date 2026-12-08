@@ -461,7 +461,7 @@ impl SessionMenu {
             .flatten();
 
         let account_footer = (!blocking_notice)
-            .then(|| self.notice.as_ref())
+            .then_some(self.notice.as_ref())
             .flatten()
             .filter(|n| n.footer_account.is_some() || n.footer_action_label.is_some())
             .map(|n| render_account_footer(prefix, n, self.disabled, cx));

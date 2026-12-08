@@ -306,7 +306,7 @@ fn wait_for_settled(ctrl: &UnifiedSessionController) {
 #[test]
 fn unified_controller_parity_across_local_remote_russh_and_cloud() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cases = build_all_three_ports(root);
 
     for case in cases {
@@ -375,7 +375,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 ) {
     crate::localization::set_current("en");
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::create_dir_all(root.join("assets")).unwrap();
     let png_bytes = b"\x89PNG\r\n\x1a\nREMOTE_MEDIA_OK";
     std::fs::write(root.join("assets/remote.png"), png_bytes).unwrap();
@@ -568,7 +568,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
     ));
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let remote_gate = Arc::new((Mutex::new(0usize), Condvar::new()));
     let cloud = fake_with_agent_executor(
         root,
@@ -781,7 +781,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     let (wake, rx) = Wake::channel();
     let ctrl = UnifiedSessionController::new(port.clone(), None, Some("user-me".into()), wake);
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("shot.png"), b"\x89PNG\r\n\x1a\nLOCAL_OK").unwrap();
 
     let (conv, vcx) = cx.add_window_view(|window, cx| {

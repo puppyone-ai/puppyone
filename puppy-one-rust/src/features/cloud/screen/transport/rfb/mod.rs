@@ -633,7 +633,7 @@ mod unit_tests {
                 update.extend_from_slice(&9u16.to_be_bytes());
                 update.extend_from_slice(&2u16.to_be_bytes());
                 update.extend_from_slice(&ENC_CURSOR.to_be_bytes());
-                update.extend_from_slice(&vec![0xaa; 76]);
+                update.extend_from_slice(&[0xaa; 76]);
                 // Rect 3: Tight Fill at (0, 0, 2, 2).
                 update.extend_from_slice(&0u16.to_be_bytes());
                 update.extend_from_slice(&0u16.to_be_bytes());

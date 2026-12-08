@@ -201,8 +201,8 @@ fn the_right_sidebar_waits_in_its_column_while_a_project_opens(cx: &mut TestAppC
 #[gpui::test]
 fn a_newer_choice_replaces_a_project_still_opening(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let first = temp.path().canonicalize().unwrap().join("first");
-    let second = temp.path().canonicalize().unwrap().join("second");
+    let first = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("first");
+    let second = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("second");
     for dir in [&first, &second] {
         std::fs::create_dir(dir).unwrap();
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
@@ -243,7 +243,7 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
     });
 
     let project_dir = tempfile::tempdir().unwrap();
-    let project_root = project_dir.path().canonicalize().unwrap();
+    let project_root = crate::platform::paths::canonical_user_path(project_dir.path()).unwrap();
     std::fs::write(project_root.join("welcome.md"), "# Welcome\n").unwrap();
 
     let data_dir = tempfile::tempdir().unwrap();

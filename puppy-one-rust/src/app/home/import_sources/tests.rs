@@ -205,7 +205,7 @@ fn failed_app_records_retry_through_the_button_and_add_only_still_recorded_folde
 ) {
     let (shell, cx) = setup(cx);
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let notes = root.join("Notes");
     let removed = root.join("Removed");
     let added = root.join("Already added");

@@ -512,6 +512,7 @@ impl AgentSessionController {
 
     /// Explicit full-catalog discovery (`runtime_id = None`) used only by the
     /// standalone unbound launcher's Scan Again button.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn refresh_full_catalog(&self) -> Task<AgentResult<()>> {
         self.0.refresh_full_catalog()
     }
@@ -576,6 +577,7 @@ impl AgentSessionController {
         self.0.refresh_model_connections()
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn select_runtime(&self, runtime_id: &str) -> Task<bool> {
         self.0.select_runtime(runtime_id)
     }
@@ -592,6 +594,7 @@ impl AgentSessionController {
         self.0.select_model(model);
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn requires_new_model_connection_session(&self, model: Option<&str>) -> bool {
         self.0.requires_new_model_connection_session(model)
     }
@@ -619,6 +622,7 @@ impl AgentSessionController {
 
     /// Seeds a newly created session's draft and arms one-shot auto-submission
     /// once initialization and routing preferences settle (`seedInitialPrompt`).
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn seed_initial_prompt(&self, prompt: &str) {
         let trimmed = crate::text::trim(prompt);
         if trimmed.is_empty() {
@@ -629,6 +633,7 @@ impl AgentSessionController {
     }
 
     /// `hasPendingInitialAutoSubmit()`.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn has_pending_initial_auto_submit(&self) -> bool {
         self.0.initial_auto_submit_armed.get()
             && self
@@ -637,6 +642,7 @@ impl AgentSessionController {
     }
 
     /// `consumeInitialAutoSubmit()`.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn consume_initial_auto_submit(&self) -> Option<String> {
         if !self.0.initial_auto_submit_armed.replace(false) {
             return None;
@@ -666,6 +672,7 @@ impl AgentSessionController {
         self.0.reference_drafts.preview_url(id)
     }
 
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn pick_workspace_references(&self) -> Task<AgentResult<usize>> {
         self.0.reference_drafts.pick_workspace_references()
     }

@@ -559,7 +559,7 @@ impl AgentBenchLauncher {
             return Vec::new();
         };
         let mut recent = store.read(cx).state.recent_projects.clone();
-        recent.sort_by(|a, b| b.opened_at.cmp(&a.opened_at));
+        recent.sort_by_key(|b| std::cmp::Reverse(b.opened_at));
         recent
             .into_iter()
             .filter(|p| p.path != home && p.path.is_dir())
@@ -1302,7 +1302,6 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.palette();
-        let m = theme::ty();
         let hosted = active_cloud_id.is_some();
         let cloud_on = self
             .preferences
@@ -1340,8 +1339,120 @@ impl AgentBenchLauncher {
         };
 
         let mut row_counter: usize = 0;
+        let colors = (
+            ink,
+            muted,
+            subtle,
+            line_color,
+            row_hover_bg,
+            selected_bg,
+            caret_hover_bg,
+        );
 
-        // -------------------------------------------------- Group 1: This Mac
+        let local_group = self.render_local_place_group(
+            slot,
+            group,
+            tab,
+            current_local.as_deref(),
+            local_roots,
+            identities,
+            hosted,
+            expanded,
+            &mut row_counter,
+            colors,
+            cx,
+        );
+        let cloud_group = self.render_cloud_place_group(
+            slot,
+            group,
+            tab,
+            cloud_ready,
+            cloud_projects,
+            identities,
+            active_cloud_id,
+            (ink, ink_2, muted, subtle, row_hover_bg, selected_bg),
+            cx,
+        );
+
+        let bounds = trigger_bounds.get();
+        let anchor_pos = point(bounds.left(), bounds.bottom() + px(8.));
+        let out_bounds = trigger_bounds;
+        let this_out = cx.weak_entity();
+        let this_key = cx.weak_entity();
+
+        let frame = SurfaceFrame::menu(("launcher-folder-menu", slot.element_key()))
+            .debug_selector(|| "launcher-folder-menu".into())
+            .radius(12.)
+            .w(px(PLACE_MENU_WIDTH))
+            .p(px(6.))
+            .absorb_mouse_down()
+            .track_focus(&menu_focus)
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    cx.stop_propagation();
+                    let _ = this_key.update(cx, |s, cx| {
+                        s.close_place_menu(slot, cx);
+                        s.focus_page(slot, group, tab, window, cx);
+                    });
+                }
+            })
+            .on_mouse_down_out(move |event, _, cx| {
+                // Clicking the trigger itself toggles closed in the trigger's own
+                // `on_click`, avoiding a close-then-immediately-reopen race.
+                if out_bounds.get().contains(&event.position) {
+                    return;
+                }
+                let _ = this_out.update(cx, |s, cx| s.close_place_menu(slot, cx));
+            })
+            .child(
+                div()
+                    .id(("launcher-place-list-wrap", slot.element_key()))
+                    .relative()
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .id(("launcher-place-list", slot.element_key()))
+                            .w_full()
+                            .max_h(px(PLACE_MENU_MAX_HEIGHT))
+                            .overflow_y_scroll()
+                            .track_scroll(&menu_scroll)
+                            .child(local_group)
+                            .child(cloud_group),
+                    )
+                    .child(crate::ui::scrollbar::vertical(
+                        ("launcher-place-scrollbar", slot.element_key()),
+                        &menu_scroll,
+                    )),
+            );
+
+        deferred(
+            Positioner::corner(Anchor::TopLeft, anchor_pos)
+                .margin(px(12.))
+                .occlude()
+                .child(frame),
+        )
+        .with_priority(POPUP_PRIORITY)
+        .into_any_element()
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_local_place_group(
+        &self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        current_local: Option<&Path>,
+        local_roots: &[(PathBuf, String)],
+        identities: &HashMap<String, ComputerIdentity>,
+        hosted: bool,
+        expanded: &HashSet<PathBuf>,
+        row_counter: &mut usize,
+        colors: (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let m = theme::ty();
+        let (ink, muted, subtle, line_color, row_hover_bg, selected_bg, _) = colors;
         let local_identity = identities
             .get("local")
             .cloned()
@@ -1413,17 +1524,9 @@ impl AgentBenchLauncher {
                 &[Guide::Tee],
                 has_children,
                 is_open,
-                !hosted && current_local.as_deref() == Some(root_path.as_path()),
-                &mut row_counter,
-                (
-                    ink,
-                    muted,
-                    subtle,
-                    line_color,
-                    row_hover_bg,
-                    selected_bg,
-                    caret_hover_bg,
-                ),
+                !hosted && current_local == Some(root_path.as_path()),
+                row_counter,
+                colors,
                 cx,
             );
             local_group = local_group.child(row);
@@ -1435,19 +1538,11 @@ impl AgentBenchLauncher {
                     kids,
                     2,
                     &[Guide::Pipe],
-                    current_local.as_deref(),
+                    current_local,
                     hosted,
                     expanded,
-                    &mut row_counter,
-                    (
-                        ink,
-                        muted,
-                        subtle,
-                        line_color,
-                        row_hover_bg,
-                        selected_bg,
-                        caret_hover_bg,
-                    ),
+                    row_counter,
+                    colors,
                     cx,
                 );
                 local_group = local_group.children(branch_rows);
@@ -1485,9 +1580,32 @@ impl AgentBenchLauncher {
                 s.close_place_menu(slot, cx);
                 s.choose_draft_folder(slot, group, tab, window, cx);
             }));
-        local_group = local_group.child(add_local_row);
+        local_group.child(add_local_row)
+    }
 
-        // --------------------------------------------- Group 2: Cloud computer
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_cloud_place_group(
+        &self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        cloud_ready: bool,
+        cloud_projects: &[CloudEntry],
+        identities: &HashMap<String, ComputerIdentity>,
+        active_cloud_id: Option<&str>,
+        (ink, ink_2, muted, subtle, row_hover_bg, selected_bg): (
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+            Rgba,
+        ),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = cx.palette();
+        let m = theme::ty();
         let mut cloud_group = v_flex()
             .w_full()
             .mt(px(6.))
@@ -1543,319 +1661,270 @@ impl AgentBenchLauncher {
                     s.close_place_menu(slot, cx);
                     cx.emit(LauncherEvent::SetupCloudComputer);
                 }));
-            cloud_group = cloud_group.child(setup_row);
-        } else {
-            // Each Cloud Project is an independent Cloud Machine (Personal/Team
-            // Org sits above Machines as ownership/livery metadata, never as a
-            // fake parent computer in ADE).
-            let creating_machine = self
-                .cloud_catalog
-                .as_ref()
-                .and_then(|c| c.read(cx).creating.clone());
-            let mut creating_matched = false;
-            let mut cloud_list = v_flex()
-                .w_full()
-                .debug_selector(|| "place-machine-cloud".into());
+            return cloud_group.child(setup_row);
+        }
 
-            if let Some(cm) = creating_machine.as_ref()
-                && !cm
-                    .project_id
-                    .as_deref()
-                    .is_some_and(|pid| cloud_projects.iter().any(|e| e.id == pid))
-            {
-                let identity = ComputerIdentity {
-                    name: Some(cm.name.clone()),
-                    shape: cm.shape,
-                    color: cm.color,
-                    banner_color: None,
-                    banner: None,
-                };
-                let badge = tr("ade.newMachine.creatingBadge");
-                let key = cm
-                    .project_id
-                    .clone()
-                    .unwrap_or_else(|| "__creating__".to_owned());
-                let selector = format!("place-cloud-project:{key}");
-                let leading = ComputerMark::from_identity(&identity).size(16.).still(true);
-                let creating_row = h_flex()
-                    .id(("place-cloud-creating", slot.element_key()))
-                    .debug_selector(move || selector.clone())
-                    .relative()
-                    .w_full()
-                    .h(px(MACHINE_ROW_HEIGHT))
-                    .px(px(8.))
+        let creating_machine = self
+            .cloud_catalog
+            .as_ref()
+            .and_then(|c| c.read(cx).creating.clone());
+        let mut creating_matched = false;
+        let mut cloud_list = v_flex()
+            .w_full()
+            .debug_selector(|| "place-machine-cloud".into());
+
+        if let Some(cm) = creating_machine.as_ref()
+            && !cm
+                .project_id
+                .as_deref()
+                .is_some_and(|pid| cloud_projects.iter().any(|e| e.id == pid))
+        {
+            let identity = ComputerIdentity {
+                name: Some(cm.name.clone()),
+                shape: cm.shape,
+                color: cm.color,
+                banner_color: None,
+                banner: None,
+            };
+            let key = cm
+                .project_id
+                .clone()
+                .unwrap_or_else(|| "__creating__".to_owned());
+            let row = self.render_creating_cloud_row(
+                slot,
+                ("place-cloud-creating", slot.element_key()),
+                format!("place-cloud-project:{key}"),
+                format!("place-cloud-creating-placeholder-{}", slot.element_key()),
+                &identity,
+                cm.name.clone(),
+                (ink, muted, subtle, row_hover_bg),
+                cx,
+            );
+            cloud_list = cloud_list.child(row);
+            creating_matched = true;
+        }
+
+        for (proj_idx, entry) in cloud_projects.iter().enumerate() {
+            let fallback = ComputerIdentity::local_default();
+            let identity = identities.get(&entry.id).unwrap_or(&fallback);
+            let display_name = identity.name.clone().unwrap_or_else(|| entry.name.clone());
+            let is_creating = !creating_matched
+                && creating_machine
+                    .as_ref()
+                    .and_then(|cm| cm.project_id.as_deref())
+                    == Some(entry.id.as_str());
+            let selector = format!("place-cloud-project:{}", entry.id);
+            let row_id = (
+                "place-cloud-project",
+                slot.element_key() * 256 + proj_idx as u64,
+            );
+            if is_creating {
+                let row = self.render_creating_cloud_row(
+                    slot,
+                    row_id,
+                    selector,
+                    format!("place-cloud-creating-{}-{proj_idx}", slot.element_key()),
+                    identity,
+                    display_name,
+                    (ink, muted, subtle, row_hover_bg),
+                    cx,
+                );
+                cloud_list = cloud_list.child(row);
+                continue;
+            }
+            let row = self.render_ready_cloud_row(
+                slot,
+                group,
+                tab,
+                row_id,
+                selector,
+                proj_idx,
+                entry.id.clone(),
+                identity,
+                display_name,
+                active_cloud_id == Some(entry.id.as_str()),
+                (ink, muted, row_hover_bg, selected_bg),
+                cx,
+            );
+            cloud_list = cloud_list.child(row);
+        }
+
+        let add_cloud_row = h_flex()
+            .id(("place-cloud-add", slot.element_key()))
+            .debug_selector(|| "place-cloud-add-folder".into())
+            .relative()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(8.))
+            .mt(px(2.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(muted)
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(row_hover_bg))
+            .child(icon_slot(
+                Icon::new("plus")
+                    .with_size(px(14.))
+                    .stroke(1.7)
+                    .color(subtle),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(tr("puppytwo.place.newCloudMachine")),
+            )
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.close_place_menu(slot, cx);
+                cx.emit(LauncherEvent::AddCloudFolder);
+            }));
+        cloud_list = cloud_list.child(add_cloud_row);
+        cloud_group = cloud_group.child(cloud_list);
+        cloud_group
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_creating_cloud_row(
+        &self,
+        slot: LauncherSlot,
+        row_id: (&'static str, u64),
+        selector: String,
+        spinner_id: String,
+        identity: &ComputerIdentity,
+        display_name: String,
+        (ink, muted, subtle, row_hover_bg): (Rgba, Rgba, Rgba, Rgba),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let m = theme::ty();
+        let badge = tr("ade.newMachine.creatingBadge");
+        let leading = ComputerMark::from_identity(identity).size(16.).still(true);
+        h_flex()
+            .id(row_id)
+            .debug_selector(move || selector.clone())
+            .relative()
+            .w_full()
+            .h(px(MACHINE_ROW_HEIGHT))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(muted)
+            .opacity(0.75)
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(row_hover_bg))
+            .child(icon_slot(div().opacity(0.6).child(leading)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(display_name),
+            )
+            .child(
+                h_flex()
+                    .ml(px(6.))
+                    .flex_none()
                     .items_center()
-                    .rounded(px(7.))
-                    .text_size(px(m.left.content))
-                    .line_height(px(m.left.line_height))
-                    .text_color(muted)
-                    .opacity(0.75)
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(row_hover_bg))
-                    .child(icon_slot(div().opacity(0.6).child(leading)))
+                    .gap(px(4.))
+                    .child(Spinner::new(
+                        SharedString::from(spinner_id),
+                        theme::alpha(muted, 0.35),
+                        ink,
+                    ))
                     .child(
                         div()
-                            .flex_1()
+                            .text_size(px(m.ui.caption))
+                            .text_color(subtle)
+                            .child(badge),
+                    ),
+            )
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.close_place_menu(slot, cx);
+                cx.emit(LauncherEvent::ShowCreatingMachineStatus);
+            }))
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_ready_cloud_row(
+        &self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Option<Id>,
+        row_id: (&'static str, u64),
+        selector: String,
+        proj_idx: usize,
+        project_id: String,
+        identity: &ComputerIdentity,
+        display_name: String,
+        selected: bool,
+        (ink, muted, row_hover_bg, selected_bg): (Rgba, Rgba, Rgba, Rgba),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = cx.palette();
+        let m = theme::ty();
+        let leading = ComputerMark::from_identity(identity).size(16.).still(true);
+        let connecting = self.pool.is_connecting(&project_id);
+        let status: AnyElement = if connecting {
+            Spinner::new(
+                SharedString::from(format!(
+                    "place-cloud-connecting-{}-{proj_idx}",
+                    slot.element_key()
+                )),
+                theme::alpha(muted, 0.35),
+                ink,
+            )
+            .into_any_element()
+        } else {
+            status_dot(t.success).into_any_element()
+        };
+        h_flex()
+            .id(row_id)
+            .debug_selector(move || selector.clone())
+            .relative()
+            .w_full()
+            .h(px(MACHINE_ROW_HEIGHT))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(m.left.content))
+            .line_height(px(m.left.line_height))
+            .text_color(ink)
+            .when(selected, |d| d.bg(selected_bg))
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
+            .child(icon_slot(leading))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(cm.name.clone()),
+                            .child(display_name),
                     )
-                    .child(
-                        h_flex()
-                            .ml(px(6.))
-                            .flex_none()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(Spinner::new(
-                                SharedString::from(format!(
-                                    "place-cloud-creating-placeholder-{}",
-                                    slot.element_key()
-                                )),
-                                theme::alpha(muted, 0.35),
-                                ink,
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(m.ui.caption))
-                                    .text_color(subtle)
-                                    .child(badge),
-                            ),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.close_place_menu(slot, cx);
-                        cx.emit(LauncherEvent::ShowCreatingMachineStatus);
-                    }));
-                cloud_list = cloud_list.child(creating_row);
-                creating_matched = true;
-            }
-
-            for (proj_idx, entry) in cloud_projects.iter().enumerate() {
-                let fallback = ComputerIdentity::local_default();
-                let identity = identities.get(&entry.id).unwrap_or(&fallback);
-                let display_name = identity.name.clone().unwrap_or_else(|| entry.name.clone());
-                let is_creating = !creating_matched
-                    && creating_machine
-                        .as_ref()
-                        .and_then(|cm| cm.project_id.as_deref())
-                        == Some(entry.id.as_str());
-                let selector = format!("place-cloud-project:{}", entry.id);
-                let leading = ComputerMark::from_identity(identity).size(16.).still(true);
-                if is_creating {
-                    let badge = tr("ade.newMachine.creatingBadge");
-                    let machine_row = h_flex()
-                        .id((
-                            "place-cloud-project",
-                            slot.element_key() * 256 + proj_idx as u64,
-                        ))
-                        .debug_selector(move || selector.clone())
-                        .relative()
-                        .w_full()
-                        .h(px(MACHINE_ROW_HEIGHT))
-                        .px(px(8.))
-                        .items_center()
-                        .rounded(px(7.))
-                        .text_size(px(m.left.content))
-                        .line_height(px(m.left.line_height))
-                        .text_color(muted)
-                        .opacity(0.75)
-                        .cursor(theme::clickable_cursor())
-                        .hover(move |s| s.bg(row_hover_bg))
-                        .child(icon_slot(div().opacity(0.6).child(leading)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(display_name),
-                        )
-                        .child(
-                            h_flex()
-                                .ml(px(6.))
-                                .flex_none()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(Spinner::new(
-                                    SharedString::from(format!(
-                                        "place-cloud-creating-{}-{proj_idx}",
-                                        slot.element_key()
-                                    )),
-                                    theme::alpha(muted, 0.35),
-                                    ink,
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(m.ui.caption))
-                                        .text_color(subtle)
-                                        .child(badge),
-                                ),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.close_place_menu(slot, cx);
-                            cx.emit(LauncherEvent::ShowCreatingMachineStatus);
-                        }));
-                    cloud_list = cloud_list.child(machine_row);
-                    continue;
-                }
-                let selected = active_cloud_id == Some(entry.id.as_str());
-                let connecting = self.pool.is_connecting(&entry.id);
-                let project_id = entry.id.clone();
-                let status: AnyElement = if connecting {
-                    Spinner::new(
-                        SharedString::from(format!(
-                            "place-cloud-connecting-{}-{proj_idx}",
-                            slot.element_key()
-                        )),
-                        theme::alpha(muted, 0.35),
-                        ink,
-                    )
-                    .into_any_element()
-                } else {
-                    status_dot(t.success).into_any_element()
-                };
-                let machine_row = h_flex()
-                    .id((
-                        "place-cloud-project",
-                        slot.element_key() * 256 + proj_idx as u64,
-                    ))
-                    .debug_selector(move || selector.clone())
-                    .relative()
-                    .w_full()
-                    .h(px(MACHINE_ROW_HEIGHT))
-                    .px(px(8.))
-                    .items_center()
-                    .rounded(px(7.))
-                    .text_size(px(m.left.content))
-                    .line_height(px(m.left.line_height))
-                    .text_color(ink)
-                    .when(selected, |d| d.bg(selected_bg))
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
-                    .child(icon_slot(leading))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(display_name),
-                            )
-                            .child(status),
-                    )
-                    .child(
-                        div()
-                            .ml(px(6.))
-                            .flex_none()
-                            .when(!selected, |d| d.invisible())
-                            .child(Icon::new("check").with_size(px(15.)).stroke(1.9).color(ink)),
-                    )
-                    .on_click(cx.listener(move |s, _, window, cx| {
-                        s.select_cloud_place(slot, group, tab, project_id.clone(), window, cx);
-                    }));
-                cloud_list = cloud_list.child(machine_row);
-            }
-
-            let add_cloud_row = h_flex()
-                .id(("place-cloud-add", slot.element_key()))
-                .debug_selector(|| "place-cloud-add-folder".into())
-                .relative()
-                .w_full()
-                .h(px(ROW_HEIGHT))
-                .px(px(8.))
-                .mt(px(2.))
-                .items_center()
-                .rounded(px(7.))
-                .text_size(px(m.left.content))
-                .line_height(px(m.left.line_height))
-                .text_color(muted)
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(row_hover_bg))
-                .child(icon_slot(
-                    Icon::new("plus")
-                        .with_size(px(14.))
-                        .stroke(1.7)
-                        .color(subtle),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(tr("puppytwo.place.newCloudMachine")),
-                )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.close_place_menu(slot, cx);
-                    cx.emit(LauncherEvent::AddCloudFolder);
-                }));
-            cloud_list = cloud_list.child(add_cloud_row);
-            cloud_group = cloud_group.child(cloud_list);
-        }
-
-        let bounds = trigger_bounds.get();
-        let anchor_pos = point(bounds.left(), bounds.bottom() + px(8.));
-        let out_bounds = trigger_bounds;
-        let this_out = cx.weak_entity();
-        let this_key = cx.weak_entity();
-
-        let frame = SurfaceFrame::menu(("launcher-folder-menu", slot.element_key()))
-            .debug_selector(|| "launcher-folder-menu".into())
-            .radius(12.)
-            .w(px(PLACE_MENU_WIDTH))
-            .p(px(6.))
-            .absorb_mouse_down()
-            .track_focus(&menu_focus)
-            .on_key_down(move |event, window, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("escape") {
-                    cx.stop_propagation();
-                    let _ = this_key.update(cx, |s, cx| {
-                        s.close_place_menu(slot, cx);
-                        s.focus_page(slot, group, tab, window, cx);
-                    });
-                }
-            })
-            .on_mouse_down_out(move |event, _, cx| {
-                // Clicking the trigger itself toggles closed in the trigger's own
-                // `on_click`, avoiding a close-then-immediately-reopen race.
-                if out_bounds.get().contains(&event.position) {
-                    return;
-                }
-                let _ = this_out.update(cx, |s, cx| s.close_place_menu(slot, cx));
-            })
+                    .child(status),
+            )
             .child(
                 div()
-                    .id(("launcher-place-list-wrap", slot.element_key()))
-                    .relative()
-                    .w_full()
-                    .child(
-                        v_flex()
-                            .id(("launcher-place-list", slot.element_key()))
-                            .w_full()
-                            .max_h(px(PLACE_MENU_MAX_HEIGHT))
-                            .overflow_y_scroll()
-                            .track_scroll(&menu_scroll)
-                            .child(local_group)
-                            .child(cloud_group),
-                    )
-                    .child(crate::ui::scrollbar::vertical(
-                        ("launcher-place-scrollbar", slot.element_key()),
-                        &menu_scroll,
-                    )),
-            );
-
-        deferred(
-            Positioner::corner(Anchor::TopLeft, anchor_pos)
-                .margin(px(12.))
-                .occlude()
-                .child(frame),
-        )
-        .with_priority(POPUP_PRIORITY)
-        .into_any_element()
+                    .ml(px(6.))
+                    .flex_none()
+                    .when(!selected, |d| d.invisible())
+                    .child(Icon::new("check").with_size(px(15.)).stroke(1.9).color(ink)),
+            )
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.select_cloud_place(slot, group, tab, project_id.clone(), window, cx);
+            }))
     }
 
     #[allow(clippy::too_many_arguments)]

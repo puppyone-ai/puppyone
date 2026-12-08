@@ -319,6 +319,7 @@ fn the_workbench_is_visible_only_while_the_open_sidebar_shows_it(cx: &mut TestAp
 fn the_header_agent_entry_is_one_toggle_without_a_menu(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     cx.update(|w, _| w.activate_window());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     draw(cx);
     let shown =
         |cx: &mut VisualTestContext| view.update(cx, |s, cx| s.right_shows(Surface::Agent, cx));

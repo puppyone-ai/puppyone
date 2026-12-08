@@ -1340,11 +1340,7 @@ impl Theme {
         } else {
             tint(self.canvas, 0.25)
         };
-        let paper_border = if self.dark {
-            alpha(self.text, 0.14)
-        } else {
-            alpha(self.text, 0.14)
-        };
+        let paper_border = alpha(self.text, 0.14);
         let paper_fold = if self.dark {
             mix(self.text, paper_bg, 0.10)
         } else {

@@ -2,7 +2,7 @@
 //! empty-preview placeholder for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
 use crate::{
-    app::right_sidebar::files_browser::{collapse_breadcrumbs, path_breadcrumbs},
+    app::right_sidebar::files_browser::{collapse_breadcrumbs, path_breadcrumbs, selector_path},
     localization::t as tr,
     theme::{self, metric},
     ui::{
@@ -137,7 +137,7 @@ impl ContextDrawer {
                         let selector = if path.as_os_str().is_empty() {
                             "ade-files-crumb-menu:root".to_owned()
                         } else {
-                            format!("ade-files-crumb-menu:{}", path.to_string_lossy())
+                            format!("ade-files-crumb-menu:{}", selector_path(&path))
                         };
                         menu = menu.item(
                             MenuItem::new(label.clone())
@@ -183,7 +183,7 @@ impl ContextDrawer {
             let selector = if is_root {
                 "ade-files-crumb:root".to_owned()
             } else {
-                format!("ade-files-crumb:{}", path.to_string_lossy())
+                format!("ade-files-crumb:{}", selector_path(&path))
             };
             let id = if is_root {
                 ElementId::Name("context-preview-crumb-root".into())
@@ -238,9 +238,6 @@ impl ContextDrawer {
             .child(trail)
             .into_any_element()
     }
-
-    /// Inline `Settings` tab (`v3.html` Design B): calm utility-first overview of
-
 
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();

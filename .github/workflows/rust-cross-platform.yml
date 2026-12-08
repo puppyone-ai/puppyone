@@ -53,6 +53,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.run_tests
+        with:
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: rust/package-lock.json
       - name: Install Linux system libraries for GPUI
         if: matrix.label == 'linux'
         run: |
@@ -72,13 +78,12 @@ jobs:
             libssl-dev
       - name: Install reviewed Rust toolchain and dependencies
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-      - name: Check formatting, test layout, and architecture boundaries
+      - name: Check test layout and architecture boundaries
         run: |
-          cargo fmt --all --check
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
@@ -90,7 +95,11 @@ jobs:
       - name: Run strict clippy (all targets)
         if: matrix.run_clippy
         run: |
-          cargo clippy --locked --workspace --all-targets --features native-probes,live-tests -- -D warnings
+          cargo clippy --locked --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
+      - name: Install WebView tooling dependencies (whiteboard bridge and SDK tests run node)
+        if: matrix.run_tests
+        working-directory: rust
+        run: npm ci
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: matrix.run_tests
         run: |

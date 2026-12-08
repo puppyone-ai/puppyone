@@ -379,7 +379,7 @@ pub(super) fn own_drag_files() -> Option<Vec<PathBuf>> {
 }
 
 #[cfg(test)]
-mod tests {
+mod integration_tests {
     use super::*;
     use windows::Win32::System::Ole::ReleaseStgMedium;
 

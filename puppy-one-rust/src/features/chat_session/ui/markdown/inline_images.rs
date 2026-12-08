@@ -254,7 +254,7 @@ fn render_inline_image_card(
         "agent-markdown-image:{}",
         if alt.is_empty() {
             display_path
-                .rsplit('/')
+                .rsplit(['/', '\\'])
                 .next()
                 .filter(|s| !s.is_empty())
                 .unwrap_or("image")

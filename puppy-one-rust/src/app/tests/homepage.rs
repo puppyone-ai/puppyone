@@ -10,8 +10,8 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
 ) {
     use crate::workspace::cloud::catalog::Location;
     let temp = tempfile::tempdir().unwrap();
-    let linked = temp.path().canonicalize().unwrap().join("linked");
-    let plain = temp.path().canonicalize().unwrap().join("plain");
+    let linked = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("linked");
+    let plain = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("plain");
     for dir in [&linked, &plain] {
         std::fs::create_dir(dir).unwrap();
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
@@ -524,7 +524,7 @@ fn import_starts_from_its_sources_and_a_repository_takes_only_its_provider(
     // Imported, but its folder can't be opened: the dialog stays to open
     // it again, and opening it again once it is there opens it.
     let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().canonicalize().unwrap().join("repository");
+    let project = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("repository");
     let open_again = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
         view.update_in(cx, |s, w, cx| {
             s.home.update(cx, |h, cx| h.submit_import(w, cx))
@@ -554,7 +554,7 @@ fn import_starts_from_its_sources_and_a_repository_takes_only_its_provider(
 #[gpui::test]
 fn folders_another_app_records_join_the_homepage_in_place(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let vault = root.join("Vault");
     std::fs::create_dir(&vault).unwrap();
     std::fs::create_dir_all(root.join("data/obsidian")).unwrap();
@@ -652,7 +652,7 @@ fn create_new_opens_the_project_entry_launcher_and_hands_off(cx: &mut TestAppCon
 #[gpui::test]
 fn a_new_project_opens_on_its_getting_started_guide(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let (view, cx) = setup(cx);
     view.update_in(cx, |s, w, cx| {
         s.session
@@ -731,7 +731,7 @@ fn a_link_copied_from_the_store_is_offered_once_on_a_first_launch(cx: &mut TestA
 fn a_template_link_gets_a_copy(cx: &mut TestAppContext) {
     crate::platform::templates::store::install_test_store(&[("Plan.md", "# Week\n")]);
     let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::create_dir(parent.join("Weekly plan")).unwrap();
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
@@ -832,7 +832,7 @@ fn a_template_link_gets_a_copy(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_homepage_project_drags_out_as_its_path(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("Field Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Field Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
@@ -1042,7 +1042,7 @@ fn projects_home_toolbar_and_agent_start_create_blank_project_with_seeded_chat(
 ) {
     use super::home::discovery::{HomepageCloudAgent, HomepageLocalAgent};
     let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let existing = parent.join("existing");
     std::fs::create_dir(&existing).unwrap();
     std::fs::write(existing.join("Overview.md"), "# Overview\n").unwrap();
@@ -1263,7 +1263,7 @@ fn projects_home_toolbar_and_agent_start_create_blank_project_with_seeded_chat(
 #[gpui::test]
 fn the_homepage_takes_the_pointer_from_the_project_beneath_it(cx: &mut TestAppContext) {
     let projects = tempfile::tempdir().unwrap();
-    let folder = projects.path().canonicalize().unwrap().join("Field Notes");
+    let folder = crate::platform::paths::canonical_user_path(projects.path()).unwrap().join("Field Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = setup(cx);
     cx.simulate_resize(size(px(1280.), px(800.)));
@@ -1311,7 +1311,7 @@ fn the_homepage_takes_the_pointer_from_the_project_beneath_it(cx: &mut TestAppCo
 #[gpui::test]
 fn a_folder_dropped_on_the_homepage_opens_here(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let notes = parent.join("Notes");
     let other = parent.join("Other");
     for folder in [&notes, &other] {
@@ -1359,8 +1359,8 @@ fn a_folder_dropped_on_the_homepage_opens_here(cx: &mut TestAppContext) {
 #[gpui::test]
 fn going_home_holds_only_the_list_until_its_dates_or_the_budget(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let alpha = temp.path().canonicalize().unwrap().join("alpha");
-    let gamma = temp.path().canonicalize().unwrap().join("gamma");
+    let alpha = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("alpha");
+    let gamma = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("gamma");
     let dated = |dir: &std::path::Path, secs: u64| {
         let file = std::fs::File::create(dir.join("a.md")).unwrap();
         file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
@@ -1558,7 +1558,7 @@ fn homepage_with_actions(
     cx: &mut TestAppContext,
 ) -> (Entity<Shell>, &mut VisualTestContext, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap().join("notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
@@ -1722,9 +1722,7 @@ fn homepage_with_projects(
             .project
             .update(cx, |p, _| p.record.fixture = false);
         for index in 0..count {
-            let folder = temp
-                .path()
-                .canonicalize()
+            let folder = crate::platform::paths::canonical_user_path(temp.path())
                 .unwrap()
                 .join(format!("p{index}"));
             std::fs::create_dir(&folder).unwrap();
@@ -1797,7 +1795,7 @@ fn focus_project(view: &Entity<Shell>, cx: &mut VisualTestContext, id: &str) {
 fn only_a_listed_project_leaves_the_window_as_its_path(cx: &mut TestAppContext) {
     let (view, cx, temp, _) = homepage_with_projects(cx, 1);
     let begun = crate::platform::drag_out::record_text_drags();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let listed = root.join("p0").to_string_lossy().into_owned();
     let unknown = root
         .join("p0")
@@ -1824,7 +1822,7 @@ fn an_open_that_ends_without_a_project_gives_the_keyboard_back(cx: &mut TestAppC
     cx.update(|w, cx| entry.focus(w, cx));
     draw(cx);
     // A folder gone by the time it opens.
-    let gone = temp.path().canonicalize().unwrap().join("gone");
+    let gone = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("gone");
     // The open starts before anything of it is pumped (a missing folder
     // can fail at once).
     view.update_in(cx, |s, w, cx| {
@@ -1849,7 +1847,7 @@ fn an_open_that_ends_without_a_project_gives_the_keyboard_back(cx: &mut TestAppC
     draw(cx);
     assert!(cx.update(|w, _| entry.is_focused(w)), "back on its entry");
     // An open that brings its project in keeps the keyboard in the project.
-    let folder = temp.path().canonicalize().unwrap().join("p0");
+    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("p0");
     view.update_in(cx, |s, w, cx| {
         s.session
             .docs
@@ -1896,9 +1894,7 @@ fn the_project_list_is_one_stop_for_tab_that_follows_focus(cx: &mut TestAppConte
     focus_project(&view, cx, &ids[3]);
     view.update(cx, |s, cx| {
         for index in [2, 3] {
-            let folder = temp
-                .path()
-                .canonicalize()
+            let folder = crate::platform::paths::canonical_user_path(temp.path())
                 .unwrap()
                 .join(format!("p{index}"));
             s.prefs

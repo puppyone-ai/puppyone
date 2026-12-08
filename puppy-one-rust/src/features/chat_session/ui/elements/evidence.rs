@@ -18,8 +18,10 @@ use gpui_kit::base::{h_flex, v_flex};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 /// Callback factory to toggle "Show all N lines" for a specific detail block key.
-pub type ToggleDetailKey = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type ToggleDetailKey = CopyHandler;
 
 /// Renders a tool step's evidence nodes inside the shared borderless 12px
 /// quiet surface (no elbow connector rails, no borders). When `hint_path` or a
@@ -35,7 +37,7 @@ pub fn evidence_detail(
     on_toggle_key: ToggleDetailKey,
     selection: Option<(DocumentSelection, usize, Rgba)>,
     copied_key: Option<&str>,
-    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    on_copy: Option<CopyHandler>,
     a: &AgentTheme,
 ) -> AnyElement {
     let mut surface = tool_detail_surface(a)
@@ -118,7 +120,7 @@ fn plain_text_block(
     on_toggle_lines: ToggleLines,
     selection: Option<(DocumentSelection, usize, Rgba)>,
     copied_key: Option<&str>,
-    on_copy: Option<std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    on_copy: Option<CopyHandler>,
     a: &AgentTheme,
 ) -> AnyElement {
     let total_lines = detail_line_count(text);

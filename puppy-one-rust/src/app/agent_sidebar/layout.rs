@@ -88,6 +88,8 @@ pub(super) struct Summary {
 /// Cached metadata for one computer heading so both its inline row and the
 /// sticky header overlay render without re-sorting cloud entries or re-resolving
 /// computer identities.
+// One per computer heading, built once per layout; boxing buys nothing here.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(super) enum MachineMeta {
     Local {

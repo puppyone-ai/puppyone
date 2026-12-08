@@ -696,6 +696,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn space_heading_element(
         &self,
         space_id: &str,

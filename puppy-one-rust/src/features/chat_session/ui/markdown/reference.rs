@@ -167,11 +167,11 @@ pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
     if clean.is_empty() {
         return None;
     }
-    let path = clean.trim_end_matches('/');
+    let path = clean.trim_end_matches(['/', '\\']);
     if path.is_empty() {
         return None;
     }
-    let basename = path.rsplit('/').next().unwrap_or(path);
+    let basename = path.rsplit(['/', '\\']).next().unwrap_or(path);
     if basename.is_empty() || basename == "." || basename == ".." {
         return None;
     }
@@ -195,8 +195,8 @@ pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
                     || clean.starts_with("/opt/")
                     || clean.starts_with("/etc/")
                     || clean.starts_with("/Applications/")))
-    } else if clean.contains('/') {
-        // Workspace-relative path like `src/features/desktop_agent/ui/agent_markdown/table.rs`.
+    } else if clean.contains('/') || clean.contains('\\') {
+        // Workspace-relative or Windows absolute path (e.g. `src/app/mod.rs`, `C:\Users\dev\a.svg`).
         // Reject ratios like `13/12` or `a/b` by requiring a known extension or filename.
         has_known_ext || is_known_named
     } else {
@@ -279,7 +279,11 @@ fn parse_file_href(href: &str) -> Option<(String, Option<String>)> {
     if clean.is_empty() {
         return None;
     }
-    let basename = clean.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let basename = clean
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
     let has_known_ext = extension_lower(basename)
         .as_deref()
         .is_some_and(is_known_file_extension);
@@ -288,6 +292,7 @@ fn parse_file_href(href: &str) -> Option<(String, Option<String>)> {
         || clean.starts_with("./")
         || clean.starts_with("../")
         || clean.contains('/')
+        || clean.contains('\\')
         || has_known_ext
         || is_known_extensionless_file(basename)
     {
@@ -410,7 +415,7 @@ fn is_line_spec(s: &str) -> bool {
 }
 
 fn classify_file_kind(path: &str) -> FileChipKind {
-    if path.ends_with('/') {
+    if path.ends_with('/') || path.ends_with('\\') {
         return FileChipKind::Folder;
     }
     match extension_lower(path).as_deref() {
@@ -432,7 +437,7 @@ fn classify_file_kind(path: &str) -> FileChipKind {
 }
 
 fn extension_lower(path: &str) -> Option<String> {
-    let base = path.trim_end_matches('/').rsplit('/').next()?;
+    let base = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next()?;
     let (_, ext) = base.rsplit_once('.')?;
     if ext.is_empty() || ext.len() > 10 {
         return None;
@@ -536,9 +541,9 @@ fn looks_like_raw_path(label: &str) -> bool {
 }
 
 fn short_file_label(path: &str, line: Option<&str>) -> String {
-    let trimmed = path.trim_end_matches('/');
-    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
-    let base = if path.ends_with('/') {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let base = if path.ends_with('/') || path.ends_with('\\') {
         format!("{base}/")
     } else {
         base.to_owned()

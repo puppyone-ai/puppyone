@@ -18,6 +18,9 @@ use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::{sync::Arc, time::Instant};
 
+/// A stage button: label key, icon, primary, and what it does.
+type StageAction = (&'static str, &'static str, bool, Box<dyn Fn(&mut App)>);
+
 /// Where the computer stands, as its status line says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenState {
@@ -544,7 +547,7 @@ impl CloudScreen {
 fn monitor_notice(
     id: &'static str,
     message: SharedString,
-    action: Option<(&'static str, &'static str, bool, Box<dyn Fn(&mut App)>)>,
+    action: Option<StageAction>,
 ) -> AnyElement {
     let mut inner = div()
         .id(id)

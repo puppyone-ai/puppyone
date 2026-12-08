@@ -21,7 +21,7 @@ fn locale_changes_catalog_without_document_work(cx: &mut TestAppContext) {
 fn windows_share_preferences_and_a_project_opens_where_it_was_chosen(cx: &mut TestAppContext) {
     let (first, vcx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     first.update(vcx, |s, cx| {
         s.session
             .docs
@@ -124,7 +124,7 @@ fn a_new_window_keeps_the_persisted_appearance(cx: &mut TestAppContext) {
 fn a_folder_asked_for_again_comes_forward_in_the_window_still_opening_it(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     view.update(cx, |s, cx| {
         s.session
             .docs

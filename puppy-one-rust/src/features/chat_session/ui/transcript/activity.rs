@@ -29,6 +29,8 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
+type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 impl TranscriptModel {
     /// An activity part standalone, as a tool-group step, or nested inside an
     /// expanded group.
@@ -198,7 +200,7 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: Rc<dyn Fn(String, &mut Window, &mut App)> =
+                let on_copy: CopyHandler =
                     Rc::new(move |copied_id, _, cx| {
                         let _ = copy_weak.update(cx, |s, cx| {
                             s.mark_part_copied(copied_id, copy_row.clone(), cx);
@@ -232,7 +234,7 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: Rc<dyn Fn(String, &mut Window, &mut App)> =
+                let on_copy: CopyHandler =
                     Rc::new(move |copied_id, _, cx| {
                         let _ = copy_weak.update(cx, |s, cx| {
                             s.mark_part_copied(copied_id, copy_row.clone(), cx);

@@ -145,7 +145,7 @@ impl TranscriptView {
                     self.selection.invalidate_cached_rows_from(common_prefix);
                 }
             }
-            self.sync_selection_row_source(&m);
+            self.sync_selection_row_source(m);
         }
         let has_rows = !m.rows.is_empty();
         self.scroll.set_has_rows(has_rows);

@@ -144,7 +144,7 @@ impl AgentTheme {
             timeline: TurnTimelinePalette {
                 surface: Self::chat_tint(t, canvas, text),
                 lane_track: alpha(text, if t.dark { 0.055 } else { 0.045 }),
-                grid: alpha(text, if t.dark { 0.065 } else { 0.065 }),
+                grid: alpha(text, 0.065),
                 think: rgb(if t.dark { 0x5E5D59 } else { 0xB9B7B2 }),
                 explore: rgb(if t.dark { 0x3987E5 } else { 0x2A78D6 }),
                 run: rgb(if t.dark { 0xD95926 } else { 0xEB6834 }),
@@ -268,7 +268,7 @@ mod unit_tests {
                     let bubble_step = (lum(a.user_message_surface) - lum(a.canvas)).abs();
                     let code_step = (lum(a.code_surface) - lum(a.canvas)).abs();
                     assert!(
-                        bubble_step >= 0.060 && bubble_step <= 0.110,
+                        (0.060..=0.110).contains(&bubble_step),
                         "user bubble must read clearly on canvas ({pack}, dark={dark}, agent_stage={agent_stage}): step={bubble_step:.4}"
                     );
                     assert!(

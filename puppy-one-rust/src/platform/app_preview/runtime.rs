@@ -1332,6 +1332,8 @@ fn serve_static_request(mut stream: TcpStream, root: &Path, entry: &str) {
         body.len()
     );
     let _ = stream.write_all(&body);
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -1392,8 +1394,23 @@ mod integration_tests {
             url.path()
         )
         .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ConnectionReset && !raw.is_empty() =>
+                {
+                    break;
+                }
+                Err(err) => panic!("HTTP GET {url} failed: {err:?}"),
+            }
+        }
+        let response = String::from_utf8_lossy(&raw).into_owned();
         let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, response)
     }
@@ -1404,7 +1421,7 @@ mod integration_tests {
     #[test]
     fn one_apps_lifecycle_steps_queue_and_other_apps_stay_independent() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         for name in ["one", "two"] {
@@ -1462,7 +1479,7 @@ mod integration_tests {
     #[test]
     fn static_files_and_local_servers_run_once_trusted() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site/assets")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(root.join("site/assets/app.js"), "console.log(1)").unwrap();
@@ -1657,7 +1674,7 @@ http.createServer((req, res) => {\
     #[test]
     fn an_existing_url_connects_without_a_command_or_a_prompt() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::write(
             root.join("connected.puppyoneapp"),
             r#"{"type":"puppyone.app","version":1,"name":"Connected","launch":{"kind":"existing-url","url":"https://example.com/slides"}}"#,
@@ -1681,7 +1698,7 @@ http.createServer((req, res) => {\
     #[test]
     fn apps_run_side_by_side_and_a_changed_manifest_replaces_only_its_own() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("site")).unwrap();
         std::fs::write(root.join("site/index.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(root.join("first.puppyoneapp"), local_server("first")).unwrap();
@@ -1731,7 +1748,7 @@ http.createServer((req, res) => {\
     #[test]
     fn a_changed_package_script_needs_fresh_trust_behind_an_unchanged_manifest() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::write(
             root.join("package-app.puppyoneapp"),
             r#"{"type":"puppyone.app","version":1,"name":"Package app","launch":{"kind":"local-server",

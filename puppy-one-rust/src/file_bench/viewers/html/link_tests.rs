@@ -165,7 +165,7 @@ fn page<'a>(
         }
     });
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::create_dir(root.join("pages")).unwrap();
     std::fs::write(root.join("pages/page.html"), text).unwrap();
     std::fs::write(root.join("pages/note.md"), "# Note\n").unwrap();

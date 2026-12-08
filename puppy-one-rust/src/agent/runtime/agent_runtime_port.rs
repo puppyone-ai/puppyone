@@ -199,6 +199,8 @@ impl PersistedSessionIdentity {
 /// Event delivered across the adapter callback boundary: canonical events arrive
 /// strongly typed; malformed/unknown events remain visible for safe diagnostic
 /// isolation in the journal.
+// Typed events are the usual case; boxing them would allocate for every event.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdapterEventMessage {
     Typed(NormalizedAdapterEvent),

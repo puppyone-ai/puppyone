@@ -467,7 +467,7 @@ impl WindowCloud {
         } else {
             self.session.hosted.as_deref().or_else(|| {
                 self.capture_hosted()
-                    .then(|| self.session.cloud_project.as_deref())
+                    .then_some(self.session.cloud_project.as_deref())
                     .flatten()
             })
         }?;

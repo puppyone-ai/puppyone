@@ -515,11 +515,10 @@ pub(super) fn resolve_pane_drag(
     // multi-pane card): pointer comfortably inside the opened slot (plus edge
     // margins) stays locked on that slot without oscillating.
     let effective_y = if let Some((gap_y, gap_h)) = open_additive_gap {
-        if list_y >= gap_y - edge_px && list_y <= gap_y + gap_h + edge_px {
-            if let Some(DragTarget::Slot(slot)) = prev_target {
+        if list_y >= gap_y - edge_px && list_y <= gap_y + gap_h + edge_px
+            && let Some(DragTarget::Slot(slot)) = prev_target {
                 return Some(DragTarget::Slot(slot.clone()));
             }
-        }
         if list_y > gap_y + gap_h + edge_px {
             list_y - gap_h
         } else {
@@ -568,7 +567,7 @@ pub(super) fn resolve_pane_drag(
                 }
 
                 let combine_ok = can_combine(card_id);
-                let in_center = rel_y >= PANE_EDGE_FRACTION && rel_y <= 1. - PANE_EDGE_FRACTION;
+                let in_center = (PANE_EDGE_FRACTION..=1. - PANE_EDGE_FRACTION).contains(&rel_y);
                 if in_center && combine_ok {
                     return Some(DragTarget::SpringCard {
                         card_id: card_id.clone(),

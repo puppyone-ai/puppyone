@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PUPPYONE_RELEASE_CHANNEL");
@@ -9,11 +7,23 @@ fn main() {
         return;
     }
 
+    // Match macOS/Linux's 8 MiB main-thread stack on Windows (MSVC defaults to
+    // 1 MiB, which overflows `__chkstk` in deep GPUI view trees inside Win32
+    // `WndProc` paint callbacks).
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        println!("cargo:rustc-link-arg-bin=puppy-one-rust=/STACK:8388608");
+    } else if target_env == "gnu" {
+        println!("cargo:rustc-link-arg-bin=puppy-one-rust=-Wl,--stack,8388608");
+    }
+
     embed_windows_icon();
 }
 
 #[cfg(windows)]
 fn embed_windows_icon() {
+    use std::path::PathBuf;
+
     let channel = std::env::var("PUPPYONE_RELEASE_CHANNEL")
         .unwrap_or_default()
         .trim()

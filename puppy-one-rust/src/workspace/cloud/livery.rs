@@ -508,6 +508,7 @@ impl BgraCanvas {
     }
 
     /// Distance-field anti-aliased line segment in pixel coordinates.
+    #[allow(clippy::too_many_arguments)]
     fn draw_line_aa(
         &mut self,
         x0: f32,

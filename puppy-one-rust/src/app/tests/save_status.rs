@@ -294,7 +294,7 @@ fn a_second_save_keeps_its_own_expiry_after_the_first_confirmation_timer(cx: &mu
 #[gpui::test]
 fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     for name in ["first.txt", "second.txt"] {
         std::fs::write(root.join(name), "original").unwrap();
     }

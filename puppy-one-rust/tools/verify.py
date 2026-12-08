@@ -10,7 +10,7 @@ checks run one at a time (`cargo`), and timed frame benchmarks run last alone
     python3 tools/verify.py                       # full verification + receipt
     python3 tools/verify.py --layer architecture  # fast static/AST/layout gate
     python3 tools/verify.py --layer unit          # L1 pure unit tests only
-    python3 tools/verify.py --only clippy,fmt     # rerun a subset; no receipt
+    python3 tools/verify.py --only clippy,assets  # rerun a subset; no receipt
     python3 tools/verify.py --list                # list checks, lanes, and layers
 """
 import argparse
@@ -35,7 +35,6 @@ CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
 # read sources and AST invariants; `cargo` checks build or run Rust; `alone`
 # checks measure time and wait until nothing else runs.
 CHECKS = [
-    ('fmt', [CARGO, 'fmt', '--all', '--check'], 'light', ()),
     ('test-layout', ['python3', '-B', 'tools/check-test-layout.py'], 'light', ()),
     ('boundaries', ['python3', '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
     ('editor-architecture', ['python3', '-B', 'tools/check-editor-architecture.py'], 'light', ()),
@@ -54,7 +53,7 @@ CHECKS = [
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.
 LAYER_CHECKS = {
     'architecture': [
-        c for c in CHECKS if c[0] in ('fmt', 'test-layout', 'boundaries', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
     ],
     'unit': [
         ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),

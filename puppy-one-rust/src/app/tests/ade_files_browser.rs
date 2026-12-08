@@ -21,9 +21,10 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     draw(cx);
 
     let dir = tempfile::tempdir().unwrap();
-    let sub = dir.path().join("dashboard");
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let sub = root.join("dashboard");
     std::fs::create_dir(&sub).unwrap();
-    std::fs::write(dir.path().join("README.md"), "# Workspace\n").unwrap();
+    std::fs::write(root.join("README.md"), "# Workspace\n").unwrap();
     std::fs::write(
         sub.join("dashboard.html"),
         "<!doctype html><html><body><h1>Dashboard</h1></body></html>",
@@ -32,7 +33,7 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
 
     view.update_in(cx, |s, w, cx| {
         s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+            d.begin(Intent::OpenFolder(root.clone()))
         });
         s.receive(w, cx);
     });
@@ -41,7 +42,10 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
         view.update_in(cx, |s, w, cx| s.receive(w, cx));
         cx.run_until_parked();
         draw(cx);
-        if view.read_with(cx, |s, cx| !s.explorer.session.read(cx).tree().roots.is_empty()) {
+        if view.read_with(cx, |s, cx| {
+            s.workspace_root(cx).as_deref() == Some(root.as_path())
+                && !s.explorer.session.read(cx).tree().roots.is_empty()
+        }) {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "folder failed to list");
@@ -675,19 +679,20 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
     cx.run_until_parked();
     draw(cx);
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("notes")).unwrap();
-    std::fs::create_dir_all(dir.path().join("media")).unwrap();
-    std::fs::write(dir.path().join("notes/guide.md"), "# Guide\n\nHello preview").unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    std::fs::write(root.join("notes/guide.md"), "# Guide\n\nHello preview").unwrap();
     let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([220, 60, 40, 255]));
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(img)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    std::fs::write(dir.path().join("media/sample.png"), png.into_inner()).unwrap();
+    std::fs::write(root.join("media/sample.png"), png.into_inner()).unwrap();
 
     view.update_in(cx, |s, w, cx| {
         s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(dir.path().to_path_buf()))
+            d.begin(Intent::OpenFolder(root.clone()))
         });
         s.receive(w, cx);
     });
@@ -696,7 +701,10 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         view.update_in(cx, |s, w, cx| s.receive(w, cx));
         cx.run_until_parked();
         draw(cx);
-        if view.read_with(cx, |s, cx| !s.explorer.session.read(cx).tree().roots.is_empty()) {
+        if view.read_with(cx, |s, cx| {
+            s.workspace_root(cx).as_deref() == Some(root.as_path())
+                && !s.explorer.session.read(cx).tree().roots.is_empty()
+        }) {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "folder failed to list");
@@ -704,6 +712,9 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
     }
 
     command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+    // Second draw settles the initial responsive `pane_width` measurement.
     cx.run_until_parked();
     draw(cx);
 

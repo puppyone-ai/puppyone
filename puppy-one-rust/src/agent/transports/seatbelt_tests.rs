@@ -26,7 +26,7 @@ fn shell(script: &str, cwd: &std::path::Path) -> ConnectionOptions {
 fn a_sandboxed_agent_stays_in_the_shared_folder() {
     run(async {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let root = crate::platform::paths::canonical_user_path(dir.path()).expect("canonical tempdir");
         let spawner = sandboxed_agent_spawner("codex", root.clone())
             .expect("macOS Seatbelt must be available");
 

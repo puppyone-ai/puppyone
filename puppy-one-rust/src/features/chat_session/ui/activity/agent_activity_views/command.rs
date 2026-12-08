@@ -19,7 +19,7 @@ pub(super) fn command_shell(activity: &Part) -> ActivityShell {
     let collapsed_summary = summarize_shell_command(&full_command);
     let (exit_code_raw, duration_meta) = command_metadata(activity);
     let exit_code = exit_code_raw.map(|code| code.round() as i64);
-    let duration_ms = duration_meta.or_else(|| activity.duration_ms.map(|ms| ms as f64));
+    let duration_ms = duration_meta.or(activity.duration_ms);
     let running = is_active_tool_status(&status);
     let failed = matches!(status.as_str(), "failed" | "warning" | "blocked")
         || exit_code.is_some_and(|code| code != 0);

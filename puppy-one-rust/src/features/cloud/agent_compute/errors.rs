@@ -52,7 +52,7 @@ pub(super) fn is_transient_open_error(err: &ServiceError) -> bool {
     if err.retryable() == Some(false) {
         return false;
     }
-    matches!(err.status_code(), Some(502 | 503 | 504)) || matches!(err, ServiceError::Unavailable)
+    matches!(err.status_code(), Some(502..=504)) || matches!(err, ServiceError::Unavailable)
 }
 
 pub(super) fn is_not_running_conflict(err: &ServiceError) -> bool {

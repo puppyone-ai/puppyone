@@ -1667,7 +1667,7 @@ mod integration_tests {
         let temp = tempfile::tempdir().unwrap();
         let shared_root = temp.path().join("granted-repo");
         std::fs::create_dir_all(&shared_root).unwrap();
-        let canonical = shared_root.canonicalize().unwrap();
+        let canonical = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
 
         let driver = Arc::new(MockDriver::new(false));
         let executor = Arc::new(RuntimeHostAgentExecutor::new(driver.clone()));
@@ -1714,7 +1714,7 @@ mod integration_tests {
     #[test]
     fn forwards_approval_resolution_and_stop_to_runtime_driver_over_russh() {
         let temp = tempfile::tempdir().unwrap();
-        let canonical = temp.path().canonicalize().unwrap();
+        let canonical = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
 
         let driver = Arc::new(MockDriver::new(true));
         let executor = Arc::new(RuntimeHostAgentExecutor::new(driver.clone()));
@@ -2455,7 +2455,7 @@ mod integration_tests {
         }
 
         let temp = tempfile::tempdir().unwrap();
-        let canonical = temp.path().canonicalize().unwrap();
+        let canonical = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let driver = Arc::new(StreamingDriver {
             seen_roots: Mutex::default(),
         });

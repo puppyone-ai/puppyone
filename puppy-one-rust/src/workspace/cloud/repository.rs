@@ -135,6 +135,8 @@ pub fn precheck<'a>(
 }
 
 /// Step 4 on a worker. `Err` carries the failure for recovery decisions.
+// The failure carries the partly resolved context back for the caller to show.
+#[allow(clippy::result_large_err)]
 pub fn authorize(
     broker: &Broker,
     binding: &Binding,

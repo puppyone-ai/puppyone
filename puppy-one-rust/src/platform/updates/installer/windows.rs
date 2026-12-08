@@ -658,6 +658,7 @@ mod integration_tests {
 #[cfg(all(test, feature = "native-probes"))]
 mod e2e_native_tests {
     use super::*;
+    use crate::platform::build_identity::Channel;
 
     /// Executed explicitly by `tools/release/smoke_windows_nsis.py` in Windows CI
     /// against real self-signed Authenticode NSIS installers served over local HTTP.

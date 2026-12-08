@@ -16,6 +16,8 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use std::rc::Rc;
 
+type ToggleHandler = std::rc::Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 /// Pure UI state describing a chat-linked session's thread sync status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatSyncState {
@@ -33,7 +35,7 @@ pub struct ChatSyncState {
 #[derive(IntoElement)]
 pub struct ChatSyncToggle {
     state: ChatSyncState,
-    on_toggle: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_toggle: ToggleHandler,
 }
 
 impl ChatSyncToggle {

@@ -150,7 +150,7 @@ async fn dispose_after<T>(
 fn handshake(id: &str) {
     run_local(async {
         let workspace = tempfile::tempdir().unwrap();
-        let root = workspace.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(workspace.path()).unwrap();
         let adapter = open(id, root.to_str().unwrap(), Rc::default()).await;
         dispose_after(adapter.as_ref(), async {
             let inspection = tokio::time::timeout(Duration::from_secs(60), adapter.inspect())
@@ -190,7 +190,7 @@ fn roundtrip(id: &str) {
     );
     run_local(async {
         let workspace = tempfile::tempdir().unwrap();
-        let root = workspace.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(workspace.path()).unwrap();
         let root = root.to_str().unwrap();
         let marker = format!("PUPPYONE_PARITY_{}", uuid::Uuid::new_v4().simple());
         let events: Events = Rc::default();

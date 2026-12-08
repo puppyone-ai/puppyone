@@ -42,6 +42,8 @@ const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Lifecycle state of the caller's Personal Agent VM in one Cloud Project.
+// One per Cloud Project; boxing `Running` would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PersonalVmState {
     #[default]
@@ -248,6 +250,7 @@ impl ProjectPersonalAgent {
     }
 }
 
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub(super) type ClientFactory = Arc<dyn Fn() -> Option<Client> + Send + Sync>;
 #[cfg(test)]
 pub(super) type BrowserOpener = Arc<dyn Fn(&str) -> std::result::Result<(), String> + Send + Sync>;

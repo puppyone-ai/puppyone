@@ -518,7 +518,7 @@ impl SettingsWorkspaceSurface {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use core::prelude::v1::test;
 
     /// The workspace view is no switch: it heads Appearance as a choice of

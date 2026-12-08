@@ -625,7 +625,7 @@ mod integration_tests {
     }
     fn service(root: &Path, capabilities: Vec<Capability>) -> FileService {
         FileService::new(Arc::new(One(Grant {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::paths::canonical_user_path(root).unwrap(),
             active: true,
             capabilities,
         })))
@@ -783,7 +783,7 @@ mod integration_tests {
         std::fs::remove_file(temp.path().join("b.md")).unwrap();
         assert_eq!(differences(&after, &snapshot(&dir).unwrap()), ["b.md"]);
 
-        let root = temp.path().canonicalize().unwrap().join("shared");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("shared");
         std::fs::create_dir(&root).unwrap();
         let files = FileService::new(Arc::new(One(Grant {
             root: root.clone(),
@@ -816,7 +816,7 @@ mod integration_tests {
     #[test]
     fn a_root_is_read_without_git_or_links_and_names_behind_a_link_say_nothing() {
         let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().canonicalize().unwrap();
+        let base = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let (root, outside) = (base.join("shared"), base.join("outside"));
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -868,7 +868,7 @@ mod integration_tests {
     #[test]
     fn a_directory_lists_up_to_its_limit_and_files_read_up_to_8_mib() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let big = root.join("big");
         std::fs::create_dir(&big).unwrap();
         for index in 0..MAX_DIRECTORY_ENTRIES {
@@ -939,7 +939,7 @@ mod integration_tests {
     #[test]
     fn each_request_checks_the_grant_and_concurrent_writes_never_overwrite() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("note.md"), "initial").unwrap();
         let folders = Arc::new(Changing(Mutex::new(Grant {
             root: root.clone(),
@@ -1004,7 +1004,7 @@ mod integration_tests {
     fn a_directory_swapped_for_a_link_after_its_check_is_never_used() {
         let racing = |operation: &dyn Fn(&FileService) -> Outcome| {
             let temp = tempfile::tempdir().unwrap();
-            let base = temp.path().canonicalize().unwrap();
+            let base = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
             let (root, outside) = (base.join("shared"), base.join("outside"));
             std::fs::create_dir_all(root.join("sub")).unwrap();
             std::fs::write(root.join("sub/note.md"), "inside").unwrap();

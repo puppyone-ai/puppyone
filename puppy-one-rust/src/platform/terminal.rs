@@ -657,7 +657,7 @@ mod integration_tests {
                 .unwrap();
             (
                 terminal,
-                root.canonicalize().unwrap(),
+                crate::platform::paths::canonical_user_path(root).unwrap(),
                 format!("{rows} {cols}"),
             )
         })

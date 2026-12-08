@@ -255,7 +255,6 @@ impl AgentBench {
         &mut self,
         node: &Node,
         edges: GroupEdges,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match node {
@@ -297,8 +296,8 @@ impl AgentBench {
                         },
                     )
                 };
-                let a = self.node(first, first_edges, window, cx);
-                let b = self.node(second, second_edges, window, cx);
+                let a = self.node(first, first_edges, cx);
+                let b = self.node(second, second_edges, cx);
                 let entity = cx.entity();
                 let resizing = self.drag_split.map(|d| d.0) == Some(id);
                 let horizontal = axis == Axis::Horizontal;
@@ -567,7 +566,6 @@ impl Render for AgentBench {
                     left: true,
                     right: true,
                 },
-                window,
                 cx,
             )
         } else {

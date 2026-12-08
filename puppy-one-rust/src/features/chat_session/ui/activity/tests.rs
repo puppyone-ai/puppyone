@@ -37,6 +37,19 @@ fn evidence(shell: &ActivityShell) -> Vec<(Option<&'static str>, Option<Evidence
         .collect()
 }
 
+/// What an expanded step shows: its evidence text, or a mini-terminal's
+/// output (shell commands draw as a terminal, not evidence).
+fn shown_text(shell: &ActivityShell) -> String {
+    match &shell.detail {
+        ShellDetail::Command(cmd) => cmd.output.clone(),
+        _ => evidence(shell)
+            .into_iter()
+            .map(|node| node.2)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
 /// `renders Bash activity as one step line with a borderless mini-terminal
 /// detail`; `bash` always stays `Ran` without reclassifying shell contents.
 #[test]
@@ -221,14 +234,23 @@ fn a_read_reveals_its_output_and_large_output_is_a_bounded_preview() {
         "label": "Large output", "status": "completed", "output": output.join("\n"), "sequence": 1,
         "detail": {"tool": "bash", "command": "generate-output"}}),
     );
+    // A shell command draws as a mini-terminal: the output it keeps is
+    // bounded to 64 KiB, and the card shows only its first lines until
+    // "Show all N lines".
+    let ShellDetail::Command(cmd) = &large.detail else {
+        panic!("a mini-terminal: {:?}", large.detail)
+    };
+    assert_eq!(cmd.output.len(), 64 * 1024);
+    assert!(
+        crate::features::chat_session::ui::elements::detail_line_count(&cmd.output)
+            > crate::features::chat_session::ui::elements::MAX_COLLAPSED_DETAIL_LINES
+    );
+    // Evidence that is not a terminal shows a preview of its head and tail
+    // with the rest omitted.
     use crate::features::chat_session::domain::tool_evidence::{
         AGENT_TOOL_EVIDENCE_LIMITS, create_agent_tool_evidence_preview,
     };
-    // The source the evidence keeps is bounded to 64 KiB, and what it shows
-    // is a preview of its head and tail with the rest omitted.
-    let source = evidence(&large).last().unwrap().2.clone();
-    assert_eq!(source.len(), 64 * 1024);
-    let preview = create_agent_tool_evidence_preview(&source, AGENT_TOOL_EVIDENCE_LIMITS);
+    let preview = create_agent_tool_evidence_preview(&cmd.output, AGENT_TOOL_EVIDENCE_LIMITS);
     assert!(preview.truncated && preview.omitted_lines > 0);
     assert!(
         crate::text::len16(&preview.head) + crate::text::len16(&preview.tail)
@@ -850,9 +872,7 @@ fn pi_tool_results_stay_expandable_after_a_model_failure() {
         for ((_, name, _), shell) in calls.iter().zip(&shells) {
             assert!(shell.has_detail(), "{mode} {name}");
             assert!(
-                evidence(shell)
-                    .iter()
-                    .any(|n| n.2.contains(&format!("Result for {name}"))),
+                shown_text(shell).contains(&format!("Result for {name}")),
                 "{mode} {name}"
             );
         }

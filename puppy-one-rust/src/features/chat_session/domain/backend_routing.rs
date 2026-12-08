@@ -50,6 +50,7 @@ pub fn list_visible_agent_runtimes(
 }
 
 /// `isSelectableAgentBackend(entry)`.
+#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub fn is_selectable_agent_backend(entry: &RuntimeCatalogEntry) -> bool {
     entry.readiness.is_ready() && entry.readiness.selectable != Some(false)
 }

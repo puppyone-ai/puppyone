@@ -388,7 +388,7 @@ mod integration_tests {
     #[test]
     fn an_update_that_is_not_this_app_is_refused_before_the_swap() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         let installed = app(&root.join("Applications"), "PuppyOne GPUI.app", "0.4.4");
         let other = app(&root.join("build"), "PuppyOne GPUI.app", "0.4.5");
         let archive = root.join("update.zip");
@@ -414,7 +414,7 @@ mod integration_tests {
     #[test]
     fn a_prepared_update_swaps_in_and_a_failed_swap_is_remembered() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         let installed = app(&root.join("Applications"), "PuppyOne GPUI.app", "0.4.4");
         let staging = root.join("cache/prepared");
         let mut prepared = prepared_for(&installed, &staging);

@@ -44,8 +44,8 @@ fn computer_mode_shows_this_computers_computers_and_keeps_plain_folders_last(
     cx: &mut TestAppContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let lab = temp.path().canonicalize().unwrap().join("Lab");
-    let notes = temp.path().canonicalize().unwrap().join("Notes");
+    let lab = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Lab");
+    let notes = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     for dir in [&lab, &notes] {
         std::fs::create_dir(dir).unwrap();
     }
@@ -96,7 +96,7 @@ fn a_computer_made_on_this_computer_is_registered_and_opens_with_its_screen(
 ) {
     use super::home::create_project::Audience;
     let temp = tempfile::tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let old = parent.join("Old notes");
     std::fs::create_dir(&old).unwrap();
     let (view, cx) = computer_home(cx, &[&old], &[]);

@@ -525,6 +525,8 @@ impl RenderOnce for SurfaceFrame {
             .when_some(self.mouse_down_out, |d, outside| {
                 d.on_mouse_down_out(move |e, window, cx| outside(e, window, cx))
             })
+            // hover-state: Surface only forwards its caller's hover handler; the caller
+            // owns whatever state it changes.
             .when_some(self.hover, |d, on_hover| {
                 d.on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
             })

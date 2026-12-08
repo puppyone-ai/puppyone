@@ -595,14 +595,16 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
     }
 }
 
-/// `desktop-agent.tool-group`: `renders one line per step and opens one
-/// inline detail at a time`; `shows a long exploration run as one Explored
-/// line that opens into its steps`.
+/// `desktop-agent.tool-group`: `renders one line per step`; `shows a long
+/// exploration run as one Explored line that opens into its steps`. Since
+/// 07d023a20 (animated disclosures) each step opens and closes on its own
+/// instead of the TS rule of one inline detail at a time.
 #[gpui::test]
-fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut TestAppContext) {
+fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
@@ -657,11 +659,13 @@ fn a_tool_group_opens_one_step_at_a_time_and_unfolds_its_exploration(cx: &mut Te
     assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
     open(cx, &ids[1]);
     assert!(
-        !shown(cx, &ids[0]) && shown(cx, &ids[1]),
-        "one detail at a time"
+        shown(cx, &ids[0]) && shown(cx, &ids[1]),
+        "each step opens on its own"
     );
     open(cx, &ids[1]);
-    assert!(!shown(cx, &ids[1]));
+    assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
+    open(cx, &ids[0]);
+    assert!(!shown(cx, &ids[0]));
     // Four more settled reads: the run folds into one Explored line.
     for index in 0..4 {
         tool(
@@ -1350,7 +1354,7 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     for event in [
         json!({"type": "turn.started", "turnId": "t-align", "emittedAt": "2026-12-04T00:00:00.000Z", "payload": {}}),
-        json!({"type": "tool.completed", "turnId": "t-align", "itemId": "cmd-1", "emittedAt": "2026-12-04T00:00:03.000Z", "payload": {"kind": "command", "command": "echo hello", "output": "hello\n", "exitCode": 0, "durationMs": 1200}}),
+        json!({"type": "tool.completed", "turnId": "t-align", "itemId": "command-1", "emittedAt": "2026-12-04T00:00:03.000Z", "payload": {"kind": "command", "command": "echo hello", "output": "hello\n", "exitCode": 0, "durationMs": 1200}}),
         json!({"type": "assistant.completed", "turnId": "t-align", "itemId": "ans-1", "emittedAt": "2026-12-04T00:00:05.000Z", "payload": {"text": "Done."}}),
         json!({"type": "turn.completed", "turnId": "t-align", "emittedAt": "2026-12-04T00:00:05.000Z", "payload": {"durationMs": 5000}}),
     ] {
@@ -1373,7 +1377,7 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
     draw(cx);
 
     let step = cx
-        .debug_bounds("agent-step:activity:cmd-1")
+        .debug_bounds("agent-step:activity:command-1")
         .expect("command step row");
     cx.simulate_click(step.center(), Modifiers::none());
     draw(cx);
@@ -1382,7 +1386,7 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
         .debug_bounds("agent-turn-timeline-card")
         .expect("expanded timeline card");
     let detail_card = cx
-        .debug_bounds("agent-step-detail:activity:cmd-1")
+        .debug_bounds("agent-step-detail:activity:command-1")
         .expect("expanded command detail card");
     // Detail wrapper is `mx(4)` outer + `tool_detail_surface` has `mx(6)` inside it,
     // so the visual surface sits 6px inside `detail_card`'s right edge while
@@ -1475,7 +1479,7 @@ fn timeline_card_and_bars_keep_full_width_on_every_animation_frame(cx: &mut Test
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     for event in [
         json!({"type": "turn.started", "turnId": "t-anim", "emittedAt": "2026-12-04T00:00:00.000Z", "payload": {}}),
-        json!({"type": "tool.completed", "turnId": "t-anim", "itemId": "cmd-1", "emittedAt": "2026-12-04T00:00:04.000Z", "payload": {"kind": "command", "command": "echo hi", "output": "hi\n", "exitCode": 0, "durationMs": 2000}}),
+        json!({"type": "tool.completed", "turnId": "t-anim", "itemId": "command-1", "emittedAt": "2026-12-04T00:00:04.000Z", "payload": {"kind": "command", "command": "echo hi", "output": "hi\n", "exitCode": 0, "durationMs": 2000}}),
         json!({"type": "assistant.completed", "turnId": "t-anim", "itemId": "ans-1", "emittedAt": "2026-12-04T00:00:06.000Z", "payload": {"text": "Done."}}),
         json!({"type": "turn.completed", "turnId": "t-anim", "emittedAt": "2026-12-04T00:00:06.000Z", "payload": {"durationMs": 6000}}),
     ] {

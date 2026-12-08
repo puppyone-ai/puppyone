@@ -837,7 +837,7 @@ mod integration_tests {
     #[test]
     fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("notes");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("note.md"), "hello").unwrap();
         let deployment = "https://api.puppyone.ai/api/v1";
@@ -1061,7 +1061,7 @@ mod integration_tests {
     }
     fn rig_retrying(silent: Duration, retry: Duration) -> Rig {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("notes");
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
         std::fs::create_dir(&root).unwrap();
         let deployment = "https://api.puppyone.ai/api/v1";
         let identity = Arc::new(DeviceIdentity::new(

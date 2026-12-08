@@ -148,7 +148,7 @@ fn migrates_the_former_workbuddy_runtime_id_at_the_durable_catalog_boundary() {
             file_path,
             ..
         } = fixture();
-        let homedir = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let homedir = crate::platform::paths::home_dir();
         let source_scope_id =
             crate::agent::runtimes::workbuddy::workbuddy_history_source::work_buddy_history_source(
                 &crate::agent::runtimes::workbuddy::workbuddy_channels::WORKBUDDY_CHINA_CHANNEL,

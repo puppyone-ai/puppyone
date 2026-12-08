@@ -563,7 +563,7 @@ impl ProjectLifecycle {
             && self.record.authority == account
             && account.is_some()
         {
-            self.record.silent_cloud_switch = silent.then(|| project);
+            self.record.silent_cloud_switch = silent.then_some(project);
             cx.notify();
             return Ok(());
         }

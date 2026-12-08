@@ -197,11 +197,10 @@ impl Shell {
                     (Some((project, session)), Some(open)) if project == open => Some(session),
                     _ => None,
                 };
-                let start_team_chat =
-                    match (p.record.pending_new_hosted_chat.take(), hosted.as_deref()) {
-                        (Some(project), Some(open)) if project == open => true,
-                        _ => false,
-                    };
+                let start_team_chat = matches!(
+                    (p.record.pending_new_hosted_chat.take(), hosted.as_deref()),
+                    (Some(project), Some(open)) if project == open
+                );
                 (session, start_team_chat)
             });
             if let Some(session) = session {

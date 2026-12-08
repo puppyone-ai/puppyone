@@ -156,7 +156,7 @@ impl<'a> Matrix<'a> {
             super::super::bind_keys(cx);
         });
         let root = tempfile::tempdir().unwrap();
-        let storage = Arc::new(Texts::new(root.path().canonicalize().unwrap()));
+        let storage = Arc::new(Texts::new(crate::platform::paths::canonical_user_path(root.path()).unwrap()));
         storage.put(fixture.path, &fixture.text("alpha"), "v1");
         let ws = Workspace::from_provider(storage.clone()).unwrap();
         let (mount, cx) = cx.add_window_view(|_, _| Mount(Vec::new()));

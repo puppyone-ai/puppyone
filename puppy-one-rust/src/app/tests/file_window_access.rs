@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 fn files() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     for name in [
         "note.md",
         "secret.txt",
@@ -180,7 +180,7 @@ fn bound_file_parent_admission_failure_remains_unavailable_after_dismissing_the_
     cx: &mut TestAppContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("parent");
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("parent");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("note.md"), "bound").unwrap();
     let (view, cx) = setup(cx);
@@ -199,7 +199,7 @@ fn bound_file_parent_admission_failure_remains_unavailable_after_dismissing_the_
 #[gpui::test]
 fn bound_file_retry_never_upgrades_to_a_parent_project_grant(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("parent");
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("parent");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("note.md"), "bound").unwrap();
     let (view, cx) = setup(cx);

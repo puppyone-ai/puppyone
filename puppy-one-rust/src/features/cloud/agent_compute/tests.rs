@@ -290,7 +290,7 @@ fn store_probe_discovers_running_vm_and_inspects_cli_models(cx: &mut gpui::TestA
         }
     }
 
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     store.update(cx, |s, cx| {
         s.set_client_factory(Some(Arc::new(|| {
             Some(Client::new(Arc::new(MockPersonalTransport)))
@@ -329,7 +329,7 @@ fn store_probe_discovers_running_vm_and_inspects_cli_models(cx: &mut gpui::TestA
 fn uninstalled_byo_cli_offers_one_sign_in_that_installs_along_the_way(
     cx: &mut gpui::TestAppContext,
 ) {
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     let uninstalled_claude = DiscoveredCloudCliAgent {
         id: "claude".into(),
         name: "Claude Code".into(),
@@ -563,7 +563,7 @@ fn install_cli_auto_wakes_paused_vm_on_409_and_retries_install(cx: &mut gpui::Te
         })),
     ]);
     let transport_ref = transport.clone();
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     store.update(cx, |s, cx| {
         s.set_client_factory(Some(Arc::new(move || {
             Some(Client::new(transport_ref.clone()))
@@ -637,7 +637,7 @@ fn refresh_agents_auto_wakes_paused_vm_on_409_and_recovers(cx: &mut gpui::TestAp
         })),
     ]);
     let transport_ref = transport.clone();
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     store.update(cx, |s, cx| {
         s.set_client_factory(Some(Arc::new(move || {
             Some(Client::new(transport_ref.clone()))
@@ -727,7 +727,7 @@ fn start_oauth_login_auto_wakes_on_409_and_completes_via_proxy_absolute_uri(
     let browser_handle_bg = browser_handle.clone();
     let transport_ref = transport.clone();
 
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     store.update(cx, |s, cx| {
         s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
         s.set_browser_opener(Some(Arc::new(move |auth_url| {
@@ -803,7 +803,7 @@ fn start_oauth_login_surfaces_502_failure_and_clears_in_flight_state(
     let browser_handle_bg = browser_handle.clone();
     let transport_ref = transport.clone();
 
-    let store = cx.update(|cx| global_personal_agent(cx));
+    let store = cx.update(global_personal_agent);
     store.update(cx, |s, cx| {
         s.set_client_factory(Some(Arc::new(move || Some(Client::new(transport_ref.clone())))));
         s.set_browser_opener(Some(Arc::new(move |_auth_url| {

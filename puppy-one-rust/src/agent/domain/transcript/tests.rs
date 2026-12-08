@@ -677,12 +677,12 @@ fn applies_typed_agent_events_through_event_payload_reducer() {
             item_id: None,
             emitted_at: "2026-12-02T00:00:02.000Z".into(),
             kind: AgentEventKind::UsageUpdated,
-            payload: EventPayload::UsageUpdated(UsageMetrics {
+            payload: EventPayload::UsageUpdated(Box::new(UsageMetrics {
                 input_tokens: Some(json!(50)),
                 output_tokens: Some(json!(10)),
                 total_tokens: Some(json!(60)),
                 ..Default::default()
-            })
+            }))
             .to_value(),
         },
     ];

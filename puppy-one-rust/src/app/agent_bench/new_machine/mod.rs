@@ -768,7 +768,7 @@ impl NewCloudMachine {
             })
             .cloned()
             .collect();
-        list.sort_by(|a, b| a.label().to_lowercase().cmp(&b.label().to_lowercase()));
+        list.sort_by_key(|a| a.label().to_lowercase());
         list
     }
 

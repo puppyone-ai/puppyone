@@ -47,7 +47,7 @@ impl AssetSource for Assets {{
         if path.starts_with("file-icons/") {{
             return Ok(crate::file_kind::glyph_svg(path).map(Cow::Owned));
         }}
-        if path.starts_with("file-tiles/") {{
+        if path.starts_with("file-tiles/") || path.starts_with("file-tiles-body/") {{
             return Ok(crate::ui::components::file_tile_svg(path).map(Cow::Owned));
         }}
         if let Some(svg) = stroke_variant(path) {{
@@ -96,7 +96,7 @@ pub fn has_icon(name: &str) -> bool {{
         || matches!(gpui_kit::assets::Assets.load(&path), Ok(Some(_)))
 }}
 #[cfg(test)]
-mod tests {{
+mod integration_tests {{
     use super::*;
     /// Every literal icon name passed to the shared icon helpers must resolve.
     #[test]

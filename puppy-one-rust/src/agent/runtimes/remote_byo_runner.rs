@@ -808,10 +808,11 @@ mod unit_tests {
             })
         }
 
+        // A single-threaded test fake: one reader awaits its queue at a time.
+        #[allow(clippy::await_holding_refcell_ref)]
         fn recv_text(&self) -> RemoteExecFuture<Option<String>> {
             let rx = self.in_rx.clone();
             Box::pin(async move {
-                #[allow(clippy::await_holding_refcell_ref)]
                 let mut guard = rx.borrow_mut();
                 Ok(guard.recv().await.flatten())
             })
@@ -1590,6 +1591,7 @@ mod e2e_live_tests {
                         }
                         other => panic!("{cli:?}: expected Completed from live Docker E2E, got: {other:?}"),
                     }
+                    {
                     let seen = updates.borrow();
                     assert!(
                         seen.iter().any(|u| matches!(u, RemoteByoUpdate::ToolStarted { call_id, .. } if call_id == case.expected_tool_id)),
@@ -1603,6 +1605,8 @@ mod e2e_live_tests {
                         case.expected_tool_id,
                         *seen
                     );
+                    // The borrow ends here, before the next turn records into `updates`.
+                    }
 
                     // 2. Live mid-turn Stop / interrupt over real WebSocket + Docker `execd`.
                     let (stop_tx, stop_rx) = oneshot::channel::<()>();

@@ -1774,6 +1774,7 @@ impl Render for AgentSidebar {
         let mode = self.layout.mode;
         let scroll_frame = div()
             .id("agent-sidebar-scroll-frame")
+            .debug_selector(|| "agent-sidebar-scroll-frame".into())
             .relative()
             .flex_1()
             .min_h_0()

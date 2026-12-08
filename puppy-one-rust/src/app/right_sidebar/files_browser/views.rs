@@ -329,7 +329,7 @@ impl FilesBrowser {
                         let selector = if path.as_os_str().is_empty() {
                             "ade-files-crumb-menu:root".to_owned()
                         } else {
-                            format!("ade-files-crumb-menu:{}", path.to_string_lossy())
+                            format!("ade-files-crumb-menu:{}", super::state::selector_path(&path))
                         };
                         menu = menu.item(
                             MenuItem::new(label.clone())
@@ -374,7 +374,7 @@ impl FilesBrowser {
             let selector = if is_root {
                 "ade-files-crumb:root".to_owned()
             } else {
-                format!("ade-files-crumb:{}", path.to_string_lossy())
+                format!("ade-files-crumb:{}", super::state::selector_path(&path))
             };
             let id = if is_root {
                 ElementId::Name("ade-files-crumb-root".into())

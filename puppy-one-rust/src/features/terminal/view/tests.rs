@@ -187,7 +187,7 @@ fn dragged_entries_resolve_through_their_own_workspace() {
     let resolved = local.local_paths().unwrap();
     assert_eq!(
         resolved,
-        [source.path().canonicalize().unwrap().join("README.md")]
+        [crate::platform::paths::canonical_user_path(source.path()).unwrap().join("README.md")]
     );
     assert!(!resolved[0].starts_with(receiver.path()));
     let hosted = drag(Some(
@@ -300,9 +300,7 @@ fn a_drop_into_an_unfocused_terminal_types_its_own_paths_and_focuses_it(cx: &mut
             Request::Resize(..) => None,
         })
         .collect();
-    let file = source
-        .path()
-        .canonicalize()
+    let file = crate::platform::paths::canonical_user_path(source.path())
         .unwrap()
         .join("folder/file name.md");
     assert_eq!(typed, [format!("'{}'", file.display()).into_bytes()]);

@@ -30,18 +30,19 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
     draw(cx);
 
     let dir = tempfile::tempdir().unwrap();
-    let dashboard = dir.path().join("dashboard");
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let dashboard = root.join("dashboard");
     let nested = dashboard.join("nested");
-    let empty = dir.path().join("empty");
+    let empty = root.join("empty");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::create_dir_all(&empty).unwrap();
-    std::fs::write(dir.path().join("README.md"), "# Workspace\n").unwrap();
+    std::fs::write(root.join("README.md"), "# Workspace\n").unwrap();
     std::fs::write(dashboard.join("report.md"), "# Report\n").unwrap();
 
     view.update_in(cx, |s, w, cx| {
         s.session
             .docs
-            .update(cx, |d, _| d.begin(Intent::OpenFolder(dir.path().to_path_buf())));
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())));
         s.receive(w, cx);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -49,7 +50,10 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
         view.update_in(cx, |s, w, cx| s.receive(w, cx));
         cx.run_until_parked();
         draw(cx);
-        if view.read_with(cx, |s, cx| !s.explorer.session.read(cx).tree().roots.is_empty()) {
+        if view.read_with(cx, |s, cx| {
+            s.workspace_root(cx).as_deref() == Some(root.as_path())
+                && !s.explorer.session.read(cx).tree().roots.is_empty()
+        }) {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "folder failed to list");

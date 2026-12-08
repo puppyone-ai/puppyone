@@ -1785,7 +1785,7 @@ mod integration_tests {
             }
         });
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         let site = root.join("site");
         std::fs::create_dir(&site).unwrap();
         std::fs::write(site.join("before.html"), "<body><p>Hello</p></body>").unwrap();

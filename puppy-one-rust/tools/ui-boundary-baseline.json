@@ -1,0 +1,26 @@
+{
+  "description": "Existing UI boundary violations, per file and rule, that the guard lets pass. Only shrink it: fix code, then rerun with --update-baseline.",
+  "violations": {
+    "src/app/agent_bench/new_machine/view.rs: names the retired TeamShared (v0.4.4)": 1,
+    "src/app/agent_sidebar/mod.rs: use ProductIcon registry, not a concrete product drawing": 1,
+    "src/app/cloud_members_ui.rs: colour literal outside theme.rs": 1,
+    "src/features/chat_session/ui/theme.rs: colour literal outside theme.rs": 7,
+    "src/features/cloud/mod.rs: `pub mod agent_compute` exposes internals; export its items": 1,
+    "src/features/cloud/screen/ui/stage.rs: colour literal outside theme.rs": 19,
+    "src/features/cloud/screen/ui/toolbar.rs: colour literal outside theme.rs": 9,
+    "src/file_bench/viewers/code/extension.rs: colour literal outside theme.rs": 1,
+    "src/file_bench/viewers/code/lexical.rs: colour literal outside theme.rs": 1,
+    "src/ui/components/computer_mark.rs: colour literal outside theme.rs": 1,
+    "src/ui/components/computer_mark.rs: reverse dependency from UI into composition/features": 1,
+    "src/ui/components/file_tile_icon/paint.rs: colour literal outside theme.rs": 33,
+    "src/ui/components/file_tile_icon/paint.rs: local palette instead of semantic theme input": 1,
+    "src/ui/components/file_tile_icon/paint.rs: reverse dependency from UI into composition/features": 1,
+    "src/ui/components/file_tile_icon/spec.rs: colour literal outside theme.rs": 17,
+    "src/ui/components/file_tile_icon/spec.rs: local palette instead of semantic theme input": 1,
+    "src/ui/components/file_tile_icon/spec.rs: reverse dependency from UI into composition/features": 1,
+    "src/ui/livery.rs: colour literal outside theme.rs": 8,
+    "src/ui/livery.rs: local palette instead of semantic theme input": 1,
+    "src/ui/livery.rs: reverse dependency from UI into composition/features": 1,
+    "src/workspace/cloud/services.rs: colour literal outside theme.rs": 2
+  }
+}

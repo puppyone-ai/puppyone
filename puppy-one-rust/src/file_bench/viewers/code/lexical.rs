@@ -213,14 +213,12 @@ fn highlight_code_lexer(source: &str, lang: LexLang, c: &SyntaxColors) -> Vec<Le
         // 6. Rust raw strings (`r"..."`, `r#"..."#`, `br#"..."#`).
         if lang == LexLang::Rust
             && (b == b'r' || (b == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
-        {
-            if let Some(end) = scan_rust_raw_string(bytes, i) {
+            && let Some(end) = scan_rust_raw_string(bytes, i) {
                 out.push(LexSpan::new(i..end, c.string, false));
                 i = end;
                 prev_dot = false;
                 continue;
             }
-        }
 
         // 7. Double-quoted or backtick strings (highlighting escape sequences).
         if b == b'"' || (b == b'`' && matches!(lang, LexLang::Go | LexLang::RubyLike)) {

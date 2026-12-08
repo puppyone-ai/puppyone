@@ -103,7 +103,7 @@ fn a_linked_folder_opens_its_cloud_project_in_the_same_window(cx: &mut TestAppCo
 #[gpui::test]
 fn put_in_the_cloud_signed_out_asks_to_sign_in_and_escape_closes_it(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     let (view, cx) = setup(cx);
     let (broker, browser) = crate::cloud::auth::account_fixture();
@@ -602,7 +602,7 @@ fn a_failed_opening_offers_its_recovery_and_retry_repeats_that_opening(cx: &mut 
 fn an_unlinked_folder_puts_itself_in_the_cloud_from_the_place_menu(cx: &mut TestAppContext) {
     use crate::cloud::publication::fixtures::{Fake, coordinator};
     let (temp, fake) = Fake::new();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     std::process::Command::new("git")
         .args(["init", "-q", "-b", "main"])
@@ -691,7 +691,7 @@ fn an_unlinked_folder_puts_itself_in_the_cloud_from_the_place_menu(cx: &mut Test
 #[gpui::test]
 fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("a.md"), "# A\n").unwrap();
     let git = |args: &[&str]| {
         assert!(

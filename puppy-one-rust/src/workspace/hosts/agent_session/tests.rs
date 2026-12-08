@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 async fn capability_agent_enforcement_blocks_channel1_when_missing() {
     let temp = tempfile::tempdir().unwrap();
     let folders = Arc::new(TestFolders {
-        root: temp.path().canonicalize().unwrap(),
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
         caps: Mutex::new(vec![Capability::Read, Capability::Write]),
         active: Mutex::new(true),
     });
@@ -277,7 +277,7 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
     }
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 
@@ -409,7 +409,7 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bridge_returns_app_not_running_when_window_absent_while_files_still_work() {
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     std::fs::write(root.join("README.md"), "hello from machine A").unwrap();
     let empty_state_dir = tempfile::tempdir().unwrap();
 
@@ -470,7 +470,7 @@ async fn bridge_disconnects_immediately_when_agent_capability_revoked() {
     }
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     std::fs::write(root.join("notes.txt"), "still readable").unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
@@ -551,7 +551,7 @@ async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
     use tokio::sync::watch;
 
     let folder_dir = tempfile::tempdir().unwrap();
-    let root = folder_dir.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(folder_dir.path()).unwrap();
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 

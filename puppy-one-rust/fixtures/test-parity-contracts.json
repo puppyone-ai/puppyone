@@ -44584,7 +44584,7 @@
         },
         {
           "package": "po-app",
-          "test": "app::tests::home_groups::a_cloud_project_saves_its_desktop_before_it_first_opens",
+          "test": "app::tests::home_groups::a_cloud_project_has_no_desktop_choice_and_saves_only_itself",
           "target": "puppy-one-rust"
         },
         {

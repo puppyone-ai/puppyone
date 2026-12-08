@@ -342,7 +342,8 @@ mod integration_tests {
         let root = temp.path().join("profile");
         let workspace = temp.path().join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
-        let canonical = std::fs::canonicalize(&workspace)
+        // The store resolves folders as the product does (no `\\?\` on Windows).
+        let canonical = crate::platform::paths::canonical_user_path(&workspace)
             .unwrap()
             .to_string_lossy()
             .into_owned();

@@ -365,7 +365,7 @@ impl AcpEventNormalizer {
                                     "used": number(usage.used.as_ref()),
                                 }),
                             )
-                            .opt("cost", usage.cost.filter(|c| js::truthy(c)))
+                            .opt("cost", usage.cost.filter(js::truthy))
                             .build(),
                     ),
                 )]

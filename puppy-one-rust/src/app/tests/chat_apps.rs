@@ -794,10 +794,26 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
             .and_then(|idx| idx.session_link("project-a", "sess-slack-1"))
             .is_some()
     });
-    settle_cloud(&view, cx, "slack run rendered", &|s, cx| {
+    settle_cloud(&view, cx, "slack card selected", &|s, cx| {
         s.agent.sessions.read(cx).shown() == Some(slack_card_id.as_str())
     });
-    draw(cx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if cx
+            .debug_bounds("agent-user-chat-origin:run-slack-1:user")
+            .is_some()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "slack run transcript did not settle"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
     // 1. Sidebar card badge appears ONLY on the Slack-origin card, never on plain Cloud cards.
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };

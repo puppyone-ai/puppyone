@@ -59,8 +59,8 @@ mod unit_tests {
 
     #[test]
     fn local_capabilities_derive_from_inspection_with_multi_provider_support() {
-        let mut state = AgentControllerState::default();
-        state.inspection = Some(RuntimeInspection {
+        let state = AgentControllerState {
+            inspection: Some(RuntimeInspection {
             runtimes: Some(vec![
                 RuntimeCatalogEntry {
                     descriptor: RuntimeDescriptor {
@@ -90,7 +90,9 @@ mod unit_tests {
                 ..Default::default()
             }),
             ..Default::default()
-        });
+        }),
+            ..Default::default()
+        };
 
         let caps = derive_local_machine_capabilities(&state);
         assert_eq!(caps.machine_kind, MachineKind::Local);

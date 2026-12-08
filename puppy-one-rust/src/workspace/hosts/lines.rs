@@ -458,7 +458,7 @@ mod integration_tests {
     #[tokio::test]
     async fn the_files_channel_carries_requests_errors_and_watches() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("a.md"), "hello").unwrap();
         let files = Arc::new(FileService::new(Arc::new(One(root.clone()))));
         let (host, access) = tokio::io::duplex(64 * 1024);

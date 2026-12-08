@@ -105,6 +105,7 @@ impl BrowserNav {
 
     /// Toolbar heading: root name in `Tree` mode or at root, otherwise the
     /// active subfolder's display name.
+    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn folder_title(&self, root_name: &str, tree_mode: bool) -> String {
         if tree_mode || self.current.as_os_str().is_empty() {
             return root_name.to_owned();
@@ -120,6 +121,12 @@ impl BrowserNav {
     pub fn breadcrumbs(&self) -> Vec<(String, PathBuf)> {
         path_breadcrumbs(&self.current)
     }
+}
+
+/// Normalizes a workspace-relative path into forward-slash form for stable
+/// cross-OS debug selectors (`ade-files-item:`, `ade-files-crumb:`, etc.).
+pub(in crate::app::right_sidebar) fn selector_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Breaks a workspace-relative path (folder or file) into cumulative
@@ -231,7 +238,7 @@ impl DirectoryCache {
                 self.entries.clear();
                 self.entries.reserve(children.len());
                 for node in children {
-                    let selector = format!("ade-files-item:{}", node.path.to_string_lossy());
+                    let selector = format!("ade-files-item:{}", selector_path(&node.path));
                     let size_text = if node.folder {
                         String::new()
                     } else {
@@ -345,7 +352,7 @@ pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<Sear
                 return;
             }
             if node.name.to_lowercase().contains(needle) {
-                let selector = format!("ade-files-search-hit:{}", node.path.to_string_lossy());
+                let selector = format!("ade-files-search-hit:{}", selector_path(&node.path));
                 hits.push(SearchHit {
                     path: node.path.clone(),
                     name: node.name.clone(),

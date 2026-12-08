@@ -2223,7 +2223,7 @@ mod integration_tests {
         // Real Git and an OS watcher behind the scheduler.
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         let cancel = AtomicBool::new(false);
         git::operate(&root, &Operation::Init, &cancel).unwrap();
         std::fs::write(root.join("a.md"), "a").unwrap();

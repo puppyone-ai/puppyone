@@ -592,7 +592,7 @@ mod integration_tests {
     #[test]
     fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         std::fs::write(root.join("note.md"), "hello").unwrap();
         let cloud = fake(root.clone());
         let hosts = Hosts::new(cloud.clone());

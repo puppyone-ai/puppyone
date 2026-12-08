@@ -230,7 +230,7 @@ mod integration_tests {
             cx.update(|cx| crate::features::cloud::account::has_account(cx))
         });
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         for args in [
             &["init", "-q"][..],
             &[

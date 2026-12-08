@@ -279,13 +279,11 @@ impl IncrementalRunProjector {
             .as_ref()
             .and_then(|p| map_terminal_str(p.terminal_state.as_str()));
 
-        let final_state = turn_terminal.or(msg_terminal).or_else(|| {
-            if self.saw_running || self.emitted_text_bytes > 0 || !self.emitted_tools.is_empty() {
-                pres_terminal
-            } else {
-                None
-            }
-        });
+        let progressed =
+            self.saw_running || self.emitted_text_bytes > 0 || !self.emitted_tools.is_empty();
+        let final_state = turn_terminal
+            .or(msg_terminal)
+            .or(pres_terminal.filter(|_| progressed));
 
         if let Some(state) = final_state {
             self.last_state = state;
@@ -353,12 +351,11 @@ fn extract_activity_artifact(activity: &Activity) -> Option<RunArtifact> {
         ArtifactSource::WorkspacePath {
             relative_path: path.to_owned(),
         }
-    } else if let Some(url) = activity.detail.text("url").filter(|s| !s.trim().is_empty()) {
+    } else {
+        let url = activity.detail.text("url").filter(|s| !s.trim().is_empty())?;
         ArtifactSource::ExternalUrl {
             url: url.to_owned(),
         }
-    } else {
-        return None;
     };
     let id = activity
         .detail

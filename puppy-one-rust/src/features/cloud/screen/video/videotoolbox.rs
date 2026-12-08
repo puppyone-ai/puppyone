@@ -521,8 +521,8 @@ pub(in crate::features::cloud::screen) fn pixel_buffer_to_pixels(
             let y_row = &y_plane[row * y_stride..row * y_stride + w];
             let uv_row = &uv_plane[(row / 2) * uv_stride..(row / 2) * uv_stride + uv_stride];
             let dst = &mut out[row * w * 4..(row + 1) * w * 4];
-            for col in 0..w {
-                let y = f32::from(y_row[col]);
+            for (col, &luma) in y_row.iter().enumerate() {
+                let y = f32::from(luma);
                 let uv_idx = (col / 2) * 2;
                 let cb = f32::from(uv_row[uv_idx]) - 128.0;
                 let cr = f32::from(uv_row[uv_idx + 1]) - 128.0;

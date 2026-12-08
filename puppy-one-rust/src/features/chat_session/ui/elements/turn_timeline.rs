@@ -20,6 +20,8 @@ use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
 const RIBBON_WIDTH: f32 = 120.;
 const RIBBON_HEIGHT: f32 = 6.;
 const RIBBON_GAP: f32 = 2.;
@@ -48,12 +50,12 @@ pub struct TurnTimelineProps<'a> {
     pub card_height: MeasuredHeight,
     pub lane_disclosures: &'a HashMap<TimelineLane, (DisclosureFrame, MeasuredHeight)>,
     pub table_mode: bool,
-    pub on_toggle_expand: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_table: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_toggle_expand: Handler,
+    pub on_toggle_table: Handler,
 }
 
-/// Renders one turn's top summary line (`Worked for 12.4 s` / `Working for 7 s`
-/// + 120×6px color ribbon + hover-revealed chevron) and, when expanded or
+/// Renders one turn's top summary line (`Worked for 12.4 s` / `Working for 7 s`,
+/// a 120×6px color ribbon and a hover-revealed chevron) and, when expanded or
 /// smoothly retracting, its dynamic swimlane chart or tabular breakdown.
 pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyElement {
     let tl = &a.timeline;
@@ -202,7 +204,7 @@ fn render_expanded_card(
     model: &TurnTimelineModel,
     table_mode: bool,
     lane_disclosures: &HashMap<TimelineLane, (DisclosureFrame, MeasuredHeight)>,
-    on_toggle_table: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_toggle_table: Handler,
     a: &AgentTheme,
 ) -> AnyElement {
     let tl = &a.timeline;

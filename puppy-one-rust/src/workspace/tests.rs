@@ -39,7 +39,7 @@ fn a_folder_opened_through_a_link_is_its_physical_folder() {
     std::fs::create_dir(&physical).unwrap();
     let alias = dir.path().join("workspace-alias");
     std::os::unix::fs::symlink(&physical, &alias).unwrap();
-    let canonical = physical.canonicalize().unwrap();
+    let canonical = crate::platform::paths::canonical_user_path(&physical).unwrap();
     for path in [&physical, &alias] {
         let ws = Workspace::open(path).unwrap();
         assert_eq!(ws.local_root(), Some(canonical.as_path()));

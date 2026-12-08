@@ -63,6 +63,12 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
         gpui_kit::base::Root::new(view, w, cx)
     });
     let view = content.unwrap();
+    // Pin test shells to deterministic English regardless of the developer's
+    // host OS language (tests verifying non-English copy switch explicitly).
+    view.update_in(cx, |s, w, cx| {
+        s.prefs.store.update(cx, |p, _| p.state.locale = "en".into());
+        s.apply_appearance(w, cx);
+    });
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
@@ -208,7 +214,7 @@ fn linked_checkout_at<'a>(
     remote: &str,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, Linked) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("local.md"), "# Local\n").unwrap();
     std::fs::create_dir(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/guide.md"), "# Guide\n").unwrap();

@@ -884,8 +884,8 @@ mod integration_tests {
                 .into_iter()
                 .find(|p| p.is_file());
         assert_eq!(
-            resolved.as_deref().and_then(|p| p.canonicalize().ok()),
-            deb_lib.canonicalize().ok()
+            resolved.as_deref().and_then(|p| crate::platform::paths::canonical_user_path(p).ok()),
+            crate::platform::paths::canonical_user_path(&deb_lib).ok()
         );
 
         // Linux AppImage layout: usr/bin/puppy-one-rust + usr/lib/libpdfium.so
@@ -903,8 +903,8 @@ mod integration_tests {
         .into_iter()
         .find(|p| p.is_file());
         assert_eq!(
-            resolved.as_deref().and_then(|p| p.canonicalize().ok()),
-            appimage_lib.canonicalize().ok()
+            resolved.as_deref().and_then(|p| crate::platform::paths::canonical_user_path(p).ok()),
+            crate::platform::paths::canonical_user_path(&appimage_lib).ok()
         );
 
         // Windows packaged layout: pdfium.dll next to executable
@@ -933,8 +933,8 @@ mod integration_tests {
                 .into_iter()
                 .find(|p| p.is_file());
         assert_eq!(
-            resolved.as_deref().and_then(|p| p.canonicalize().ok()),
-            mac_dylib.canonicalize().ok()
+            resolved.as_deref().and_then(|p| crate::platform::paths::canonical_user_path(p).ok()),
+            crate::platform::paths::canonical_user_path(&mac_dylib).ok()
         );
 
         // Explicit env override always wins.

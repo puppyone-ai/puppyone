@@ -159,7 +159,7 @@ fn retry_opens_the_published_project_and_preserves_edits_without_recloning(
 ) {
     let (shell, cx) = crate::app::integration_tests::setup(cx);
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().canonicalize().unwrap().join("repository");
+    let project = crate::platform::paths::canonical_user_path(root.path()).unwrap().join("repository");
     std::fs::create_dir(&project).unwrap();
     std::fs::write(project.join("note.md"), "published").unwrap();
     let (_, finish) = shell.update_in(cx, |s, w, cx| {
@@ -266,7 +266,7 @@ fn failed_recent_project_persistence_retains_publication_and_retry_opens_only_af
 ) {
     let (shell, cx) = crate::app::integration_tests::setup(cx);
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     let project = root.join("published");
     std::fs::create_dir(&project).unwrap();
     std::fs::write(project.join("note.md"), "original").unwrap();
@@ -303,7 +303,7 @@ fn actual_open_failure_after_the_probe_keeps_a_durable_recent_and_retries_the_pu
 ) {
     let (shell, cx) = crate::app::integration_tests::setup(cx);
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
     let project = root.join("published");
     let held = root.join("temporarily-unavailable");
     std::fs::create_dir(&project).unwrap();
@@ -332,7 +332,7 @@ fn actual_open_failure_after_the_probe_keeps_a_durable_recent_and_retries_the_pu
 fn refused_navigation_retains_the_published_project_for_retry(cx: &mut TestAppContext) {
     let (shell, cx) = crate::app::integration_tests::setup(cx);
     let project = tempfile::tempdir().unwrap();
-    let path = project.path().canonicalize().unwrap();
+    let path = crate::platform::paths::canonical_user_path(project.path()).unwrap();
     shell.update(cx, |s, cx| {
         s.session.project.update(cx, |p, _| p.picking = true)
     });
@@ -831,7 +831,7 @@ fn successful_repository_entry(
 ) {
     let (shell, cx) = crate::app::integration_tests::setup(cx);
     let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path().canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(fixture.path()).unwrap();
     let source = root.join("source");
     let profile = root.join("profile");
     let chosen = root.join("chosen");
@@ -995,8 +995,8 @@ fn successful_repository_entry(
     }
     crate::app::integration_tests::settle_cloud(&shell, cx, "published imported project opened", &|s, cx| {
         s.workspace_root(cx)
-            .and_then(|root| root.canonicalize().ok())
-            == target.canonicalize().ok()
+            .and_then(|root| crate::platform::paths::canonical_user_path(&root).ok())
+            == crate::platform::paths::canonical_user_path(&target).ok()
             && s.home.read(cx).import.is_none()
             && s.prefs.store.read(cx).drained()
     });

@@ -3,6 +3,9 @@
 //! Pairs with the sandbox's `puppyone-stream` streamer via backend `/screen/signal`
 //! (NDJSON SDP/ICE relay). Decoded H.264 frames go directly through macOS
 //! VideoToolbox (`CVPixelBuffer`) into GPUI Metal with zero CPU copy.
+// The session runs only on macOS; elsewhere `run_session` reports `Protocol`
+// so the caller falls back to RFB, and the receive path is unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 mod h264_depacketizer;
 mod signaling;
 
@@ -88,7 +91,7 @@ where
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (signal, ice_servers, cmd_rx, on_connected, slot);
-        return Err(TransportError::Protocol);
+        Err(TransportError::Protocol)
     }
 
     #[cfg(target_os = "macos")]
@@ -343,11 +346,7 @@ where
                     let secs = rx_window.elapsed().as_secs_f64().max(0.1);
                     let recv_kbps = ((rx_bytes as f64 * 8.0) / (secs * 1000.0)).round() as u32;
                     let total = rx_pkts + rx_lost;
-                    let loss_permille = if total > 0 {
-                        ((rx_lost * 1000) / total) as u32
-                    } else {
-                        0
-                    };
+                    let loss_permille = (rx_lost * 1000).checked_div(total).unwrap_or(0) as u32;
                     let mut cur = track_slot.stats();
                     if cur.bitrate_kbps == 0 {
                         cur.bitrate_kbps = recv_kbps;

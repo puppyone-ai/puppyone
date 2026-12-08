@@ -820,7 +820,7 @@ fn resolves_one_portable_workspace_identity_against_the_assigned_session_root_at
         assert_eq!(reference["relativePath"], "docs/notes.md");
         assert_eq!(
             reference["path"],
-            text(&std::fs::canonicalize(b.join("docs/notes.md")).unwrap()).as_str()
+            text(&crate::platform::paths::canonical_user_path(&b.join("docs/notes.md")).unwrap()).as_str()
         );
         assert!(
             calls_a
