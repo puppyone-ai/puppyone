@@ -64,13 +64,15 @@ impl UnifiedSessionController {
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let snap = self.snapshot();
-        let visibility = snap.capabilities.collaboration.team_visibility.then(|| {
-            if snap.shared {
+        let visibility = snap
+            .capabilities
+            .collaboration
+            .team_visibility
+            .then_some(if snap.shared {
                 SessionVisibility::Project
             } else {
                 SessionVisibility::Private
-            }
-        });
+            });
         let turn = SubmitTurn {
             mentions: snap.draft_mentions.clone(),
             request_id: uuid::Uuid::new_v4().to_string(),

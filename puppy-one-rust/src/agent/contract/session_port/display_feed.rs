@@ -40,9 +40,10 @@ pub enum DisplayRead {
     },
     /// The whole display at `revision`: the reader read for the first time,
     /// lost its place, or is further behind than the machine remembers.
+    /// Boxed: a whole display is far larger than the other answers.
     Reset {
         revision: u64,
-        display: AgentProjection,
+        display: Box<AgentProjection>,
     },
 }
 
@@ -62,7 +63,7 @@ impl FollowedDisplay {
             DisplayRead::Unchanged => false,
             DisplayRead::Reset { revision, display } => {
                 self.revision = revision;
-                self.display = display;
+                self.display = *display;
                 true
             }
             DisplayRead::Patches { revision, patches } => {
@@ -132,7 +133,7 @@ impl SnapshotDisplayFeed {
         if after_revision > state.revision || after_revision < oldest {
             return DisplayRead::Reset {
                 revision: state.revision,
-                display: state.current.clone(),
+                display: Box::new(state.current.clone()),
             };
         }
         DisplayRead::Patches {

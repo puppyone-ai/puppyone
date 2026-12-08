@@ -126,7 +126,7 @@ impl UnifiedChatConversation {
             } => self.session.resolve_approval(
                 request_id.clone(),
                 uuid::Uuid::new_v4().to_string(),
-                matches!(decision.as_ref(), "accept" | "acceptForSession"),
+                matches!(*decision, "accept" | "acceptForSession"),
                 Some(decision.to_string()),
             ),
             DockEvent::Answer(resolution) => {

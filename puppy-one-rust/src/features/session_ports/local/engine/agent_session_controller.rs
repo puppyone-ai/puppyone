@@ -494,6 +494,7 @@ impl AgentSessionController {
     /// (`BoundNew` or `BoundSaved`), meaning the tab must never fall back to
     /// the legacy in-panel `"Start with an Agent"` chooser or adopt another
     /// tab's workspace session on retry.
+    #[cfg(test)]
     pub fn binding_locked(&self) -> bool {
         !matches!(&*self.0.binding.borrow(), SessionBindingMode::Unbound)
     }
