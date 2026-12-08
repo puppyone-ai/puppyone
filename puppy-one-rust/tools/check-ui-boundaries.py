@@ -414,7 +414,7 @@ SEMANTIC_ON_HOVER_ALLOWLIST = {
 for path in (root / 'src').rglob('*.rs'):
     if fixture(path):
         continue
-    rel = str(path.relative_to(root))
+    rel = path.relative_to(root).as_posix()
     lines = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0].splitlines()
     for idx, line in enumerate(lines):
         if '.on_hover(' in line and not line.lstrip().startswith('//'):
