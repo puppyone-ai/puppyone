@@ -79,3 +79,103 @@ fn append_run_text_omits_leading_and_empty_separators() {
     append_run_text(&mut buf, "third", "");
     assert_eq!(buf, "first\tsecondthird");
 }
+
+/// A code pill that begins a wrapped line is drawn on that line only: GPUI
+/// places its start index at the end of the line above, which used to draw a
+/// stray bar from there to the paragraph's right edge.
+#[test]
+fn a_span_starting_a_wrapped_line_draws_only_on_that_line() {
+    use super::geometry::fragments_by_line;
+    use gpui::{Pixels, point};
+    // "and keep \u{2009}timeout()\u{2009} next", wrapped after "keep ": the
+    // break falls on the pill's leading thin space at byte 9.
+    let text = "and keep \u{2009}timeout()\u{2009} next";
+    let pill = 9..text.find(" next").unwrap();
+    let wrap = 9;
+    let line = px(20.);
+    // 8px per character; the second line starts again at x = 0.
+    let position = |ix: usize| -> Option<gpui::Point<Pixels>> {
+        let chars = text[..ix].chars().count() as f32;
+        let at_wrap = text[..wrap].chars().count() as f32;
+        Some(if ix <= wrap {
+            point(px(chars * 8.), px(0.))
+        } else {
+            point(px((chars - at_wrap) * 8.), line)
+        })
+    };
+    let pieces = fragments_by_line(text, pill.clone(), px(0.), position);
+    let width = (text[pill].chars().count() as f32) * 8.;
+    assert_eq!(pieces, vec![(px(0.), line, px(width))]);
+}
+
+/// A span that really wraps ends its first piece where its line's text ends,
+/// and a piece holding only its padding spaces is not drawn.
+#[test]
+fn a_wrapped_span_ends_at_its_lines_text_and_drops_bare_padding() {
+    use super::geometry::fragments_by_line;
+    use gpui::{Pixels, point};
+    // "x \u{2009}abc(def)\u{2009} y", wrapped before "(" at byte 7 and again
+    // before the trailing thin space.
+    let text = "x \u{2009}abc(def)\u{2009} y";
+    let span = 2..text.find(" y").unwrap();
+    let first_wrap = text.find('(').unwrap();
+    let second_wrap = text.find(')').unwrap() + 1;
+    let line = px(20.);
+    let x_of = |from: usize, ix: usize| (text[from..ix].chars().count() as f32) * 8.;
+    let position = |ix: usize| -> Option<gpui::Point<Pixels>> {
+        Some(if ix <= first_wrap {
+            point(px(x_of(0, ix)), px(0.))
+        } else if ix <= second_wrap {
+            point(px(x_of(first_wrap, ix)), line)
+        } else {
+            point(px(x_of(second_wrap, ix)), line * 2.)
+        })
+    };
+    let pieces = fragments_by_line(text, span, px(0.), position);
+    assert_eq!(
+        pieces,
+        vec![
+            (px(x_of(0, 2)), px(0.), px(x_of(0, first_wrap))),
+            (px(0.), line, px(x_of(first_wrap, second_wrap))),
+        ],
+        "the first piece stops at 'abc', not the right edge; the lone thin space after the wrap is not drawn"
+    );
+}
+
+/// A reference chip wraps whole: the line wrapper may break before its
+/// leading thin space, never between its icon slot and its label.
+#[gpui::test]
+fn a_reference_chip_never_breaks_between_its_icon_slot_and_label(cx: &mut TestAppContext) {
+    let chip = format!("{}client.ts\u{2009}\u{2009}", super::INLINE_CHIP_LEAD);
+    let text =
+        format!("The report lives in its folder, the helper in {chip}, and the config next to it.");
+    let start = text.find(super::INLINE_CHIP_LEAD).unwrap();
+    let label_end = text.find("client.ts").unwrap() + "client.ts".len();
+    let system = cx.text_system().clone();
+    let mut wrapper = system.line_wrapper(font(crate::theme::sans()), px(14.));
+    let mut wrapped = 0;
+    // Every line at least as wide as the chip; a narrower one must cut it.
+    for width in (170..700).step_by(3) {
+        for boundary in wrapper.wrap_line(
+            &[LineFragment::text(&text)],
+            px(width as f32),
+            IndentAdjustment::default(),
+        ) {
+            wrapped += 1;
+            assert!(
+                boundary.ix <= start || boundary.ix >= label_end,
+                "a line breaks inside the chip at byte {} ({width}px)",
+                boundary.ix
+            );
+        }
+    }
+    assert!(wrapped > 0, "the sentence wrapped");
+    assert_eq!(
+        super::strip_inline_spacers(&text),
+        "The report lives in its folder, the helper in client.ts, and the config next to it."
+    );
+    // A selection starting inside the icon slot copies just the label.
+    let inside_slot = start + super::INLINE_CHIP_LEAD.char_indices().nth(3).unwrap().0;
+    let partial = &text[inside_slot..label_end];
+    assert_eq!(super::strip_inline_spacers(partial), "client.ts");
+}

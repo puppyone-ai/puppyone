@@ -86,10 +86,14 @@ pub(super) fn flatten(
         if chip.label.is_empty() {
             return;
         }
-        // Reserve generous leading space (`\u{2009}\u{2003}\u{2002}` ≈ 1.7em) so
-        // the anchored 12.5px icon breathes cleanly before the filename, plus
-        // balanced trailing thin spaces. Copy text strips all spacers cleanly.
-        let padded = format!("\u{2009}\u{2003}\u{2002}{}\u{2009}\u{2009}", chip.label);
+        // Reserve leading space for the anchored 12.5px icon with spacers the
+        // line wrapper never breaks (`INLINE_CHIP_LEAD`), so a chip wraps
+        // whole, plus balanced trailing thin spaces. Copy text strips them.
+        let padded = format!(
+            "{}{}\u{2009}\u{2009}",
+            crate::ui::rich_text::INLINE_CHIP_LEAD,
+            chip.label
+        );
         let start = out.text.len();
         out.text.push_str(&padded);
         let end = out.text.len();

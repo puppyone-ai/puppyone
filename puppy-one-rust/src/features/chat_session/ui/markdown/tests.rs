@@ -615,7 +615,7 @@ fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
     assert_eq!(out.chips[1].tooltip, "http://localhost:3000/chat");
     assert!(out.chips[1].is_web);
     // Copying strips reserved icon spacers cleanly.
-    let copied = out.text.replace(['\u{2002}', '\u{2003}', '\u{2009}'], "");
+    let copied = crate::ui::rich_text::strip_inline_spacers(&out.text);
     assert!(
         copied.contains("已修复 table.rs:230，普通代码 AgentTheme 保持不变，打开 本地预览 查看。"),
         "unexpected copied text: {copied}"

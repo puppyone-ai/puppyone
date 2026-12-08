@@ -1,7 +1,7 @@
 //! Selectable rich inline text GPUI element (`RichText`), with optional
 //! inline anchored reference chips (icon, live hover wash/border/underline,
 //! pointing-hand cursor, native tooltip anchor, and custom click routing).
-use super::geometry::{project_run_range, selection_fragments};
+use super::geometry::{project_run_range, selection_fragments, span_fragments};
 use super::selection::DocumentSelection;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{
@@ -435,7 +435,7 @@ impl Element for RichText {
                                     return String::new();
                                 };
                                 project_run_range(text, layout, points.anchor(), points.cursor())
-                                    .map(|r| text[r].replace(['\u{2002}', '\u{2003}', '\u{2009}'], ""))
+                                    .map(|r| super::strip_inline_spacers(&text[r]))
                                     .unwrap_or_default()
                             },
                             cx,
@@ -552,7 +552,7 @@ impl Element for RichText {
         let inset_y = px(1.5).min(line * 0.12);
         let mut chip_pills = Vec::with_capacity(self.chips.len());
         for chip in &mut self.chips {
-            let rects: Vec<Bounds<Pixels>> = selection_fragments(&layout, chip.range.clone())
+            let rects: Vec<Bounds<Pixels>> = span_fragments(&self.text, &layout, chip.range.clone())
                 .into_iter()
                 .filter(|(left, _, right)| *right > *left)
                 .map(|(left, top, right)| {
@@ -585,7 +585,7 @@ impl Element for RichText {
 
         let mut inline_pills = Vec::with_capacity(self.pills.len());
         for pill in &self.pills {
-            let rects: Vec<Bounds<Pixels>> = selection_fragments(&layout, pill.range.clone())
+            let rects: Vec<Bounds<Pixels>> = span_fragments(&self.text, &layout, pill.range.clone())
                 .into_iter()
                 .filter(|(left, _, right)| *right > *left)
                 .map(|(left, top, right)| {

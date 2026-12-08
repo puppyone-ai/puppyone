@@ -1,5 +1,6 @@
 //! Pure geometric projection and highlight fragment math over GPUI `TextLayout`.
 use gpui::{Pixels, Point, TextLayout, point, px};
+use std::iter::once;
 use std::ops::Range;
 
 /// Top of the first laid-out row and bottom of the last laid-out row of `layout`.
@@ -105,6 +106,78 @@ pub(super) fn selection_fragments(
     }
     if end.x > bounds.left() {
         out.push((bounds.left(), end.y, end.x));
+    }
+    out
+}
+
+/// Line fragments of an inline span (a code pill or a reference chip) as
+/// `(left, line_top, right)` in window space, one per line the span's ink is on.
+///
+/// GPUI places an index that falls exactly on a soft wrap at the end of the
+/// line before it, so [`selection_fragments`] would start a span that begins
+/// the next line with a bar from the previous line's end to the paragraph's
+/// right edge, one that comes and goes as a resize moves the wrap. Here each
+/// character is placed on the line it is drawn on, a fragment ends where its
+/// line's text ends, and a fragment holding only the span's padding spaces is
+/// dropped.
+pub(super) fn span_fragments(
+    text: &str,
+    layout: &TextLayout,
+    range: Range<usize>,
+) -> Vec<(Pixels, Pixels, Pixels)> {
+    fragments_by_line(text, range, layout.bounds().left(), |ix| {
+        layout.position_for_index(ix)
+    })
+}
+
+/// [`span_fragments`] over any `position` that places a wrap-boundary index
+/// at the end of the line before it, as GPUI does; `left` starts every
+/// wrapped line.
+pub(super) fn fragments_by_line(
+    text: &str,
+    range: Range<usize>,
+    left: Pixels,
+    position: impl Fn(usize) -> Option<Point<Pixels>>,
+) -> Vec<(Pixels, Pixels, Pixels)> {
+    let Some(span) = text.get(range.clone()) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    // (left, top, right, has ink) of the fragment being built.
+    let mut piece: Option<(Pixels, Pixels, Pixels, bool)> = None;
+    let mut chars = span
+        .char_indices()
+        .map(|(offset, c)| (range.start + offset, Some(c)))
+        .chain(once((range.end, None)))
+        .peekable();
+    let Some(mut before) = chars.next().and_then(|(ix, c)| Some((position(ix)?, c))) else {
+        return vec![];
+    };
+    for (ix, c) in chars {
+        let Some(after) = position(ix) else {
+            return vec![];
+        };
+        let Some(drawn) = before.1 else { break };
+        // The character between `before` and `after` sits on `after`'s line;
+        // it starts that line when `before` was left on the line above.
+        let on_same_line = (after.y - before.0.y).abs() < px(0.5);
+        let char_left = if on_same_line { before.0.x } else { left };
+        let ink = !drawn.is_whitespace();
+        piece = match piece {
+            Some((l, top, _, has_ink)) if (top - after.y).abs() < px(0.5) => {
+                Some((l, top, after.x, has_ink || ink))
+            }
+            done => {
+                if let Some((l, top, r, true)) = done {
+                    out.push((l, top, r));
+                }
+                Some((char_left, after.y, after.x, ink))
+            }
+        };
+        before = (after, c);
+    }
+    if let Some((l, top, r, true)) = piece {
+        out.push((l, top, r));
     }
     out
 }
