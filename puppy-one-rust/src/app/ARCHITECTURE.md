@@ -78,11 +78,13 @@ to every machine exclusively across **two parallel logical channels**
      own `cloud-pi` while personal machines also expose Claude/Codex/Cursor/ACP)
      are expressed strictly as `MachineCapabilities` data — never as separate
      chat UI implementations.
-   - `features/chat_session/{controller,conversation,presentation,item}.rs`
-     implements the unified `UnifiedSessionController`, `UnifiedChatConversation`,
-     and `UnifiedChatItem` (`AgentBenchItem`) directly over `Arc<dyn AgentSessionPort>`
-     and `Option<WorkspaceMediaSource>` (verified by the 3-machine parity suite in
-     `features/chat_session/tests.rs`).
+   - `features/chat_session/{session,conversation}/` + `{presentation,item}.rs`
+     implement the one session client (`UnifiedSessionController`),
+     `UnifiedChatConversation`, and `UnifiedChatItem` (`AgentBenchItem`) directly
+     over `Arc<dyn AgentSessionPort>` and `Option<WorkspaceMediaSource>`; every
+     adapter in `features/session_ports/` passes
+     `agent::contract::session_port::conformance` (and the 3-machine parity
+     suite in `features/chat_session/tests/`).
    - `main.rs` wires `features/hosts/agent_executor.rs` (`RuntimeHostAgentExecutor`
      backed by `po-agent`'s `AgentHostHandle`) into `po-workspace`'s
      `HostService::set_agent_executor` / `process::run_with_agent_executor` at
@@ -157,10 +159,12 @@ Layer 2: Unified Chat Presentation Layer + Symmetric Zero-UI Host Drivers
          │     + Provider-scoped compute_dock.rs + domain/ (pure Rust) + ui/ (GPUI)
          │     (shared by Local, Remote Host, Cloud Hosted, Cloud Personal BYO,
          │      File Mode, and L1 New Thread Launcher)
-         ├── AgentCore — 3 Symmetric Zero-UI Host Drivers (Channel 1: AgentSessionPort)
-         │     · Local Host:  features/desktop_agent/  (ZERO ui/ — pure po-agent driver)
-         │     · Remote Host: workspace/hosts/agent_session/ + features/hosts/agent_executor.rs
-         │     · Cloud Host:  features/cloud/agent/    (ZERO desktop_agent imports!)
+         ├── AgentCore — one session client over AgentSessionPort (Channel 1),
+         │   one adapter per machine in features/session_ports/:
+         │     · this computer:    session_ports/local/ (the po-agent engine)
+         │     · another computer: session_ports/remote_host/ over
+         │                         workspace/hosts/agent_session/ (+ hosts/agent_executor.rs there)
+         │     · Cloud:            session_ports/{cloud_hosted, cloud_byo}/
          │     + AgentBench (contribution-neutral) + MachinePool::ControlPlane
          │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
          └── ContextCore (Channel 2 — Workspace / ResourcePort)
@@ -205,10 +209,10 @@ Every Agent Provider is registered once in `po-contracts::agent::contract::provi
                   └──────┬─────────────┬──────────────┬──────┘
                          │             │              │
              ┌───────────▼───┐  ┌──────▼───────┐  ┌──▼───────────────┐
-             │ Local Driver  │  │Remote Driver │  │ Cloud Driver     │
-             │ desktop_agent │  │workspace/    │  │ cloud/agent/     │
-             │ (ZERO ui/)    │  │ hosts/       │  │ (ZERO desktop_   │
-             │               │  │ agent_session│  │  agent imports!) │
+             │ session_ports │  │session_ports │  │ session_ports/   │
+             │ /local        │  │/remote_host  │  │ cloud_hosted,    │
+             │ (po-agent     │  │(SSH Channel 1│  │ cloud_byo        │
+             │  engine)      │  │ client)      │  │                  │
              └───────┬───────┘  └──────┬───────┘  └────────┬─────────┘
                      └────────┬────────┘                   │
                               ▼                            ▼
@@ -435,14 +439,12 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
 |      └── UnifiedChatConversation (ONE GPUI View over ChatSessionShell)               |
 |            · ChatSessionShell (TranscriptView.cached() + ComposerView + StatusCard   |
 |              + TaskBar + DocksView + ReadOnlyTaskDock; ZERO legacy panel/launcher)   |
-|            · Mode A — UnifiedSessionController over Arc<dyn AgentSessionPort>:       |
+|            · ONE path — UnifiedSessionController over Arc<dyn AgentSessionPort>:     |
+|                ├── LocalHostSessionPort   (this computer: po-agent engine;           |
+|                │     SessionBindingMode, tab lease, ModelConnections, Seeded)        |
+|                ├── RemoteAgentSessionPort (Other Computer over russh Channel 1)      |
 |                ├── CloudHostedSessionPort (cloud-pi: Hub + SWR + SSE + Team)         |
-|                ├── CloudByoSessionPort    (Personal BYO VM: byo_store + remote_byo)  |
-|                └── RemoteAgentSessionPort (Other Computer over russh Channel 1)      |
-|            · Mode B — LocalHostState over AgentSessionController (po-agent):         |
-|                · Explicit SessionBindingMode (BoundNew / BoundSaved / Unbound)       |
-|                · Tab-level `item_id` exclusive lease enforced inside po-agent        |
-|                · ModelConnections / ManagedCompute / DegradedRecovery / Seeded       |
+|                └── CloudByoSessionPort    (Personal BYO VM: byo_store + remote_byo)  |
 +========================+======================================+======================+
                          | Channel 1: Session / Run Lifecycle   | Channel 2: Workspace
           +--------------+-------------------+------------------+
