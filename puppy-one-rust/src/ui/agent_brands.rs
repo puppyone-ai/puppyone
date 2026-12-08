@@ -19,6 +19,8 @@ pub struct Brand {
     pub dark: Option<Cow<'static, str>>,
     pub tile_full_bleed: bool,
     pub monochrome_svg: Option<Cow<'static, str>>,
+    /// On a small avatar disc, the monochrome mark is drawn in the disc's ink.
+    pub disc_monochrome: bool,
     sort_order: u16,
 }
 
@@ -32,6 +34,7 @@ struct ExternalBrand {
     dark: Option<&'static str>,
     tile_full_bleed: bool,
     monochrome_svg: Option<&'static str>,
+    disc_monochrome: bool,
     sort_order: u16,
 }
 
@@ -46,6 +49,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: Some("agents/chatgpt-mark.svg"),
+        disc_monochrome: true,
         sort_order: 0,
     },
     ExternalBrand {
@@ -57,6 +61,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: true,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 5,
     },
     ExternalBrand {
@@ -68,6 +73,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 6,
     },
     ExternalBrand {
@@ -79,6 +85,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 11,
     },
     ExternalBrand {
@@ -90,6 +97,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: true,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 12,
     },
     ExternalBrand {
@@ -101,6 +109,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 13,
     },
     ExternalBrand {
@@ -112,6 +121,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 14,
     },
     ExternalBrand {
@@ -123,6 +133,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 16,
     },
     ExternalBrand {
@@ -134,6 +145,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 17,
     },
     ExternalBrand {
@@ -145,6 +157,7 @@ const EXTERNAL_BRANDS: &[ExternalBrand] = &[
         dark: None,
         tile_full_bleed: false,
         monochrome_svg: None,
+        disc_monochrome: false,
         sort_order: 18,
     },
 ];
@@ -159,6 +172,7 @@ fn brand_from_external(ext: &ExternalBrand) -> Brand {
         dark: ext.dark.map(Cow::Borrowed),
         tile_full_bleed: ext.tile_full_bleed,
         monochrome_svg: ext.monochrome_svg.map(Cow::Borrowed),
+        disc_monochrome: ext.disc_monochrome,
         sort_order: ext.sort_order,
     }
 }
@@ -177,6 +191,7 @@ fn brand_from_spec(spec: &ProviderSpec) -> Brand {
         dark: spec.brand_dark_asset().map(|s| Cow::Owned(s.to_owned())),
         tile_full_bleed: spec.brand.tile_full_bleed,
         monochrome_svg: spec.brand.brand_monochrome_svg.clone(),
+        disc_monochrome: spec.brand.disc_monochrome,
         sort_order: spec.brand.brand_sort_order,
     }
 }
@@ -260,21 +275,38 @@ pub fn artwork(brand: &Brand, dark: bool, size: f32) -> Img {
     } else {
         brand.light.as_ref()
     };
-    let path = if file.starts_with("agents/") {
-        file.to_owned()
-    } else {
-        format!("agents/{file}")
-    };
-    img(SharedString::from(path))
+    img(brand_asset_source(file))
         .size(px(size))
         .flex_none()
         .object_fit(ObjectFit::Contain)
+}
+
+/// A brand asset as an image: bundled artwork under `agents/`, or the icon
+/// file of a product defined by data (an absolute path).
+pub fn brand_asset_source(file: &str) -> ImageSource {
+    if std::path::Path::new(file).is_absolute() {
+        ImageSource::from(std::path::PathBuf::from(file))
+    } else if file.starts_with("agents/") {
+        ImageSource::from(SharedString::from(file.to_owned()))
+    } else {
+        ImageSource::from(SharedString::from(format!("agents/{file}")))
+    }
 }
 
 /// Square tiles whose ground runs to the asset's edge: in a round mark the
 /// tile becomes the mark (`.desktop-project-reach-mark:is([data-reach-brand=…])`).
 pub fn tile(brand: &Brand) -> bool {
     brand.tile_full_bleed
+}
+
+/// Brand faces shown before the person's own Agents are known.
+pub const PLACEHOLDER_FACES: [&str; 4] = ["claude", "codex", "cursor", "grok-bot"];
+/// The Agents the invite card's drawing shows in turn, one on each pass.
+pub const INVITE_DRAWING: [&str; 4] = ["claude", "codex", "cursor", "gemini"];
+/// The single-colour mark a small avatar disc draws in its ink, if the brand
+/// asks for one.
+pub fn disc_mark(brand: &Brand) -> Option<&str> {
+    brand.disc_monochrome.then(|| monochrome(brand)).flatten()
 }
 
 /// `MONOCHROME_AGENT_BRAND_IDS`: single-colour marks drawn in the surface's
@@ -315,6 +347,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("codex"),
@@ -339,6 +372,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("cursor"),
@@ -359,6 +393,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("pi"),
@@ -380,6 +415,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("workbuddy"),
@@ -403,6 +439,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("puppyone-agent"),
@@ -429,6 +466,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
             ProviderSpec {
                 id: ProviderId::new("github-copilot"),
@@ -447,6 +485,7 @@ pub(crate) mod unit_tests {
                 cli_version_range: None,
                 chat_variants: Cow::Borrowed(&[]),
                 cloud: None,
+                ..Default::default()
             },
         ]);
     }

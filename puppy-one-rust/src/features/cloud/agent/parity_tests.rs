@@ -826,7 +826,7 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
         retained,
         RetainedItem::Chat {
             runtime_id: Some("codex".into()),
-            runtime: Runtime::Codex.to_provider_id(),
+            runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some("byo-session-restart-1".into()),
             title: "你能操纵电脑吗?".into(),
         }

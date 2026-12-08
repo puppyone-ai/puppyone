@@ -1,14 +1,16 @@
 //! `connections/probes/cursor-local-probe.mjs`: Cursor Agent's version and
 //! sign-in state. Cursor's cold CLI bootstrap and account lookup exceed the
 //! generic local probe budget, so both commands get their own bounds.
-use super::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
-use super::executable_candidates::assert_executable_identity;
-use super::versioned_local_agent_probe::normalize_probe_source;
-use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::contract::js::Obj;
+use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::connections::probes::bounded_probe_command::{
+    create_probe_environment, run_bounded_probe_command,
+};
+use crate::agent::tooling::connections::probes::executable_candidates::assert_executable_identity;
+use crate::agent::tooling::connections::probes::versioned_local_agent_probe::normalize_probe_source;
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::{ProbeOptions, ProbeResult, ProbeRunner};
 use crate::text;
 use regex::Regex;

@@ -1,9 +1,9 @@
 //! `runtimes/cursor/cursor-discovery.mjs`.
+use super::cursor_local_probe::probe_cursor_local;
 use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::runtime::tasks::CancelSignal;
-use crate::agent::tooling::connections::probes::cursor_local_probe::probe_cursor_local;
 use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };

@@ -53,8 +53,19 @@ impl Tool {
         }
     }
 }
-/// The Agents an other computer may launch (`AGENT_LAUNCHERS`).
-pub const LAUNCHERS: [&str; 6] = ["claude", "codex", "cursor", "opencode", "pi", "hermes"];
+/// The Agents an other computer may launch (`AGENT_LAUNCHERS`): every
+/// registered terminal launcher, in the picker's order; the first is the
+/// default. Read once: the registry is fixed after start-up.
+pub fn launchers() -> &'static [&'static str] {
+    static LAUNCHERS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    LAUNCHERS.get_or_init(|| {
+        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        crate::agent::contract::provider_catalog::remote_launcher_ids()
+            .into_iter()
+            .map(|id| &*Box::leak(id.into_boxed_str()))
+            .collect()
+    })
+}
 
 /// The folder the tools are for.
 #[derive(Clone)]
@@ -113,7 +124,7 @@ impl HostTools {
         Self {
             target: None,
             tool: None,
-            launcher: "claude",
+            launcher: launchers().first().copied().unwrap_or("shell"),
             sessions: HashMap::new(),
             changes: Changes::default(),
             message,
@@ -344,8 +355,9 @@ impl HostTools {
                 "host-tools-launcher",
                 launcher_name(current),
                 move |_| {
-                    LAUNCHERS
-                        .into_iter()
+                    launchers()
+                        .iter()
+                        .copied()
                         .map(|launcher| {
                             let host = host.clone();
                             SelectOption::new(launcher_name(launcher))

@@ -3,26 +3,72 @@
 //! and projected path fields become candidate targets.
 use super::{Access, Operation, Phase, limits, projector::Projected};
 use serde_json::Value;
+use std::borrow::Cow;
+use std::sync::{OnceLock, RwLock};
 
-/// The adapters of `terminal-agent-activity-adapter-registry.mjs`, in order,
-/// with their display names.
-pub const ADAPTERS: [(&str, &str); 6] = [
-    ("codex", "Codex"),
-    ("claude", "Claude Code"),
-    ("cursor", "Cursor Agent CLI"),
-    ("opencode", "OpenCode"),
-    ("pi", "Pi Agent"),
-    ("hermes", "Hermes Agent"),
-];
+/// Provider-declared activity hook event mapping registered by the composition root.
+#[derive(Clone, Copy, Debug)]
+pub struct ActivityAdapterSpec {
+    pub provider_id: &'static str,
+    pub display_name: &'static str,
+    /// Lowercased hook event names mapped to activity phases.
+    pub phase_events: &'static [(&'static str, Phase)],
+    /// Lowercased hook event names that terminate the provider's active session.
+    pub session_end_events: &'static [&'static str],
+}
+
+static REGISTERED_ADAPTERS: RwLock<Vec<ActivityAdapterSpec>> = RwLock::new(Vec::new());
+static DEFAULT_ADAPTER_LOADER: OnceLock<fn() -> Vec<ActivityAdapterSpec>> = OnceLock::new();
+
+/// Installs the composition root's lazy loader for built-in activity adapters.
+pub fn install_default_adapter_loader(loader: fn() -> Vec<ActivityAdapterSpec>) {
+    let _ = DEFAULT_ADAPTER_LOADER.set(loader);
+}
+
+fn ensure_loaded() {
+    let empty = REGISTERED_ADAPTERS
+        .read()
+        .map(|g| g.is_empty())
+        .unwrap_or(true);
+    if !empty {
+        return;
+    }
+    if let Some(loader) = DEFAULT_ADAPTER_LOADER.get() {
+        let specs = loader();
+        if let Ok(mut guard) = REGISTERED_ADAPTERS.write()
+            && guard.is_empty()
+        {
+            *guard = specs;
+        }
+    }
+}
+
+/// Replaces the registered activity adapters (called by the composition root or tests).
+pub fn register_adapters(specs: Vec<ActivityAdapterSpec>) {
+    if let Ok(mut guard) = REGISTERED_ADAPTERS.write() {
+        *guard = specs;
+    }
+}
+
+/// Returns all registered activity adapters in registration order.
+pub fn adapters() -> Vec<ActivityAdapterSpec> {
+    ensure_loaded();
+    REGISTERED_ADAPTERS
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
 pub fn known(provider: &str) -> bool {
-    ADAPTERS.iter().any(|(id, _)| *id == provider)
+    adapters().iter().any(|spec| spec.provider_id == provider)
 }
 /// `PROVIDER_LABELS` (`desktop-agent-presence/agentActivity.ts`).
-pub fn label(provider: &str) -> &str {
-    ADAPTERS
-        .iter()
-        .find(|(id, _)| *id == provider)
-        .map_or(provider, |(_, label)| label)
+pub fn label(provider: &str) -> Cow<'static, str> {
+    adapters()
+        .into_iter()
+        .find(|spec| spec.provider_id == provider)
+        .map(|spec| Cow::Borrowed(spec.display_name))
+        .unwrap_or_else(|| Cow::Owned(provider.to_owned()))
 }
 
 /// A candidate target before workspace containment.
@@ -55,52 +101,16 @@ pub enum Normalized {
     Event(SourceEvent),
 }
 
-fn phase(provider: &str, event: &str) -> Option<Phase> {
-    use Phase::*;
+fn phase(spec: &ActivityAdapterSpec, event: &str) -> Option<Phase> {
     let event = event.to_lowercase();
-    let table: &[(&str, Phase)] = match provider {
-        "codex" => &[("pretooluse", Started), ("posttooluse", Completed)],
-        "claude" => &[
-            ("pretooluse", Started),
-            ("posttooluse", Completed),
-            ("posttoolusefailure", Failed),
-        ],
-        "cursor" => &[
-            ("pretooluse", Started),
-            ("posttooluse", Completed),
-            ("posttoolusefailure", Failed),
-            ("beforereadfile", Started),
-            ("afterfileedit", Completed),
-        ],
-        "hermes" => &[
-            ("pre_tool_call", Started),
-            ("post_tool_call", Completed),
-            ("tool_call_error", Failed),
-        ],
-        "opencode" => &[
-            ("tool.execute.before", Started),
-            ("tool.execute.after", Completed),
-            ("tool.execute.error", Failed),
-        ],
-        "pi" => &[
-            ("tool_call", Started),
-            ("tool_result", Completed),
-            ("tool_error", Failed),
-        ],
-        _ => &[],
-    };
-    table
+    spec.phase_events
         .iter()
         .find(|(name, _)| *name == event)
         .map(|(_, p)| *p)
 }
-fn session_end(provider: &str, event: &str) -> bool {
+fn session_end(spec: &ActivityAdapterSpec, event: &str) -> bool {
     let event = event.to_lowercase();
-    match provider {
-        "codex" | "claude" | "cursor" => event == "sessionend",
-        "hermes" => event == "on_session_end" || event == "on_session_finalize",
-        _ => false,
-    }
+    spec.session_end_events.iter().any(|name| *name == event)
 }
 
 /// The adapter's `normalize(payload, context)`; `None` for an unknown
@@ -111,15 +121,15 @@ pub fn normalize(
     terminal_session_id: &str,
     occurred_at: u64,
 ) -> Option<Normalized> {
-    if !known(provider) {
-        return None;
-    }
-    if session_end(provider, &payload.event_name) {
+    let spec = adapters()
+        .into_iter()
+        .find(|entry| entry.provider_id == provider)?;
+    if session_end(&spec, &payload.event_name) {
         return Some(Normalized::SessionEnded {
             source_session_id: payload.session_id.clone(),
         });
     }
-    let phase = phase(provider, &payload.event_name)?;
+    let phase = phase(&spec, &payload.event_name)?;
     let classified = classify(&payload.tool_name);
     let operation = if classified == Operation::Command
         && matches!(payload.input.get("read_paths"), Some(Value::Array(_)))
@@ -221,170 +231,5 @@ fn access(operation: Operation, key: &str) -> Access {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    use serde_json::json;
-    fn payload(event: &str, tool: &str, input: Value) -> Projected {
-        Projected {
-            event_name: event.into(),
-            session_id: Some("s".into()),
-            turn_id: None,
-            tool_call_id: "call".into(),
-            tool_name: tool.into(),
-            cwd: "/repo".into(),
-            input: input.as_object().unwrap().clone(),
-        }
-    }
-    fn event(n: Option<Normalized>) -> SourceEvent {
-        match n {
-            Some(Normalized::Event(e)) => e,
-            other => panic!("{other:?}"),
-        }
-    }
-    #[test]
-    fn provider_events_become_phases() {
-        let p = payload("PreToolUse", "Read", json!({ "file_path": "a.rs" }));
-        let e = event(normalize("claude", &p, "t", 5));
-        assert_eq!((e.phase, e.operation), (Phase::Started, Operation::Read));
-        assert_eq!(e.targets[0].access, Access::Read);
-        assert_eq!(
-            event(normalize(
-                "cursor",
-                &payload("afterFileEdit", "Write", json!({})),
-                "t",
-                5
-            ))
-            .phase,
-            Phase::Completed
-        );
-        assert_eq!(
-            event(normalize(
-                "pi",
-                &payload("tool_error", "edit", json!({})),
-                "t",
-                5
-            ))
-            .phase,
-            Phase::Failed
-        );
-        // Codex has no failure event; unknown events and providers are dropped.
-        assert!(
-            normalize(
-                "codex",
-                &payload("PostToolUseFailure", "x", json!({})),
-                "t",
-                5
-            )
-            .is_none()
-        );
-        assert!(normalize("other", &p, "t", 5).is_none());
-        assert_eq!(
-            normalize(
-                "hermes",
-                &payload("on_session_finalize", "x", json!({})),
-                "t",
-                5
-            ),
-            Some(Normalized::SessionEnded {
-                source_session_id: Some("s".into())
-            })
-        );
-        assert!(normalize("opencode", &payload("SessionEnd", "x", json!({})), "t", 5).is_none());
-    }
-    /// Each provider's own start event and tool name begin an activity of
-    /// that kind on the file the tool names; Cursor ending its session
-    /// while the shell stays open ends only that source session.
-    #[test]
-    fn each_provider_starts_its_tool_on_the_named_file() {
-        for (provider, name, tool, operation) in [
-            ("codex", "PreToolUse", "Read", Operation::Read),
-            ("claude", "PreToolUse", "Edit", Operation::Write),
-            ("cursor", "preToolUse", "read_file", Operation::Read),
-            (
-                "opencode",
-                "tool.execute.before",
-                "write_file",
-                Operation::Write,
-            ),
-            ("pi", "tool_call", "grep", Operation::Search),
-            ("hermes", "pre_tool_call", "write_file", Operation::Write),
-        ] {
-            let e = event(normalize(
-                provider,
-                &payload(name, tool, json!({ "file_path": "src/a.ts" })),
-                "terminal-1",
-                42,
-            ));
-            assert_eq!(
-                (e.provider_id.as_str(), e.phase, e.operation),
-                (provider, Phase::Started, operation),
-                "{provider}"
-            );
-            assert_eq!(
-                (e.terminal_session_id.as_str(), e.occurred_at),
-                ("terminal-1", 42)
-            );
-            assert_eq!(
-                e.targets
-                    .iter()
-                    .map(|t| t.path.as_str())
-                    .collect::<Vec<_>>(),
-                ["src/a.ts"]
-            );
-        }
-        assert_eq!(
-            normalize(
-                "cursor",
-                &payload("sessionEnd", "unknown", json!({})),
-                "terminal-1",
-                42
-            ),
-            Some(Normalized::SessionEnded {
-                source_session_id: Some("s".into())
-            })
-        );
-    }
-    #[test]
-    fn tools_classify_like_the_product() {
-        for (tool, op) in [
-            ("Bash", Operation::Command),
-            ("Task", Operation::Subagent),
-            ("delete_file", Operation::Delete),
-            ("rename_path", Operation::Move),
-            ("MultiEdit", Operation::Write),
-            ("apply_patch", Operation::Write),
-            ("Grep", Operation::Search),
-            ("read_file", Operation::Read),
-            ("WebFetch", Operation::Tool),
-        ] {
-            assert_eq!(classify(tool), op, "{tool}");
-        }
-        // A shell read with literal operands is a read of those files.
-        let read = event(normalize(
-            "codex",
-            &payload("PreToolUse", "Bash", json!({ "read_paths": ["a", "b"] })),
-            "t",
-            1,
-        ));
-        assert_eq!(read.operation, Operation::Read);
-        assert_eq!(read.targets.len(), 2);
-        let mv = event(normalize(
-            "claude",
-            &payload("PreToolUse", "move_file", json!({ "from": "a", "to": "b" })),
-            "t",
-            1,
-        ));
-        assert_eq!(
-            mv.targets.iter().map(|t| t.access).collect::<Vec<_>>(),
-            [Access::MoveFrom, Access::MoveTo]
-        );
-        let cmd = event(normalize(
-            "claude",
-            &payload("PreToolUse", "Bash", json!({ "path": "x" })),
-            "t",
-            1,
-        ));
-        assert!(cmd.targets.is_empty());
-    }
-}
+#[path = "adapters_tests.rs"]
+pub(super) mod unit_tests;

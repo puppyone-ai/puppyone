@@ -7,7 +7,32 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, RwLock};
 
-const LEGACY_RUNTIME_ID: &str = "codex";
+/// The composition root's answers for records older than runtime selection.
+struct LegacyRuntimeIds {
+    /// The runtime a v1 journal record without a runtime id ran on.
+    default_runtime_id: &'static str,
+    /// Runtime IDs that once meant another product: `(old, current)`.
+    renamed: &'static [(&'static str, &'static str)],
+}
+static LEGACY_RUNTIME_IDS: std::sync::OnceLock<LegacyRuntimeIds> = std::sync::OnceLock::new();
+/// Registers the historical runtime IDs from the composition root.
+pub fn register_legacy_runtime_ids(
+    default_runtime_id: &'static str,
+    renamed: &'static [(&'static str, &'static str)],
+) {
+    let _ = LEGACY_RUNTIME_IDS.set(LegacyRuntimeIds {
+        default_runtime_id,
+        renamed,
+    });
+}
+fn legacy_runtime_ids() -> &'static LegacyRuntimeIds {
+    static NONE: LegacyRuntimeIds = LegacyRuntimeIds {
+        default_runtime_id: "",
+        renamed: &[],
+    };
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    LEGACY_RUNTIME_IDS.get().unwrap_or(&NONE)
+}
 static RUNTIME_ID_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,39}$").expect("runtime id"));
 
@@ -75,7 +100,7 @@ pub fn resolve_persisted_runtime_id(record: &Value, requested_runtime_id: Option
         }
         return canonical_runtime_id(value).to_string();
     }
-    LEGACY_RUNTIME_ID.to_string()
+    legacy_runtime_ids().default_runtime_id.to_string()
 }
 
 /// `migratedRuntimeDescriptor(record, runtimeId)`.
@@ -105,7 +130,7 @@ pub fn migrated_runtime_descriptor(record: &Value, runtime_id: &str) -> Value {
                 .set("kind", field("kind").unwrap_or(Value::from("native-cli")))
                 .build();
         }
-        if runtime_id == LEGACY_RUNTIME_ID {
+        if runtime_id == legacy_runtime_ids().default_runtime_id {
             return base
                 .set(
                     "displayName",
@@ -125,11 +150,12 @@ pub fn migrated_runtime_descriptor(record: &Value, runtime_id: &str) -> Value {
 
 /// `canonicalRuntimeId(value)`.
 pub fn canonical_runtime_id(value: &str) -> &str {
-    if value == "opencode" {
-        // Before ADR-005, `opencode` meant PuppyOne's managed product runtime.
-        // User-owned OpenCode sessions have the distinct `opencode-native` id and
-        // must never pass through this alias.
-        return "puppyone-agent";
+    if let Some((_, current)) = legacy_runtime_ids()
+        .renamed
+        .iter()
+        .find(|(old, _)| *old == value)
+    {
+        return current;
     }
     if let Some(hook) = lookup_channel_hook(value) {
         return hook.default_channel_id;

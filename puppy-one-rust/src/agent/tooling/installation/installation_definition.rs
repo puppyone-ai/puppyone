@@ -1,5 +1,6 @@
 //! `local-agent-installation/installation-definition.mjs`: one validated
 //! installation definition (names, candidate paths and identity policy).
+use crate::agent::contract::provider_catalog;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::windows::registered_applications::RegisteredApplication;
@@ -7,17 +8,25 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-/// `LOCAL_AGENT_INSTALLATION_IDS` (`shared/local-agent-installation/schema.mjs`).
-pub const LOCAL_AGENT_INSTALLATION_IDS: &[&str] = &[
-    "codex",
-    "claude",
-    "cursor",
-    "opencode",
-    "pi",
-    "workbuddy-china",
-    "workbuddy-international",
-    "hermes",
-];
+/// `platform === "win32" ? `${name}.exe` : name`.
+pub(crate) fn executable_name(name: &str, platform: &str) -> String {
+    if platform == "win32" {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// `path.join(...segments)` as text.
+pub(crate) fn join(base: impl AsRef<Path>, segments: &[&str]) -> String {
+    let mut path = base.as_ref().to_path_buf();
+    for segment in segments {
+        path.push(segment);
+    }
+    crate::platform::paths::normalize(&path)
+        .to_string_lossy()
+        .into_owned()
+}
 
 static REGISTERED_APPLICATION_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._-]+\.exe$").expect("application name pattern"));
@@ -182,8 +191,9 @@ fn type_error(message: String) -> AgentError {
 }
 
 fn validate_definition(definition: &InstallationDefinition) -> AgentResult<()> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
     let id = &definition.id;
-    if !LOCAL_AGENT_INSTALLATION_IDS.contains(&id.as_str()) {
+    if !provider_catalog::is_known_installation_id(id) {
         return Err(type_error(
             "Local Agent installation definition id is invalid.".into(),
         ));

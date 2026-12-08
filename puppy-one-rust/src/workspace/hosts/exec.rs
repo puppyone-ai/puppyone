@@ -94,22 +94,10 @@ const CACHE_HOME_PATHS: [&str; 13] = [
     ".local/share/pnpm",
     ".deno",
 ];
-/// State each Agent keeps for its own sessions, under home.
-pub fn agent_state_paths(launcher: &str) -> &'static [&'static str] {
-    match launcher {
-        "claude" => &[".claude", ".claude.json", ".config/claude"],
-        "codex" => &[".codex"],
-        "cursor" => &[".cursor", ".config/cursor"],
-        "opencode" => &[
-            ".config/opencode",
-            ".local/share/opencode",
-            ".local/state/opencode",
-        ],
-        "pi" => &[".pi"],
-        "hermes" => &[".hermes"],
-        "workbuddy" => &[".workbuddy", ".workbuddy-ai"],
-        _ => &[],
-    }
+/// State each Agent keeps for its own sessions, under home: the credential
+/// directories its registered provider declares (none for the shell).
+pub fn agent_state_paths(launcher: &str) -> Vec<String> {
+    crate::agent::contract::provider_catalog::credential_dirs(launcher)
 }
 
 fn sbpl_string(value: &Path) -> Result<String, &'static str> {
@@ -719,14 +707,6 @@ mod integration_tests {
         assert!(prepared.args.len() > dash + 1);
         assert!(prepared.env.iter().any(|(k, v)| k == "HISTFILE"
             && v.ends_with(&format!("puppyone-host-{}.history", std::process::id()))));
-        assert_eq!(
-            agent_state_paths("claude"),
-            [".claude", ".claude.json", ".config/claude"]
-        );
-        assert_eq!(
-            agent_state_paths("workbuddy"),
-            [".workbuddy", ".workbuddy-ai"]
-        );
         assert!(agent_state_paths("shell").is_empty());
     }
 }

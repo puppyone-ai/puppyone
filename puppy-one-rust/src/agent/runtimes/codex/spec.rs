@@ -7,10 +7,17 @@ use std::borrow::Cow;
 
 pub const CANONICAL_ID: &str = "codex";
 pub const DISPLAY_NAME: &str = "Codex";
+/// Single source of truth for the oldest supported Codex CLI version
+/// (shared by local discovery, local probe, and cloud CLI version checks).
+pub const MIN_SUPPORTED_CLI_VERSION: &str = "0.144.1";
 
 const ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("cloud-byo-codex"), Cow::Borrowed("Codex")];
 
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("codex"), Cow::Borrowed("openai")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] = &[Cow::Borrowed(".codex")];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] =
+    &[Cow::Borrowed("CODEX_"), Cow::Borrowed("OPENAI_")];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -44,10 +51,11 @@ pub fn provider_spec() -> ProviderSpec {
             minimap_text_alpha: Some(0.45),
             brand_aliases: Cow::Borrowed(BRAND_ALIASES),
             brand_sort_order: 2,
+            disc_monochrome: true,
             ..Default::default()
         },
         cli_version_range: Some(CliVersionRange {
-            min_inclusive: Some(Cow::Borrowed("0.144.1")),
+            min_inclusive: Some(Cow::Borrowed(MIN_SUPPORTED_CLI_VERSION)),
             max_exclusive: Some(Cow::Borrowed("1.0.0")),
         }),
         chat_variants: Cow::Borrowed(&[]),
@@ -57,5 +65,14 @@ pub fn provider_spec() -> ProviderSpec {
             prefers_device_code: true,
             cloud_sort_order: 0,
         }),
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.codex.name")),
+        terminal_sort_order: 1,
+        picker_order: 2,
+        invitable: true,
+        invitable_sort_order: 2,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        sign_in_args: &["login"],
+        ..Default::default()
     }
 }

@@ -81,7 +81,7 @@ impl Drop for StandbyInner {
 }
 
 /// Per-(runtime, binary, workspace) single-slot exclusive handover pool for
-/// local ACP runtimes (Cursor, Hermes, WorkBuddy, etc.).
+/// local ACP runtimes.
 #[derive(Clone)]
 pub struct AcpStandbyPool(Rc<StandbyInner>);
 

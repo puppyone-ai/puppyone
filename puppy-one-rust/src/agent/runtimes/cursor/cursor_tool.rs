@@ -1,6 +1,6 @@
 //! `connections/tools/cursor-tool.mjs`.
-use super::local_agent_tool_registry::LocalAgentToolDescriptor;
-use crate::agent::tooling::connections::probes::cursor_local_probe::probe_cursor_local;
+use super::cursor_local_probe::probe_cursor_local;
+use crate::agent::tooling::connections::tools::local_agent_tool_registry::LocalAgentToolDescriptor;
 use std::rc::Rc;
 
 /// `CURSOR_LOCAL_TOOL`.

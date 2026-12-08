@@ -566,7 +566,7 @@ impl server::Handler for Connection {
             return session.channel_failure(id);
         };
         if let Some(launcher) = command.strip_prefix(&format!("{AGENT_COMMAND} ")) {
-            let known = super::protocol::LAUNCHERS.contains(&launcher) && launcher != "shell";
+            let known = super::protocol::is_agent_launcher(launcher);
             if !known {
                 return session.channel_failure(id);
             }
@@ -1298,6 +1298,7 @@ mod integration_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn commands_and_terminals_run_in_the_folder() {
+        crate::workspace::hosts::testing::install_fixture_providers();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let (ca, host_key, user) = (new_key(), new_key(), new_key());

@@ -179,16 +179,9 @@ pub fn sandboxed_agent_environment(
     };
     const SHARED: &[&str] = &["PUPPYONE_", "XDG_", "LC_"];
     const NODE: &[&str] = &["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"];
-    let own: &[&str] = match launcher {
-        "claude" => &["CLAUDE_", "ANTHROPIC_", "DISABLE_", "MCP_"],
-        "codex" => &["CODEX_", "OPENAI_"],
-        "cursor" => &["CURSOR_"],
-        "opencode" => &["OPENCODE_"],
-        "hermes" => &["HERMES_"],
-        "pi" | "puppyone-agent" => &["PI_"],
-        "workbuddy" => &["WORKBUDDY_", "CODEBUDDY_", "ACC_PRODUCT_"],
-        _ => &[],
-    };
+    // The launcher's own settings, as its provider declares them.
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let own = crate::agent::contract::provider_catalog::sandbox_env_prefixes(launcher);
     // Model keys stay; keys to a whole cloud or code-hosting account do not
     // (the sandbox also keeps `~/.aws`, `~/.config/gcloud` and `gh` out).
     const ACCOUNT_CREDENTIALS: &[&str] = &[
@@ -210,7 +203,8 @@ pub fn sandboxed_agent_environment(
                 || NODE.contains(&key.as_str())
                 || SHARED
                     .iter()
-                    .chain(own)
+                    .copied()
+                    .chain(own.iter().map(String::as_str))
                     .any(|prefix| key.starts_with(prefix))
         })
         .collect()

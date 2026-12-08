@@ -103,6 +103,7 @@ impl ModelBook {
     }
 
     /// Why `runtime` is not ready, in the Agent's own words.
+    #[cfg(test)]
     pub(crate) fn message(&self, runtime: &str) -> Option<&str> {
         self.entries
             .get(runtime)

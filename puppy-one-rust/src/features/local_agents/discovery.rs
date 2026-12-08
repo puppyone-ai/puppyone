@@ -175,7 +175,7 @@ impl Installations {
     /// may remove definite absences. Failed observations retain host evidence.
     pub fn inventory(&self) -> legacy::Inventory {
         let mut installations = vec![];
-        for product in legacy::LOCAL_AGENTS {
+        for product in legacy::local_agents() {
             let candidate = self
                 .progress
                 .as_ref()
@@ -186,7 +186,7 @@ impl Installations {
             }
         }
         installations.push(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
             id: legacy::BUILT_IN_AGENT_ID,
             label: legacy::BUILT_IN_AGENT_LABEL.into(),
             executable: Default::default(),

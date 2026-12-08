@@ -2530,7 +2530,7 @@ impl AgentBenchLauncher {
     ) {
         use crate::agent::connections::legacy_runtime_registry::Runtime;
         let installation = self.active_installation().unwrap_or_else(|| Installation {
-            runtime: Runtime::PuppyOne,
+            runtime: Runtime::PUPPYONE,
             id: agents::BUILT_IN_AGENT_ID,
             label: agents::BUILT_IN_AGENT_LABEL.into(),
             executable: PathBuf::new(),

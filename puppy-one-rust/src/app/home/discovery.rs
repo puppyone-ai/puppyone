@@ -650,7 +650,7 @@ mod unit_tests {
     fn local_agents_follow_recipe_order_hide_bundled_and_mark_connected() {
         let installations = vec![
             Installation {
-                runtime: Runtime::PuppyOne,
+                runtime: Runtime::PUPPYONE,
                 id: crate::agent::connections::legacy_local_agent_inventory::BUILT_IN_AGENT_ID,
                 label:
                     crate::agent::connections::legacy_local_agent_inventory::BUILT_IN_AGENT_LABEL
@@ -658,9 +658,9 @@ mod unit_tests {
                 executable: PathBuf::new(),
                 chat: true,
             },
-            inst(Runtime::Cursor, "cursor", "Cursor"),
-            inst(Runtime::OpenCode, "opencode", "OpenCode"),
-            inst(Runtime::Claude, "claude", "Claude Code"),
+            inst(Runtime::from_static("cursor"), "cursor", "Cursor"),
+            inst(Runtime::from_static("opencode"), "opencode", "OpenCode"),
+            inst(Runtime::from_static("claude"), "claude", "Claude Code"),
         ];
         let enrolled = HashSet::from(["claude".to_owned(), "opencode".to_owned()]);
         let hidden = vec!["cursor".to_owned()];

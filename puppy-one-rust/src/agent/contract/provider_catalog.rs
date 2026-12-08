@@ -169,6 +169,9 @@ pub struct ProviderBrandSpec {
     pub brand_display_name: Option<Cow<'static, str>>,
     /// Sort priority in brand resolution lists (lower searches earlier).
     pub brand_sort_order: u16,
+    /// On a small avatar disc, draw the single-colour brand mark in the disc's
+    /// ink instead of the artwork.
+    pub disc_monochrome: bool,
 }
 
 impl Default for ProviderBrandSpec {
@@ -198,6 +201,7 @@ impl Default for ProviderBrandSpec {
             brand_aliases: Cow::Borrowed(&[]),
             brand_display_name: None,
             brand_sort_order: 100,
+            disc_monochrome: false,
         }
     }
 }
@@ -224,6 +228,9 @@ pub struct CloudCliMeta {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderSpec {
     pub id: ProviderId,
+    /// Optional official registry identifier (e.g. ACP registry `id`), stored
+    /// separately from PuppyOne's own canonical [`ProviderId`].
+    pub registry_id: Option<Cow<'static, str>>,
     pub display_name: Cow<'static, str>,
     pub icon_key: Cow<'static, str>,
     pub billing: ProviderBillingMode,
@@ -233,6 +240,60 @@ pub struct ProviderSpec {
     pub cli_version_range: Option<CliVersionRange>,
     pub chat_variants: Cow<'static, [ChatRecipeVariant]>,
     pub cloud: Option<CloudCliMeta>,
+    /// Home-relative credential/state directories writable by this CLI under host sandboxes.
+    pub credential_dirs: Cow<'static, [Cow<'static, str>]>,
+    /// Extra home-relative `PATH` entries appended when discovering executables.
+    pub extra_home_paths: Cow<'static, [Cow<'static, str>]>,
+    /// Environment variables preserved when sanitizing child process environments.
+    pub preserved_env_vars: Cow<'static, [Cow<'static, str>]>,
+    /// Environment-variable prefixes the CLI reads its own settings from; they
+    /// survive when its process is sandboxed on a folder's computer.
+    pub sandbox_env_prefixes: Cow<'static, [Cow<'static, str>]>,
+    /// Localization key for this provider's terminal launcher label (when `capabilities.terminal`).
+    pub terminal_launcher_name_key: Option<Cow<'static, str>>,
+    /// Sort order for terminal/host launcher lists (lower appears earlier).
+    pub terminal_sort_order: u16,
+    /// Order in the Agent lists that lead with the default Agent: another
+    /// computer's Agent picker (whose first entry is the default) and
+    /// Settings › Local Agents (lower appears earlier).
+    pub picker_order: u16,
+    /// Whether this provider can follow hosted workspace agent invite links.
+    pub invitable: bool,
+    /// Sort order in hosted workspace invite lists (lower appears earlier).
+    pub invitable_sort_order: u16,
+    /// The arguments after the CLI that start its own sign-in, when it has one
+    /// that needs no further choice (`login`, `auth login`); empty when its
+    /// sign-in names a provider or there is no CLI to sign in to. Built-in
+    /// products only: a data-defined ACP product has none.
+    pub sign_in_args: &'static [&'static str],
+}
+
+impl Default for ProviderSpec {
+    fn default() -> Self {
+        Self {
+            id: ProviderId::default(),
+            registry_id: None,
+            display_name: Cow::Borrowed(""),
+            icon_key: Cow::Borrowed(""),
+            billing: ProviderBillingMode::BringOwn,
+            aliases: Cow::Borrowed(&[]),
+            capabilities: ProviderCapabilities::default(),
+            brand: ProviderBrandSpec::default(),
+            cli_version_range: None,
+            chat_variants: Cow::Borrowed(&[]),
+            cloud: None,
+            credential_dirs: Cow::Borrowed(&[]),
+            extra_home_paths: Cow::Borrowed(&[]),
+            preserved_env_vars: Cow::Borrowed(&[]),
+            sandbox_env_prefixes: Cow::Borrowed(&[]),
+            terminal_launcher_name_key: None,
+            terminal_sort_order: 100,
+            picker_order: 100,
+            invitable: false,
+            invitable_sort_order: 100,
+            sign_in_args: &[],
+        }
+    }
 }
 
 impl ProviderSpec {
@@ -458,6 +519,137 @@ pub fn local_chat_recipes() -> Vec<LocalChatRecipeEntry> {
     entries
 }
 
+/// Canonical [`ProviderId`] of the managed-billed built-in provider, if registered.
+pub fn managed_billed_provider_id() -> Option<ProviderId> {
+    all_providers()
+        .into_iter()
+        .find(|spec| spec.billing.is_billed())
+        .map(|spec| spec.id)
+}
+
+/// Canonical provider IDs that expose a terminal launcher, sorted by `terminal_sort_order`.
+pub fn terminal_provider_ids() -> Vec<String> {
+    let mut specs: Vec<ProviderSpec> = all_providers()
+        .into_iter()
+        .filter(|spec| spec.capabilities.terminal)
+        .collect();
+    specs.sort_by_key(|spec| (spec.terminal_sort_order, spec.id.0.clone()));
+    specs.into_iter().map(|spec| spec.id.0).collect()
+}
+
+/// Terminal launchers in another computer's Agent picker order (the first is
+/// the default).
+pub fn remote_launcher_ids() -> Vec<String> {
+    let mut specs: Vec<ProviderSpec> = all_providers()
+        .into_iter()
+        .filter(|spec| spec.capabilities.terminal)
+        .collect();
+    specs.sort_by_key(|spec| (spec.picker_order, spec.id.0.clone()));
+    specs.into_iter().map(|spec| spec.id.0).collect()
+}
+
+/// Home-relative credential/state directories for `id_or_alias`.
+pub fn credential_dirs(id_or_alias: &str) -> Vec<String> {
+    lookup_provider(id_or_alias)
+        .map(|spec| {
+            spec.credential_dirs
+                .iter()
+                .map(|dir| dir.as_ref().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Extra home-relative `PATH` entries contributed by all registered providers.
+pub fn all_extra_home_paths() -> Vec<String> {
+    let mut result = Vec::new();
+    for spec in all_providers() {
+        for path in spec.extra_home_paths.iter() {
+            let owned = path.as_ref().to_owned();
+            if !result.contains(&owned) {
+                result.push(owned);
+            }
+        }
+    }
+    result
+}
+
+/// The environment-variable prefixes `id_or_alias` reads its own settings from.
+pub fn sandbox_env_prefixes(id_or_alias: &str) -> Vec<String> {
+    lookup_provider(id_or_alias)
+        .map(|spec| {
+            spec.sandbox_env_prefixes
+                .iter()
+                .map(|prefix| prefix.as_ref().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Extra environment variable names preserved by all registered providers.
+pub fn all_preserved_env_vars() -> Vec<String> {
+    let mut result = Vec::new();
+    for spec in all_providers() {
+        for key in spec.preserved_env_vars.iter() {
+            let owned = key.as_ref().to_owned();
+            if !result.contains(&owned) {
+                result.push(owned);
+            }
+        }
+    }
+    result
+}
+
+/// Registered provider IDs that can accept hosted workspace agent invite links,
+/// sorted by `invitable_sort_order`.
+pub fn invitable_provider_ids() -> Vec<String> {
+    let mut specs: Vec<ProviderSpec> = all_providers()
+        .into_iter()
+        .filter(|spec| spec.invitable)
+        .collect();
+    specs.sort_by_key(|spec| (spec.invitable_sort_order, spec.id.0.clone()));
+    specs.into_iter().map(|spec| spec.id.0).collect()
+}
+
+/// Local installation / setup IDs derived from registered providers (`capabilities.local_install`).
+/// Products with regional/channel `chat_variants` expand to each variant's `local_agent_id`.
+pub fn local_installation_ids() -> Vec<String> {
+    let mut ids = Vec::new();
+    for spec in all_providers() {
+        if !spec.capabilities.local_install {
+            continue;
+        }
+        if spec.chat_variants.is_empty() {
+            ids.push(spec.id.0);
+        } else {
+            for variant in spec.chat_variants.iter() {
+                ids.push(variant.local_agent_id.as_ref().to_owned());
+            }
+        }
+    }
+    ids
+}
+
+/// The channels a canonical ID stands for when its product is only usable
+/// through them (every chat variant names its own runtime); `None` for a
+/// product that is usable under its own ID.
+pub fn channel_variants(canonical_id: &str) -> Option<Vec<ChatRecipeVariant>> {
+    let spec = all_providers()
+        .into_iter()
+        .find(|spec| spec.id.as_str() == canonical_id)?;
+    (!spec.chat_variants.is_empty()
+        && spec
+            .chat_variants
+            .iter()
+            .all(|variant| variant.runtime_id != spec.id.as_str()))
+    .then(|| spec.chat_variants.to_vec())
+}
+
+/// Whether `id` matches a registered provider's local installation/setup ID.
+pub fn is_known_installation_id(id: &str) -> bool {
+    local_installation_ids().iter().any(|known| known == id)
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;
@@ -473,10 +665,7 @@ mod unit_tests {
                 chat: true,
                 ..Default::default()
             },
-            brand: ProviderBrandSpec::default(),
-            cli_version_range: None,
-            chat_variants: Cow::Borrowed(&[]),
-            cloud: None,
+            ..Default::default()
         }
     }
 

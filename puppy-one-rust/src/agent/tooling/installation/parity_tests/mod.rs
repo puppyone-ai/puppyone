@@ -78,13 +78,19 @@ fn path_env(path: &Path) -> EnvMap {
 #[test]
 fn every_path_discoverable_product_accepts_an_arbitrary_spaced_directory() {
     run_local(async {
-        for id in ["codex", "claude", "pi", "cursor", "opencode", "hermes"] {
+        for definition in default_installation_definitions()
+            .into_iter()
+            .filter(|d| d.search_path)
+        {
+            let id = definition.id.as_str();
+            let first_exec = match &definition.executable_names[0] {
+                super::installation_definition::NameSpec::Text(name) => {
+                    name.split_whitespace().next().unwrap_or(id)
+                }
+            };
             let home = tempfile::tempdir().unwrap();
             let bin = home.path().join("entirely custom/tools");
-            let file = executable(
-                &bin.join(if id == "cursor" { "cursor-agent" } else { id }),
-                SCRIPT,
-            );
+            let file = executable(&bin.join(first_exec), SCRIPT);
             let resolver = resolver(home.path(), path_env(&bin), "linux", provided(true), None);
             let candidate = found(&resolver, id).await;
             assert_eq!(candidate.executable_path, file, "{id}");
@@ -293,7 +299,7 @@ fn ambiguous_unrelated_commands_are_rejected_and_workbuddy_channels_stay_separat
 
 #[test]
 fn workbuddy_definitions_keep_channel_overrides_and_exact_desktop_app_entrypoints() {
-    use super::definitions::workbuddy::*;
+    use crate::agent::runtimes::workbuddy::installation::*;
     for (definition, overrides, expected, excluded) in [
         (
             work_buddy_china_installation_definition(),

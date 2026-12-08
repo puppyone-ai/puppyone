@@ -4,6 +4,9 @@ pub mod hermes_discovery;
 pub mod hermes_history_source;
 pub mod hermes_identity;
 pub mod hermes_runtime_definition;
+pub mod hooks;
+pub mod installation;
+pub mod setup;
 pub mod spec;
 #[cfg(test)]
 #[path = "tests.rs"]

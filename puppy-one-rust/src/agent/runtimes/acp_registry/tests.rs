@@ -1,0 +1,219 @@
+//! A data-defined ACP product from one `agent.json` and an icon: it appears
+//! in the provider registry and completes one turn with a fake ACP process.
+use super::*;
+use crate::agent::application::tests_support::{installed_shell_fixture, run_local};
+use crate::agent::contract::provider_catalog;
+use crate::agent::runtime::agent_runtime_port::AdapterOptions;
+use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
+use core::prelude::v1::test;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+const PRODUCT_ID: &str = "registry-fixture";
+
+/// An entry in the ACP registry's own format (fields it has and we ignore
+/// included).
+const AGENT_JSON: &str = r#"{
+  "id": "fixture-agent",
+  "name": "Fixture Agent",
+  "version": "1.2.3",
+  "description": "A fake ACP agent for tests.",
+  "repository": "https://example.com/fixture-agent",
+  "authors": ["PuppyOne tests"],
+  "license": "MIT",
+  "license_url": "https://example.com/fixture-agent/license",
+  "icon": "./icon.svg",
+  "distribution": {
+    "binary": {
+      "darwin-aarch64": { "archive": "https://example.com/fixture.tar.gz", "cmd": "./fixture-agent", "args": ["--acp"], "env": { "FIXTURE_MODE": "registry" } },
+      "darwin-x86_64": { "archive": "https://example.com/fixture.tar.gz", "cmd": "./fixture-agent", "args": ["--acp"], "env": { "FIXTURE_MODE": "registry" } },
+      "linux-aarch64": { "archive": "https://example.com/fixture.tar.gz", "cmd": "./fixture-agent", "args": ["--acp"], "env": { "FIXTURE_MODE": "registry" } },
+      "linux-x86_64": { "archive": "https://example.com/fixture.tar.gz", "cmd": "./fixture-agent", "args": ["--acp"], "env": { "FIXTURE_MODE": "registry" } }
+    },
+    "npx": { "package": "@example/fixture-agent@1.2.3", "args": ["--acp"] }
+  }
+}"#;
+
+/// A fake ACP agent over stdio: it answers `initialize`, `session/new` and
+/// `session/prompt` (streaming one message chunk first), refuses any other
+/// request, and only speaks ACP when started with the entry's `--acp` and env.
+const FAKE_AGENT: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fixture-agent 1.2.3"; exit 0; fi
+if [ "$1" != "--acp" ] || [ "$FIXTURE_MODE" != "registry" ]; then echo "not started as the entry says" >&2; exit 2; fi
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | grep -o '"id":[0-9]*' | head -n 1 | cut -d: -f2)
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Fixture Agent","version":"1.2.3"},"agentCapabilities":{},"authMethods":[]}}\n' "$id" ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"fixture-session"}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from the registry fixture"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *)
+      if [ -n "$id" ] && ! printf '%s' "$line" | grep -q '"result"'; then
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      fi ;;
+  esac
+done
+"#;
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    entry_dir: std::path::PathBuf,
+    install_dir: std::path::PathBuf,
+    workspace: std::path::PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let entry_dir = root.path().join("registry/fixture-agent");
+    let install_dir = root.path().join("installed/fixture-agent/1.2.3");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(entry_dir.join("agent.json"), AGENT_JSON).unwrap();
+    std::fs::write(
+        entry_dir.join("icon.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg>"#,
+    )
+    .unwrap();
+    installed_shell_fixture(&install_dir.join("fixture-agent"), FAKE_AGENT);
+    Fixture {
+        _root: root,
+        entry_dir,
+        install_dir,
+        workspace,
+    }
+}
+
+fn product(fixture: &Fixture) -> AcpRegistryProduct {
+    let json = std::fs::read_to_string(fixture.entry_dir.join("agent.json")).unwrap();
+    AcpRegistryProduct::from_agent_json(PRODUCT_ID, &json, &fixture.entry_dir)
+        .unwrap()
+        .with_install_dir(&fixture.install_dir)
+}
+
+#[test]
+fn one_entry_and_an_icon_register_a_chat_product() {
+    let fixture = fixture();
+    let product = product(&fixture);
+    // The built-in products load first, so registering one more appends.
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    provider_catalog::register_provider(product.provider_spec());
+
+    let spec = provider_catalog::lookup_provider(PRODUCT_ID).expect("registered");
+    assert_eq!(spec.id.as_str(), PRODUCT_ID);
+    assert_eq!(spec.registry_id.as_deref(), Some("fixture-agent"));
+    assert_eq!(spec.display_name, "Fixture Agent");
+    assert_eq!(spec.icon_key, PRODUCT_ID);
+    assert!(spec.capabilities.chat && !spec.capabilities.terminal && !spec.capabilities.cloud);
+    let icon = std::path::Path::new(spec.brand.light_asset.as_ref());
+    assert_eq!(icon, fixture.entry_dir.join("icon.svg"));
+    assert!(icon.is_file());
+    // The registry's own ID is not ours.
+    assert!(provider_catalog::lookup_provider("fixture-agent").is_none());
+    // The built-in products are still there.
+    assert!(provider_catalog::lookup_provider("hermes").is_some());
+}
+
+#[test]
+fn entries_are_checked_and_start_from_the_installed_binary_then_npx() {
+    let fixture = fixture();
+    let bad_id = AcpRegistryProduct::from_agent_json("Fixture", AGENT_JSON, &fixture.entry_dir);
+    assert!(bad_id.is_err());
+    let escaping_icon = AGENT_JSON.replace("./icon.svg", "../icon.svg");
+    assert!(
+        AcpRegistryProduct::from_agent_json(PRODUCT_ID, &escaping_icon, &fixture.entry_dir)
+            .is_err()
+    );
+
+    let installed = product(&fixture).launch(Some("darwin-aarch64")).unwrap();
+    assert_eq!(
+        installed.executable,
+        LaunchExecutable::Installed(fixture.install_dir.join("fixture-agent"))
+    );
+    assert_eq!(installed.args, ["--acp"]);
+    let not_installed =
+        AcpRegistryProduct::from_agent_json(PRODUCT_ID, AGENT_JSON, &fixture.entry_dir).unwrap();
+    let npx = not_installed.launch(Some("darwin-aarch64")).unwrap();
+    assert_eq!(npx.executable, LaunchExecutable::OnPath("npx".into()));
+    assert_eq!(npx.runner_args, ["-y", "@example/fixture-agent@1.2.3"]);
+    assert_eq!(npx.args, ["--acp"]);
+    let binary_only = AGENT_JSON.replace(
+        r#""npx": { "package": "@example/fixture-agent@1.2.3", "args": ["--acp"] }"#,
+        r#""uvx": null"#,
+    );
+    let binary_only =
+        AcpRegistryProduct::from_agent_json(PRODUCT_ID, &binary_only, &fixture.entry_dir).unwrap();
+    assert!(binary_only.launch(Some("darwin-aarch64")).is_none());
+}
+
+#[test]
+fn the_registry_product_completes_one_turn_through_the_generic_acp_adapter() {
+    let fixture = fixture();
+    let definition =
+        create_acp_registry_runtime_definition(product(&fixture), None, None, None).unwrap();
+    run_local(async {
+        let registry = AgentRuntimeRegistry::new(vec![definition], Some(PRODUCT_ID), None).unwrap();
+        let descriptor = registry
+            .descriptors()
+            .into_iter()
+            .find(|descriptor| descriptor["id"] == PRODUCT_ID)
+            .expect("descriptor");
+        assert_eq!(descriptor["displayName"], "Fixture Agent");
+
+        let rows = registry.discover(true, Some(PRODUCT_ID)).await;
+        let readiness = rows[0].readiness.clone();
+        assert_eq!(readiness["status"], "ready", "{readiness}");
+        assert_eq!(readiness["version"], "1.2.3");
+        assert_eq!(readiness["environment"]["FIXTURE_MODE"], "registry");
+
+        let events: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let recorded = events.clone();
+        let adapter = registry
+            .create_adapter(
+                PRODUCT_ID,
+                AdapterOptions {
+                    readiness,
+                    workspace_root: fixture.workspace.to_string_lossy().into_owned(),
+                    on_event: Rc::new(move |event| recorded.borrow_mut().push(event)),
+                    on_exit: Rc::new(|_| {}),
+                    on_session_persisted: None,
+                    sandbox_folder_root: None,
+                },
+            )
+            .unwrap();
+        adapter
+            .bootstrap_session(json!({ "kind": "create" }))
+            .await
+            .unwrap();
+        adapter
+            .start_turn(json!({ "prompt": "hello" }))
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !events
+            .borrow()
+            .iter()
+            .any(|e| e["type"] == "turn.completed")
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no turn.completed: {:?}",
+                events.borrow()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let emitted = serde_json::to_string(&*events.borrow()).unwrap();
+        assert!(
+            emitted.contains("Hello from the registry fixture"),
+            "{emitted}"
+        );
+        assert!(!events.borrow().iter().any(|e| e["type"] == "turn.failed"));
+        adapter.dispose().await.unwrap();
+        registry.dispose().await.unwrap();
+    });
+}

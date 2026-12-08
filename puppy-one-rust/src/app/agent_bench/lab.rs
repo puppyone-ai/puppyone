@@ -71,7 +71,7 @@ impl AgentBenchLauncher {
                 Rc::new(TerminalItem::of(
                     view,
                     "Claude Code".into(),
-                    Some(Runtime::Claude),
+                    Some(Runtime::from_static("claude")),
                 ))
             }
             _ => self.lab_terminal(window, cx),

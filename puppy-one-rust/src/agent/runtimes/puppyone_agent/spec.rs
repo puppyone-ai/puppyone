@@ -18,6 +18,8 @@ const ALIASES: &[Cow<'static, str>] = &[
 const BRAND_ALIASES: &[Cow<'static, str>] =
     &[Cow::Borrowed("built-in-agent"), Cow::Borrowed("built-in")];
 
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[Cow::Borrowed("PI_")];
+
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
         id: ProviderId::new(CANONICAL_ID),
@@ -52,5 +54,7 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(&[]),
         cloud: None,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        ..Default::default()
     }
 }

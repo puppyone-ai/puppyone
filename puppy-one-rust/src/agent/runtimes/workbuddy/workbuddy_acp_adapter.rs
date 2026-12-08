@@ -12,10 +12,8 @@ use super::workbuddy_history_source::work_buddy_history_source;
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_client::AcpClient;
 use crate::agent::protocols::acp::acp_runtime_adapter::{
-    AcpAdapterOptions, AcpRuntimeAdapter, CompletionInspector,
-};
-use crate::agent::runtimes::hermes::hermes_acp_adapter::{
-    readiness_args_prefix, readiness_environment,
+    AcpAdapterOptions, AcpRuntimeAdapter, CompletionInspector, readiness_args_prefix,
+    readiness_environment,
 };
 use crate::agent::transports::jsonl_rpc_connection::rpc_error_code;
 use crate::platform::paths;

@@ -34,30 +34,27 @@ impl AgentMark {
     }
 }
 
-fn asset_path(spec: &ProviderSpec, dark: bool) -> String {
-    let file = if dark {
+fn asset_file(spec: &ProviderSpec, dark: bool) -> &str {
+    if dark {
         spec.brand
             .dark_asset
             .as_deref()
             .unwrap_or(spec.brand.light_asset.as_ref())
     } else {
         spec.brand.light_asset.as_ref()
-    };
-    if file.starts_with("agents/") {
-        file.to_owned()
-    } else {
-        format!("agents/{file}")
     }
 }
 
+fn asset_source(spec: &ProviderSpec, dark: bool) -> ImageSource {
+    crate::ui::agent_brands::brand_asset_source(asset_file(spec, dark))
+}
+
 pub fn brand_image(runtime: AgentMark, dark: bool, size: f32) -> Img {
-    let path = runtime
+    let source = runtime
         .spec()
-        .map(|spec| asset_path(&spec, dark))
-        .unwrap_or_default();
-    img(SharedString::from(path))
-        .size(px(size))
-        .object_fit(ObjectFit::Contain)
+        .map(|spec| asset_source(&spec, dark))
+        .unwrap_or_else(|| ImageSource::from(SharedString::default()));
+    img(source).size(px(size)).object_fit(ObjectFit::Contain)
 }
 
 /// SVG mark path for monochrome presentation (`appearance="monochrome"`);
@@ -67,8 +64,16 @@ pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
     if let Some(svg) = spec.brand.launcher_svg.as_deref() {
         return Some(svg.to_owned());
     }
-    let path = asset_path(&spec, dark);
-    path.ends_with(".svg").then_some(path)
+    let file = asset_file(&spec, dark);
+    // `svg()` reads bundled assets only: an icon file on disk draws as an image.
+    if !file.ends_with(".svg") || std::path::Path::new(file).is_absolute() {
+        return None;
+    }
+    Some(if file.starts_with("agents/") {
+        file.to_owned()
+    } else {
+        format!("agents/{file}")
+    })
 }
 
 /// `AgentBrandMark appearance="monochrome"` inside `.desktop-agent-history-option`:
@@ -146,7 +151,7 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
                     opacity = op;
                 }
                 if let Some(hex) = spec.brand.backing_rgb {
-                    backing = Some(gpui::rgb(hex));
+                    backing = Some(crate::theme::brand_backing(hex));
                 }
                 if let Some(svg_file) = spec.brand.launcher_svg.as_deref() {
                     svg()
@@ -221,7 +226,7 @@ pub fn tile_glyph_at(
                         .justify_center()
                         .overflow_hidden()
                         .rounded(px(glyph / 4.))
-                        .bg(gpui::rgb(hex))
+                        .bg(crate::theme::brand_backing(hex))
                         .child(brand_image(
                             runtime,
                             dark,

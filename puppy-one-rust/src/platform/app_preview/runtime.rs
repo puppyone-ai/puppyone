@@ -95,7 +95,6 @@ const SAFE_INHERITED: &[&str] = &[
     "BUN_INSTALL",
     "ASDF_DIR",
     "ASDF_DATA_DIR",
-    "HERMES_HOME",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
@@ -112,11 +111,18 @@ const SAFE_INHERITED: &[&str] = &[
 pub fn sanitize_environment(
     source: impl IntoIterator<Item = (String, String)>,
 ) -> BTreeMap<String, String> {
+    let provider_vars: Vec<String> =
+        po_contracts::agent::contract::provider_catalog::all_preserved_env_vars()
+            .into_iter()
+            .map(|v| v.to_uppercase())
+            .collect();
     source
         .into_iter()
         .filter(|(key, _)| {
             let upper = key.to_uppercase();
-            SAFE_INHERITED.contains(&upper.as_str()) || upper.starts_with("LC_")
+            SAFE_INHERITED.contains(&upper.as_str())
+                || upper.starts_with("LC_")
+                || provider_vars.iter().any(|v| v == &upper)
         })
         .collect()
 }

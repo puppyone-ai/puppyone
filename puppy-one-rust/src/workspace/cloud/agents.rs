@@ -24,19 +24,6 @@ const BUSY_GRACE_MS: i64 = 30_000;
 const SHOWN_SECRET: usize = 8;
 /// The part of the link only copying makes, shown as what it is: not made.
 pub const UNMADE: &str = "••••••";
-/// `INVITABLE_AGENTS`: an invite asks the Agent to make its own key and
-/// connect, so only Agents that run commands can follow one.
-pub const INVITABLE: [&str; 8] = [
-    "claude",
-    "codex",
-    "cursor",
-    "gemini",
-    "github-copilot",
-    "opencode",
-    "hermes",
-    "devin",
-];
-
 /// Who a link lets in: an Agent its owner allows, or any Agent holding it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

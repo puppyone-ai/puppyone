@@ -207,3 +207,32 @@ pub fn fake_with_agent_executor(
         revoked: Mutex::default(),
     })
 }
+
+/// Providers for this crate's own tests: the workspace layer names no
+/// product, so its tests register terminal launchers shaped like the shipped
+/// ones (the composition root's tests check the shipped list itself).
+pub fn install_fixture_providers() {
+    use crate::agent::contract::provider_catalog::{
+        ProviderCapabilities, ProviderId, ProviderSpec, register_providers,
+    };
+    use std::borrow::Cow;
+    let launcher =
+        |id: &'static str, order: u16, dirs: &'static [Cow<'static, str>]| ProviderSpec {
+            id: ProviderId::new(id),
+            display_name: Cow::Borrowed(id),
+            capabilities: ProviderCapabilities {
+                chat: true,
+                terminal: true,
+                ..Default::default()
+            },
+            terminal_sort_order: order,
+            credential_dirs: Cow::Borrowed(dirs),
+            ..Default::default()
+        };
+    register_providers(vec![
+        launcher("codex", 1, &[Cow::Borrowed(".codex")]),
+        launcher("claude", 2, &[Cow::Borrowed(".claude")]),
+        launcher("pi", 5, &[Cow::Borrowed(".pi")]),
+    ]);
+    super::protocol::install_default_agent_launcher("pi");
+}

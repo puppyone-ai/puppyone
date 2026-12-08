@@ -100,8 +100,9 @@ impl Default for AgentRoutingPreferences {
     }
 }
 
-/// `runtimeId(value)`: the former WorkBuddy selection is channel-ambiguous,
-/// so it requires a fresh explicit choice.
+/// `runtimeId(value)`: a product usable only through its channels (the
+/// former WorkBuddy selection) is ambiguous, so it requires a fresh explicit
+/// choice.
 fn runtime_id(value: &str) -> Option<String> {
     let value = value.trim();
     let valid = (2..=40).contains(&value.len())
@@ -109,7 +110,9 @@ fn runtime_id(value: &str) -> Option<String> {
         && value
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    (valid && value != "workbuddy").then(|| value.to_string())
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let ambiguous = crate::agent::contract::provider_catalog::channel_variants(value).is_some();
+    (valid && !ambiguous).then(|| value.to_string())
 }
 
 /// `routeValue(value)`.

@@ -44,7 +44,7 @@ const ROW: f32 = 52.;
 /// The widest the way of asking runs before it gives way to the name.
 const HOW_MAX: f32 = 180.;
 /// Shown while nothing of the person's own is known.
-const COMMON: [&str; 4] = ["claude", "codex", "cursor", "grok-bot"];
+const COMMON: [&str; 4] = agent_brands::PLACEHOLDER_FACES;
 
 /// The person's own Agents: found on this computer, then the ones in their
 /// Cloud projects, as brand ids; the common ones while neither is known
@@ -105,14 +105,14 @@ fn face(brand: &Brand, ground: Rgba) -> Div {
     if agent_brands::tile(brand) {
         return disc.child(agent_brands::artwork(brand, false, inner).rounded_full());
     }
-    match brand.id.as_ref() {
-        "chatgpt" | "codex" => disc.child(
+    match agent_brands::disc_mark(brand) {
+        Some(mark) => disc.child(
             svg()
-                .path("agents/chatgpt-mark.svg")
+                .path(SharedString::from(mark.to_owned()))
                 .size(px(inner * 0.62))
                 .text_color(theme::brand_disc_ink()),
         ),
-        _ => disc.child(agent_brands::artwork(
+        None => disc.child(agent_brands::artwork(
             brand,
             false,
             inner * 0.66 * brand.scale,

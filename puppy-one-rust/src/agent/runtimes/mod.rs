@@ -1,3 +1,4 @@
+pub mod acp_registry;
 pub mod claude;
 pub mod codex;
 pub mod copilot;

@@ -45,8 +45,10 @@ impl AgentBenchItem for Item {
             },
             ItemKind::Chat => RetainedItem::Chat {
                 title: "Prepared".into(),
-                runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
-                    .to_provider_id(),
+                runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                    "codex",
+                )
+                .to_provider_id(),
                 thread: None,
                 runtime_id: Some("codex".into()),
             },

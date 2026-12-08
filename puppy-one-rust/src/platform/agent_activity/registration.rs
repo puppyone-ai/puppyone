@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
+    sync::{OnceLock, RwLock},
 };
 
 pub const BRIDGE_NAME: &str = "puppyone-native-agent-hook";
@@ -32,15 +33,70 @@ pub struct ProviderStatus {
     pub enrollment: Enrollment,
     pub configurable: bool,
 }
-/// `PROVIDERS`, in the product's order.
-pub const PROVIDERS: [(&str, &str, bool); 6] = [
-    ("codex", "Codex", true),
-    ("claude", "Claude Code", true),
-    ("cursor", "Cursor Agent CLI", true),
-    ("opencode", "OpenCode", false),
-    ("pi", "Pi Agent", false),
-    ("hermes", "Hermes Agent", false),
-];
+
+/// JSON config layout supported by PuppyOne's managed hook registration engine.
+#[derive(Clone, Copy, Debug)]
+pub enum HookFormat {
+    /// `createOwnedJsonHookConfig`: `hooks.<Event>[].hooks[]` handlers.
+    Json(&'static [&'static str]),
+    /// Versioned flat matcher hook config: `version: 1`, `hooks.<event>[]`.
+    VersionedMatcherJson {
+        events: &'static [(&'static str, Option<&'static str>)],
+        schema_error_prefix: &'static str,
+    },
+}
+
+/// Provider-declared hook registration metadata injected by the composition root.
+#[derive(Clone, Copy, Debug)]
+pub struct HookRegistrationSpec {
+    pub provider_id: &'static str,
+    pub display_name: &'static str,
+    pub configurable: bool,
+    pub config_rel_path: Option<&'static str>,
+    pub format: Option<HookFormat>,
+}
+
+static REGISTERED_HOOKS: RwLock<Vec<HookRegistrationSpec>> = RwLock::new(Vec::new());
+static DEFAULT_HOOK_LOADER: OnceLock<fn() -> Vec<HookRegistrationSpec>> = OnceLock::new();
+
+/// Installs the composition root's lazy loader for built-in hook registrations.
+pub fn install_default_hook_loader(loader: fn() -> Vec<HookRegistrationSpec>) {
+    let _ = DEFAULT_HOOK_LOADER.set(loader);
+}
+
+fn ensure_hooks_loaded() {
+    let empty = REGISTERED_HOOKS
+        .read()
+        .map(|g| g.is_empty())
+        .unwrap_or(true);
+    if !empty {
+        return;
+    }
+    if let Some(loader) = DEFAULT_HOOK_LOADER.get() {
+        let specs = loader();
+        if let Ok(mut guard) = REGISTERED_HOOKS.write()
+            && guard.is_empty()
+        {
+            *guard = specs;
+        }
+    }
+}
+
+/// Replaces the registered hook provider specs (called by the composition root or tests).
+pub fn register_hook_specs(specs: Vec<HookRegistrationSpec>) {
+    if let Ok(mut guard) = REGISTERED_HOOKS.write() {
+        *guard = specs;
+    }
+}
+
+/// Returns all registered hook provider specs in registration order.
+pub fn hook_specs() -> Vec<HookRegistrationSpec> {
+    ensure_hooks_loaded();
+    REGISTERED_HOOKS
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 /// `createAgentActivityBridgeInstaller`: one script, rewritten whenever it
 /// differs from what this executable would write.
@@ -129,28 +185,6 @@ fn quote_windows(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "").replace('%', "%%"))
 }
 
-#[derive(Clone, Copy)]
-enum Format {
-    /// `createOwnedJsonHookConfig`: `hooks.<Event>[].hooks[]` handlers.
-    Json(&'static [&'static str]),
-    /// `createOwnedCursorCliHookConfig`: `version: 1`, `hooks.<event>[]`.
-    Cursor,
-}
-const CODEX_EVENTS: &[&str] = &["PreToolUse", "PostToolUse", "SessionEnd"];
-const CLAUDE_EVENTS: &[&str] = &[
-    "PreToolUse",
-    "PostToolUse",
-    "PostToolUseFailure",
-    "SessionEnd",
-];
-const CURSOR_MATCHER: &str = "Read|Write|Grep|Delete";
-const CURSOR_EVENTS: [(&str, Option<&str>); 4] = [
-    ("preToolUse", Some(CURSOR_MATCHER)),
-    ("postToolUse", Some(CURSOR_MATCHER)),
-    ("postToolUseFailure", Some(CURSOR_MATCHER)),
-    ("sessionEnd", None),
-];
-
 /// `createHookRegistrationService`.
 #[derive(Clone, Debug)]
 pub struct Registration {
@@ -158,35 +192,27 @@ pub struct Registration {
     pub bridge: Bridge,
 }
 impl Registration {
-    fn config(&self, provider: &str) -> Option<(PathBuf, Format)> {
-        Some(match provider {
-            "codex" => (
-                self.home.join(".codex/hooks.json"),
-                Format::Json(CODEX_EVENTS),
-            ),
-            "claude" => (
-                self.home.join(".claude/settings.json"),
-                Format::Json(CLAUDE_EVENTS),
-            ),
-            "cursor" => (self.home.join(".cursor/hooks.json"), Format::Cursor),
-            _ => return None,
-        })
+    fn config(&self, provider: &str) -> Option<(PathBuf, HookFormat)> {
+        let spec = hook_specs()
+            .into_iter()
+            .find(|entry| entry.provider_id == provider)?;
+        Some((self.home.join(spec.config_rel_path?), spec.format?))
     }
     /// `getSnapshot`: every provider, with an enabled Hook whose bridge is
     /// out of date reported as needing repair.
     pub fn snapshot(&self) -> Vec<ProviderStatus> {
-        PROVIDERS
-            .iter()
-            .map(|&(provider_id, display_name, configurable)| {
-                let mut enrollment = self.inspect(provider_id);
+        hook_specs()
+            .into_iter()
+            .map(|spec| {
+                let mut enrollment = self.inspect(spec.provider_id);
                 if enrollment == Enrollment::Enabled && !self.bridge.is_current() {
                     enrollment = Enrollment::NeedsRepair;
                 }
                 ProviderStatus {
-                    provider_id,
-                    display_name,
+                    provider_id: spec.provider_id,
+                    display_name: spec.display_name,
                     enrollment,
-                    configurable,
+                    configurable: spec.configurable,
                 }
             })
             .collect()
@@ -203,7 +229,7 @@ impl Registration {
             return Enrollment::NeedsRepair;
         }
         match format {
-            Format::Json(events) => {
+            HookFormat::Json(events) => {
                 let (exact, related) = json_counts(&owned.value, &command, events);
                 if exact == events.len() && related == events.len() {
                     Enrollment::Enabled
@@ -213,14 +239,14 @@ impl Registration {
                     Enrollment::NeedsRepair
                 }
             }
-            Format::Cursor => {
-                if cursor_schema_error(&owned.value).is_some() {
+            HookFormat::VersionedMatcherJson { events, .. } => {
+                if versioned_schema_error(&owned.value, events).is_some() {
                     return Enrollment::NeedsRepair;
                 }
-                let counts = cursor_counts(&owned.value, &command);
+                let counts = versioned_counts(&owned.value, &command, events);
                 if !counts.conflicting
-                    && counts.exact == CURSOR_EVENTS.len()
-                    && counts.related == CURSOR_EVENTS.len()
+                    && counts.exact == events.len()
+                    && counts.related == events.len()
                 {
                     Enrollment::Enabled
                 } else if counts.exact == 0 && counts.related == 0 {
@@ -246,7 +272,7 @@ impl Registration {
         }
         let mut next = before.value.clone();
         match format {
-            Format::Json(events) => {
+            HookFormat::Json(events) => {
                 let (exact, related) = json_counts(&before.value, &command, events);
                 if related > exact {
                     return Err("AGENT_ACTIVITY_CONFIG_CONFLICT".into());
@@ -257,20 +283,23 @@ impl Registration {
                     json_disable(&mut next, &command, events);
                 }
             }
-            Format::Cursor => {
-                if let Some(error) = cursor_schema_error(&before.value) {
+            HookFormat::VersionedMatcherJson {
+                events,
+                schema_error_prefix,
+            } => {
+                if let Some(error) = versioned_schema_error(&before.value, events) {
                     return Err(format!(
-                        "AGENT_ACTIVITY_CURSOR_CONFIG_{}",
+                        "{schema_error_prefix}_{}",
                         error.to_uppercase().replace('-', "_")
                     ));
                 }
-                if cursor_counts(&before.value, &command).conflicting {
+                if versioned_counts(&before.value, &command, events).conflicting {
                     return Err("AGENT_ACTIVITY_CONFIG_CONFLICT".into());
                 }
                 if enabled {
-                    cursor_enable(&mut next, &command);
+                    versioned_enable(&mut next, &command, events);
                 } else {
-                    cursor_disable(&mut next, &command);
+                    versioned_disable(&mut next, &command, events);
                 }
             }
         }
@@ -284,9 +313,10 @@ impl Registration {
             && self.bridge.ensure_current().is_ok()
     }
     pub fn has_any_enabled(&self) -> bool {
-        ["codex", "claude", "cursor"]
-            .iter()
-            .any(|p| self.is_enabled(p))
+        hook_specs()
+            .into_iter()
+            .filter(|spec| spec.configurable)
+            .any(|spec| self.is_enabled(spec.provider_id))
     }
 }
 
@@ -478,7 +508,10 @@ fn json_disable(value: &mut Map<String, Value>, command: &str, events: &[&str]) 
     }
 }
 
-fn cursor_schema_error(value: &Map<String, Value>) -> Option<&'static str> {
+fn versioned_schema_error(
+    value: &Map<String, Value>,
+    events: &[(&str, Option<&str>)],
+) -> Option<&'static str> {
     match value.get("version") {
         None => {}
         Some(v) if v.as_f64() == Some(1.) => {}
@@ -486,15 +519,15 @@ fn cursor_schema_error(value: &Map<String, Value>) -> Option<&'static str> {
     }
     match value.get("hooks") {
         None => None,
-        Some(Value::Object(hooks)) => CURSOR_EVENTS
+        Some(Value::Object(hooks)) => events
             .iter()
             .any(|(event, _)| hooks.get(*event).is_some_and(|v| !v.is_array()))
             .then_some("invalid-schema"),
         Some(_) => Some("invalid-schema"),
     }
 }
-/// `isExactHandler` for Cursor: exactly the expected keys and values.
-fn cursor_exact(handler: &Value, expected: &Value) -> bool {
+/// `isExactHandler` for versioned matcher hooks: exactly the expected keys and values.
+fn versioned_exact(handler: &Value, expected: &Value) -> bool {
     let (Some(actual), Some(expected)) = (handler.as_object(), expected.as_object()) else {
         return false;
     };
@@ -508,30 +541,34 @@ fn cursor_exact(handler: &Value, expected: &Value) -> bool {
                 })
         })
 }
-struct CursorCounts {
+struct VersionedCounts {
     exact: usize,
     related: usize,
     conflicting: bool,
 }
-fn cursor_handlers<'a>(value: &'a Map<String, Value>, event: &str) -> &'a [Value] {
+fn versioned_handlers<'a>(value: &'a Map<String, Value>, event: &str) -> &'a [Value] {
     value
         .get("hooks")
         .and_then(|h| h.get(event))
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
-fn cursor_counts(value: &Map<String, Value>, command: &str) -> CursorCounts {
-    let mut counts = CursorCounts {
+fn versioned_counts(
+    value: &Map<String, Value>,
+    command: &str,
+    events: &[(&str, Option<&str>)],
+) -> VersionedCounts {
+    let mut counts = VersionedCounts {
         exact: 0,
         related: 0,
         conflicting: false,
     };
-    for (event, matcher) in CURSOR_EVENTS {
-        let handlers = cursor_handlers(value, event);
+    for &(event, matcher) in events {
+        let handlers = versioned_handlers(value, event);
         let expected = handler(command, matcher);
         let exact = handlers
             .iter()
-            .filter(|h| cursor_exact(h, &expected))
+            .filter(|h| versioned_exact(h, &expected))
             .count();
         let rel = handlers.iter().filter(|h| related(h)).count();
         counts.exact += exact;
@@ -542,33 +579,41 @@ fn cursor_counts(value: &Map<String, Value>, command: &str) -> CursorCounts {
     }
     counts
 }
-fn cursor_enable(value: &mut Map<String, Value>, command: &str) {
+fn versioned_enable(
+    value: &mut Map<String, Value>,
+    command: &str,
+    events: &[(&str, Option<&str>)],
+) {
     value.insert("version".into(), 1.into());
     let hooks = hooks_object(value);
-    for (event, matcher) in CURSOR_EVENTS {
+    for &(event, matcher) in events {
         let expected = handler(command, matcher);
         let mut handlers = match hooks.get(event) {
             Some(Value::Array(handlers)) => handlers.clone(),
             _ => vec![],
         };
-        if !handlers.iter().any(|h| cursor_exact(h, &expected)) {
+        if !handlers.iter().any(|h| versioned_exact(h, &expected)) {
             handlers.push(expected);
         }
         hooks.insert(event.into(), Value::Array(handlers));
     }
 }
-fn cursor_disable(value: &mut Map<String, Value>, command: &str) {
+fn versioned_disable(
+    value: &mut Map<String, Value>,
+    command: &str,
+    events: &[(&str, Option<&str>)],
+) {
     let Some(hooks) = value.get_mut("hooks").and_then(Value::as_object_mut) else {
         return;
     };
-    for (event, matcher) in CURSOR_EVENTS {
+    for &(event, matcher) in events {
         let Some(Value::Array(handlers)) = hooks.get(event) else {
             continue;
         };
         let expected = handler(command, matcher);
         let kept: Vec<Value> = handlers
             .iter()
-            .filter(|h| !cursor_exact(h, &expected))
+            .filter(|h| !versioned_exact(h, &expected))
             .cloned()
             .collect();
         if kept.is_empty() {
@@ -583,169 +628,5 @@ fn cursor_disable(value: &mut Map<String, Value>, command: &str) {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    use serde_json::json;
-    fn registration(home: &Path) -> Registration {
-        Registration {
-            home: home.into(),
-            bridge: Bridge {
-                dir: home.join("data/agent-activity/bridge/current"),
-                executable: home.join("PuppyOne's app/puppy-one-rust"),
-            },
-        }
-    }
-    fn read(path: PathBuf) -> Value {
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-    }
-    #[test]
-    fn enabling_adds_only_owned_entries_and_disabling_restores_the_file() {
-        let home = tempfile::tempdir().unwrap();
-        let r = registration(home.path());
-        let settings = home.path().join(".claude/settings.json");
-        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        let original = "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"mine\"\n          }\n        ]\n      }\n    ]\n  },\n  \"theme\": \"dark\"\n}\n";
-        std::fs::write(&settings, original).unwrap();
-        assert_eq!(r.inspect("claude"), Enrollment::NotConfigured);
-        assert_eq!(r.set_enabled("claude", true), Ok(Enrollment::Enabled));
-        let value = read(settings.clone());
-        // The user's own keys keep their order and entries.
-        let keys: Vec<&String> = value.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["model", "hooks", "theme"]);
-        assert_eq!(
-            value["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-            "mine"
-        );
-        let owned = &value["hooks"]["PreToolUse"][1]["hooks"][0];
-        assert_eq!(owned["timeout"], 2);
-        #[cfg(not(windows))]
-        assert!(
-            owned["command"]
-                .as_str()
-                .unwrap()
-                .ends_with("puppyone-native-agent-hook' --provider claude")
-        );
-        #[cfg(windows)]
-        assert!(
-            owned["command"]
-                .as_str()
-                .unwrap()
-                .ends_with("puppyone-native-agent-hook.cmd\" --provider claude")
-        );
-        assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0], *owned);
-        assert!(r.bridge.is_current());
-        let script = std::fs::read_to_string(r.bridge.path()).unwrap();
-        #[cfg(not(windows))]
-        assert!(
-            script.contains("PuppyOne'\"'\"'s app/puppy-one-rust' --agent-activity-hook \"$@\"")
-        );
-        #[cfg(windows)]
-        assert!(
-            script.contains("PuppyOne's app")
-                && script.contains("--agent-activity-hook %*")
-                && script.contains("exit /b 0")
-        );
-        // Enabling twice changes nothing.
-        let before = std::fs::read_to_string(&settings).unwrap();
-        assert_eq!(r.set_enabled("claude", true), Ok(Enrollment::Enabled));
-        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
-        assert_eq!(
-            r.set_enabled("claude", false),
-            Ok(Enrollment::NotConfigured)
-        );
-        assert_eq!(std::fs::read_to_string(&settings).unwrap(), original);
-    }
-    #[test]
-    fn a_missing_config_is_created_and_a_moved_bridge_needs_repair() {
-        let home = tempfile::tempdir().unwrap();
-        let r = registration(home.path());
-        assert_eq!(r.set_enabled("codex", true), Ok(Enrollment::Enabled));
-        let hooks = read(home.path().join(".codex/hooks.json"));
-        assert_eq!(hooks["hooks"].as_object().unwrap().len(), 3);
-        assert!(r.is_enabled("codex"));
-        assert!(r.has_any_enabled());
-        // A new app location makes the bridge stale until it is refreshed.
-        let moved = Registration {
-            bridge: Bridge {
-                executable: home.path().join("moved"),
-                ..r.bridge.clone()
-            },
-            ..r.clone()
-        };
-        let status = |r: &Registration| {
-            r.snapshot()
-                .into_iter()
-                .find(|p| p.provider_id == "codex")
-                .unwrap()
-                .enrollment
-        };
-        assert_eq!(status(&moved), Enrollment::NeedsRepair);
-        assert!(moved.is_enabled("codex"));
-        assert_eq!(status(&moved), Enrollment::Enabled);
-        assert_eq!(r.set_enabled("codex", false), Ok(Enrollment::NotConfigured));
-        assert_eq!(read(home.path().join(".codex/hooks.json")), json!({}));
-        let snapshot = r.snapshot();
-        assert_eq!(snapshot.len(), 6);
-        assert_eq!(snapshot[3].enrollment, Enrollment::BasicOnly);
-        assert!(!snapshot[3].configurable);
-        assert_eq!(
-            r.set_enabled("pi", true),
-            Err("AGENT_ACTIVITY_PROVIDER_BASIC_ONLY".into())
-        );
-    }
-    #[test]
-    fn invalid_or_changed_entries_are_never_overwritten() {
-        let home = tempfile::tempdir().unwrap();
-        let r = registration(home.path());
-        let path = home.path().join(".codex/hooks.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "{ not json").unwrap();
-        assert_eq!(r.inspect("codex"), Enrollment::NeedsRepair);
-        assert_eq!(
-            r.set_enabled("codex", true),
-            Err("AGENT_ACTIVITY_CONFIG_INVALID_JSON".into())
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
-        // An entry that names this bridge with another command is a conflict.
-        let stale = json!({ "hooks": { "PreToolUse": [{ "hooks": [{ "type": "command", "command": "/old/puppyone-native-agent-hook --provider codex", "timeout": 2 }] }] } });
-        std::fs::write(&path, stale.to_string()).unwrap();
-        assert_eq!(r.inspect("codex"), Enrollment::NeedsRepair);
-        assert_eq!(
-            r.set_enabled("codex", true),
-            Err("AGENT_ACTIVITY_CONFIG_CONFLICT".into())
-        );
-        // The Electron product's Hook is not this product's entry.
-        let electron = json!({ "hooks": { "PreToolUse": [{ "hooks": [{ "type": "command", "command": "node puppyone-agent-hook.mjs --provider codex", "timeout": 2 }] }] } });
-        std::fs::write(&path, electron.to_string()).unwrap();
-        assert_eq!(r.inspect("codex"), Enrollment::NotConfigured);
-    }
-    #[test]
-    fn cursor_hooks_use_the_cli_schema() {
-        let home = tempfile::tempdir().unwrap();
-        let r = registration(home.path());
-        let path = home.path().join(".cursor/hooks.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, r#"{"hooks":{"stop":[{"command":"mine"}]}}"#).unwrap();
-        assert_eq!(r.set_enabled("cursor", true), Ok(Enrollment::Enabled));
-        let value = read(path.clone());
-        assert_eq!(value["version"], 1);
-        assert_eq!(value["hooks"]["stop"][0]["command"], "mine");
-        assert_eq!(value["hooks"]["preToolUse"][0]["matcher"], CURSOR_MATCHER);
-        assert!(value["hooks"]["sessionEnd"][0].get("matcher").is_none());
-        assert_eq!(
-            r.set_enabled("cursor", false),
-            Ok(Enrollment::NotConfigured)
-        );
-        assert_eq!(
-            read(path.clone()),
-            json!({ "version": 1, "hooks": { "stop": [{ "command": "mine" }] } })
-        );
-        std::fs::write(&path, r#"{"version":2}"#).unwrap();
-        assert_eq!(r.inspect("cursor"), Enrollment::NeedsRepair);
-        assert_eq!(
-            r.set_enabled("cursor", true),
-            Err("AGENT_ACTIVITY_CURSOR_CONFIG_UNSUPPORTED_VERSION".into())
-        );
-    }
-}
+#[path = "registration_tests.rs"]
+pub(super) mod integration_tests;

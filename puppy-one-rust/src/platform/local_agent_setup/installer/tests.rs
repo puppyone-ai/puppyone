@@ -48,6 +48,7 @@ fn installer(home: &Path, source: PathBuf) -> Installer {
 }
 #[test]
 fn a_verified_archive_becomes_the_current_installation() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
     let fixture = tempfile::tempdir().unwrap();
@@ -145,6 +146,7 @@ fn a_verified_archive_becomes_the_current_installation() {
 }
 #[test]
 fn invalid_staged_executables_never_commit_or_leave_installation_residue() {
+    super::super::unit_tests::install_fixture_routes();
     for script in [
         "#!/bin/sh\necho token=fixture-secret >&2\nexit 1\n",
         "#!/bin/sh\nexit 0\n",
@@ -177,6 +179,7 @@ fn invalid_staged_executables_never_commit_or_leave_installation_residue() {
 }
 #[test]
 fn unsafe_archives_are_rejected_before_anything_is_written() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let cases: [&[(&str, Option<&str>, u32)]; 4] = [
         &[
@@ -243,6 +246,7 @@ fn unsafe_archives_are_rejected_before_anything_is_written() {
 }
 #[test]
 fn only_reviewed_https_hosts_and_safe_processes_are_used() {
+    super::super::unit_tests::install_fixture_routes();
     assert!(allowed_url("https://registry.npmjs.org/@openai/codex/-/codex.tgz").is_some());
     assert!(allowed_url("http://registry.npmjs.org/x").is_none());
     assert!(allowed_url("https://registry.npmjs.org:8443/x").is_none());
@@ -276,6 +280,7 @@ fn only_reviewed_https_hosts_and_safe_processes_are_used() {
 }
 #[test]
 fn the_product_installer_refuses_unreviewed_sources_without_a_request() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
     let installer = Installer::new(home.clone());
@@ -322,6 +327,7 @@ fn the_product_installer_refuses_unreviewed_sources_without_a_request() {
 
 #[test]
 fn cancellation_still_reaps_descendants_after_the_version_parent_has_exited() {
+    super::super::unit_tests::install_fixture_routes();
     use std::{sync::mpsc, time::Instant};
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
@@ -365,6 +371,7 @@ fn cancellation_still_reaps_descendants_after_the_version_parent_has_exited() {
 
 #[test]
 fn real_version_processes_enforce_time_output_environment_and_pre_cancel_limits() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
     let script = |name: &str, body: &str| {
@@ -433,6 +440,7 @@ fn real_version_processes_enforce_time_output_environment_and_pre_cancel_limits(
 
 #[test]
 fn losing_the_installation_lease_stops_a_real_staged_version_process() {
+    super::super::unit_tests::install_fixture_routes();
     use std::{sync::mpsc, time::Instant};
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
@@ -478,6 +486,7 @@ fn losing_the_installation_lease_stops_a_real_staged_version_process() {
 
 #[test]
 fn a_replaced_installation_lease_is_never_removed_by_its_previous_owner() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let lease = Lease::acquire(dir.path()).unwrap();
     let path = dir.path().join("install.lock");
@@ -492,6 +501,7 @@ fn a_replaced_installation_lease_is_never_removed_by_its_previous_owner() {
 
 #[test]
 fn every_typescript_unsafe_archive_path_is_rejected_before_extracting_a_valid_member() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     for (i, member) in [
         "package/../../escape",
@@ -524,6 +534,7 @@ fn every_typescript_unsafe_archive_path_is_rejected_before_extracting_a_valid_me
 
 #[test]
 fn regular_archives_strip_one_root_and_corrupt_archives_write_nothing() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("regular.tgz");
     archive(&source, &[("package/codex", Some("fixture binary"), 0o644)]);
@@ -556,6 +567,7 @@ fn regular_archives_strip_one_root_and_corrupt_archives_write_nothing() {
 
 #[test]
 fn cancelling_a_download_cleans_staging_and_excludes_a_second_installer() {
+    super::super::unit_tests::install_fixture_routes();
     use std::sync::{atomic::AtomicUsize, mpsc};
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
@@ -621,6 +633,7 @@ fn cancelling_a_download_cleans_staging_and_excludes_a_second_installer() {
 
 #[test]
 fn an_already_cancelled_download_never_polls_a_ready_network_operation() {
+    super::super::unit_tests::install_fixture_routes();
     let polled = AtomicBool::new(false);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -639,6 +652,7 @@ fn an_already_cancelled_download_never_polls_a_ready_network_operation() {
 
 #[test]
 fn the_production_body_pipeline_verifies_pinned_bytes_and_rejects_invalid_or_cancelled_streams() {
+    super::super::unit_tests::install_fixture_routes();
     use futures_util::stream;
     let root = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -801,6 +815,7 @@ fn the_production_body_pipeline_verifies_pinned_bytes_and_rejects_invalid_or_can
 
 #[test]
 fn the_artifact_http_policy_rejects_redirects_and_does_not_retain_response_cookies() {
+    super::super::unit_tests::install_fixture_routes();
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -895,6 +910,7 @@ fn the_artifact_http_policy_rejects_redirects_and_does_not_retain_response_cooki
 
 #[test]
 fn actual_typescript_archive_bytes_preserve_format_validation_and_zero_write_failures() {
+    super::super::unit_tests::install_fixture_routes();
     use base64::Engine as _;
     use std::collections::BTreeMap;
     fn files(root: &Path, relative: &Path, output: &mut BTreeMap<String, String>) {

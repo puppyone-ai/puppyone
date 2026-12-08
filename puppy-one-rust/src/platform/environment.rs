@@ -36,9 +36,10 @@ pub fn search_dirs() -> Vec<PathBuf> {
             home.join(".local/bin"),
             home.join(".cargo/bin"),
             home.join(".bun/bin"),
-            home.join(".opencode/bin"),
-            home.join(".hermes/node/bin"),
         ]);
+        for rel in po_contracts::agent::contract::provider_catalog::all_extra_home_paths() {
+            dirs.push(home.join(rel));
+        }
         if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
             let mut versions = entries
                 .flatten()

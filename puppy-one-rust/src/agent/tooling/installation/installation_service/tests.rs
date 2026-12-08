@@ -175,7 +175,7 @@ fn registry_order_is_canonical_and_includes_every_terminal_product() {
             "hermes"
         ]
     );
-    for entry in crate::agent::tooling::connections::legacy_local_agent_inventory::LOCAL_AGENTS {
+    for entry in crate::agent::tooling::connections::legacy_local_agent_inventory::local_agents() {
         assert!(ids.contains(&entry.id));
     }
 }

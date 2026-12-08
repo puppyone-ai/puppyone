@@ -1,4 +1,6 @@
 //! `electron/main/agent/runtimes/workbuddy`.
+pub mod installation;
+pub mod setup;
 pub mod spec;
 #[cfg(test)]
 mod tests;

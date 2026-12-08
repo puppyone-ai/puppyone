@@ -1,73 +1,94 @@
-//! Legacy runtime enum kept as a thin shell over [`ProviderId`] and
-//! [`crate::agent::contract::provider_catalog`] during incremental migration.
+//! `Runtime`: a `Copy` handle on one registered provider's canonical
+//! [`ProviderId`], kept for the callers that grew up with the old per-product
+//! enum.
 //!
-//! Display names, icons, and brand colors are never stored here; they come
-//! strictly from the registered [`ProviderSpec`] table.
+//! It names no product: every product's ID, display name, icon and colour come
+//! from its registered [`ProviderSpec`](provider_catalog::ProviderSpec); a
+//! product folder that needs its own handle builds one with
+//! [`Runtime::from_static`].
 use crate::agent::contract::provider_catalog::{self, ProviderId};
+use std::collections::HashSet;
+use std::sync::Mutex;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Runtime {
-    PuppyOne,
-    Codex,
-    Claude,
-    Cursor,
-    Hermes,
-    OpenCode,
-    Pi,
-    WorkBuddy,
-    /// GitHub Copilot CLI. Only offered on Cloud Computers today.
-    Copilot,
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Runtime(&'static str);
 
 impl Runtime {
-    /// Canonical string ID corresponding to this legacy enum variant.
+    /// The bundled Built-in Agent.
+    pub const PUPPYONE: Self = Self(BUILT_IN_ID);
+
+    /// A product's own handle, from its canonical ID.
+    pub const fn from_static(canonical_id: &'static str) -> Self {
+        Self(canonical_id)
+    }
+
+    /// Canonical string ID of this provider.
     pub const fn canonical_id(self) -> &'static str {
-        match self {
-            Self::PuppyOne => "puppyone-agent",
-            Self::Codex => "codex",
-            Self::Claude => "claude",
-            Self::Cursor => "cursor",
-            Self::Hermes => "hermes",
-            Self::OpenCode => "opencode",
-            Self::Pi => "pi",
-            Self::WorkBuddy => "workbuddy",
-            Self::Copilot => "github-copilot",
-        }
+        self.0
     }
 
-    /// Converts this legacy enum variant to a [`ProviderId`].
+    /// Converts this handle to a [`ProviderId`].
     pub fn to_provider_id(self) -> ProviderId {
-        ProviderId::new(self.canonical_id())
+        ProviderId::new(self.0)
     }
 
-    /// Resolves a [`ProviderId`] (or alias) back to a legacy [`Runtime`] variant.
+    /// Resolves a [`ProviderId`] (or alias) to a registered provider's handle.
     pub fn from_provider_id(id: &ProviderId) -> Option<Self> {
         Self::from_icon_key(id.as_str())
     }
 
-    /// The runtime whose product mark `key` names, resolved via
-    /// [`crate::agent::contract::provider_catalog`].
+    /// The registered provider whose ID, alias or product mark `key` names.
     pub fn from_icon_key(key: &str) -> Option<Self> {
         crate::agent::host::provider_registry::ensure_builtin_providers_registered();
         let resolved = provider_catalog::resolve_provider_id(key)?;
-        match resolved.as_str() {
-            "puppyone-agent" => Some(Self::PuppyOne),
-            "codex" => Some(Self::Codex),
-            "claude" => Some(Self::Claude),
-            "cursor" => Some(Self::Cursor),
-            "opencode" => Some(Self::OpenCode),
-            "pi" => Some(Self::Pi),
-            "hermes" => Some(Self::Hermes),
-            "workbuddy" => Some(Self::WorkBuddy),
-            "github-copilot" => Some(Self::Copilot),
-            _ => None,
-        }
+        Some(Self(intern(resolved.0)))
     }
 
     /// The product mark's `iconKey`, read from [`provider_catalog`].
     pub fn icon_key(self) -> String {
         crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-        provider_catalog::canonical_icon_key(self.canonical_id())
-            .unwrap_or_else(|| self.canonical_id().to_owned())
+        provider_catalog::canonical_icon_key(self.0).unwrap_or_else(|| self.0.to_owned())
+    }
+
+    /// Whether this is the bundled Built-in Agent.
+    pub fn is_built_in(self) -> bool {
+        self == Self::PUPPYONE
+    }
+}
+
+const BUILT_IN_ID: &str = "puppyone-agent";
+
+/// One `'static` copy per registered canonical ID: the registry is a small,
+/// fixed set, so the interned strings stay bounded.
+fn intern(id: String) -> &'static str {
+    static IDS: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    let mut ids = IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let ids = ids.get_or_insert_with(HashSet::new);
+    if let Some(known) = ids.get(id.as_str()) {
+        return known;
+    }
+    let leaked: &'static str = Box::leak(id.into_boxed_str());
+    ids.insert(leaked);
+    leaked
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn handles_resolve_aliases_to_one_interned_canonical_id() {
+        let a = Runtime::from_icon_key("claude-code").unwrap();
+        let b = Runtime::from_icon_key("claude").unwrap();
+        assert_eq!(a, b);
+        assert!(std::ptr::eq(a.canonical_id(), b.canonical_id()));
+        assert_eq!(a, Runtime::from_static("claude"));
+        assert!(Runtime::from_icon_key("not-a-provider").is_none());
+        assert!(Runtime::PUPPYONE.is_built_in());
+        assert_eq!(
+            Runtime::from_icon_key("built-in-agent"),
+            Some(Runtime::PUPPYONE)
+        );
     }
 }

@@ -1,9 +1,5 @@
 //! `connections/tools/local-agent-tool-registry.mjs`: validated local
 //! Agent tool descriptors over the installation definitions.
-use super::claude_tool::claude_local_tool;
-use super::codex_tool::codex_local_tool;
-use super::cursor_tool::cursor_local_tool;
-use super::opencode_tool::opencode_local_tool;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
@@ -61,14 +57,16 @@ pub struct LocalAgentTool {
     pub unavailable_message: String,
 }
 
+static DEFAULT_TOOLS: std::sync::OnceLock<fn() -> Vec<LocalAgentToolDescriptor>> =
+    std::sync::OnceLock::new();
+/// Installs the composition root's tool list (each product declares its own).
+pub fn install_default_local_agent_tools(loader: fn() -> Vec<LocalAgentToolDescriptor>) {
+    let _ = DEFAULT_TOOLS.set(loader);
+}
 /// `DEFAULT_LOCAL_AGENT_TOOLS`.
 pub fn local_agent_tool_registry_defaults() -> Vec<LocalAgentToolDescriptor> {
-    vec![
-        codex_local_tool(),
-        claude_local_tool(),
-        cursor_local_tool(),
-        opencode_local_tool(),
-    ]
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    DEFAULT_TOOLS.get().map(|load| load()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -93,13 +91,10 @@ pub fn create_local_agent_tool_registry(
                     descriptor.id
                 )));
             }
-            let installation_id = descriptor.installation_id.clone().unwrap_or_else(|| {
-                if descriptor.id == "cursor-agent" {
-                    "cursor".into()
-                } else {
-                    descriptor.id.clone()
-                }
-            });
+            let installation_id = descriptor
+                .installation_id
+                .clone()
+                .unwrap_or_else(|| descriptor.id.clone());
             let definition = get_local_agent_installation_definition(
                 &installation_id,
                 &DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY,

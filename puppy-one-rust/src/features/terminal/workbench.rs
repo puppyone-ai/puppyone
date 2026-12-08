@@ -41,18 +41,16 @@ fn next_ordinal(root: &std::path::Path) -> u32 {
     *n
 }
 
-/// `DESKTOP_TERMINAL_LAUNCHERS[].nameMessage` for the CLI a tab runs.
-fn launcher_name(runtime: Option<Runtime>) -> Option<&'static str> {
-    Some(match runtime {
-        None => "terminal.launcher.shell.name",
-        Some(Runtime::Codex) => "terminal.launcher.codex.name",
-        Some(Runtime::Claude) => "terminal.launcher.claude.name",
-        Some(Runtime::Cursor) => "terminal.launcher.cursor.name",
-        Some(Runtime::OpenCode) => "terminal.launcher.opencode.name",
-        Some(Runtime::Pi) => "terminal.launcher.pi.name",
-        Some(Runtime::Hermes) => "terminal.launcher.hermes.name",
-        Some(Runtime::PuppyOne | Runtime::WorkBuddy | Runtime::Copilot) => return None,
-    })
+/// `DESKTOP_TERMINAL_LAUNCHERS[].nameMessage` for the CLI a tab runs: the
+/// shell's, or the one its provider declares (none without a terminal launcher).
+fn launcher_name(runtime: Option<Runtime>) -> Option<String> {
+    let Some(runtime) = runtime else {
+        return Some("terminal.launcher.shell.name".into());
+    };
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::lookup_provider(runtime.canonical_id())?
+        .terminal_launcher_name_key
+        .map(std::borrow::Cow::into_owned)
 }
 
 impl TerminalItem {
@@ -110,7 +108,7 @@ impl TerminalItem {
         );
         [
             Some(session.to_string()),
-            launcher_name(self.runtime).map(|key| tr(key).to_string()),
+            launcher_name(self.runtime).map(|key| tr(&key).to_string()),
             Some(self.root.trim().to_owned()).filter(|root| !root.is_empty()),
             Some(tr(status.label_key()).to_string()),
         ]
@@ -295,7 +293,7 @@ mod integration_tests {
             root: root.to_string_lossy().into_owned(),
             ordinal: 2,
         };
-        let codex = cx.update(|cx| tab(Some(Runtime::Codex)).snapshot(cx));
+        let codex = cx.update(|cx| tab(Some(Runtime::from_static("codex"))).snapshot(cx));
         assert_eq!(codex.title, "my private");
         assert_eq!(
             codex.accessible_label,
@@ -328,7 +326,7 @@ mod integration_tests {
                 TerminalItem::launch(
                     directory.path().into(),
                     Some(Installation {
-                        runtime: Runtime::Codex,
+                        runtime: Runtime::from_static("codex"),
                         id: "unregistered-inventory-entry",
                         label: "Stale fixture".into(),
                         executable: binary.clone(),

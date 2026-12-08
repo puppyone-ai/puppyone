@@ -2071,30 +2071,46 @@ impl Sessions {
             (
                 None,
                 None,
-                vec![("Explain error E0502", Some(Runtime::Codex), None)],
+                vec![(
+                    "Explain error E0502",
+                    Some(Runtime::from_static("codex")),
+                    None,
+                )],
             ),
             (
                 None,
                 None,
-                vec![("Rename invoices in Downloads", Some(Runtime::Claude), None)],
+                vec![(
+                    "Rename invoices in Downloads",
+                    Some(Runtime::from_static("claude")),
+                    None,
+                )],
             ),
             (
                 None,
                 None,
-                vec![("Weekly report", Some(Runtime::Claude), Some(Mark::Unread))],
+                vec![(
+                    "Weekly report",
+                    Some(Runtime::from_static("claude")),
+                    Some(Mark::Unread),
+                )],
             ),
             (Some(&connect), None, vec![("zsh ~", None, None)]),
             (
                 Some(&connect),
                 None,
-                vec![("Connect a PuppyOne project", Some(Runtime::Claude), None)],
+                vec![(
+                    "Connect a PuppyOne project",
+                    Some(Runtime::from_static("claude")),
+                    None,
+                )],
             ),
             (
                 Some(&sidebar),
                 None,
                 vec![(
                     "Compare with Rex sessions",
-                    Some(Runtime::Codex),
+                    Some(Runtime::from_static("codex")),
                     Some(Mark::Unread),
                 )],
             ),
@@ -2104,12 +2120,12 @@ impl Sessions {
                 vec![
                     (
                         "Sidebar rewrite",
-                        Some(Runtime::Claude),
+                        Some(Runtime::from_static("claude")),
                         Some(Mark::Running),
                     ),
                     (
                         "Drag rows between Spaces",
-                        Some(Runtime::Codex),
+                        Some(Runtime::from_static("codex")),
                         Some(Mark::Waiting),
                     ),
                     ("zsh ~/project/puppy-two", None, None),
@@ -2118,7 +2134,7 @@ impl Sessions {
             (
                 Some(&sidebar),
                 None,
-                vec![("Spaces data model", Some(Runtime::Pi), None)],
+                vec![("Spaces data model", Some(Runtime::from_static("pi")), None)],
             ),
         ];
         for (space, name, sessions) in cards {
@@ -2244,8 +2260,10 @@ impl Sessions {
         let mut session = Session::draft(folder);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
-                .to_provider_id(),
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                "codex",
+            )
+            .to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
@@ -2354,7 +2372,7 @@ impl Sessions {
         let mut session = Session::cloud_draft(project_id);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE
                 .to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),

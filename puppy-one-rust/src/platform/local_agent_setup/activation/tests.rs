@@ -1,9 +1,13 @@
+use super::super::super::unit_tests::fixture_routes;
 use super::*;
 use core::prelude::v1::test;
 use std::{
     sync::{atomic::AtomicUsize, mpsc},
     time::Duration,
 };
+fn fixture(id: &str) -> Route {
+    fixture_routes().into_iter().find(|r| r.id == id).unwrap()
+}
 type Resolver = Arc<dyn Fn() -> Result<bool, ErrorCode> + Send + Sync>;
 #[derive(Default)]
 struct Fake {
@@ -71,7 +75,7 @@ fn wait_for_refresh(ports: &Fake, expected: usize) {
 fn new_service(dir: &std::path::Path, ports: Arc<Fake>) -> (Service, mpsc::Receiver<Snapshot>) {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
-    let service = Service::for_platform(
+    let service = Service::for_routes(
         dir.join("local-agent-activation.json"),
         ports,
         Arc::new(move |s| {
@@ -79,6 +83,7 @@ fn new_service(dir: &std::path::Path, ports: Arc<Fake>) -> (Service, mpsc::Recei
         }),
         "darwin",
         "arm64",
+        &fixture_routes(),
     );
     (service, rx)
 }
@@ -144,10 +149,7 @@ fn guided_agents_wait_for_their_official_setup_and_existing_clis_are_reused() {
         [StepState::Complete, StepState::Pending, StepState::Pending]
     );
     service.act(&op.operation_id, Action::Guide).unwrap();
-    assert_eq!(
-        *ports.guides.lock().unwrap(),
-        ["https://code.claude.com/docs/en/setup"]
-    );
+    assert_eq!(*ports.guides.lock().unwrap(), [fixture("claude").guide_url]);
     // After the guide, Check finds the CLI.
     ports.found.lock().unwrap().push("claude".into());
     service.act(&op.operation_id, Action::Check).unwrap();
@@ -356,7 +358,7 @@ fn wait_for(mut done: impl FnMut() -> bool) {
 }
 #[test]
 fn every_registered_agent_reuses_an_existing_cli_without_installation_or_guides() {
-    for route in super::super::super::ROUTES {
+    for route in fixture_routes() {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake::default());
         ports.found.lock().unwrap().push(route.id.into());
@@ -380,7 +382,7 @@ fn every_registered_agent_reuses_an_existing_cli_without_installation_or_guides(
 }
 #[test]
 fn every_missing_agent_follows_its_declared_automatic_or_guided_recipe() {
-    for route in super::super::super::ROUTES {
+    for route in fixture_routes() {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake::default());
         let (service, _) = new_service(dir.path(), ports.clone());
@@ -418,7 +420,7 @@ fn every_missing_agent_follows_its_declared_automatic_or_guided_recipe() {
 }
 #[test]
 fn every_agent_refuses_installation_after_failed_discovery() {
-    for route in super::super::super::ROUTES {
+    for route in fixture_routes() {
         let dir = tempfile::tempdir().unwrap();
         let ports = Arc::new(Fake {
             resolver: Some(Arc::new(|| Err(ErrorCode::InstallationCheck))),
@@ -441,7 +443,7 @@ fn every_agent_refuses_installation_after_failed_discovery() {
 }
 #[test]
 fn every_agent_cancels_independently_and_discards_a_late_discovered_cli() {
-    for route in super::super::super::ROUTES {
+    for route in fixture_routes() {
         let dir = tempfile::tempdir().unwrap();
         let (entered, started) = mpsc::channel();
         let (release, wait) = mpsc::channel();
@@ -598,10 +600,7 @@ fn window_plans_are_read_only_owner_bound_bounded_and_revocable() {
         Err(ErrorCode::Unsupported)
     );
     service.open_guide("closed", &first.plan_id).unwrap();
-    assert_eq!(
-        *ports.guides.lock().unwrap(),
-        [super::super::super::route("codex").unwrap().guide_url]
-    );
+    assert_eq!(*ports.guides.lock().unwrap(), [fixture("codex").guide_url]);
     let other = service.plan("other", "claude", Surface::Chat).unwrap();
     service.release("closed");
     assert_eq!(
@@ -1051,18 +1050,18 @@ fn journal_writes_validate_before_replacing_private_receipts() {
 #[test]
 fn declared_recipes_and_surface_capabilities_drive_an_injected_catalog() {
     fn claude_recipe(platform: &str, arch: &str) -> Option<Recipe> {
-        let mut recipe = super::super::super::ROUTES[1].recipe(platform, arch)?;
+        let mut recipe = fixture("codex").recipe(platform, arch)?;
         recipe.setup_id = "claude";
         Some(recipe)
     }
-    static ROUTES: [Route; 2] = [
+    let routes = [
         Route {
             recipe: claude_recipe,
-            ..super::super::super::ROUTES[0]
+            ..fixture("claude")
         },
         Route {
             chat: false,
-            ..super::super::super::ROUTES[1]
+            ..fixture("codex")
         },
     ];
     let dir = tempfile::tempdir().unwrap();
@@ -1073,7 +1072,7 @@ fn declared_recipes_and_surface_capabilities_drive_an_injected_catalog() {
         Arc::new(|_| {}),
         "darwin",
         "arm64",
-        &ROUTES,
+        &routes,
     );
     let plan = service.plan("window", "claude", Surface::Chat).unwrap();
     assert!(plan.automatic);

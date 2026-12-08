@@ -448,7 +448,7 @@ pub enum Presentation {
 pub struct SetupSection {
     presentation: Presentation,
     surface: Surface,
-    eligible: &'static [&'static str],
+    eligible: Vec<&'static str>,
     preferences: Entity<PreferencesStore>,
     store: Entity<Activation>,
     owner: String,
@@ -496,8 +496,8 @@ impl SetupSection {
             presentation,
             surface,
             eligible: match surface {
-                Surface::Chat => &setup::CHAT_IDS,
-                Surface::Terminal => &setup::TERMINAL_IDS,
+                Surface::Chat => setup::chat_ids(),
+                Surface::Terminal => setup::terminal_ids(),
             },
             preferences,
             store,
@@ -553,8 +553,8 @@ impl SetupSection {
         if self.surface != surface {
             self.surface = surface;
             self.eligible = match surface {
-                Surface::Chat => &setup::CHAT_IDS,
-                Surface::Terminal => &setup::TERMINAL_IDS,
+                Surface::Chat => setup::chat_ids(),
+                Surface::Terminal => setup::terminal_ids(),
             };
             cx.notify();
         }
@@ -593,7 +593,7 @@ impl SetupSection {
             .collect();
         let request = setup::Request {
             surface: self.surface,
-            eligible: self.eligible,
+            eligible: &self.eligible,
             hidden: &prefs.hidden_agent_ids,
             enabled: suggestions.enabled,
             dismissed: &suggestions.dismissed_setup_ids,
@@ -1246,8 +1246,10 @@ impl Render for ActivationDialog {
                         }),
                 );
             }
-            if self.setup_id == "claude" && self.surface == Surface::Chat {
-                body = body.child(note(t_static("settings.agentSetup.claude").into()));
+            if self.surface == Surface::Chat
+                && let Some(key) = setup::route(&self.setup_id).and_then(|r| r.chat_note_key)
+            {
+                body = body.child(note(t_static(key).into()));
             }
         } else if let Some(op) = &operation {
             body = body.child(steps(Some(op.steps))).child(activation_copy(

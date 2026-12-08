@@ -1,7 +1,6 @@
 //! `local-agent-installation/definitions/claude.mjs`.
-use super::{executable_name, join};
 use crate::agent::tooling::installation::installation_definition::{
-    CandidateSpec, InstallationDefinition,
+    CandidateSpec, InstallationDefinition, executable_name, join,
 };
 
 /// `claudeInstallationDefinition`.
@@ -37,6 +36,19 @@ pub fn claude_installation_definition() -> InstallationDefinition {
         Ok(candidates)
     })
 }
+
+/// The local chat inventory's entry (`localAgentCatalog.ts`).
+pub const LOCAL_AGENT: crate::agent::connections::legacy_local_agent_inventory::LocalAgent =
+    crate::agent::connections::legacy_local_agent_inventory::LocalAgent {
+        id: super::spec::CANONICAL_ID,
+        label: super::spec::DISPLAY_NAME,
+        runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+            super::spec::CANONICAL_ID,
+        ),
+        locator: crate::agent::connections::legacy_local_agent_inventory::Locator::Path(&[
+            "claude",
+        ]),
+    };
 
 #[cfg(test)]
 mod unit_tests {

@@ -7,31 +7,31 @@ use super::local_agent_inventory::{
     LocalAgentInventoryOptions, ResolveCandidate, create_local_agent_inventory,
 };
 use super::probes::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
-use super::probes::codex_local_probe::{
-    CodexProbeOptions, InspectProtocol, InspectRequest, inspect_codex_protocol,
-    parse_codex_local_version, probe_codex_local,
-};
-use super::probes::cursor_local_probe::{
-    parse_cursor_authentication, parse_cursor_local_version, probe_cursor_local,
-};
 use super::probes::versioned_local_agent_probe::{
     parse_versioned_local_agent_version, probe_versioned_local_agent,
 };
-use super::tools::claude_tool::claude_local_tool;
 use super::tools::local_agent_tool_registry::{
     LocalAgentToolDescriptor, LocalToolProbe, local_agent_tool_registry_defaults,
 };
-use super::tools::opencode_tool::opencode_local_tool;
-use crate::agent::domain::agent_error::AgentError;
 use crate::agent::application::tests_support::{
     installed_shell_fixture, run_local, run_paused_local,
 };
+use crate::agent::domain::agent_error::AgentError;
+use crate::agent::runtime::tasks::Canceller;
+use crate::agent::runtimes::claude::claude_tool::claude_local_tool;
+use crate::agent::runtimes::codex::codex_local_probe::{
+    CodexProbeOptions, InspectProtocol, InspectRequest, inspect_codex_protocol,
+    parse_codex_local_version, probe_codex_local,
+};
+use crate::agent::runtimes::cursor::cursor_local_probe::{
+    parse_cursor_authentication, parse_cursor_local_version, probe_cursor_local,
+};
+use crate::agent::runtimes::opencode_native::opencode_tool::opencode_local_tool;
 use crate::agent::tooling::discovery::command_environment::{EnvMap, EnvironmentSnapshot};
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::tooling::installation::executable_resolver::{
     ObservationRequest, ResolvedCandidate, resolve_first_executable,
 };
-use crate::agent::runtime::tasks::Canceller;
 use crate::agent::transports::bounded_process_probe::{ProbeResult, ProbeRunner};
 use crate::agent::transports::rpc_connection::ConnectionFactory;
 use crate::agent::transports::rpc_connection::fake::FakeConnection;
@@ -208,7 +208,8 @@ fn registers_every_terminal_launched_agent_and_verifies_generic_local_versions()
         let candidate = resolve_first_executable(ObservationRequest {
             names: vec!["claude".into()],
             configured_paths: vec![claude.to_string_lossy().into_owned()],
-            platform: crate::agent::tooling::discovery::bounded_process_probe::node_platform().into(),
+            platform: crate::agent::tooling::discovery::bounded_process_probe::node_platform()
+                .into(),
             ..Default::default()
         })
         .await
@@ -755,7 +756,8 @@ fn accepts_a_real_cursor_shaped_cli_whose_version_and_status_each_exceed_the_gen
         let candidate = resolve_first_executable(ObservationRequest {
             names: vec!["cursor-agent".into()],
             configured_paths: vec![script.to_string_lossy().into_owned()],
-            platform: crate::agent::tooling::discovery::bounded_process_probe::node_platform().into(),
+            platform: crate::agent::tooling::discovery::bounded_process_probe::node_platform()
+                .into(),
             ..Default::default()
         })
         .await

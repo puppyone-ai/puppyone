@@ -269,6 +269,11 @@ pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
 pub fn space_mark_letter() -> Rgba {
     rgb(0xffffff)
 }
+/// The surface a provider's mark sits on when its brand declares one
+/// (`ProviderBrandSpec::backing_rgb`).
+pub fn brand_backing(hex: u32) -> Rgba {
+    rgb(hex)
+}
 /// White disc behind brand marks drawn for a light ground.
 pub fn brand_disc_surface() -> Rgba {
     rgb(0xffffff)

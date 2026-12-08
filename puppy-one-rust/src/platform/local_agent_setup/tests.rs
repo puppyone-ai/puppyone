@@ -1,51 +1,160 @@
 use super::*;
 use core::prelude::v1::test;
+/// Engine fixtures: the platform crate owns no product data, so its tests
+/// inject routes shaped like the shipped catalog. The shipped routes are
+/// checked against the TypeScript oracle in `agent::host` tests.
+fn fixture_codex_recipe(platform: &str, arch: &str) -> Option<Recipe> {
+    if platform != "darwin" {
+        return None;
+    }
+    let triple = if arch == "arm64" { "aarch64" } else { "x86_64" };
+    Some(Recipe {
+        setup_id: "codex",
+        version: "0.155.1",
+        entry: "codex",
+        binary: format!("vendor/{triple}-apple-darwin/bin/codex"),
+        url: format!("https://registry.npmjs.org/@openai/codex/-/codex-0.155.1-darwin-{arch}.tgz"),
+        algorithm: Algorithm::Sha512,
+        digest: "cYxzGcRRoBrncyHlR8ed4yXwcoVJZC1pipGULSyJkGFKXJw/Uu57BklvzayuAptjJIipamnOk32CfUkk1F0bLw==",
+    })
+}
+fn fixture_cursor_recipe(platform: &str, arch: &str) -> Option<Recipe> {
+    (platform == "darwin").then(|| Recipe {
+        setup_id: "cursor",
+        version: "2026.09.18-9a7762b",
+        entry: "cursor-agent",
+        binary: "cursor-agent".into(),
+        url: format!(
+            "https://downloads.cursor.com/lab/2026.09.18-9a7762b/darwin/{arch}/agent-cli-package.tar.gz"
+        ),
+        algorithm: Algorithm::Sha256,
+        digest: "Tme5rIDMSlbgqRs7Q3iU4LpInvfsN/Eg2AhNK/0CCV0=",
+    })
+}
+pub(super) fn fixture_routes() -> Vec<Route> {
+    let route = |id, display_name, platforms, strategy, terminal, order, companion, recipe| Route {
+        id,
+        display_name,
+        publisher: display_name,
+        guide_url: "https://example.com/guide",
+        platforms,
+        strategy,
+        chat: true,
+        terminal,
+        terminal_sort_order: order,
+        companion,
+        recipe,
+        chat_note_key: None,
+    };
+    let mac_linux: &'static [&'static str] = &["darwin", "linux"];
+    let mac_windows: &'static [&'static str] = &["darwin", "win32"];
+    let external = Strategy::ExternalCli;
+    vec![
+        route(
+            "claude",
+            "Claude Code",
+            ALL_PLATFORMS,
+            external,
+            true,
+            2,
+            None,
+            guided,
+        ),
+        Route {
+            publisher: "OpenAI",
+            guide_url: "https://example.com/codex",
+            ..route(
+                "codex",
+                "Codex",
+                ALL_PLATFORMS,
+                external,
+                true,
+                1,
+                Some("com.openai.codex"),
+                fixture_codex_recipe,
+            )
+        },
+        route(
+            "cursor",
+            "Cursor Agent",
+            mac_linux,
+            external,
+            true,
+            3,
+            Some("com.todesktop.230313mzl4w4u92"),
+            fixture_cursor_recipe,
+        ),
+        route(
+            "hermes",
+            "Hermes Agent",
+            mac_linux,
+            Strategy::CompanionManagedRuntime,
+            true,
+            6,
+            None,
+            guided,
+        ),
+        route(
+            "opencode",
+            "OpenCode",
+            ALL_PLATFORMS,
+            external,
+            true,
+            4,
+            None,
+            guided,
+        ),
+        route(
+            "pi",
+            "Pi Agent",
+            ALL_PLATFORMS,
+            external,
+            true,
+            5,
+            None,
+            guided,
+        ),
+        route(
+            "workbuddy-china",
+            "WorkBuddy (China)",
+            mac_windows,
+            Strategy::AppBundledRuntime,
+            false,
+            100,
+            None,
+            guided,
+        ),
+        route(
+            "workbuddy-international",
+            "WorkBuddy (International)",
+            mac_windows,
+            Strategy::AppBundledRuntime,
+            false,
+            100,
+            None,
+            guided,
+        ),
+    ]
+}
+/// Every platform test registers the same fixture set, so parallel tests
+/// never observe a different global catalog.
+pub(super) fn install_fixture_routes() {
+    register_routes(fixture_routes());
+}
 #[test]
-fn routes_follow_the_catalog_and_recipes_are_platform_qualified() {
-    let names: Vec<_> = ROUTES.iter().map(|r| r.display_name).collect();
+fn the_registry_sorts_by_name_and_orders_terminals_by_declared_rank() {
+    install_fixture_routes();
+    let names: Vec<_> = routes().iter().map(|r| r.display_name).collect();
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted);
-    let codex = route("codex").unwrap().recipe("darwin", "arm64").unwrap();
-    assert_eq!(codex.binary, "vendor/aarch64-apple-darwin/bin/codex");
+    assert_eq!(
+        terminal_ids(),
+        ["codex", "claude", "cursor", "opencode", "pi", "hermes"]
+    );
+    assert_eq!(chat_ids().len(), 8);
     assert!(route("codex").unwrap().recipe("linux", "x64").is_none());
     assert!(route("claude").unwrap().recipe("darwin", "arm64").is_none());
-    // The product's hex digest, re-encoded.
-    use base64::Engine as _;
-    let cursor = route("cursor").unwrap().recipe("darwin", "arm64").unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(cursor.digest)
-        .unwrap();
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(
-        hex,
-        "4e67b9ac80cc4a56e0a91b3b437894e0ba489ef7ec37f120d8084d2bfd02095d"
-    );
-    let x64 = route("cursor").unwrap().recipe("darwin", "x64").unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(x64.digest)
-        .unwrap();
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(
-        hex,
-        "f4298af7114a57ce317ddc13a49c273e1113b027e3e6b7a0769b8ef3565e6897"
-    );
-    for digest in [
-        codex.digest,
-        route("codex")
-            .unwrap()
-            .recipe("darwin", "x64")
-            .unwrap()
-            .digest,
-    ] {
-        assert_eq!(
-            base64::engine::general_purpose::STANDARD
-                .decode(digest)
-                .unwrap()
-                .len(),
-            64
-        );
-    }
     assert!(
         !route("workbuddy-china")
             .unwrap()
@@ -54,12 +163,14 @@ fn routes_follow_the_catalog_and_recipes_are_platform_qualified() {
 }
 #[test]
 fn only_a_missing_cli_beside_its_app_is_recommended() {
+    install_fixture_routes();
     let hidden = vec![];
     let dismissed = vec![];
     let snoozed = std::collections::BTreeMap::from([("cursor".to_owned(), 2_000)]);
+    let chat = chat_ids();
     let request = Request {
         surface: Surface::Chat,
-        eligible: &CHAT_IDS,
+        eligible: &chat,
         hidden: &hidden,
         enabled: true,
         dismissed: &dismissed,
@@ -93,135 +204,14 @@ fn only_a_missing_cli_beside_its_app_is_recommended() {
         &Default::default(),
     );
     assert!(linux.iter().all(|e| !e.setup_id.starts_with("workbuddy")));
+    let terminal_ids = terminal_ids();
     let terminal = Request {
         surface: Surface::Terminal,
-        eligible: &TERMINAL_IDS,
+        eligible: &terminal_ids,
         ..request
     };
     assert_eq!(
         advise(&terminal, "darwin", &[], &[], 0, &Default::default()).len(),
         6
     );
-}
-
-fn oracle() -> serde_json::Value {
-    serde_json::from_str(include_str!(
-        "../../../fixtures/local-agent-setup-oracle.json"
-    ))
-    .unwrap()
-}
-#[test]
-fn actual_typescript_setup_advice_preserves_every_evidence_state_and_suppression_policy() {
-    use serde_json::{Value, json};
-    for case in oracle()["advice"].as_array().unwrap() {
-        let input = &case["input"];
-        let request = &input["request"];
-        let strings = |v: &Value| {
-            v.as_array()
-                .unwrap()
-                .iter()
-                .map(|s| s.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>()
-        };
-        let eligible = strings(&request["eligibleInstallationIds"]);
-        let hidden = strings(&request["hiddenAgentIds"]);
-        let dismissed = strings(&request["preferences"]["dismissedSetupIds"]);
-        let snoozed =
-            serde_json::from_value(request["preferences"]["snoozedUntil"].clone()).unwrap();
-        let eligible = eligible.iter().map(String::as_str).collect::<Vec<_>>();
-        let request = Request {
-            surface: match request["surface"].as_str().unwrap() {
-                "chat" => Surface::Chat,
-                "terminal" => Surface::Terminal,
-                _ => panic!("invalid surface"),
-            },
-            eligible: &eligible,
-            hidden: &hidden,
-            enabled: request["preferences"]["enabled"].as_bool().unwrap(),
-            dismissed: &dismissed,
-            snoozed_until: &snoozed,
-        };
-        let observations = input["installations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|o| Observation {
-                id: o["agentId"].as_str().unwrap().into(),
-                status: match o["status"].as_str().unwrap() {
-                    "found" => ObservationStatus::Found,
-                    "not-found" => ObservationStatus::NotFound,
-                    "failed" => ObservationStatus::Failed,
-                    "unknown" => ObservationStatus::Unknown,
-                    _ => panic!("invalid observation"),
-                },
-                failure: match o["reasonCode"].as_str() {
-                    Some("environment-unavailable") => {
-                        Some(ObservationFailure::EnvironmentUnavailable)
-                    }
-                    Some("context-error") => Some(ObservationFailure::ContextError),
-                    Some(_) => Some(ObservationFailure::Product),
-                    None => None,
-                },
-            })
-            .collect::<Vec<_>>();
-        let companions = input["companions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                (
-                    route(c["companionId"].as_str().unwrap()).unwrap().id,
-                    match c["status"].as_str().unwrap() {
-                        "present" => companion::Presence::Present,
-                        "not-found" => companion::Presence::NotFound,
-                        "unknown" => companion::Presence::Unknown,
-                        "unsupported" => companion::Presence::Unsupported,
-                        _ => panic!("invalid companion evidence"),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let suppressed = strings(&input["suppressed"]).into_iter().collect();
-        let entries = advise(
-            &request,
-            input["platform"].as_str().unwrap(),
-            &observations,
-            &companions,
-            input["now"].as_u64().unwrap(),
-            &suppressed,
-        );
-        let actual = entries.iter().map(|e| json!({
-            "setupId":e.setup_id,"installationId":e.setup_id,"displayName":e.display_name,
-            "strategy":match e.strategy {Strategy::ExternalCli=>"external-cli",Strategy::AppBundledRuntime=>"app-bundled-runtime",Strategy::CompanionManagedRuntime=>"companion-managed-runtime"},
-            "status":match e.status {Found::Found=>"found",Found::NotFound=>"not-found",Found::Unknown=>"unknown"},
-            "companionPresent":e.companion_present,"recommended":e.recommended,
-        })).collect::<Vec<_>>();
-        assert_eq!(json!(actual), case["expected"], "{}", case["name"]);
-    }
-}
-
-#[test]
-fn actual_typescript_platform_matrix_preserves_guided_and_automatic_capabilities() {
-    use serde_json::json;
-    for case in oracle()["capabilities"].as_array().unwrap() {
-        let platform = case["platform"].as_str().unwrap();
-        let arch = case["arch"].as_str().unwrap();
-        let mut registered = ROUTES
-            .iter()
-            .filter(|r| r.platforms.contains(&platform))
-            .map(|r| r.id)
-            .collect::<Vec<_>>();
-        registered.sort();
-        assert_eq!(json!(registered), case["registered"], "{platform}/{arch}");
-        for expected in case["agents"].as_array().unwrap() {
-            let r = route(expected["id"].as_str().unwrap()).unwrap();
-            let supported = r.platforms.contains(&platform);
-            let recipe = r.recipe(platform,arch).map(|r| json!({
-                "setupId":r.setup_id,"version":r.version,"entry":r.entry,"binary":r.binary,
-                "artifact":{"url":r.url,"algorithm":match r.algorithm {Algorithm::Sha256=>"sha256",Algorithm::Sha512=>"sha512"},"digest":r.digest},
-            }));
-            let actual = json!({"id":r.id,"chat":supported&&r.supports(Surface::Chat),"terminal":supported&&r.supports(Surface::Terminal),"companionDiscovery":supported&&platform=="darwin"&&r.companion.is_some(),"automaticInstall":recipe.is_some(),"recipe":recipe});
-            assert_eq!(actual, *expected, "{platform}/{arch}/{}", r.id);
-        }
-    }
 }

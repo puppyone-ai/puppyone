@@ -1,6 +1,3 @@
-//! `connections/tools`: one descriptor per terminal-launched local Agent.
-pub mod claude_tool;
-pub mod codex_tool;
-pub mod cursor_tool;
+//! `connections/tools`: the registry of terminal-launched local Agent tools;
+//! each product declares its own descriptor in its folder.
 pub mod local_agent_tool_registry;
-pub mod opencode_tool;

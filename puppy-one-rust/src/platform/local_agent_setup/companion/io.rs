@@ -88,6 +88,7 @@ mod unit_tests {
     use core::prelude::v1::test;
     #[test]
     fn unsupported_and_precancelled_scans_never_start_filesystem_work() {
+        super::super::super::unit_tests::install_fixture_routes();
         let port = Port::default();
         let identities = super::super::identities();
         for platform in ["linux", "win32", "unsupported"] {
@@ -121,6 +122,7 @@ mod unit_tests {
     }
     #[test]
     fn timed_out_io_retains_both_slots_until_underlying_calls_finish() {
+        super::super::super::unit_tests::install_fixture_routes();
         let port = Port::default();
         let identities = super::super::identities();
         let mut releases = vec![];
@@ -182,6 +184,7 @@ mod unit_tests {
     }
     #[test]
     fn cancelling_an_active_call_returns_unknown_without_releasing_its_io_slot_early() {
+        super::super::super::unit_tests::install_fixture_routes();
         let port = Arc::new(Port::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_port = port.clone();

@@ -10,12 +10,17 @@ pub const DISPLAY_NAME: &str = "Hermes";
 
 const ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("Hermes")];
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("hermes")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] = &[Cow::Borrowed(".hermes")];
+const EXTRA_HOME_PATHS: &[Cow<'static, str>] = &[Cow::Borrowed(".hermes/node/bin")];
+const PRESERVED_ENV_VARS: &[Cow<'static, str>] = &[Cow::Borrowed("HERMES_HOME")];
 
 const CHAT_VARIANTS: &[ChatRecipeVariant] = &[ChatRecipeVariant {
     runtime_id: Cow::Borrowed(CANONICAL_ID),
     local_agent_id: Cow::Borrowed(CANONICAL_ID),
     label: Cow::Borrowed("Hermes Agent"),
 }];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[Cow::Borrowed("HERMES_")];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -50,5 +55,15 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(CHAT_VARIANTS),
         cloud: None,
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        extra_home_paths: Cow::Borrowed(EXTRA_HOME_PATHS),
+        preserved_env_vars: Cow::Borrowed(PRESERVED_ENV_VARS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.hermes.name")),
+        terminal_sort_order: 6,
+        picker_order: 6,
+        invitable: true,
+        invitable_sort_order: 7,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        ..Default::default()
     }
 }

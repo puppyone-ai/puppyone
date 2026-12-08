@@ -1,8 +1,7 @@
 //! Typed wire decoders for Agent Client Protocol (ACP) `session/update`
 //! notifications, tool content parts, plan entries, and usage frames.
 //!
-//! Shared across all ACP runtimes (`cursor`, `hermes`, `opencode`,
-//! `workbuddy-china`, `workbuddy-international`) so both live normalization and
+//! Shared across all ACP runtimes so both live normalization and
 //! `session/load` history replay decode wire payloads through one typed layer.
 use crate::agent::contract::js;
 use crate::text;

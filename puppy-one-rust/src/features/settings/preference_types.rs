@@ -104,12 +104,10 @@ impl LocalAgents {
                             || matches!(b, b'.' | b'_' | b'-')
                     })
             })
-            .flat_map(|id| {
-                if id == "workbuddy" {
-                    vec!["workbuddy-china".into(), "workbuddy-international".into()]
-                } else {
-                    vec![id]
-                }
+            // A product hidden as a whole hides each of its channels.
+            .flat_map(|id| match channels(&id) {
+                Some(channels) => channels,
+                None => vec![id],
             })
             .filter(|id| seen.insert(id.clone()))
             .take(16)
@@ -150,21 +148,26 @@ impl Default for SetupSuggestions {
         }
     }
 }
-/// `LOCAL_AGENT_INSTALLATION_IDS`.
-pub const LOCAL_AGENT_INSTALLATION_IDS: [&str; 8] = [
-    "codex",
-    "claude",
-    "cursor",
-    "opencode",
-    "pi",
-    "workbuddy-china",
-    "workbuddy-international",
-    "hermes",
-];
+/// The local-agent IDs each channel of `canonical_id` stands for, when the
+/// product is only usable through its channels.
+fn channels(canonical_id: &str) -> Option<Vec<String>> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::channel_variants(canonical_id).map(|variants| {
+        variants
+            .into_iter()
+            .map(|variant| variant.local_agent_id.into_owned())
+            .collect()
+    })
+}
+/// `LOCAL_AGENT_INSTALLATION_IDS`: the registered local installation IDs.
+pub fn is_local_agent_installation_id(id: &str) -> bool {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::is_known_installation_id(id)
+}
 impl SetupSuggestions {
     /// `normalizeSetupPreferences`: known ids only, without duplicates.
     pub fn normalized(mut self) -> Self {
-        let known = |id: &str| LOCAL_AGENT_INSTALLATION_IDS.contains(&id);
+        let known = is_local_agent_installation_id;
         let mut seen = std::collections::HashSet::new();
         self.dismissed_setup_ids
             .retain(|id| known(id) && seen.insert(id.clone()));

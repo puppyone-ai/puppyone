@@ -3,7 +3,9 @@
 use super::hermes_history_source::hermes_history_source;
 use super::hermes_identity::HERMES_RUNTIME_DESCRIPTOR;
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, AcpRuntimeAdapter};
+use crate::agent::protocols::acp::acp_runtime_adapter::{
+    AcpAdapterOptions, AcpRuntimeAdapter, readiness_args_prefix, readiness_environment,
+};
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -20,35 +22,6 @@ pub fn hermes_authentication_method(auth_methods: &[Value]) -> Option<String> {
                 && method.get("type").and_then(Value::as_str) != Some("terminal")
         })
         .and_then(|method| method.get("id").and_then(Value::as_str).map(str::to_string))
-}
-
-/// The readiness `environment`, or the host environment when absent.
-pub(crate) fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Option<String> + use<> {
-    let environment = readiness
-        .get("environment")
-        .filter(|e| e.is_object())
-        .cloned();
-    move |key: &str| match environment.as_ref() {
-        Some(environment) => environment
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        None => std::env::var(key).ok(),
-    }
-}
-
-/// `readiness.argsPrefix`.
-pub(crate) fn readiness_args_prefix(readiness: &Value) -> Vec<String> {
-    readiness
-        .get("argsPrefix")
-        .and_then(Value::as_array)
-        .map(|args| {
-            args.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// `new HermesAcpAdapter(options)`.

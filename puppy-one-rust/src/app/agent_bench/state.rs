@@ -27,7 +27,7 @@ pub(super) fn canonical_runtime_id(id: &str) -> String {
         return id.to_owned();
     }
     let local_id = local_agent_id_for_agent_chat_runtime(id);
-    if let Some(product) = agents::LOCAL_AGENTS.iter().find(|a| a.id == local_id) {
+    if let Some(product) = agents::local_agents().iter().find(|a| a.id == local_id) {
         let probe = Installation {
             runtime: product.runtime,
             id: product.id,
@@ -53,7 +53,7 @@ pub(super) fn installation_matches(installation: &Installation, target: &str) ->
 fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Option<Installation> {
     if runtime_id == agents::BUILT_IN_AGENT_ID {
         return Some(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
             id: agents::BUILT_IN_AGENT_ID,
             label: agents::BUILT_IN_AGENT_LABEL.into(),
             executable: PathBuf::new(),
@@ -64,7 +64,7 @@ fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Opt
     if hidden_agents.iter().any(|h| h == &local_id) {
         return None;
     }
-    let product = agents::LOCAL_AGENTS.iter().find(|a| a.id == local_id)?;
+    let product = agents::local_agents().iter().find(|a| a.id == local_id)?;
     Some(Installation {
         runtime: product.runtime,
         id: product.id,
@@ -493,10 +493,10 @@ mod unit_tests {
         selection
             .sync_preferences(&AgentRoutingPreferences::default().select_runtime(Some("codex")));
 
-        let claude = inst(Runtime::Claude, "claude", "Claude Code");
-        let codex = inst(Runtime::Codex, "codex", "Codex");
+        let claude = inst(Runtime::from_static("claude"), "claude", "Claude Code");
+        let codex = inst(Runtime::from_static("codex"), "codex", "Codex");
         let built_in = inst(
-            Runtime::PuppyOne,
+            Runtime::PUPPYONE,
             agents::BUILT_IN_AGENT_ID,
             agents::BUILT_IN_AGENT_LABEL,
         );
@@ -543,8 +543,8 @@ mod unit_tests {
             Some("opencode-native")
         );
 
-        let opencode = inst(Runtime::OpenCode, "opencode", "OpenCode");
-        let codex = inst(Runtime::Codex, "codex", "Codex");
+        let opencode = inst(Runtime::from_static("opencode"), "opencode", "OpenCode");
+        let codex = inst(Runtime::from_static("codex"), "codex", "Codex");
         let resolved = selection
             .resolve_active(&[codex, opencode], &[], false, false)
             .unwrap();
@@ -556,7 +556,7 @@ mod unit_tests {
         let mut selection = AgentSelection::default();
         selection
             .sync_preferences(&AgentRoutingPreferences::default().select_runtime(Some("codex")));
-        let claude = inst(Runtime::Claude, "claude", "Claude Code");
+        let claude = inst(Runtime::from_static("claude"), "claude", "Claude Code");
         let resolved = selection
             .resolve_active(&[claude], &["codex".into()], true, false)
             .unwrap();

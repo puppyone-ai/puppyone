@@ -14,8 +14,12 @@ pub mod claude_native_values;
 pub mod claude_prompt_input;
 pub mod claude_runtime_definition;
 pub mod claude_spawn;
+pub mod claude_tool;
+pub mod hooks;
+pub mod installation;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod setup;
 pub mod spec;
 pub mod wire;

@@ -54,10 +54,24 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use std::path::PathBuf;
 
-/// The CLIs a member can bring to a Cloud Computer. Each one is downloaded
-/// into the member's own VM the first time it is chosen there.
-pub const DEFAULT_CLOUD_BYO_AGENTS: &[CliAgentId] =
-    &[CliAgentId::Codex, CliAgentId::Claude, CliAgentId::Copilot];
+/// The CLIs a member can bring to a Cloud Computer, in picker order: every
+/// registered cloud-capable provider. Each one is downloaded into the
+/// member's own VM the first time it is chosen there.
+pub fn default_cloud_byo_agents() -> Vec<CliAgentId> {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::contract::provider_catalog::cloud_providers()
+        .iter()
+        .filter_map(|spec| CliAgentId::parse(spec.id.as_str()))
+        .collect()
+}
+/// The CLI a Cloud chat falls back to when its record names none: the first
+/// in picker order.
+pub fn default_cloud_byo_agent() -> CliAgentId {
+    default_cloud_byo_agents()
+        .first()
+        .copied()
+        .expect("a cloud-capable provider is registered")
+}
 
 /// Canonical installation id for a Personal BYO CLI inside the Cloud Computer
 /// model picker (no `cloud-byo-` host prefix; host is a separate parameter).
@@ -88,13 +102,9 @@ pub fn cli_icon_key(cli: CliAgentId) -> String {
         .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
-/// Runtime enum matching a Personal BYO CLI.
-pub const fn cli_runtime(cli: CliAgentId) -> Runtime {
-    match cli {
-        CliAgentId::Codex => Runtime::Codex,
-        CliAgentId::Claude => Runtime::Claude,
-        CliAgentId::Copilot => Runtime::Copilot,
-    }
+/// The provider handle of a Personal BYO CLI.
+pub fn cli_runtime(cli: CliAgentId) -> Runtime {
+    Runtime::from_icon_key(cli.as_str()).expect("cloud CLIs are registered providers")
 }
 
 /// Synthetic [`Installation`] entry representing one Personal BYO CLI in a

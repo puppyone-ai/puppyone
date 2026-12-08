@@ -2,8 +2,9 @@
 //! and profile around the shared ACP runtime core.
 use super::opencode_history_source::open_code_history_source;
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::protocols::acp::acp_runtime_adapter::{AcpAdapterOptions, AcpRuntimeAdapter};
-use crate::agent::runtimes::hermes::hermes_acp_adapter::readiness_environment;
+use crate::agent::protocols::acp::acp_runtime_adapter::{
+    AcpAdapterOptions, AcpRuntimeAdapter, readiness_environment,
+};
 use serde_json::json;
 use std::rc::Rc;
 

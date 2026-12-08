@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 /// The oldest app-server schema exercised by the checked-in protocol
 /// fixture. Versions below this floor are not advertised as compatible.
-pub const MIN_SUPPORTED_CODEX_VERSION: &str = "0.144.1";
+pub const MIN_SUPPORTED_CODEX_VERSION: &str = super::spec::MIN_SUPPORTED_CLI_VERSION;
 
 /// `discoverCodexExecutable({ … })` inputs.
 #[derive(Clone, Default)]

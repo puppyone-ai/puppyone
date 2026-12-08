@@ -1,14 +1,16 @@
 //! `connections/probes/codex-local-probe.mjs`: the Codex CLI's version, and
 //! its app-server's account and model evidence through a short-lived
 //! inventory connection.
-use super::bounded_probe_command::{create_probe_environment, run_bounded_probe_command};
-use super::executable_candidates::assert_executable_identity;
-use super::versioned_local_agent_probe::normalize_probe_source;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::Obj;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::connections::probes::bounded_probe_command::{
+    create_probe_environment, run_bounded_probe_command,
+};
+use crate::agent::tooling::connections::probes::executable_candidates::assert_executable_identity;
+use crate::agent::tooling::connections::probes::versioned_local_agent_probe::normalize_probe_source;
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
-use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::transports::bounded_process_probe::{ProbeOptions, ProbeRunner};
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionEvent, ConnectionOptions, RequestOptions,
@@ -23,8 +25,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// `MIN_LOCAL_CODEX_VERSION`.
-pub const MIN_LOCAL_CODEX_VERSION: &str = "0.144.1";
+/// `MIN_LOCAL_CODEX_VERSION` — derived from Codex's single `ProviderSpec` source of truth.
+pub const MIN_LOCAL_CODEX_VERSION: &str =
+    crate::agent::runtimes::codex::spec::MIN_SUPPORTED_CLI_VERSION;
 
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:codex(?:-cli)?\s+)?(\d+\.\d+\.\d+)").expect("pattern"));

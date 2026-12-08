@@ -1,6 +1,6 @@
 //! `connections/tools/codex-tool.mjs`.
-use super::local_agent_tool_registry::LocalAgentToolDescriptor;
-use crate::agent::tooling::connections::probes::codex_local_probe::{CodexProbeOptions, probe_codex_local};
+use super::codex_local_probe::{CodexProbeOptions, probe_codex_local};
+use crate::agent::tooling::connections::tools::local_agent_tool_registry::LocalAgentToolDescriptor;
 use std::rc::Rc;
 
 /// `CODEX_LOCAL_TOOL`.

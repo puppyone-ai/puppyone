@@ -201,7 +201,7 @@ struct Task {
 }
 struct PlanRecord {
     owner: String,
-    route: &'static Route,
+    route: Route,
     operation_id: Option<String>,
 }
 struct State {
@@ -223,7 +223,7 @@ pub struct Service {
     journal: Arc<Journal>,
     platform: &'static str,
     arch: &'static str,
-    routes: &'static [Route],
+    routes: Vec<Route>,
     spawn: Spawn,
 }
 impl Service {
@@ -237,7 +237,8 @@ impl Service {
         platform: &'static str,
         arch: &'static str,
     ) -> Self {
-        Self::for_routes(journal, ports, publish, platform, arch, &super::ROUTES)
+        let routes = super::routes();
+        Self::for_routes(journal, ports, publish, platform, arch, &routes)
     }
     /// Trusted static composition. The engine consumes declared capabilities;
     /// selecting an artifact never requires a brand branch in the engine.
@@ -247,7 +248,7 @@ impl Service {
         publish: Publish,
         platform: &'static str,
         arch: &'static str,
-        routes: &'static [Route],
+        routes: &[Route],
     ) -> Self {
         Self {
             state: Arc::new(Mutex::new(State {
@@ -264,7 +265,7 @@ impl Service {
             journal: Arc::new(Journal::new(journal)),
             platform,
             arch,
-            routes,
+            routes: routes.to_vec(),
             spawn: Arc::new(|work| {
                 std::thread::Builder::new()
                     .name("local-agent-activation".into())
@@ -321,12 +322,12 @@ impl Service {
         self.journal.flush();
     }
     /// `createActivationRegistry`: the platform's routes with their recipes.
-    fn registered(&self, id: &str) -> Option<(&'static Route, Option<Recipe>)> {
+    fn registered(&self, id: &str) -> Option<(Route, Option<Recipe>)> {
         let route = self
             .routes
             .iter()
             .find(|r| r.id == id && r.platforms.contains(&self.platform))?;
-        Some((route, route.recipe(self.platform, self.arch)))
+        Some((*route, route.recipe(self.platform, self.arch)))
     }
     pub fn read(&self) -> Result<Snapshot, ErrorCode> {
         Ok(snapshot(&*self.loaded()?))

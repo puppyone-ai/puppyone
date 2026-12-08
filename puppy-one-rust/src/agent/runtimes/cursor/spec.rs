@@ -9,6 +9,10 @@ pub const DISPLAY_NAME: &str = "Cursor";
 
 const ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("cursor-cli"), Cow::Borrowed("Cursor")];
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("cursor")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] =
+    &[Cow::Borrowed(".cursor"), Cow::Borrowed(".config/cursor")];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[Cow::Borrowed("CURSOR_")];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -41,5 +45,14 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(&[]),
         cloud: None,
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.cursor.name")),
+        terminal_sort_order: 3,
+        picker_order: 3,
+        invitable: true,
+        invitable_sort_order: 3,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        sign_in_args: &["login"],
+        ..Default::default()
     }
 }

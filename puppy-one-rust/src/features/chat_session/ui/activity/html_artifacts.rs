@@ -57,7 +57,7 @@ pub(super) fn render_workspace_html_card(
         artifact.rel_path,
         crate::localization::t("agent.chip.openInPreview")
     );
-    claude_html_strip_card(
+    html_strip_card(
         id,
         selector,
         title,
@@ -92,7 +92,7 @@ pub(super) fn render_inline_html_card(
         artifact.title,
         crate::localization::t("agent.chip.openInPreview")
     );
-    claude_html_strip_card(
+    html_strip_card(
         id,
         selector,
         artifact.title,
@@ -111,7 +111,7 @@ pub(super) fn render_inline_html_card(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn claude_html_strip_card(
+fn html_strip_card(
     id: SharedString,
     selector: String,
     title: String,

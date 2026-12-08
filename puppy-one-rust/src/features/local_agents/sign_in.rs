@@ -2,16 +2,13 @@
 //! session menu's sign-in card runs in a terminal tab when the Agent says it
 //! needs them to (`cursor-agent login`).
 
-/// The arguments after the Agent's CLI that start its own sign-in, for the
-/// local Agents whose CLI has one that needs no further choice; `None` for the
-/// others (their sign-in names a provider: the person signs in there, then
-/// asks for a check again).
+/// The arguments after the Agent's CLI that start its own sign-in, read from
+/// the Agent's registered `ProviderSpec`; `None` for Agents whose sign-in names
+/// a provider (the person signs in there, then asks for a check again) and for
+/// unknown ids.
 pub(crate) fn sign_in_args(agent_id: &str) -> Option<&'static [&'static str]> {
-    Some(match agent_id {
-        "cursor" | "codex" => &["login"],
-        "claude" | "opencode" => &["auth", "login"],
-        _ => return None,
-    })
+    let spec = crate::agent::contract::provider_catalog::lookup_provider(agent_id)?;
+    Some(spec.sign_in_args).filter(|args| !args.is_empty())
 }
 
 #[cfg(test)]

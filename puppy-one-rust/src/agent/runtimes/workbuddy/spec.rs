@@ -14,6 +14,9 @@ const ALIASES: &[Cow<'static, str>] = &[
     Cow::Borrowed("WorkBuddy"),
 ];
 
+const CREDENTIAL_DIRS: &[Cow<'static, str>] =
+    &[Cow::Borrowed(".workbuddy"), Cow::Borrowed(".workbuddy-ai")];
+
 const BRAND_ALIASES: &[Cow<'static, str>] =
     &[Cow::Borrowed("workbuddy"), Cow::Borrowed("codebuddy")];
 
@@ -28,6 +31,12 @@ const CHAT_VARIANTS: &[ChatRecipeVariant] = &[
         local_agent_id: Cow::Borrowed("workbuddy-international"),
         label: Cow::Borrowed("WorkBuddy (International)"),
     },
+];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("WORKBUDDY_"),
+    Cow::Borrowed("CODEBUDDY_"),
+    Cow::Borrowed("ACC_PRODUCT_"),
 ];
 
 pub fn provider_spec() -> ProviderSpec {
@@ -59,5 +68,8 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(CHAT_VARIANTS),
         cloud: None,
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        ..Default::default()
     }
 }

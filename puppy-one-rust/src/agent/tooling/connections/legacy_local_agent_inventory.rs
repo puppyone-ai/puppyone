@@ -17,14 +17,16 @@ pub struct Installation {
 }
 impl Installation {
     pub fn bundled(&self) -> bool {
-        self.runtime == Runtime::PuppyOne
+        self.runtime == Runtime::PUPPYONE
     }
 }
 pub const BUILT_IN_AGENT_ID: &str = "puppyone-agent";
 /// `BUILT_IN_AGENT_CREATION_RECIPE.label`.
 pub const BUILT_IN_AGENT_LABEL: &str = "Built-in Agent";
 
-enum Locator {
+/// Where a product's CLI is found.
+#[derive(Clone, Copy, Debug)]
+pub enum Locator {
     /// Executable names searched on the user's PATH and known install dirs.
     Path(&'static [&'static str]),
     /// macOS app bundles with an embedded CLI, plus an explicit override.
@@ -34,83 +36,39 @@ enum Locator {
         override_env: &'static str,
     },
 }
+/// One user-installed chat product, declared in its own product folder and
+/// registered by the composition root.
+#[derive(Clone, Copy, Debug)]
 pub struct LocalAgent {
     pub id: &'static str,
     pub label: &'static str,
     pub runtime: Runtime,
-    locator: Locator,
+    pub locator: Locator,
 }
-const WORKBUDDY_CLI: &[&str] = &[
-    "Contents",
-    "Resources",
-    "app.asar.unpacked",
-    "cli",
-    "bin",
-    "codebuddy",
-];
-/// User-installed chat products, sorted by English label (`LOCAL_AGENT_CHAT_RECIPES`).
-pub const LOCAL_AGENTS: &[LocalAgent] = &[
-    LocalAgent {
-        id: "claude",
-        label: crate::agent::runtimes::claude::spec::DISPLAY_NAME,
-        runtime: Runtime::Claude,
-        locator: Locator::Path(&["claude"]),
-    },
-    LocalAgent {
-        id: "codex",
-        label: "Codex",
-        runtime: Runtime::Codex,
-        locator: Locator::Path(&["codex"]),
-    },
-    LocalAgent {
-        id: "cursor",
-        label: "Cursor",
-        runtime: Runtime::Cursor,
-        locator: Locator::Path(&["cursor-agent", "agent"]),
-    },
-    LocalAgent {
-        id: "hermes",
-        label: "Hermes Agent",
-        runtime: Runtime::Hermes,
-        locator: Locator::Path(&["hermes"]),
-    },
-    LocalAgent {
-        id: "opencode",
-        label: "OpenCode",
-        runtime: Runtime::OpenCode,
-        locator: Locator::Path(&["opencode"]),
-    },
-    LocalAgent {
-        id: "pi",
-        label: "Pi",
-        runtime: Runtime::Pi,
-        locator: Locator::Path(&["pi"]),
-    },
-    LocalAgent {
-        id: "workbuddy-china",
-        label: "WorkBuddy (China)",
-        runtime: Runtime::WorkBuddy,
-        locator: Locator::AppBundle {
-            app: "WorkBuddy.app",
-            cli: WORKBUDDY_CLI,
-            override_env: "WORKBUDDY_CHINA_CODE_PATH",
-        },
-    },
-    LocalAgent {
-        id: "workbuddy-international",
-        label: "WorkBuddy (International)",
-        runtime: Runtime::WorkBuddy,
-        locator: Locator::AppBundle {
-            app: "WorkBuddy AI.app",
-            cli: WORKBUDDY_CLI,
-            override_env: "WORKBUDDY_INTERNATIONAL_CODE_PATH",
-        },
-    },
-];
+
+static DEFAULT_LOADER: std::sync::OnceLock<fn() -> Vec<LocalAgent>> = std::sync::OnceLock::new();
+/// Installs the composition root's list of local chat products.
+pub fn install_default_local_agent_loader(loader: fn() -> Vec<LocalAgent>) {
+    let _ = DEFAULT_LOADER.set(loader);
+}
+/// User-installed chat products, sorted by English label
+/// (`LOCAL_AGENT_CHAT_RECIPES`). Fixed once the composition root has run.
+pub fn local_agents() -> &'static [LocalAgent] {
+    static AGENTS: std::sync::OnceLock<Vec<LocalAgent>> = std::sync::OnceLock::new();
+    AGENTS.get_or_init(|| {
+        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        let mut agents = DEFAULT_LOADER.get().map(|load| load()).unwrap_or_default();
+        agents.sort_by_key(|agent| agent.label.to_lowercase());
+        agents
+    })
+}
 
 /// The runtime of a local Agent id (`claude`, `opencode`, …).
 pub fn runtime_for(id: &str) -> Option<Runtime> {
-    LOCAL_AGENTS.iter().find(|a| a.id == id).map(|a| a.runtime)
+    local_agents()
+        .iter()
+        .find(|a| a.id == id)
+        .map(|a| a.runtime)
 }
 fn locate(agent: &LocalAgent, dirs: &[PathBuf]) -> std::io::Result<Option<PathBuf>> {
     let mut failed = None;
@@ -191,7 +149,7 @@ fn discover_from(
     mut locate: impl FnMut(&LocalAgent) -> std::io::Result<Option<PathBuf>>,
 ) -> Inventory {
     let mut installations = Vec::new();
-    let observations = LOCAL_AGENTS
+    let observations = local_agents()
         .iter()
         .map(|agent| match locate(agent) {
             Ok(Some(executable)) => {
@@ -213,7 +171,7 @@ fn discover_from(
         })
         .collect();
     installations.push(Installation {
-        runtime: Runtime::PuppyOne,
+        runtime: Runtime::PUPPYONE,
         id: BUILT_IN_AGENT_ID,
         label: BUILT_IN_AGENT_LABEL.into(),
         executable: PathBuf::new(),
@@ -236,7 +194,7 @@ pub fn lab_installations() -> Vec<Installation> {
         "pi",
         "workbuddy-china",
     ];
-    let mut result: Vec<Installation> = LOCAL_AGENTS
+    let mut result: Vec<Installation> = local_agents()
         .iter()
         .filter(|agent| DETECTED.contains(&agent.id))
         .map(|agent| Installation {
@@ -248,7 +206,7 @@ pub fn lab_installations() -> Vec<Installation> {
         })
         .collect();
     result.push(Installation {
-        runtime: Runtime::PuppyOne,
+        runtime: Runtime::PUPPYONE,
         id: BUILT_IN_AGENT_ID,
         label: BUILT_IN_AGENT_LABEL.into(),
         executable: PathBuf::new(),
@@ -264,7 +222,7 @@ mod integration_tests {
     use super::*;
     #[test]
     fn catalog_is_alphabetical_and_built_in_comes_last() {
-        let labels: Vec<_> = LOCAL_AGENTS.iter().map(|a| a.label).collect();
+        let labels: Vec<_> = local_agents().iter().map(|a| a.label).collect();
         let mut sorted = labels.clone();
         sorted.sort_by_key(|l| l.to_lowercase());
         assert_eq!(labels, sorted);

@@ -14,7 +14,7 @@ const HEIGHT: f32 = 124.;
 /// `--loop`.
 const LOOP: Duration = Duration::from_millis(5000);
 /// The Agents the drawing shows in turn, one on each pass.
-const DRAWN: [&str; 4] = ["claude", "codex", "cursor", "gemini"];
+const DRAWN: [&str; 4] = crate::ui::agent_brands::INVITE_DRAWING;
 
 /// The value at `p` of keyframes `(at, value)`, held before the first and
 /// after the last, eased between them as CSS's `ease` is.

@@ -202,7 +202,7 @@ impl AgentSettings {
     /// instead of this machine's.
     #[cfg(feature = "dev-capture")]
     pub fn lab_fixture(&mut self, cx: &mut Context<Self>) {
-        use crate::platform::agent_activity::registration::PROVIDERS;
+        use crate::platform::agent_activity::registration::hook_specs;
         // Results of this machine's scans still on their way are stale.
         self.discovery_override = true;
         self.hooks_generation += 1;
@@ -216,20 +216,18 @@ impl AgentSettings {
         self.setup.update(cx, |s, cx| s.set_found(Some(ids), cx));
         self.installations = Some(installations);
         self.enrollments = std::sync::Arc::new(|_| {
-            Ok(PROVIDERS
-                .iter()
-                .map(
-                    |&(provider_id, display_name, configurable)| ProviderStatus {
-                        provider_id,
-                        display_name,
-                        enrollment: if configurable {
-                            Enrollment::NotConfigured
-                        } else {
-                            Enrollment::BasicOnly
-                        },
-                        configurable,
+            Ok(hook_specs()
+                .into_iter()
+                .map(|spec| ProviderStatus {
+                    provider_id: spec.provider_id,
+                    display_name: spec.display_name,
+                    enrollment: if spec.configurable {
+                        Enrollment::NotConfigured
+                    } else {
+                        Enrollment::BasicOnly
                     },
-                )
+                    configurable: spec.configurable,
+                })
                 .collect())
         });
         self.hooks = (self.enrollments)(None).unwrap_or_default();
@@ -272,16 +270,13 @@ impl AgentSettings {
         let dark = cx.is_dark();
         let scanning = self.scanning || self.installations.is_none();
         let prefs = self.preferences.read(cx).state.clone();
-        // `LOCAL_AGENT_CHAT_RECIPES` order; terminal launchers name the agent.
-        const ORDER: [&str; 7] = [
-            "claude",
-            "codex",
-            "cursor",
-            "opencode",
-            "pi",
-            "hermes",
-            "workbuddy-china",
-        ];
+        // The providers' picker order (a product's channels keep their
+        // discovery order); terminal launchers name the agent.
+        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        let order = |agent: &Installation| {
+            crate::agent::contract::provider_catalog::lookup_provider(agent.runtime.canonical_id())
+                .map_or(u16::MAX, |spec| spec.picker_order)
+        };
         let mut detected: Vec<Installation> = self
             .installations
             .iter()
@@ -289,12 +284,7 @@ impl AgentSettings {
             .filter(|i| !i.bundled())
             .cloned()
             .collect();
-        detected.sort_by_key(|i| {
-            ORDER
-                .iter()
-                .position(|id| *id == i.id)
-                .unwrap_or(ORDER.len())
-        });
+        detected.sort_by_key(order);
         let display_name = |agent: &Installation| -> String {
             let key = format!("terminal.launcher.{}.name", agent.id);
             let name = t_static(&key);
@@ -625,7 +615,7 @@ mod component_tests {
     /// launcher ids`; `shows Hook enrollment as the third settings group`.
     #[gpui::test]
     fn detected_agents_list_with_their_hooks_and_only_hidden_ids_persist(cx: &mut TestAppContext) {
-        use crate::agent::connections::legacy_local_agent_inventory::LOCAL_AGENTS;
+        use crate::agent::connections::legacy_local_agent_inventory::local_agents;
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         crate::localization::set_current("en");
@@ -663,7 +653,7 @@ mod component_tests {
             "workbuddy-china",
             "workbuddy-international",
         ];
-        let mut installations: Vec<Installation> = LOCAL_AGENTS
+        let mut installations: Vec<Installation> = local_agents()
             .iter()
             .filter(|agent| detected.contains(&agent.id))
             .map(|agent| Installation {
@@ -675,7 +665,7 @@ mod component_tests {
             })
             .collect();
         installations.push(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
             id: local_agent_inventory::BUILT_IN_AGENT_ID,
             label: local_agent_inventory::BUILT_IN_AGENT_LABEL.into(),
             executable: Default::default(),

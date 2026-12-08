@@ -1,7 +1,6 @@
 //! `local-agent-installation/definitions/pi.mjs`.
-use super::{executable_name, join};
 use crate::agent::tooling::installation::installation_definition::{
-    CandidateSpec, IdentityPolicy, InstallationDefinition,
+    CandidateSpec, IdentityPolicy, InstallationDefinition, executable_name, join,
 };
 use std::path::Path;
 
@@ -45,3 +44,14 @@ pub fn pi_installation_definition() -> InstallationDefinition {
     ));
     definition
 }
+
+/// The local chat inventory's entry (`localAgentCatalog.ts`).
+pub const LOCAL_AGENT: crate::agent::connections::legacy_local_agent_inventory::LocalAgent =
+    crate::agent::connections::legacy_local_agent_inventory::LocalAgent {
+        id: super::spec::CANONICAL_ID,
+        label: "Pi",
+        runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+            super::spec::CANONICAL_ID,
+        ),
+        locator: crate::agent::connections::legacy_local_agent_inventory::Locator::Path(&["pi"]),
+    };

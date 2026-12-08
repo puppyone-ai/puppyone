@@ -198,7 +198,10 @@ fn history_restore_respects_the_chat_limit_before_preparing_a_native_session(
         for n in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                    runtime:
+                        crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                            "codex",
+                        )
                         .to_provider_id(),
                     thread: None,
                     title: format!("chat {n}"),
@@ -346,7 +349,10 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
         for n in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::Codex
+                    runtime:
+                        crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                            "codex",
+                        )
                         .to_provider_id(),
                     thread: None,
                     title: format!("chat {n}"),
@@ -404,9 +410,9 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
         executable: PathBuf::from(format!("/fixture/{id}")),
         chat: true,
     };
-    let codex = installation(Runtime::Codex, "codex", "Codex");
+    let codex = installation(Runtime::from_static("codex"), "codex", "Codex");
     let bundled = installation(
-        Runtime::PuppyOne,
+        Runtime::PUPPYONE,
         agents::BUILT_IN_AGENT_ID,
         agents::BUILT_IN_AGENT_LABEL,
     );
@@ -547,8 +553,8 @@ fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
         l.discovery_override = true;
         l.scanning = false;
         l.installations = vec![
-            installation(Runtime::Codex, "codex", "Codex"),
-            installation(Runtime::Cursor, "cursor", "Cursor"),
+            installation(Runtime::from_static("codex"), "codex", "Codex"),
+            installation(Runtime::from_static("cursor"), "cursor", "Cursor"),
         ];
         cx.notify();
     });
@@ -1169,7 +1175,7 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
             l.discovery_override = true;
             l.scanning = false;
             l.set_picker_open(LauncherSlot::Tab(tab), true, cx);
-            l.installations = agents::LOCAL_AGENTS
+            l.installations = agents::local_agents()
                 .iter()
                 .filter(|a| detected.contains(&a.id))
                 .map(|a| Installation {
@@ -1180,14 +1186,14 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
                     chat: true,
                 })
                 .chain([Installation {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne,
+                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
                     id: agents::BUILT_IN_AGENT_ID,
                     label: agents::BUILT_IN_AGENT_LABEL.into(),
                     executable: PathBuf::new(),
                     chat: true,
                 }])
                 .collect();
-            l.observations = agents::LOCAL_AGENTS
+            l.observations = agents::local_agents()
                 .iter()
                 .map(|a| Observation {
                     id: a.id.into(),
@@ -1241,7 +1247,7 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
 fn every_agent_row_draws_its_brand_from_the_one_catalog() {
     use crate::ui::agent_brand_mark::{AgentMark, LauncherIdentity, svg_path};
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    for product in agents::LOCAL_AGENTS {
+    for product in agents::local_agents() {
         let icon_key = product.runtime.icon_key();
         let identity = LauncherIdentity::brand(&icon_key);
         assert!(
@@ -1259,7 +1265,7 @@ fn every_agent_row_draws_its_brand_from_the_one_catalog() {
         let mark = svg_path(pi_mark.clone(), dark).unwrap();
         assert!(assets.join(&mark).exists(), "{mark}");
     }
-    let codex = agents::LOCAL_AGENTS
+    let codex = agents::local_agents()
         .iter()
         .find(|a| a.id == "codex")
         .unwrap();
@@ -1269,7 +1275,7 @@ fn every_agent_row_draws_its_brand_from_the_one_catalog() {
     assert_eq!(mark, "agents/chatgpt-mark.svg");
     assert!(assets.join(&mark).exists());
     let puppy_icon =
-        crate::agent::connections::legacy_runtime_registry::Runtime::PuppyOne.icon_key();
+        crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE.icon_key();
     let puppy_mark = AgentMark::from_icon_key(&puppy_icon).unwrap();
     assert_eq!(
         LauncherIdentity::brand(&puppy_icon),
@@ -1360,10 +1366,10 @@ fn hidden_agents_have_no_row_even_when_detected(cx: &mut TestAppContext) {
         l.scanning = false;
         l.set_picker_open(LauncherSlot::Tab(tab), true, cx);
         l.installations = vec![
-            installation(Runtime::Claude, "claude", "Claude Code"),
-            installation(Runtime::Codex, "codex", "Codex"),
+            installation(Runtime::from_static("claude"), "claude", "Claude Code"),
+            installation(Runtime::from_static("codex"), "codex", "Codex"),
             installation(
-                Runtime::PuppyOne,
+                Runtime::PUPPYONE,
                 agents::BUILT_IN_AGENT_ID,
                 agents::BUILT_IN_AGENT_LABEL,
             ),
@@ -1437,12 +1443,12 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
     let tab = workbench
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
-    let hermes = agents::LOCAL_AGENTS
+    let hermes = agents::local_agents()
         .iter()
         .find(|a| a.id == "hermes")
         .unwrap();
     let built_in = Installation {
-        runtime: Runtime::PuppyOne,
+        runtime: Runtime::PUPPYONE,
         id: agents::BUILT_IN_AGENT_ID,
         label: agents::BUILT_IN_AGENT_LABEL.into(),
         executable: PathBuf::new(),
@@ -1468,7 +1474,7 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
                 .into_iter()
                 .chain(bundled.then(|| built_in.clone()))
                 .collect();
-            l.observations = agents::LOCAL_AGENTS
+            l.observations = agents::local_agents()
                 .iter()
                 .map(|a| Observation {
                     id: a.id.into(),
@@ -1567,10 +1573,10 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         executable: PathBuf::from(format!("/fixture/{id}")),
         chat: true,
     };
-    let claude = installation(Runtime::Claude, "claude", "Claude Code");
-    let codex = installation(Runtime::Codex, "codex", "Codex");
+    let claude = installation(Runtime::from_static("claude"), "claude", "Claude Code");
+    let codex = installation(Runtime::from_static("codex"), "codex", "Codex");
     let bundled = installation(
-        Runtime::PuppyOne,
+        Runtime::PUPPYONE,
         agents::BUILT_IN_AGENT_ID,
         agents::BUILT_IN_AGENT_LABEL,
     );
@@ -1689,14 +1695,14 @@ fn l1_composer_selects_agent_from_popover_and_focuses_prompt(cx: &mut TestAppCon
         l.scanning = false;
         l.installations = vec![
             Installation {
-                runtime: Runtime::Claude,
+                runtime: Runtime::from_static("claude"),
                 id: "claude",
                 label: "Claude Code".into(),
                 executable: PathBuf::from("/fixture/claude"),
                 chat: true,
             },
             Installation {
-                runtime: Runtime::Codex,
+                runtime: Runtime::from_static("codex"),
                 id: "codex",
                 label: "Codex".into(),
                 executable: PathBuf::from("/fixture/codex"),
@@ -1858,14 +1864,18 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
         chat: true,
     };
     let all = vec![
-        inst(Runtime::Claude, "claude", "Claude Code"),
-        inst(Runtime::Codex, "codex", "Codex"),
-        inst(Runtime::Cursor, "cursor", "Cursor"),
-        inst(Runtime::OpenCode, "opencode", "OpenCode"),
-        inst(Runtime::Pi, "pi", "Pi"),
-        inst(Runtime::WorkBuddy, "workbuddy-china", "WorkBuddy (China)"),
+        inst(Runtime::from_static("claude"), "claude", "Claude Code"),
+        inst(Runtime::from_static("codex"), "codex", "Codex"),
+        inst(Runtime::from_static("cursor"), "cursor", "Cursor"),
+        inst(Runtime::from_static("opencode"), "opencode", "OpenCode"),
+        inst(Runtime::from_static("pi"), "pi", "Pi"),
         inst(
-            Runtime::PuppyOne,
+            Runtime::from_static("workbuddy"),
+            "workbuddy-china",
+            "WorkBuddy (China)",
+        ),
+        inst(
+            Runtime::PUPPYONE,
             agents::BUILT_IN_AGENT_ID,
             agents::BUILT_IN_AGENT_LABEL,
         ),
@@ -2064,14 +2074,14 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
         l.scanning = false;
         l.installations = vec![
             Installation {
-                runtime: Runtime::Claude,
+                runtime: Runtime::from_static("claude"),
                 id: "claude",
                 label: "Claude Code".into(),
                 executable: PathBuf::from("/fixture/claude"),
                 chat: true,
             },
             Installation {
-                runtime: Runtime::Codex,
+                runtime: Runtime::from_static("codex"),
                 id: "codex",
                 label: "Codex".into(),
                 executable: PathBuf::from("/fixture/codex"),
@@ -2265,7 +2275,7 @@ fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut T
         l.discovery_override = true;
         l.scanning = false;
         l.installations = vec![Installation {
-            runtime: Runtime::Codex,
+            runtime: Runtime::from_static("codex"),
             id: "codex",
             label: "Codex".into(),
             executable: PathBuf::from("/fixture/codex"),
@@ -2463,14 +2473,14 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
         l.scanning = false;
         l.installations = vec![
             Installation {
-                runtime: Runtime::Codex,
+                runtime: Runtime::from_static("codex"),
                 id: "codex",
                 label: "Codex".into(),
                 executable: PathBuf::from("/fixture/codex"),
                 chat: true,
             },
             Installation {
-                runtime: Runtime::Cursor,
+                runtime: Runtime::from_static("cursor"),
                 id: "cursor",
                 label: "Cursor".into(),
                 executable: PathBuf::from("/fixture/cursor"),
@@ -3231,7 +3241,7 @@ fn reopen_cloud_personal_byo_card_restores_codex_session_and_icon_at_0ms(cx: &mu
     });
 
     let retained_in = RetainedItem::Chat {
-        runtime: Runtime::Codex.to_provider_id(),
+        runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("byo-session-e2e".into()),
         title: "你能操纵电脑吗?".into(),
         runtime_id: Some("codex".into()),

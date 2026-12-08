@@ -9,6 +9,9 @@ pub const DISPLAY_NAME: &str = "Pi";
 
 const ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("Pi")];
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("pi")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] = &[Cow::Borrowed(".pi")];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[Cow::Borrowed("PI_")];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -43,5 +46,11 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(&[]),
         cloud: None,
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.pi.name")),
+        terminal_sort_order: 5,
+        picker_order: 5,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        ..Default::default()
     }
 }

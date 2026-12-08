@@ -5,8 +5,8 @@ use super::readiness::{CloudCliReadiness, cli_account_name, cli_plan_name, cloud
 use super::status_row::cloud_computer_name;
 use super::store::{PersonalAgentStore, PersonalVmState, ProjectPersonalAgent};
 use super::{
-    DEFAULT_CLOUD_BYO_AGENTS, cli_icon_key, cli_label, cloud_byo_agent_from_installation_id,
-    cloud_byo_installation, cloud_byo_installation_id, reasoning_effort_as_str,
+    cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation,
+    cloud_byo_installation_id, default_cloud_byo_agents, reasoning_effort_as_str,
 };
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::features::chat_session::session_menu::{
@@ -49,7 +49,7 @@ pub fn cloud_visible_installations(
                     .is_some_and(|a| a.installed || a.installable)
         })
     };
-    for &cli in DEFAULT_CLOUD_BYO_AGENTS {
+    for cli in default_cloud_byo_agents() {
         if offered(cli) {
             seen.insert(cli);
             list.push(cloud_byo_installation(cli));

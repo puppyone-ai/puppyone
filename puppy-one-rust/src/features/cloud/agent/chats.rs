@@ -33,7 +33,7 @@ use std::sync::Arc;
 /// offers (no local discovery, no terminal).
 pub fn hosted_installation() -> Installation {
     Installation {
-        runtime: Runtime::PuppyOne,
+        runtime: Runtime::PUPPYONE,
         id: INSTALLATION_ID,
         label: LABEL.into(),
         executable: PathBuf::new(),
@@ -439,7 +439,9 @@ impl HostedChats {
                         ByoSessionRecord::fallback(
                             sid.to_owned(),
                             project_id.to_owned(),
-                            fallback_cli.unwrap_or(CliAgentId::Codex),
+                            fallback_cli.unwrap_or_else(
+                                crate::features::cloud::agent_compute::default_cloud_byo_agent,
+                            ),
                             fallback_title,
                         ),
                         true,
@@ -454,7 +456,8 @@ impl HostedChats {
             }
             None => Arc::new(CloudByoSessionPort::new_fresh(
                 hub.clone(),
-                fallback_cli.unwrap_or(CliAgentId::Codex),
+                fallback_cli
+                    .unwrap_or_else(crate::features::cloud::agent_compute::default_cloud_byo_agent),
                 model,
                 reasoning_effort,
                 exec_ctx,

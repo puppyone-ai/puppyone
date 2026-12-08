@@ -1,5 +1,5 @@
 //! Port of `platform/macos/companion-apps.mjs`: whether a companion app
-//! (Codex, Cursor) is installed, from bundle metadata only. A discovered
+//! is installed, from bundle metadata only. A discovered
 //! app is never launched and its data never read. An incomplete scan
 //! reports `Unknown`, never absence.
 mod io;
@@ -23,8 +23,8 @@ pub enum Presence {
 }
 /// The companions of the setup routes: (setup id, bundle identifier).
 pub fn identities() -> Vec<(&'static str, &'static str)> {
-    super::ROUTES
-        .iter()
+    super::routes()
+        .into_iter()
         .filter_map(|r| r.companion.map(|bundle| (r.id, bundle)))
         .collect()
 }

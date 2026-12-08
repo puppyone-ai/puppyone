@@ -12,12 +12,20 @@ const ALIASES: &[Cow<'static, str>] =
     &[Cow::Borrowed("opencode-native"), Cow::Borrowed("OpenCode")];
 
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("opencode")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] = &[
+    Cow::Borrowed(".config/opencode"),
+    Cow::Borrowed(".local/share/opencode"),
+    Cow::Borrowed(".local/state/opencode"),
+];
+const EXTRA_HOME_PATHS: &[Cow<'static, str>] = &[Cow::Borrowed(".opencode/bin")];
 
 const CHAT_VARIANTS: &[ChatRecipeVariant] = &[ChatRecipeVariant {
     runtime_id: Cow::Borrowed("opencode-native"),
     local_agent_id: Cow::Borrowed("opencode"),
     label: Cow::Borrowed(DISPLAY_NAME),
 }];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[Cow::Borrowed("OPENCODE_")];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -51,5 +59,15 @@ pub fn provider_spec() -> ProviderSpec {
         cli_version_range: None,
         chat_variants: Cow::Borrowed(CHAT_VARIANTS),
         cloud: None,
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        extra_home_paths: Cow::Borrowed(EXTRA_HOME_PATHS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.opencode.name")),
+        terminal_sort_order: 4,
+        picker_order: 4,
+        invitable: true,
+        invitable_sort_order: 6,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        sign_in_args: &["auth", "login"],
+        ..Default::default()
     }
 }

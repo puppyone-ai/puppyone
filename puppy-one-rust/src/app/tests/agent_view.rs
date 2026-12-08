@@ -4626,7 +4626,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
             .map(|n| s.add_saved_session_for_test(&format!("Codex task {n}"), None))
             .collect();
         let claude = s.add_saved_session_for_test("Claude task", None);
-        s.set_runtime_for_test(&claude, Runtime::Claude);
+        s.set_runtime_for_test(&claude, Runtime::from_static("claude"));
         out.push(claude);
         cx.notify();
         out

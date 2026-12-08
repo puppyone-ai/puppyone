@@ -1,7 +1,6 @@
 //! `local-agent-installation/definitions/workbuddy.mjs`.
-use super::join;
 use crate::agent::tooling::installation::installation_definition::{
-    CandidateSpec, IdentityPolicy, InstallationDefinition, ManifestPolicy,
+    CandidateSpec, IdentityPolicy, InstallationDefinition, ManifestPolicy, join,
 };
 use crate::platform::paths::flavor::{win32_dirname, win32_join};
 
@@ -140,3 +139,35 @@ pub fn work_buddy_international_installation_definition() -> InstallationDefinit
         override_environment_variable: "WORKBUDDY_INTERNATIONAL_CODE_PATH",
     })
 }
+
+use crate::agent::connections::legacy_local_agent_inventory::{LocalAgent, Locator};
+use crate::agent::connections::legacy_runtime_registry::Runtime;
+const CLI_IN_BUNDLE: &[&str] = &[
+    "Contents",
+    "Resources",
+    "app.asar.unpacked",
+    "cli",
+    "bin",
+    "codebuddy",
+];
+/// The local chat inventory's entries, one per channel (`localAgentCatalog.ts`).
+pub const CHINA_LOCAL_AGENT: LocalAgent = LocalAgent {
+    id: "workbuddy-china",
+    label: "WorkBuddy (China)",
+    runtime: Runtime::from_static(super::spec::CANONICAL_ID),
+    locator: Locator::AppBundle {
+        app: "WorkBuddy.app",
+        cli: CLI_IN_BUNDLE,
+        override_env: "WORKBUDDY_CHINA_CODE_PATH",
+    },
+};
+pub const INTERNATIONAL_LOCAL_AGENT: LocalAgent = LocalAgent {
+    id: "workbuddy-international",
+    label: "WorkBuddy (International)",
+    runtime: Runtime::from_static(super::spec::CANONICAL_ID),
+    locator: Locator::AppBundle {
+        app: "WorkBuddy AI.app",
+        cli: CLI_IN_BUNDLE,
+        override_env: "WORKBUDDY_INTERNATIONAL_CODE_PATH",
+    },
+};

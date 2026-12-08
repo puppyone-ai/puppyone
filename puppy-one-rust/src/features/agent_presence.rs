@@ -130,7 +130,7 @@ impl AgentPresence {
                     .iter()
                     .filter(|t| t.relative == relative)
                     .map(|_| Claim {
-                        provider: adapters::label(&a.event.provider_id).to_owned(),
+                        provider: adapters::label(&a.event.provider_id).into_owned(),
                         reading: a.event.operation.reading(),
                         active: a.event.phase == Phase::Started,
                         occurred_at: a.event.occurred_at,

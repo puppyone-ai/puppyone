@@ -15,7 +15,7 @@ use crate::agent::contract::session_port::{
     SessionPortError, SessionSummary, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
-use crate::workspace::hosts::protocol::{Capability, LAUNCHERS};
+use crate::workspace::hosts::protocol::{Capability, is_agent_launcher};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{
@@ -409,15 +409,12 @@ pub struct DefaultHostAgentExecutor;
 impl HostAgentExecutor for DefaultHostAgentExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         let mut providers = Vec::new();
-        for launcher in LAUNCHERS {
-            if launcher == "shell" {
-                continue;
-            }
-            if executable_on_path(launcher) {
+        for launcher in crate::agent::contract::provider_catalog::terminal_provider_ids() {
+            if executable_on_path(&launcher) {
                 providers.push(ProviderCapability::from_catalog(
-                    launcher,
-                    launcher,
-                    Some(launcher.to_owned()),
+                    &launcher,
+                    &launcher,
+                    Some(launcher.clone()),
                     Vec::new(),
                     Vec::new(),
                 ));
@@ -432,8 +429,10 @@ impl HostAgentExecutor for DefaultHostAgentExecutor {
             .provider_id
             .as_deref()
             .filter(|id| !id.trim().is_empty())
-            .unwrap_or("pi");
-        if !LAUNCHERS.contains(&requested) || requested == "shell" {
+            .unwrap_or_else(|| {
+                crate::workspace::hosts::protocol::default_agent_launcher().unwrap_or_default()
+            });
+        if !is_agent_launcher(requested) {
             return Err(SessionPortError::unsupported(format!(
                 "Agent launcher '{requested}' is not allowed on this host."
             )));

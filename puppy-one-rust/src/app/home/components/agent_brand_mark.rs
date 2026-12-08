@@ -7,10 +7,9 @@ use crate::{
 use gpui::{prelude::*, *};
 
 /// `HomepageAgentBrandMark`: compact optical brand mark (`18×18` by default,
-/// `20×20` / `28×28` / `16×16` in `AgentProjectStartDialog`). Only `chatgpt`
-/// and `codex` draw monochrome in `ink`; every other brand renders through
-/// [`agent_brands::image`] so its optical scale (`0.84` Claude/Cursor, `1.28`
-/// Pi, `1.3` OpenCode, `0.82` Hermes) matches `<AgentBrandImage />` 1:1.
+/// `20×20` / `28×28` / `16×16` in `AgentProjectStartDialog`). Monochrome brands
+/// draw in `ink`; every other brand renders through [`agent_brands::image`] so
+/// its configured optical scale matches `<AgentBrandImage />` 1:1.
 #[derive(IntoElement)]
 pub(in crate::app::home) struct HomepageAgentBrandMark {
     icon_key: Option<SharedString>,
@@ -59,9 +58,7 @@ impl RenderOnce for HomepageAgentBrandMark {
                 agent_brands::resolve(None, self.icon_key.as_deref(), Some(self.label.as_ref()))
             });
         if let Some(brand) = brand {
-            let monochrome_path = matches!(brand.id.as_ref(), "chatgpt" | "codex")
-                .then(|| agent_brands::monochrome(&brand).map(str::to_owned))
-                .flatten();
+            let monochrome_path = agent_brands::disc_mark(&brand).map(str::to_owned);
             let artwork: AnyElement = match monochrome_path {
                 Some(path) => svg()
                     .path(SharedString::from(path))

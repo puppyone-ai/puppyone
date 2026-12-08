@@ -105,14 +105,14 @@ fn mini_brand_disc(brand: &Brand, ground: Rgba) -> Div {
     if agent_brands::tile(brand) {
         return disc.child(agent_brands::artwork(brand, false, inner).rounded_full());
     }
-    match brand.id.as_ref() {
-        "chatgpt" | "codex" => disc.child(
+    match agent_brands::disc_mark(brand) {
+        Some(mark) => disc.child(
             svg()
-                .path("agents/chatgpt-mark.svg")
+                .path(SharedString::from(mark.to_owned()))
                 .size(px(inner * 0.64))
                 .text_color(theme::brand_disc_ink()),
         ),
-        _ => disc.child(agent_brands::artwork(
+        None => disc.child(agent_brands::artwork(
             brand,
             false,
             inner * 0.68 * brand.scale,

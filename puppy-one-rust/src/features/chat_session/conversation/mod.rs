@@ -278,7 +278,7 @@ impl UnifiedChatConversation {
                 .as_ref()
                 .and_then(|p| p.runtime_icon_key.as_deref())
                 .and_then(Runtime::from_icon_key)
-                .unwrap_or(Runtime::PuppyOne),
+                .unwrap_or(Runtime::PUPPYONE),
             presentation.as_ref().and_then(|p| p.session_id.clone()),
             presentation.map(|p| p.title).unwrap_or_default(),
         )

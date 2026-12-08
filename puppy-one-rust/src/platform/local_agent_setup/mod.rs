@@ -55,9 +55,14 @@ pub struct Route {
     pub chat: bool,
     /// A terminal recipe exists (`terminalRecipeId`).
     pub terminal: bool,
+    /// Sort order in terminal launcher lists (lower appears earlier).
+    pub terminal_sort_order: u16,
     /// The companion app's bundle identifier.
     pub companion: Option<&'static str>,
-    recipe: fn(&str, &str) -> Option<Recipe>,
+    pub recipe: fn(&str, &str) -> Option<Recipe>,
+    /// A translation key for a note shown while setting the product up for
+    /// Chat (what Chat needs beyond the CLI itself).
+    pub chat_note_key: Option<&'static str>,
 }
 impl Route {
     /// `supportsSetupSurface`.
@@ -75,154 +80,59 @@ impl Route {
             .flatten()
     }
 }
-fn guided(_: &str, _: &str) -> Option<Recipe> {
+/// Default recipe factory for guided-only setup routes.
+pub fn guided(_: &str, _: &str) -> Option<Recipe> {
     None
 }
-/// `codexActivationRecipe`: official npm platform artifacts, integrity
-/// reviewed 2026-09-20.
-fn codex_recipe(platform: &str, arch: &str) -> Option<Recipe> {
-    let digest = match (platform, arch) {
-        ("darwin", "arm64") => {
-            "cYxzGcRRoBrncyHlR8ed4yXwcoVJZC1pipGULSyJkGFKXJw/Uu57BklvzayuAptjJIipamnOk32CfUkk1F0bLw=="
-        }
-        ("darwin", "x64") => {
-            "FDpc+PdELYlyDnhd76Ckm6jNLF+1n3x34Ygd4QLQger810Vkxx/InQ5LY5jwkecJYKcbvyhMmuxTspaj1dLZrA=="
-        }
-        _ => return None,
-    };
-    let triple = if arch == "arm64" { "aarch64" } else { "x86_64" };
-    Some(Recipe {
-        setup_id: "codex",
-        version: "0.155.1",
-        entry: "codex",
-        binary: format!("vendor/{triple}-apple-darwin/bin/codex"),
-        url: format!("https://registry.npmjs.org/@openai/codex/-/codex-0.155.1-darwin-{arch}.tgz"),
-        algorithm: Algorithm::Sha512,
-        digest,
-    })
+/// All desktop platforms supported by standard cross-platform external CLIs.
+pub const ALL_PLATFORMS: &[&str] = &["darwin", "linux", "win32"];
+
+static REGISTERED_ROUTES: std::sync::RwLock<Vec<Route>> = std::sync::RwLock::new(Vec::new());
+static DEFAULT_ROUTE_LOADER: std::sync::OnceLock<fn() -> Vec<Route>> = std::sync::OnceLock::new();
+
+/// Installs the composition root's lazy loader for built-in setup routes.
+pub fn install_default_route_loader(loader: fn() -> Vec<Route>) {
+    let _ = DEFAULT_ROUTE_LOADER.set(loader);
 }
-/// `cursorActivationRecipe`: the official cursor.com/install archives,
-/// downloaded and hashed 2026-09-20 (the product's hex digests, as base64).
-fn cursor_recipe(platform: &str, arch: &str) -> Option<Recipe> {
-    let digest = match (platform, arch) {
-        ("darwin", "arm64") => "Tme5rIDMSlbgqRs7Q3iU4LpInvfsN/Eg2AhNK/0CCV0=",
-        ("darwin", "x64") => "9CmK9xFKV84xfdwTpJwnPhETsCfj5regdpuO81ZeaJc=",
-        _ => return None,
-    };
-    Some(Recipe {
-        setup_id: "cursor",
-        version: "2026.09.18-9a7762b",
-        entry: "cursor-agent",
-        binary: "cursor-agent".into(),
-        url: format!(
-            "https://downloads.cursor.com/lab/2026.09.18-9a7762b/darwin/{arch}/agent-cli-package.tar.gz"
-        ),
-        algorithm: Algorithm::Sha256,
-        digest,
-    })
+
+fn ensure_routes_loaded() {
+    let empty = REGISTERED_ROUTES
+        .read()
+        .map(|g| g.is_empty())
+        .unwrap_or(true);
+    if !empty {
+        return;
+    }
+    if let Some(loader) = DEFAULT_ROUTE_LOADER.get() {
+        let mut loaded = loader();
+        loaded.sort_by_key(|r| r.display_name);
+        if let Ok(mut guard) = REGISTERED_ROUTES.write()
+            && guard.is_empty()
+        {
+            *guard = loaded;
+        }
+    }
 }
-const ALL: &[&str] = &["darwin", "linux", "win32"];
-/// `setupRegistry`, sorted by display name.
-pub const ROUTES: [Route; 8] = [
-    Route {
-        id: "claude",
-        display_name: "Claude Code",
-        publisher: "Claude Code",
-        guide_url: "https://code.claude.com/docs/en/setup",
-        platforms: ALL,
-        strategy: Strategy::ExternalCli,
-        chat: true,
-        terminal: true,
-        companion: None,
-        recipe: guided,
-    },
-    Route {
-        id: "codex",
-        display_name: "Codex",
-        publisher: "OpenAI",
-        guide_url: "https://developers.openai.com/codex/cli",
-        platforms: ALL,
-        strategy: Strategy::ExternalCli,
-        chat: true,
-        terminal: true,
-        companion: Some("com.openai.codex"),
-        recipe: codex_recipe,
-    },
-    Route {
-        id: "cursor",
-        display_name: "Cursor Agent",
-        publisher: "Cursor",
-        guide_url: "https://cursor.com/docs/cli/installation",
-        platforms: &["darwin", "linux"],
-        strategy: Strategy::ExternalCli,
-        chat: true,
-        terminal: true,
-        companion: Some("com.todesktop.230313mzl4w4u92"),
-        recipe: cursor_recipe,
-    },
-    Route {
-        id: "hermes",
-        display_name: "Hermes Agent",
-        publisher: "Hermes Agent",
-        guide_url: "https://github.com/NousResearch/hermes-agent/blob/main/apps/desktop/README.md",
-        platforms: &["darwin", "linux"],
-        strategy: Strategy::CompanionManagedRuntime,
-        chat: true,
-        terminal: true,
-        companion: None,
-        recipe: guided,
-    },
-    Route {
-        id: "opencode",
-        display_name: "OpenCode",
-        publisher: "OpenCode",
-        guide_url: "https://opencode.ai/docs",
-        platforms: ALL,
-        strategy: Strategy::ExternalCli,
-        chat: true,
-        terminal: true,
-        companion: None,
-        recipe: guided,
-    },
-    Route {
-        id: "pi",
-        display_name: "Pi Agent",
-        publisher: "Pi Agent",
-        guide_url: "https://github.com/earendil-works/pi/tree/main/packages/coding-agent",
-        platforms: ALL,
-        strategy: Strategy::ExternalCli,
-        chat: true,
-        terminal: true,
-        companion: None,
-        recipe: guided,
-    },
-    Route {
-        id: "workbuddy-china",
-        display_name: "WorkBuddy (China)",
-        publisher: "WorkBuddy (China)",
-        guide_url: "https://www.codebuddy.cn/docs/workbuddy/FirstTask",
-        platforms: &["darwin", "win32"],
-        strategy: Strategy::AppBundledRuntime,
-        chat: true,
-        terminal: false,
-        companion: None,
-        recipe: guided,
-    },
-    Route {
-        id: "workbuddy-international",
-        display_name: "WorkBuddy (International)",
-        publisher: "WorkBuddy (International)",
-        guide_url: "https://www.codebuddy.ai/docs/workbuddy",
-        platforms: &["darwin", "win32"],
-        strategy: Strategy::AppBundledRuntime,
-        chat: true,
-        terminal: false,
-        companion: None,
-        recipe: guided,
-    },
-];
-pub fn route(id: &str) -> Option<&'static Route> {
-    ROUTES.iter().find(|r| r.id == id)
+
+/// Replaces the registered setup routes (sorted by `display_name`).
+pub fn register_routes(mut routes: Vec<Route>) {
+    routes.sort_by_key(|r| r.display_name);
+    if let Ok(mut guard) = REGISTERED_ROUTES.write() {
+        *guard = routes;
+    }
+}
+
+/// Returns all registered setup routes, sorted by `display_name`.
+pub fn routes() -> Vec<Route> {
+    ensure_routes_loaded();
+    REGISTERED_ROUTES
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn route(id: &str) -> Option<Route> {
+    routes().into_iter().find(|r| r.id == id)
 }
 /// Node's `process.platform` for this build.
 pub fn platform() -> &'static str {
@@ -242,19 +152,20 @@ pub fn arch() -> &'static str {
         "x64"
     }
 }
-/// `LOCAL_AGENT_CHAT_IDS` (Chat launcher) and the terminal launchers'
-/// local Agents (`DESKTOP_TERMINAL_LAUNCHERS` without the shell).
-pub const CHAT_IDS: [&str; 8] = [
-    "claude",
-    "codex",
-    "cursor",
-    "hermes",
-    "opencode",
-    "pi",
-    "workbuddy-china",
-    "workbuddy-international",
-];
-pub const TERMINAL_IDS: [&str; 6] = ["codex", "claude", "cursor", "opencode", "pi", "hermes"];
+/// Registered setup IDs supporting Chat, sorted by display name.
+pub fn chat_ids() -> Vec<&'static str> {
+    routes()
+        .into_iter()
+        .filter(|r| r.chat)
+        .map(|r| r.id)
+        .collect()
+}
+/// Registered setup IDs supporting Terminal, sorted by `terminal_sort_order`.
+pub fn terminal_ids() -> Vec<&'static str> {
+    let mut list: Vec<Route> = routes().into_iter().filter(|r| r.terminal).collect();
+    list.sort_by_key(|r| (r.terminal_sort_order, r.id));
+    list.into_iter().map(|r| r.id).collect()
+}
 
 /// Installation observations preserve failures and missing evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,8 +206,8 @@ pub enum Found {
 /// Completed fixture/legacy evidence; omitted IDs in an unfinished scan must
 /// use an empty observation list instead of this helper.
 pub fn completed_observations(found: &[&str]) -> Vec<Observation> {
-    ROUTES
-        .iter()
+    routes()
+        .into_iter()
         .map(|r| {
             Observation::new(
                 r.id,
@@ -345,8 +256,8 @@ pub fn advise(
             Some(ObservationFailure::EnvironmentUnavailable | ObservationFailure::ContextError)
         )
     });
-    ROUTES
-        .iter()
+    routes()
+        .into_iter()
         .filter(|r| {
             r.platforms.contains(&platform)
                 && r.supports(request.surface)

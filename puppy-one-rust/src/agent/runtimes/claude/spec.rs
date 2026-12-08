@@ -15,6 +15,18 @@ const ALIASES: &[Cow<'static, str>] = &[
 ];
 
 const BRAND_ALIASES: &[Cow<'static, str>] = &[Cow::Borrowed("claude"), Cow::Borrowed("anthropic")];
+const CREDENTIAL_DIRS: &[Cow<'static, str>] = &[
+    Cow::Borrowed(".claude"),
+    Cow::Borrowed(".claude.json"),
+    Cow::Borrowed(".config/claude"),
+];
+
+const SANDBOX_ENV_PREFIXES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("CLAUDE_"),
+    Cow::Borrowed("ANTHROPIC_"),
+    Cow::Borrowed("DISABLE_"),
+    Cow::Borrowed("MCP_"),
+];
 
 pub fn provider_spec() -> ProviderSpec {
     ProviderSpec {
@@ -55,5 +67,14 @@ pub fn provider_spec() -> ProviderSpec {
             prefers_device_code: false,
             cloud_sort_order: 1,
         }),
+        credential_dirs: Cow::Borrowed(CREDENTIAL_DIRS),
+        terminal_launcher_name_key: Some(Cow::Borrowed("terminal.launcher.claude.name")),
+        terminal_sort_order: 2,
+        picker_order: 1,
+        invitable: true,
+        invitable_sort_order: 1,
+        sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
+        sign_in_args: &["auth", "login"],
+        ..Default::default()
     }
 }

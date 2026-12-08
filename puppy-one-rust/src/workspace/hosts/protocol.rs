@@ -26,9 +26,32 @@ pub const FILES_SUBSYSTEM: &str = "puppyone-files";
 pub const AGENT_SESSION_SUBSYSTEM: &str = "puppyone-agent-session";
 /// Agents run as `puppyone-agent <launcher>`.
 pub const AGENT_COMMAND: &str = "puppyone-agent";
-pub const LAUNCHERS: [&str; 7] = [
-    "shell", "codex", "claude", "cursor", "opencode", "pi", "hermes",
-];
+/// The launcher that opens the folder's own shell rather than an Agent.
+pub const SHELL_LAUNCHER: &str = "shell";
+/// The contract's `transport.execution.launchers`: the shell, then every
+/// registered provider that declares a terminal launcher, in launcher order.
+pub fn launchers() -> Vec<String> {
+    std::iter::once(SHELL_LAUNCHER.to_owned())
+        .chain(crate::agent::contract::provider_catalog::terminal_provider_ids())
+        .collect()
+}
+static DEFAULT_AGENT_LAUNCHER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+/// The composition root names the Agent a host session runs when the request
+/// names none.
+pub fn install_default_agent_launcher(id: &'static str) {
+    let _ = DEFAULT_AGENT_LAUNCHER.set(id);
+}
+/// The Agent a host session runs when the request names none.
+pub fn default_agent_launcher() -> Option<&'static str> {
+    DEFAULT_AGENT_LAUNCHER.get().copied()
+}
+/// Whether `name` is an Agent launcher this host accepts (never the shell).
+pub fn is_agent_launcher(name: &str) -> bool {
+    name != SHELL_LAUNCHER
+        && crate::agent::contract::provider_catalog::terminal_provider_ids()
+            .iter()
+            .any(|id| id == name)
+}
 
 /// `HostFolderCapability`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -209,13 +232,12 @@ mod unit_tests {
         for (code, value) in contract["errors"].as_object().unwrap() {
             assert_eq!(status(code) as u64, value.as_u64().unwrap(), "{code}");
         }
-        let launchers: Vec<&str> = contract["transport"]["execution"]["launchers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| l.as_str().unwrap())
-            .collect();
-        assert_eq!(launchers, LAUNCHERS);
+        // The launcher list is the registered providers'; the composition
+        // root's tests compare it with `transport.execution.launchers`.
+        assert_eq!(
+            contract["transport"]["execution"]["launchers"][0],
+            SHELL_LAUNCHER
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! `runtimes/hermes/hermes-discovery.mjs`.
-use crate::agent::contract::js::{self, Obj};
+use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
@@ -11,7 +10,7 @@ use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
     BoundedRun, DiscoverExecutableOptions, DiscoverFn, RunBounded, build_agent_environment,
-    discover_executable, environment_map, parse_semantic_version, run_bounded,
+    discover_executable, environment_map, parse_semantic_version, run_bounded, runtime_readiness,
 };
 use crate::text;
 use regex::Regex;
@@ -143,44 +142,6 @@ pub async fn discover_hermes_executable(
         }
     }
     Ok(runtime_readiness("hermes", &discovered, &readiness, true))
-}
-
-/// `{ provider, runtimeId, source, compatibility, ...readiness, selectable?, message, diagnostic? }`.
-pub(crate) fn runtime_readiness(
-    runtime_id: &str,
-    discovered: &Value,
-    readiness: &Value,
-    selectable: bool,
-) -> Value {
-    let ready = readiness["status"] == "ready";
-    let installed = discovered.get("executablePath").is_some_and(js::truthy);
-    let diagnostic = readiness
-        .get("diagnostic")
-        .filter(|d| js::truthy(d))
-        .map(|d| redact_secret_text(&js::to_js_string(Some(d))));
-    Obj::new()
-        .set("provider", runtime_id)
-        .set("runtimeId", runtime_id)
-        .set(
-            "source",
-            if installed {
-                "user-installed"
-            } else {
-                "missing"
-            },
-        )
-        .set(
-            "compatibility",
-            if ready { "acp-v1" } else { "unavailable" },
-        )
-        .spread(readiness)
-        .opt("selectable", selectable.then_some(ready))
-        .set(
-            "message",
-            redact_secret_text(&js::to_js_string(readiness.get("message"))),
-        )
-        .opt("diagnostic", diagnostic)
-        .build()
 }
 
 /// `parseHermesVersion(value)`.

@@ -28,7 +28,21 @@ pub use archive::extract;
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 1536 * 1024 * 1024;
-const HOSTS: [&str; 2] = ["registry.npmjs.org", "downloads.cursor.com"];
+const ARCHES: [&str; 2] = ["arm64", "x64"];
+
+/// Every reviewed recipe of the registered routes, on every platform the
+/// route declares.
+fn reviewed_recipes(id: Option<&str>) -> impl Iterator<Item = Recipe> {
+    super::routes()
+        .into_iter()
+        .filter(move |r| id.is_none_or(|id| r.id == id))
+        .flat_map(|r| {
+            r.platforms
+                .iter()
+                .flat_map(move |p| ARCHES.into_iter().filter_map(move |a| r.recipe(p, a)))
+                .collect::<Vec<_>>()
+        })
+}
 
 /// `managedInstallationRoot`: only the Agents with recipes.
 pub fn managed_root(home: &Path, id: &str) -> Option<PathBuf> {
@@ -42,12 +56,9 @@ pub fn managed_entry(home: &Path, id: &str) -> Option<PathBuf> {
             .join(entry_name(id)?),
     )
 }
+/// Only routes with a reviewed recipe have a managed installation.
 fn entry_name(id: &str) -> Option<&'static str> {
-    match id {
-        "codex" => Some("codex"),
-        "cursor" => Some("cursor-agent"),
-        _ => None,
-    }
+    reviewed_recipes(Some(id)).next().map(|r| r.entry)
 }
 
 /// Fetches `recipe`'s artifact into a new file, verified.
@@ -455,14 +466,19 @@ async fn cancellable<F: std::future::Future>(
         }
     }
 }
-/// HTTPS to a recipe host, without credentials or an explicit port.
+/// HTTPS to a host some reviewed recipe downloads from, without credentials
+/// or an explicit port.
 fn allowed_url(value: &str) -> Option<url::Url> {
     let url = url::Url::parse(value).ok()?;
     (url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none()
-        && url.host_str().is_some_and(|h| HOSTS.contains(&h)))
+        && url.host_str().is_some_and(|h| {
+            reviewed_recipes(None).any(|r| {
+                url::Url::parse(&r.url).is_ok_and(|reviewed| reviewed.host_str() == Some(h))
+            })
+        }))
     .then_some(url)
 }
 enum Hasher {

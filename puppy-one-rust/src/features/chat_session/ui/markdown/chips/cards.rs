@@ -38,7 +38,7 @@ pub(super) fn try_render_standalone_artifact_card(
         | ChatBlockPresentation::TablePreviewCard
         | ChatBlockPresentation::MediaPreviewCard
         | ChatBlockPresentation::WhiteboardPreviewCard => {
-            render_claude_artifact_card(chip, file_path, policy, cx, path)
+            render_artifact_card(chip, file_path, policy, cx, path)
         }
         ChatBlockPresentation::InlineDiagramCard
         | ChatBlockPresentation::CompactChip
@@ -46,7 +46,7 @@ pub(super) fn try_render_standalone_artifact_card(
     }
 }
 
-fn render_claude_artifact_card(
+fn render_artifact_card(
     chip: &ReferenceChip,
     file_path: &str,
     policy: ArtifactPolicy,

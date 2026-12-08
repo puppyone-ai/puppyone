@@ -1,12 +1,18 @@
 //! `local-agent-installation/installation-registry.mjs`: installation
 //! discovery consumes a projection, never setup or runtime work.
-use super::definitions::{claude, codex, cursor, hermes, opencode, pi, workbuddy};
 use super::installation_definition::{InstallationDefinition, define_local_agent_installation};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// A validated registry.
 pub type InstallationRegistry = Arc<Vec<InstallationDefinition>>;
+
+static INSTALLATION_LOADER: OnceLock<fn() -> Vec<InstallationDefinition>> = OnceLock::new();
+
+/// Installs the composition root's loader for built-in installation definitions.
+pub fn install_default_installation_loader(loader: fn() -> Vec<InstallationDefinition>) {
+    let _ = INSTALLATION_LOADER.set(loader);
+}
 
 /// `createLocalAgentInstallationRegistry(definitions)`.
 pub fn create_local_agent_installation_registry(
@@ -26,18 +32,13 @@ pub fn create_local_agent_installation_registry(
     Ok(Arc::new(registry))
 }
 
-/// The catalog's installation projection, in `defaultLocalAgentCatalog` order.
+/// The catalog's installation projection, supplied by the composition root.
 pub fn default_installation_definitions() -> Vec<InstallationDefinition> {
-    vec![
-        codex::codex_installation_definition(),
-        claude::claude_installation_definition(),
-        cursor::cursor_installation_definition(),
-        opencode::opencode_installation_definition(),
-        pi::pi_installation_definition(),
-        workbuddy::work_buddy_china_installation_definition(),
-        workbuddy::work_buddy_international_installation_definition(),
-        hermes::hermes_installation_definition(),
-    ]
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    INSTALLATION_LOADER
+        .get()
+        .map(|loader| loader())
+        .unwrap_or_default()
 }
 
 /// `defaultLocalAgentInstallationRegistry`.

@@ -461,3 +461,46 @@ pub fn compare_versions(left: &str, right: &str) -> i32 {
     }
     0
 }
+
+/// Shared readiness projection for external local runtimes:
+/// `{ provider, runtimeId, source, compatibility, ...readiness, selectable?, message, diagnostic? }`.
+pub(crate) fn runtime_readiness(
+    runtime_id: &str,
+    discovered: &Value,
+    readiness: &Value,
+    selectable: bool,
+) -> Value {
+    let ready = readiness["status"] == "ready";
+    let installed = discovered.get("executablePath").is_some_and(js::truthy);
+    let diagnostic = readiness
+        .get("diagnostic")
+        .filter(|d| js::truthy(d))
+        .map(|d| {
+            crate::agent::domain::agent_events::redact_secret_text(&js::to_js_string(Some(d)))
+        });
+    Obj::new()
+        .set("provider", runtime_id)
+        .set("runtimeId", runtime_id)
+        .set(
+            "source",
+            if installed {
+                "user-installed"
+            } else {
+                "missing"
+            },
+        )
+        .set(
+            "compatibility",
+            if ready { "acp-v1" } else { "unavailable" },
+        )
+        .spread(readiness)
+        .opt("selectable", selectable.then_some(ready))
+        .set(
+            "message",
+            crate::agent::domain::agent_events::redact_secret_text(&js::to_js_string(
+                readiness.get("message"),
+            )),
+        )
+        .opt("diagnostic", diagnostic)
+        .build()
+}

@@ -56,5 +56,8 @@ pub fn provider_spec() -> ProviderSpec {
             prefers_device_code: true,
             cloud_sort_order: 2,
         }),
+        invitable: true,
+        invitable_sort_order: 5,
+        ..Default::default()
     }
 }

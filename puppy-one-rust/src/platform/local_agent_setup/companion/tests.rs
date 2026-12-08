@@ -2,6 +2,7 @@ use super::*;
 use core::prelude::v1::test;
 #[test]
 fn bundles_are_identified_by_metadata_and_gaps_stay_unknown() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let apps = dir.path().join("Applications");
     let bundle = |name: &str, id: &str, executable: bool| {
@@ -45,6 +46,7 @@ fn bundles_are_identified_by_metadata_and_gaps_stay_unknown() {
 }
 #[test]
 fn this_machine_answers_for_every_companion() {
+    super::super::unit_tests::install_fixture_routes();
     let identities = identities();
     let result = inspect(&identities);
     assert_eq!(
@@ -55,6 +57,7 @@ fn this_machine_answers_for_every_companion() {
 #[cfg(target_os = "macos")]
 #[test]
 fn plutil_reads_a_real_property_list() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let plist = dir.path().join("Info.plist");
     std::fs::write(&plist, r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.openai.codex</string><key>CFBundleExecutable</key><string>Codex</string></dict></plist>"#).unwrap();
@@ -94,6 +97,7 @@ fn fixture_metadata(path: &Path) -> Option<(String, String)> {
 }
 #[test]
 fn unrelated_missing_and_invalid_executables_never_prove_companion_presence() {
+    super::super::unit_tests::install_fixture_routes();
     for (identity, executable, exists, expected) in [
         ("com.openai.chat", "ChatGPT", true, Presence::NotFound),
         ("com.openai.codex", "Codex", false, Presence::Unknown),
@@ -119,6 +123,7 @@ fn unrelated_missing_and_invalid_executables_never_prove_companion_presence() {
 }
 #[test]
 fn unreadable_roots_and_metadata_are_unknown_while_missing_roots_are_absence() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     let unreadable = dir.path().join("not-a-directory");
     std::fs::write(&unreadable, "private filesystem failure").unwrap();
@@ -159,6 +164,7 @@ fn unreadable_roots_and_metadata_are_unknown_while_missing_roots_are_absence() {
 }
 #[test]
 fn entry_budget_deadline_and_cancellation_never_turn_partial_metadata_into_absence() {
+    super::super::unit_tests::install_fixture_routes();
     let dir = tempfile::tempdir().unwrap();
     for index in 0..257 {
         std::fs::write(dir.path().join(format!("entry-{index}")), "").unwrap();

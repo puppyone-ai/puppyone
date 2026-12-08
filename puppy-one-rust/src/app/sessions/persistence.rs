@@ -81,7 +81,7 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
             let local_id =
                 crate::features::local_agents::local_agent_id_for_agent_chat_runtime(runtime_id);
             let runtime = Runtime::from_icon_key(&local_id)
-                .unwrap_or(Runtime::PuppyOne)
+                .unwrap_or(Runtime::PUPPYONE)
                 .to_provider_id();
             let folder = text("workspaceRoot")
                 .map(PathBuf::from)
@@ -134,7 +134,7 @@ mod unit_tests {
         let mut c = Session::draft(None);
         c.title = title.into();
         c.saved = Some(RetainedItem::Chat {
-            runtime: Runtime::Codex.to_provider_id(),
+            runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),

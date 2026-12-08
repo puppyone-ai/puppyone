@@ -3,10 +3,10 @@
 use super::pi_history_source::pi_history_source;
 use super::pi_identity::PI_RUNTIME_DESCRIPTOR;
 use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::protocols::acp::acp_runtime_adapter::readiness_environment;
 use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
     PI_CAPABILITIES, PiAdapterOptions, PiRpcRuntimeAdapter,
 };
-use crate::agent::runtimes::hermes::hermes_acp_adapter::readiness_environment;
 
 /// `new PiRpcAdapter(options)`.
 pub fn pi_rpc_adapter(mut options: PiAdapterOptions) -> AgentResult<PiRpcRuntimeAdapter> {
