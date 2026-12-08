@@ -238,8 +238,35 @@ mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
+    /// WorkBuddy as the app registers it: a product reached only through its
+    /// two channels. Core has no provider registry of its own, so its tests
+    /// bring the one entry these rules read.
+    fn registered() {
+        use crate::agent::contract::provider_catalog::{
+            ChatRecipeVariant, ProviderId, ProviderSpec, install_default_provider_loader,
+        };
+        use std::borrow::Cow;
+        fn specs() -> Vec<ProviderSpec> {
+            let channel = |id: &'static str| ChatRecipeVariant {
+                runtime_id: Cow::Borrowed(id),
+                local_agent_id: Cow::Borrowed(id),
+                label: Cow::Borrowed(id),
+            };
+            vec![ProviderSpec {
+                id: ProviderId::new("workbuddy"),
+                chat_variants: Cow::Owned(vec![
+                    channel("workbuddy-china"),
+                    channel("workbuddy-international"),
+                ]),
+                ..ProviderSpec::default()
+            }]
+        }
+        install_default_provider_loader(specs);
+    }
+
     #[test]
     fn parses_versions_and_migrates_only_the_legacy_route() {
+        registered();
         let v2 = r#"{"version":2,"selectedRuntimeId":"codex","routes":{"codex":{"modelId":" gpt-5 ","effort":"high"},"BAD":{"modelId":"x"},"pi":{}}}"#;
         let parsed = AgentRoutingPreferences::parse(Some(v2), None, None);
         assert_eq!(parsed.selected_runtime_id.as_deref(), Some("codex"));
@@ -264,6 +291,7 @@ mod unit_tests {
     /// `restores only a validated last-selected Agent id`.
     #[test]
     fn only_a_valid_runtime_id_is_restored_as_the_selection() {
+        registered();
         let stored = |id: &str| {
             let v2 = serde_json::json!({ "version": 2, "selectedRuntimeId": id, "routes": {} });
             AgentRoutingPreferences::parse(Some(&v2.to_string()), None, None).selected_runtime_id
@@ -279,6 +307,7 @@ mod unit_tests {
     /// runtime`.
     #[test]
     fn a_route_change_stays_with_its_own_runtime() {
+        registered();
         let stored = serde_json::json!({ "version": 2, "selectedRuntimeId": "puppyone-agent", "routes": {
             "puppyone-agent": { "providerId": "openai", "modelId": "openai/gpt-5", "variant": "fast", "mode": "build" },
             "codex": { "modelId": "gpt-5.6", "effort": "high" },
@@ -310,6 +339,7 @@ mod unit_tests {
     /// `clears the channel-ambiguous legacy WorkBuddy route`.
     #[test]
     fn the_ambiguous_legacy_workbuddy_route_is_cleared() {
+        registered();
         let stored = r#"{"version":2,"selectedRuntimeId":"workbuddy","routes":{"workbuddy":{"modelId":"auto"}}}"#;
         let parsed = AgentRoutingPreferences::parse(Some(stored), None, None);
         assert_eq!(parsed.selected_runtime_id, None);
@@ -318,6 +348,7 @@ mod unit_tests {
 
     #[test]
     fn routes_follow_the_selected_runtime_and_empty_routes_are_dropped() {
+        registered();
         let preferences = AgentRoutingPreferences::default().select_runtime(Some("codex"));
         let next = preferences.set_preferred_route(&AgentRoutePatch {
             model_id: Some(Some("gpt-5".into())),
