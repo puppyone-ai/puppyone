@@ -1,8 +1,8 @@
 //! The hosted Agent's port over a scripted Cloud: the shared conformance
-//! suite.
+//! suite, and a refused prompt handed back to the composer.
 use super::{CloudHostedSessionPort, Hub};
-use crate::agent::contract::session_port::AgentSessionPort;
 use crate::agent::contract::session_port::conformance::{Fixture, check_port};
+use crate::agent::contract::session_port::{AgentSessionPort, InputPart, SubmitTurn};
 use crate::cloud::auth::Cancellation;
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
@@ -15,7 +15,8 @@ const PROJECT: &str = "project-c";
 const SESSION: &str = "session-c";
 
 /// A Cloud whose hosted Agent answers each prompt at once, except one
-/// containing `endless`, which runs until it is stopped.
+/// containing `endless`, which runs until it is stopped, and one containing
+/// `refuse`, which it turns down.
 #[derive(Default)]
 struct ScriptedCloud {
     runs: Mutex<HashMap<String, Value>>,
@@ -55,6 +56,13 @@ impl Transport for ScriptedCloud {
                     return Ok(run.clone());
                 }
                 let prompt = body["prompt"].as_str().unwrap_or_default().to_owned();
+                if prompt.contains("refuse") {
+                    return Err(Error {
+                        status: Some(403),
+                        message: "HTTP 403".into(),
+                        ..Self::not_found()
+                    });
+                }
                 let endless = prompt.contains("endless");
                 let id = format!("run-{}", runs.len() + 1);
                 let run = json!({
@@ -114,6 +122,20 @@ impl Transport for ScriptedCloud {
     }
 }
 
+fn hosted_port(dir: &tempfile::TempDir) -> CloudHostedSessionPort {
+    let hub = Hub::new(
+        Client::new(
+            Arc::new(ScriptedCloud::default()),
+            PROJECT.into(),
+            "wb-c".into(),
+        ),
+        format!("puppyone-cloud://api/user-c/{PROJECT}/root/"),
+        dir.path().to_path_buf(),
+        Box::new(|| {}),
+    );
+    CloudHostedSessionPort::new(hub, "conformance-tab", None, false).expect("a hosted chat")
+}
+
 #[test]
 fn the_hosted_port_passes_the_conformance_suite() {
     let dirs: Arc<Mutex<Vec<tempfile::TempDir>>> = Arc::default();
@@ -122,23 +144,45 @@ fn the_hosted_port_passes_the_conformance_suite() {
         name: "cloud hosted",
         make: Box::new(move || {
             let dir = tempfile::tempdir().unwrap();
-            let hub = Hub::new(
-                Client::new(
-                    Arc::new(ScriptedCloud::default()),
-                    PROJECT.into(),
-                    "wb-c".into(),
-                ),
-                format!("puppyone-cloud://api/user-c/{PROJECT}/root/"),
-                dir.path().to_path_buf(),
-                Box::new(|| {}),
-            );
+            let port = hosted_port(&dir);
             kept.lock().unwrap().push(dir);
-            let port = CloudHostedSessionPort::new(hub, "conformance-tab", None, false)
-                .expect("a hosted chat");
             Arc::new(port) as Arc<dyn AgentSessionPort>
         }),
         quick_prompt: "Hello",
         endless_prompt: "endless work",
     });
     drop(dirs);
+}
+
+/// The chat empties its composer as a prompt goes out; when the Cloud turns
+/// the prompt down, the port hands it back as a draft the chat takes once.
+#[test]
+fn a_refused_prompt_comes_back_to_the_composer() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = hosted_port(&dir);
+    assert_eq!(port.status(None).draft_override, None);
+    port.sync_draft("", &[]);
+    port.submit(SubmitTurn {
+        request_id: "req-refused".into(),
+        parts: vec![InputPart::Text {
+            text: "please refuse this".into(),
+        }],
+        ..Default::default()
+    })
+    .expect("the turn goes out");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let handed_back = loop {
+        if let Some(draft) = port.status(None).draft_override {
+            break draft;
+        }
+        assert!(std::time::Instant::now() < deadline, "the prompt came back");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(handed_back.text, "please refuse this");
+    assert_eq!(handed_back.revision, 1);
+    assert_eq!(
+        port.status(None).draft_override.map(|d| d.revision),
+        Some(1),
+        "one hand-back is one revision, however often the status is read"
+    );
 }

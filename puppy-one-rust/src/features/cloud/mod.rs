@@ -22,8 +22,8 @@ mod workspace_presence;
 
 #[allow(unused_imports)]
 pub use crate::features::session_ports::{
-    ByoSessionRecord, ByoSessionSummary, CloudAgentSessionPort, CloudByoSessionPort,
-    CloudHostedSessionPort, Hub, is_byo_retained, is_byo_session_id,
+    ByoSessionRecord, ByoSessionSummary, CloudByoSessionPort, CloudHostedSessionPort, Hub,
+    is_byo_retained, is_byo_session_id,
 };
 #[cfg(test)]
 pub use crate::features::session_ports::{

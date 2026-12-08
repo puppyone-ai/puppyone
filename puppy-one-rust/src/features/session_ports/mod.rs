@@ -32,15 +32,16 @@ pub use cloud_byo::{
     summary_for as byo_session_summary,
 };
 pub(crate) use cloud_hosted::clear_transcript_memory;
+#[cfg(test)]
+pub(crate) use cloud_hosted::{
+    CloudAgentSessionPort, CloudAgentState, error_diagnostic_lines, error_label_key,
+};
 #[allow(unused_imports)]
 pub use cloud_hosted::{
-    CloudAgentSessionPort, CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID,
-    HostedHistory, Hub, INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
-    project_cloud_agent_runs, project_cloud_agent_runs_with_context,
-    storage_dir as hosted_storage_dir,
+    CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, HostedHistory, Hub,
+    INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
+    project_cloud_agent_runs_with_context, storage_dir as hosted_storage_dir,
 };
-#[cfg(test)]
-pub(crate) use cloud_hosted::{CloudAgentState, error_diagnostic_lines, error_label_key};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use local::{

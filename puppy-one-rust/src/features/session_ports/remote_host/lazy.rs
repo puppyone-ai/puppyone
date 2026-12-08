@@ -3,8 +3,8 @@
 use super::port::RemoteAgentSessionPort;
 use crate::agent::contract::session_port::{
     AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSessions,
-    SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
-    SubmitTurn,
+    RunSource, SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus,
+    SessionSummary, SubmitTurn,
 };
 use crate::workspace::hosts::remote::{Hosts, runtime};
 use std::sync::{Arc, Mutex};
@@ -140,22 +140,10 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         self.with_port(|p| p.list_sessions(limit))
     }
 
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        self.with_port(|p| p.get_runs(session_id))
-    }
-
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let run = self.with_port(|p| p.submit(turn))?;
         self.sessions.track(&run);
         Ok(run)
-    }
-
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        self.with_port(|p| p.receipt(request_id))
-    }
-
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        self.with_port(|p| p.poll_events(run_id, after_seq))
     }
 
     fn control(
@@ -178,5 +166,16 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
         self.sessions.read_display(self, session_id, after_revision)
+    }
+}
+
+/// The other computer reports its sessions' turns as runs.
+impl RunSource for LazyRemoteAgentSessionPort {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.with_port(|p| p.get_runs(session_id))
+    }
+
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        self.with_port(|p| p.poll_events(run_id, after_seq))
     }
 }

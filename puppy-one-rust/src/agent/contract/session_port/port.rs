@@ -92,17 +92,10 @@ pub trait AgentSessionPort: Send + Sync {
     /// Lists recent sessions on this machine.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
 
-    /// Loads durable runs for `session_id` in chronological order.
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError>;
-
-    /// Submits a turn idempotently by `turn.request_id`.
+    /// Sends a turn; its run is the receipt (which session it went to, how
+    /// far it got). Idempotent by `turn.request_id`: the same request again
+    /// answers with the same run. The turn itself shows in the display.
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError>;
-
-    /// Looks up a previously submitted turn by `request_id` for crash/disconnect recovery.
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError>;
-
-    /// Reads ordered events for `run_id` strictly after cursor `after_seq`.
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError>;
 
     /// Applies a control action (`Stop`, `ResolveApproval`, `Steer`, etc.) to `run_id`.
     fn control(

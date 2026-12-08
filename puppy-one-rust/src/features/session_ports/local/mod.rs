@@ -10,7 +10,7 @@
 //!   window's executor.
 //! - `domain/`: the engine's pure rules (provider routing, session-open
 //!   errors, workspace paths).
-//! - `port.rs`, `runs.rs`, `snapshot.rs`, `capabilities.rs`: the port.
+//! - `port.rs`, `snapshot.rs`, `capabilities.rs`: the port.
 //!
 //! The engine lives on the window's thread. The port reaches it at once
 //! from there and queues work for it from anywhere else, and keeps a copy of
@@ -26,7 +26,6 @@ pub(crate) mod infrastructure;
 #[path = "tests.rs"]
 mod integration_tests;
 mod port;
-mod runs;
 mod snapshot;
 
 pub use domain::agent_workspace_path::resolve_agent_workspace_provider_path;

@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 use crate::agent::contract::session_port::{
     AgentSessionPort, DisplayRead, DurableRun, DurableRunState, DurableToolCall, InlineAttachment,
-    InputPart, MachineCapabilities, RunArtifact, RunEvent, RunEventKind, RunSessions,
+    InputPart, MachineCapabilities, RunArtifact, RunEvent, RunEventKind, RunSessions, RunSource,
     SessionControlAction, SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
 };
 use std::collections::HashMap;
@@ -314,19 +314,6 @@ impl AgentSessionPort for MemorySessionPort {
         Ok(sessions)
     }
 
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        let store = self.store.lock().unwrap();
-        let ids = store
-            .runs_by_session
-            .get(session_id)
-            .cloned()
-            .unwrap_or_default();
-        Ok(ids
-            .into_iter()
-            .filter_map(|id| store.runs_by_id.get(&id).cloned())
-            .collect())
-    }
-
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let payload = submit_turn_to_payload(&turn, &self.capabilities)?;
         {
@@ -399,50 +386,6 @@ impl AgentSessionPort for MemorySessionPort {
         Ok(run)
     }
 
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        let store = self.store.lock().unwrap();
-        Ok(store
-            .runs_by_request
-            .get(request_id)
-            .and_then(|id| store.runs_by_id.get(id))
-            .cloned())
-    }
-
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        let deadline = Instant::now() + LONG_POLL_TIMEOUT;
-        loop {
-            let observed_epoch = *self.signal.0.lock().unwrap();
-            let should_wait = {
-                let store = self.store.lock().unwrap();
-                let Some(run) = store.runs_by_id.get(run_id) else {
-                    return Err(SessionPortError::not_found("Run not found."));
-                };
-                let events: Vec<RunEvent> = store
-                    .events_by_run
-                    .get(run_id)
-                    .map(|list| list.iter().filter(|e| e.seq > after_seq).cloned().collect())
-                    .unwrap_or_default();
-                if !events.is_empty()
-                    || run.state.is_terminal()
-                    || run.state == DurableRunState::WaitingApproval
-                {
-                    return Ok(events);
-                }
-                true
-            };
-            let _ = should_wait;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(Vec::new());
-            }
-            let (lock, cvar) = &*self.signal;
-            let guard = lock.lock().unwrap();
-            if *guard == observed_epoch {
-                let _ = cvar.wait_timeout(guard, remaining).unwrap();
-            }
-        }
-    }
-
     fn control(
         &self,
         run_id: &str,
@@ -501,6 +444,69 @@ impl AgentSessionPort for MemorySessionPort {
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
         self.sessions.read_display(self, session_id, after_revision)
+    }
+}
+
+/// The memory machine keeps its sessions' turns as runs.
+impl RunSource for MemorySessionPort {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        let store = self.store.lock().unwrap();
+        let ids = store
+            .runs_by_session
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default();
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| store.runs_by_id.get(&id).cloned())
+            .collect())
+    }
+
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        let deadline = Instant::now() + LONG_POLL_TIMEOUT;
+        loop {
+            let observed_epoch = *self.signal.0.lock().unwrap();
+            let should_wait = {
+                let store = self.store.lock().unwrap();
+                let Some(run) = store.runs_by_id.get(run_id) else {
+                    return Err(SessionPortError::not_found("Run not found."));
+                };
+                let events: Vec<RunEvent> = store
+                    .events_by_run
+                    .get(run_id)
+                    .map(|list| list.iter().filter(|e| e.seq > after_seq).cloned().collect())
+                    .unwrap_or_default();
+                if !events.is_empty()
+                    || run.state.is_terminal()
+                    || run.state == DurableRunState::WaitingApproval
+                {
+                    return Ok(events);
+                }
+                true
+            };
+            let _ = should_wait;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(Vec::new());
+            }
+            let (lock, cvar) = &*self.signal;
+            let guard = lock.lock().unwrap();
+            if *guard == observed_epoch {
+                let _ = cvar.wait_timeout(guard, remaining).unwrap();
+            }
+        }
+    }
+}
+
+impl MemorySessionPort {
+    /// The turn sent with `request_id`.
+    pub fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
+        let store = self.store.lock().unwrap();
+        Ok(store
+            .runs_by_request
+            .get(request_id)
+            .and_then(|id| store.runs_by_id.get(id))
+            .cloned())
     }
 }
 

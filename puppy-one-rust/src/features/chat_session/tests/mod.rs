@@ -12,8 +12,8 @@ use crate::agent::contract::session_port::{
     InputPart, MachineCapabilities, MachineKind, ProviderCapability, SessionPortError,
 };
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
-use crate::features::cloud::CloudAgentSessionPort;
 use crate::features::chat_session::WorkspaceMediaSource;
+use crate::features::session_ports::CloudAgentSessionPort;
 use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
@@ -654,8 +654,8 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     cx: &mut TestAppContext,
 ) {
     use crate::agent::contract::session_port::{
-        DisplayRead, DurableRun, RunEvent, RunSessions, SessionControlAction, SessionStatus,
-        SessionSummary, SessionVisibility, SubmitTurn,
+        DisplayRead, DurableRun, RunEvent, RunSessions, RunSource, SessionControlAction,
+        SessionStatus, SessionSummary, SessionVisibility, SubmitTurn,
     };
     use crate::features::agent_bench::{AgentBench, AgentBenchEvent, RetainedItem};
     use gpui::AppContext as _;
@@ -676,9 +676,6 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         }
         fn list_sessions(&self, _: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
             Ok(Vec::new())
-        }
-        fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-            Ok(self.runs.lock().unwrap().clone())
         }
         fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
             *self.submitted_visibility.lock().unwrap() = turn.visibility;
@@ -709,12 +706,6 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
             self.runs.lock().unwrap().push(run.clone());
             self.sessions.track(&run);
             Ok(run)
-        }
-        fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
-            Ok(None)
-        }
-        fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-            Ok(Vec::new())
         }
         fn control(
             &self,
@@ -762,6 +753,15 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
             after_revision: u64,
         ) -> Result<DisplayRead, SessionPortError> {
             self.sessions.read_display(self, session_id, after_revision)
+        }
+    }
+
+    impl RunSource for CollaborativeCloudPort {
+        fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+            Ok(self.runs.lock().unwrap().clone())
+        }
+        fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+            Ok(Vec::new())
         }
     }
 

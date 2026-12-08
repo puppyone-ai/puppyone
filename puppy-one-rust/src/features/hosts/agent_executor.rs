@@ -1446,8 +1446,8 @@ mod integration_tests {
     use crate::agent::contract::display_types::AgentDisplay;
     use crate::agent::contract::dto::ActivityMedia;
     use crate::agent::contract::session_port::{
-        AgentSessionPort, AttachmentKind, InlineAttachment, InputPart, SessionControlAction,
-        SessionPortErrorCode, SubmitTurn,
+        AgentSessionPort, AttachmentKind, InlineAttachment, InputPart, RunSource,
+        SessionControlAction, SessionPortErrorCode, SubmitTurn,
     };
     use crate::workspace::hosts::remote::Hosts;
     use crate::workspace::hosts::testing::{FOLDER, fake_with_agent_executor};

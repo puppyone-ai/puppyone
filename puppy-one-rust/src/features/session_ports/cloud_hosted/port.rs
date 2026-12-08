@@ -3,24 +3,30 @@
 //! - [`CloudHostedSessionPort`]: production Dual-Plane driver backed by
 //!   [`super::Hub`] + durable receipts + SWR `transcript_cache` + SSE streaming
 //!   + team collaboration + structured error diagnostics.
-//! - [`CloudAgentSessionPort`]: lightweight direct [`Client`] adapter for
-//!   stateless Channel 1 unit/parity tests.
-#![allow(dead_code)]
+//! - [`CloudAgentSessionPort`] (tests only): a direct [`Client`] adapter
+//!   that reads the Cloud's runs as they come, for parity tests.
 use super::controller::{CloudAgentController, CloudAgentState, CloudHistory, Hub, LABEL};
 use super::projection::project_cloud_agent_runs_with_context;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, ComputeWakeState, DisplayRead, DurableRun, DurableRunState,
-    DurableToolCall, MachineCapabilities, RunEvent, RunEventKind, RunSessions,
-    SessionBindingMode, SessionControlAction, SessionDiagnostic, SessionPortError,
-    SessionPortErrorCode, SessionStatus, SessionSummary, SessionVisibility, SnapshotDisplayFeed,
-    SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
+    AgentSessionPort, ComputeWakeState, DisplayRead, DraftOverride, DurableRun, DurableRunState,
+    DurableToolCall, MachineCapabilities, SessionBindingMode, SessionControlAction,
+    SessionDiagnostic, SessionPortError, SessionStatus, SessionSummary, SessionVisibility,
+    SnapshotDisplayFeed, SubmitTurn, TeamSessionMeta,
 };
+#[cfg(test)]
+use crate::agent::contract::session_port::{
+    RunEvent, RunEventKind, RunSessions, RunSource, SessionPortErrorCode,
+};
+#[cfg(test)]
 use crate::cloud::auth::Cancellation;
 use crate::wake::Wake;
+#[cfg(test)]
 use crate::workspace::cloud::agent::{
-    Client, CloudAttachment, Error as CloudError, Event as CloudEvent, Run as CloudRun,
-    Session as CloudSession, Submission, Tool as CloudTool,
+    Client, Error as CloudError, Event as CloudEvent, Submission,
+};
+use crate::workspace::cloud::agent::{
+    CloudAttachment, Run as CloudRun, Session as CloudSession, Tool as CloudTool,
 };
 use std::collections::HashMap;
 use std::sync::{
@@ -100,10 +106,9 @@ fn hosted_title_hint(chat: &CloudAgentState, history: &CloudHistory) -> String {
 
 struct HostedBridge {
     controller: CloudAgentController,
-    /// Turns sent through the port, by request id, until the Cloud names
-    /// their runs.
+    /// Receipts of turns sent through the port, by request id, so a request
+    /// sent again is the same turn.
     sent: Mutex<HashMap<String, DurableRun>>,
-    feed: SnapshotRunFeed,
     /// The chat's display, built from the Cloud's runs when read.
     display: SnapshotDisplayFeed,
     listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>>,
@@ -181,7 +186,6 @@ impl CloudHostedSessionPort {
             bridge: Arc::new(HostedBridge {
                 controller,
                 sent: Mutex::default(),
-                feed: SnapshotRunFeed::default(),
                 display: SnapshotDisplayFeed::default(),
                 listeners,
                 next_listener: AtomicU64::new(1),
@@ -202,10 +206,6 @@ impl CloudHostedSessionPort {
         } else if !prompt.trim().is_empty() {
             self.bridge.controller.submit(prompt);
         }
-    }
-
-    pub fn hub(&self) -> &Arc<Hub> {
-        self.bridge.controller.hub()
     }
 
     #[cfg(test)]
@@ -255,19 +255,9 @@ impl AgentSessionPort for CloudHostedSessionPort {
         Ok(sessions)
     }
 
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        let snap = self.bridge.controller.snapshot();
-        Ok(snap
-            .runs
-            .into_iter()
-            .map(map_run)
-            .filter(|r| session_id.is_empty() || r.session_id == session_id)
-            .collect())
-    }
-
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        if let Some(run) = self.receipt(&turn.request_id)? {
-            return Ok(run);
+        if let Some(run) = self.bridge.sent.lock().unwrap().get(&turn.request_id) {
+            return Ok(run.clone());
         }
         let caps = self.capabilities();
         turn.validate_for(&caps)?;
@@ -305,43 +295,6 @@ impl AgentSessionPort for CloudHostedSessionPort {
             .controller
             .submit_request(turn.request_id, prompt, attachments);
         Ok(run)
-    }
-
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        let chat = self.bridge.controller.snapshot();
-        if let Some(run) = chat.runs.into_iter().find(|r| r.request_id == request_id) {
-            return Ok(Some(map_run(run)));
-        }
-        Ok(self.bridge.sent.lock().unwrap().get(request_id).cloned())
-    }
-
-    /// The run read back from the Cloud, one event per change.
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        let chat = self.bridge.controller.snapshot();
-        let current = match chat
-            .runs
-            .into_iter()
-            .find(|r| r.id == run_id || r.request_id == run_id)
-        {
-            Some(run) => map_run(run),
-            None => {
-                let Some(mut sent) = self.bridge.sent.lock().unwrap().get(run_id).cloned() else {
-                    return Err(SessionPortError::not_found("No such run in this chat."));
-                };
-                let pending = chat
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.request_id == run_id);
-                // The Cloud refused it (or the chat was busy): it ends
-                // without running.
-                if !chat.submitting && !pending {
-                    sent.state = DurableRunState::Failed;
-                    sent.error_code = Some("cloud_refused".into());
-                }
-                sent
-            }
-        };
-        Ok(self.bridge.feed.read(run_id, &current, after_seq))
     }
 
     fn control(
@@ -472,7 +425,11 @@ impl AgentSessionPort for CloudHostedSessionPort {
                 .as_ref()
                 .filter(|_| chat.submitting)
                 .map(|p| p.prompt.clone()),
-            draft_override: None,
+            draft_override: (chat.draft_revision > 0).then(|| DraftOverride {
+                revision: chat.draft_revision,
+                text: chat.draft.clone(),
+                mentions: Vec::new(),
+            }),
             team,
             diagnostic,
             exceptional_state,
@@ -522,8 +479,9 @@ impl AgentSessionPort for CloudHostedSessionPort {
     }
 }
 
-/// Cloud implementation of Channel 1 (`AgentSessionPort`) backed by PuppyOne
-/// Cloud's durable HTTP/SSE Agent API.
+/// Tests: the Cloud's durable HTTP/SSE Agent API behind the contract, its
+/// runs read as they come ([`RunSessions`]).
+#[cfg(test)]
 #[derive(Clone)]
 pub struct CloudAgentSessionPort {
     client: Client,
@@ -531,6 +489,7 @@ pub struct CloudAgentSessionPort {
     sessions: Arc<RunSessions>,
 }
 
+#[cfg(test)]
 impl CloudAgentSessionPort {
     pub fn new(client: Client, agent_id: Option<String>) -> Self {
         Self {
@@ -539,13 +498,29 @@ impl CloudAgentSessionPort {
             sessions: Arc::new(RunSessions::new(None)),
         }
     }
+}
 
-    #[allow(dead_code)]
-    pub fn client(&self) -> &Client {
-        &self.client
+#[cfg(test)]
+impl RunSource for CloudAgentSessionPort {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        let runs = self.client.runs(session_id).map_err(map_cloud_error)?;
+        Ok(runs.into_iter().map(map_run).collect())
+    }
+
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        let cancel = Cancellation::default();
+        let raw = self
+            .client
+            .events(run_id, after_seq, &cancel)
+            .map_err(map_cloud_error)?;
+        Ok(raw
+            .into_iter()
+            .filter_map(|event| map_event(run_id, event))
+            .collect())
     }
 }
 
+#[cfg(test)]
 impl AgentSessionPort for CloudAgentSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
         MachineCapabilities::cloud_hosted()
@@ -575,11 +550,6 @@ impl AgentSessionPort for CloudAgentSessionPort {
             sessions.truncate(limit);
         }
         Ok(sessions.into_iter().map(map_session).collect())
-    }
-
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        let runs = self.client.runs(session_id).map_err(map_cloud_error)?;
-        Ok(runs.into_iter().map(map_run).collect())
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
@@ -613,26 +583,6 @@ impl AgentSessionPort for CloudAgentSessionPort {
         let run = map_run(self.client.submit(&submission).map_err(map_cloud_error)?);
         self.sessions.track(&run);
         Ok(run)
-    }
-
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        match self.client.receipt(request_id) {
-            Ok(run) => Ok(Some(map_run(run))),
-            Err(err) if err.status == Some(404) => Ok(None),
-            Err(err) => Err(map_cloud_error(err)),
-        }
-    }
-
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        let cancel = Cancellation::default();
-        let raw = self
-            .client
-            .events(run_id, after_seq, &cancel)
-            .map_err(map_cloud_error)?;
-        Ok(raw
-            .into_iter()
-            .filter_map(|event| map_event(run_id, event))
-            .collect())
     }
 
     fn control(
@@ -806,6 +756,7 @@ fn map_tool(tool: CloudTool) -> DurableToolCall {
     }
 }
 
+#[cfg(test)]
 fn map_event(run_id: &str, event: CloudEvent) -> Option<RunEvent> {
     let kind = match event.event.as_str() {
         "text" => {
@@ -852,6 +803,7 @@ fn map_event(run_id: &str, event: CloudEvent) -> Option<RunEvent> {
     })
 }
 
+#[cfg(test)]
 fn map_cloud_error(err: CloudError) -> SessionPortError {
     if err.unknown {
         return SessionPortError::outcome_unknown(err.message);

@@ -2,13 +2,12 @@
 //! pass, whichever machine it reaches. A port joins by handing [`check_port`]
 //! a fixture that builds fresh ports and says how its Agent runs turns.
 //!
-//! A turn's runs are followed by their cursor-ordered events
-//! ([`AgentSessionPort::poll_events`]); the conversation the chat shows is
-//! followed by the session's display feed ([`AgentSessionPort::read_display`]),
-//! and every port serves it the same way.
+//! A turn is sent and controlled by its run (the receipt `submit` answers
+//! with); the conversation is followed only through the session's display
+//! feed ([`AgentSessionPort::read_display`]), the way the chat follows it.
 use super::{
-    AgentSessionPort, DisplayRead, DurableRun, DurableRunState, FollowedDisplay, InputPart,
-    MachineCapabilities, RunEvent, SessionControlAction, SubmitTurn, apply_run_event,
+    AgentSessionPort, DisplayRead, DurableRun, FollowedDisplay, InputPart, MachineCapabilities,
+    SessionControlAction, SubmitTurn,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,11 +31,9 @@ pub struct Fixture {
 pub fn check_port(fixture: &Fixture) {
     capabilities_are_stable(fixture);
     submit_is_idempotent_by_request_id(fixture);
-    receipt_finds_a_submitted_turn(fixture);
-    a_quick_turn_finishes_and_its_events_come_in_order(fixture);
+    the_display_follows_a_turn_to_its_end(fixture);
     a_finished_turn_is_listed_with_its_session(fixture);
     stop_settles_a_running_turn(fixture);
-    the_display_follows_a_turn_to_its_end(fixture);
 }
 
 fn turn(request_id: &str, prompt: &str) -> SubmitTurn {
@@ -49,38 +46,45 @@ fn turn(request_id: &str, prompt: &str) -> SubmitTurn {
     }
 }
 
-/// Reads events until the run is terminal (or [`SETTLE`] passes), applying
-/// them to `run` the way the session client does.
-fn follow_events(port: &dyn AgentSessionPort, run: &mut DurableRun) -> Vec<RunEvent> {
-    follow_until(port, run, |run| run.state.is_terminal())
+/// The session `run` went to: the one its receipt names, or the one the
+/// port answers for when it serves a single chat.
+fn session_of(port: &dyn AgentSessionPort, run: &DurableRun) -> Option<String> {
+    Some(run.session_id.clone())
+        .filter(|id| !id.is_empty())
+        .or_else(|| port.status(None).session_id)
 }
 
-/// Reads events until `done` holds for the run (or [`SETTLE`] passes).
-fn follow_until(
+/// Reads the display of `session_id` into `followed` until `done` holds
+/// (or [`SETTLE`] passes).
+fn follow_display(
     port: &dyn AgentSessionPort,
-    run: &mut DurableRun,
-    done: impl Fn(&DurableRun) -> bool,
-) -> Vec<RunEvent> {
+    session_id: Option<&str>,
+    followed: &mut FollowedDisplay,
+    done: impl Fn(&FollowedDisplay) -> bool,
+) {
     let deadline = Instant::now() + SETTLE;
-    let mut seen: Vec<RunEvent> = Vec::new();
-    // A run the port already finished at submit still has its events to
-    // read, so the cursor starts at the beginning and reads at least once.
-    let mut cursor = 0;
     loop {
-        let events = port.poll_events(&run.id, cursor).expect("poll_events");
-        if events.is_empty() {
-            if done(run) || Instant::now() >= deadline {
-                break;
-            }
+        let read = port
+            .read_display(session_id, followed.revision)
+            .expect("read_display");
+        let changed = followed.apply(read);
+        if done(followed) || Instant::now() >= deadline {
+            break;
+        }
+        if !changed {
             std::thread::sleep(Duration::from_millis(5));
         }
-        for event in events {
-            cursor = cursor.max(event.seq);
-            apply_run_event(run, &event);
-            seen.push(event);
-        }
     }
-    seen
+}
+
+/// The display shows a finished turn with an answer.
+fn answered(followed: &FollowedDisplay) -> bool {
+    let display = &followed.display;
+    display.running_turn().is_none()
+        && display
+            .messages
+            .iter()
+            .any(|m| m.role == "assistant" && !m.text.is_empty())
 }
 
 fn capabilities_are_stable(f: &Fixture) {
@@ -109,126 +113,6 @@ fn submit_is_idempotent_by_request_id(f: &Fixture) {
     );
 }
 
-fn receipt_finds_a_submitted_turn(f: &Fixture) {
-    let port = (f.make)();
-    assert!(
-        port.receipt("req-unknown").expect("receipt").is_none(),
-        "{}: an unknown request has no receipt",
-        f.name
-    );
-    let run = port
-        .submit(turn("req-receipt", f.quick_prompt))
-        .expect("submit");
-    let found = port
-        .receipt("req-receipt")
-        .expect("receipt")
-        .expect("a submitted request has a receipt");
-    assert_eq!(
-        found.id, run.id,
-        "{}: the receipt names the same run",
-        f.name
-    );
-}
-
-fn a_quick_turn_finishes_and_its_events_come_in_order(f: &Fixture) {
-    let port = (f.make)();
-    let mut run = port
-        .submit(turn("req-order", f.quick_prompt))
-        .expect("submit");
-    let events = follow_events(port.as_ref(), &mut run);
-    assert_eq!(
-        run.state,
-        DurableRunState::Succeeded,
-        "{}: a quick turn finishes on its own",
-        f.name
-    );
-    for pair in events.windows(2) {
-        assert!(
-            pair[0].seq < pair[1].seq,
-            "{}: events come strictly in order",
-            f.name
-        );
-    }
-    let last = events.last().map_or(0, |e| e.seq);
-    assert!(
-        port.poll_events(&run.id, last).expect("poll").is_empty(),
-        "{}: nothing comes after the last event",
-        f.name
-    );
-}
-
-fn a_finished_turn_is_listed_with_its_session(f: &Fixture) {
-    let port = (f.make)();
-    let mut run = port
-        .submit(turn("req-list", f.quick_prompt))
-        .expect("submit");
-    follow_events(port.as_ref(), &mut run);
-    let sessions = port.list_sessions(20).expect("list_sessions");
-    let session = sessions
-        .iter()
-        .find(|s| s.id == run.session_id)
-        .unwrap_or_else(|| panic!("{}: the turn's session is listed", f.name));
-    let runs = port.get_runs(&session.id).expect("get_runs");
-    assert!(
-        runs.iter().any(|r| r.id == run.id),
-        "{}: the session's runs include the turn",
-        f.name
-    );
-}
-
-fn stop_settles_a_running_turn(f: &Fixture) {
-    let port = (f.make)();
-    let mut run = port
-        .submit(turn("req-stop", f.endless_prompt))
-        .expect("submit");
-    assert!(
-        !run.state.is_terminal(),
-        "{}: an endless turn is not over when it is sent",
-        f.name
-    );
-    follow_until(port.as_ref(), &mut run, |run| {
-        run.state == DurableRunState::Running
-    });
-    assert_eq!(
-        run.state,
-        DurableRunState::Running,
-        "{}: an endless turn runs",
-        f.name
-    );
-    port.control(&run.id, SessionControlAction::Stop)
-        .expect("stop");
-    follow_events(port.as_ref(), &mut run);
-    assert!(
-        run.state.is_terminal() && run.state != DurableRunState::Succeeded,
-        "{}: a stopped turn ends without succeeding, got {:?}",
-        f.name,
-        run.state
-    );
-}
-
-/// Reads the display of `session_id` into `followed` until `done` holds
-/// (or [`SETTLE`] passes).
-fn follow_display(
-    port: &dyn AgentSessionPort,
-    session_id: Option<&str>,
-    followed: &mut FollowedDisplay,
-    done: impl Fn(&FollowedDisplay) -> bool,
-) {
-    let deadline = Instant::now() + SETTLE;
-    loop {
-        let read = port
-            .read_display(session_id, followed.revision)
-            .expect("read_display");
-        let changed = followed.apply(read);
-        if done(followed) || Instant::now() >= deadline {
-            break;
-        }
-        if !changed {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
-
 fn the_display_follows_a_turn_to_its_end(f: &Fixture) {
     let port = (f.make)();
     let run = port
@@ -236,14 +120,7 @@ fn the_display_follows_a_turn_to_its_end(f: &Fixture) {
         .expect("submit");
     let session_id = Some(run.session_id.as_str()).filter(|id| !id.is_empty());
     let mut followed = FollowedDisplay::default();
-    follow_display(port.as_ref(), session_id, &mut followed, |followed| {
-        let display = &followed.display;
-        display.running_turn().is_none()
-            && display
-                .messages
-                .iter()
-                .any(|m| m.role == "assistant" && !m.text.is_empty())
-    });
+    follow_display(port.as_ref(), session_id, &mut followed, answered);
     let display = &followed.display;
     assert!(
         display
@@ -254,9 +131,18 @@ fn the_display_follows_a_turn_to_its_end(f: &Fixture) {
         f.name
     );
     assert!(
-        display.running_turn().is_none(),
-        "{}: the display shows the turn finished",
+        answered(&followed),
+        "{}: the display shows the turn answered and finished",
         f.name
+    );
+    assert!(
+        display
+            .turns
+            .last()
+            .is_some_and(|t| t.status == "completed"),
+        "{}: a quick turn completes on its own, got {:?}",
+        f.name,
+        display.turns.last().map(|t| t.status.clone())
     );
     assert!(
         matches!(
@@ -273,5 +159,58 @@ fn the_display_follows_a_turn_to_its_end(f: &Fixture) {
         fresh.display, followed.display,
         "{}: a reader starting late reads the same display",
         f.name
+    );
+}
+
+fn a_finished_turn_is_listed_with_its_session(f: &Fixture) {
+    let port = (f.make)();
+    let run = port
+        .submit(turn("req-list", f.quick_prompt))
+        .expect("submit");
+    let mut followed = FollowedDisplay::default();
+    let session_id = Some(run.session_id.as_str()).filter(|id| !id.is_empty());
+    follow_display(port.as_ref(), session_id, &mut followed, answered);
+    let session = session_of(port.as_ref(), &run)
+        .unwrap_or_else(|| panic!("{}: the turn went to a session", f.name));
+    let sessions = port.list_sessions(20).expect("list_sessions");
+    assert!(
+        sessions.iter().any(|s| s.id == session),
+        "{}: the turn's session is listed",
+        f.name
+    );
+}
+
+fn stop_settles_a_running_turn(f: &Fixture) {
+    let port = (f.make)();
+    let run = port
+        .submit(turn("req-stop", f.endless_prompt))
+        .expect("submit");
+    assert!(
+        !run.state.is_terminal(),
+        "{}: an endless turn is not over when it is sent",
+        f.name
+    );
+    let session_id = Some(run.session_id.as_str()).filter(|id| !id.is_empty());
+    let mut followed = FollowedDisplay::default();
+    follow_display(port.as_ref(), session_id, &mut followed, |followed| {
+        followed.display.running_turn().is_some()
+    });
+    assert!(
+        followed.display.running_turn().is_some(),
+        "{}: an endless turn runs",
+        f.name
+    );
+    port.control(&run.id, SessionControlAction::Stop)
+        .expect("stop");
+    follow_display(port.as_ref(), session_id, &mut followed, |followed| {
+        followed.display.running_turn().is_none()
+    });
+    let last = followed.display.turns.last();
+    assert!(
+        followed.display.running_turn().is_none()
+            && last.is_some_and(|t| t.status != "completed" && t.status != "running"),
+        "{}: a stopped turn ends without completing, got {:?}",
+        f.name,
+        last.map(|t| t.status.clone())
     );
 }

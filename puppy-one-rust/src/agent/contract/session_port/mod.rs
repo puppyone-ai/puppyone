@@ -12,7 +12,6 @@ mod capabilities;
 pub mod conformance;
 mod controls;
 mod display_feed;
-mod feed;
 mod interaction;
 mod port;
 mod session_state;
@@ -43,9 +42,8 @@ pub use controls::{
     SessionControlSpec, SessionRouteSelection, SlashCommandSpec,
 };
 pub use display_feed::{
-    DisplayRead, FollowedDisplay, KEPT_DISPLAY_PATCHES, RunSessions, SnapshotDisplayFeed,
+    DisplayRead, FollowedDisplay, KEPT_DISPLAY_PATCHES, RunSessions, RunSource, SnapshotDisplayFeed,
 };
-pub use feed::SnapshotRunFeed;
 pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
 pub use port::{
     AgentSessionPort, CommandReply, DraftOverride, SessionStatus, apply_run_event,

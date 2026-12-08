@@ -5,9 +5,9 @@
 use super::store::{self as byo_store, ByoSessionRecord};
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DisplayRead, DurableRun, DurableRunState,
-    MachineCapabilities, ProviderCapability, RunEvent, SessionBindingMode, SessionControlAction,
+    MachineCapabilities, ProviderCapability, SessionBindingMode, SessionControlAction,
     SessionDiagnostic, SessionPortError, SessionStatus, SessionSummary, SnapshotDisplayFeed,
-    SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
+    SubmitTurn, TeamSessionMeta,
 };
 use crate::agent::host::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::{Broker, model::Binding};
@@ -51,7 +51,6 @@ struct ByoState {
     stopping: bool,
     error: Option<String>,
     next_seq: u64,
-    draft: String,
 }
 
 /// Tests: starts a turn from a script instead of the user's cloud computer.
@@ -60,8 +59,6 @@ pub(crate) type ScriptedTurns = Arc<dyn Fn(PersonalAgentRunRequest) -> PersonalB
 
 struct ByoCore {
     hub: Arc<Hub>,
-    /// Feeds the runs' events, read back as snapshots.
-    feed: SnapshotRunFeed,
     /// The chat's display, built from its runs when read.
     display: SnapshotDisplayFeed,
     #[cfg(test)]
@@ -204,7 +201,6 @@ impl CloudByoSessionPort {
         Ok(Self {
             core: Arc::new(ByoCore {
                 hub,
-                feed: SnapshotRunFeed::default(),
                 display: SnapshotDisplayFeed::default(),
                 #[cfg(test)]
                 scripted: Mutex::default(),
@@ -224,7 +220,6 @@ impl CloudByoSessionPort {
                     stopping: false,
                     error: None,
                     next_seq: 1,
-                    draft: String::new(),
                 }),
                 exec_ctx: Mutex::new(exec_ctx),
                 listeners: Mutex::default(),
@@ -259,7 +254,6 @@ impl CloudByoSessionPort {
         let port = Self {
             core: Arc::new(ByoCore {
                 hub,
-                feed: SnapshotRunFeed::default(),
                 display: SnapshotDisplayFeed::default(),
                 #[cfg(test)]
                 scripted: Mutex::default(),
@@ -279,7 +273,6 @@ impl CloudByoSessionPort {
                     stopping: false,
                     error: None,
                     next_seq: record.next_seq,
-                    draft: String::new(),
                 }),
                 exec_ctx: Mutex::new(exec_ctx),
                 listeners: Mutex::default(),
@@ -363,6 +356,19 @@ impl CloudByoSessionPort {
     }
 }
 
+impl CloudByoSessionPort {
+    /// The turn sent with `request_id`, so a request sent again is the same
+    /// turn.
+    fn receipt(&self, request_id: &str) -> Option<DurableRun> {
+        let s = self.core.state.lock().unwrap();
+        s.runs
+            .iter()
+            .find(|r| r.request_id == request_id)
+            .cloned()
+            .map(crate::features::session_ports::cloud_hosted::map_run)
+    }
+}
+
 impl AgentSessionPort for CloudByoSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
         let cli = self.cli();
@@ -393,22 +399,12 @@ impl AgentSessionPort for CloudByoSessionPort {
         Ok(out)
     }
 
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        let s = self.core.state.lock().unwrap();
-        Ok(s.runs
-            .iter()
-            .filter(|r| session_id.is_empty() || r.session_id == session_id)
-            .cloned()
-            .map(crate::features::session_ports::cloud_hosted::map_run)
-            .collect())
-    }
-
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let prompt = turn.prompt_text().trim().to_owned();
         if prompt.is_empty() {
             return Err(SessionPortError::invalid_input("Prompt cannot be empty."));
         }
-        if let Some(run) = self.receipt(&turn.request_id)? {
+        if let Some(run) = self.receipt(&turn.request_id) {
             return Ok(run);
         }
         let exec_ctx = self.core.exec_ctx.lock().unwrap().clone();
@@ -481,7 +477,6 @@ impl AgentSessionPort for CloudByoSessionPort {
             s.active_run_id = Some(run_id.clone());
             s.stopping = false;
             s.error = None;
-            s.draft.clear();
             let psid = s.provider_sessions.get(&cli).cloned();
             (
                 cli,
@@ -597,30 +592,6 @@ impl AgentSessionPort for CloudByoSessionPort {
         Ok(crate::features::session_ports::cloud_hosted::map_run(
             pending_run,
         ))
-    }
-
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        let s = self.core.state.lock().unwrap();
-        Ok(s.runs
-            .iter()
-            .find(|r| r.request_id == request_id)
-            .cloned()
-            .map(crate::features::session_ports::cloud_hosted::map_run))
-    }
-
-    /// The run read back from the personal transcript, one event per change.
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        let current = {
-            let s = self.core.state.lock().unwrap();
-            s.runs
-                .iter()
-                .find(|r| r.id == run_id || r.request_id == run_id)
-                .cloned()
-                .map(crate::features::session_ports::cloud_hosted::map_run)
-        };
-        let current =
-            current.ok_or_else(|| SessionPortError::not_found("No such run in this chat."))?;
-        Ok(self.core.feed.read(run_id, &current, after_seq))
     }
 
     fn control(
@@ -771,10 +742,6 @@ impl AgentSessionPort for CloudByoSessionPort {
 
     fn project_id(&self) -> Option<String> {
         Some(self.core.hub.project().to_owned())
-    }
-
-    fn sync_draft(&self, draft: &str, _mentions: &[crate::agent::contract::dto::PromptMention]) {
-        self.core.state.lock().unwrap().draft = draft.to_owned();
     }
 
     fn close_session(&self) {

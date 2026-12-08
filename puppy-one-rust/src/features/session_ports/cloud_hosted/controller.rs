@@ -47,9 +47,6 @@ pub fn storage_dir() -> PathBuf {
 /// Background sync interval while a shared team channel is idle (waiting for
 /// teammates to post new runs).
 const IDLE_SHARED_POLL_MS: u64 = 2_000;
-/// Maximum time `take_over` waits for an active run to transition out of an
-/// active state after requesting Stop.
-const TAKEOVER_WAIT_MS: u64 = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
@@ -91,7 +88,8 @@ pub struct Hub {
     on_publication: Box<dyn Fn() + Send + Sync>,
 }
 impl Hub {
-    /// `storage` namespaces persistence (API, account, Project, root).
+    /// Tests and dev captures: a hub with no signed-in user.
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn new(
         client: Client,
         storage: String,
@@ -100,8 +98,9 @@ impl Hub {
     ) -> Arc<Self> {
         Self::new_with_user(client, storage, dir, None, on_publication)
     }
-    /// Like [`Hub::new`], also recording the signed-in user's ID so shared
-    /// team channels can distinguish self vs teammate messages.
+    /// `storage` namespaces persistence (API, account, Project, root);
+    /// `current_user` tells the signed-in person's messages from teammates'
+    /// in a shared team channel.
     pub fn new_with_user(
         client: Client,
         storage: String,
@@ -626,8 +625,12 @@ struct CoreState {
     waking_compute: bool,
     /// `send` handed a prompt over; `submit` has not taken it yet.
     sending: bool,
-    /// The composer's text (`state.draft`).
+    /// The composer's text, as the chat reports it.
     draft: String,
+    /// Grows each time the controller writes the draft itself (hands an
+    /// unsent prompt back, clears a confirmed one), so the chat takes each
+    /// write once.
+    draft_revision: u64,
     resolving: Option<String>,
     visibility_updating: bool,
     taken_over_notice: Option<String>,
@@ -646,6 +649,18 @@ struct CoreState {
     changed: u64,
 }
 impl CoreState {
+    /// Writes the composer's text for the chat to take up.
+    fn write_draft(&mut self, text: String) {
+        self.draft = text;
+        self.draft_revision += 1;
+    }
+    /// Hands `prompt` back to the composer when it went unsent, unless the
+    /// person has typed something since.
+    fn hand_back(&mut self, prompt: &str) {
+        if !prompt.trim().is_empty() && self.draft.trim().is_empty() {
+            self.write_draft(prompt.to_owned());
+        }
+    }
     fn clear_error(&mut self) {
         self.error = None;
         self.error_status = None;
@@ -893,7 +908,7 @@ impl Core {
                 .as_ref()
                 .is_some_and(|p| p.prompt == s.draft)
             {
-                s.draft.clear();
+                s.write_draft(String::new());
             }
             s.saved.session_id = Some(run.session_id.clone());
             s.saved.agent_id = Some(run.agent_id.clone());
@@ -998,6 +1013,7 @@ impl Core {
                 break;
             }
         }
+        let typed = prompt.clone();
         let effective_prompt = if prompt.trim().is_empty() && !attachments.is_empty() {
             "Inspect the attached image(s).".to_owned()
         } else {
@@ -1008,6 +1024,7 @@ impl Core {
             s.sending = false;
             s.changed += 1;
             if Self::busy(&s) || (effective_prompt.trim().is_empty() && attachments.is_empty()) {
+                s.hand_back(&typed);
                 drop(s);
                 self.wake.notify();
                 return;
@@ -1019,6 +1036,7 @@ impl Core {
             {
                 s.clear_error();
                 s.error = Some("Confirm the previous message before sending another.".into());
+                s.hand_back(&typed);
                 s.changed += 1;
                 drop(s);
                 self.wake.notify();
@@ -1080,6 +1098,7 @@ impl Core {
                         if error.refused() {
                             s.saved.pending = None;
                         }
+                        s.hand_back(&typed);
                         s.set_error(&error);
                     }
                 });
@@ -1125,101 +1144,6 @@ impl Core {
             }
         };
         self.command("stop".into(), |client| client.stop(&run));
-    }
-    /// Stops the active run (including a teammate's run in a shared team
-    /// channel), waits for it to settle, and optionally submits `prompt` right
-    /// afterward so takeover feels single-step and never drops user text.
-    fn take_over(self: &Arc<Self>, prompt: Option<String>) {
-        let prompt = prompt.filter(|p| !p.trim().is_empty());
-        let (active_run, revision) = {
-            let s = self.state.lock().unwrap();
-            match s.runs.last() {
-                Some(run) if run.active() => {
-                    (Some((run.id.clone(), run.stop_requested)), s.revision)
-                }
-                _ => (None, s.revision),
-            }
-        };
-        let Some((run_id, already_stopping)) = active_run else {
-            if let Some(text) = prompt {
-                self.submit(text, Vec::new(), None);
-            }
-            return;
-        };
-        let Some(text) = prompt else {
-            self.stop();
-            return;
-        };
-        self.patch(|s| {
-            if s.revision == revision {
-                s.resolving = Some("takeover".into());
-                s.clear_error();
-            }
-        });
-        if !already_stopping {
-            match self.hub.client.stop(&run_id) {
-                Ok(run) => {
-                    self.patch(|s| {
-                        if s.revision == revision {
-                            Self::accept(s, run);
-                        }
-                    });
-                }
-                Err(error) => {
-                    self.patch(|s| {
-                        if s.revision == revision {
-                            s.sending = false;
-                            s.resolving = None;
-                            s.set_error(&error);
-                        }
-                    });
-                    return;
-                }
-            }
-        }
-        let deadline = std::time::Instant::now() + Duration::from_millis(TAKEOVER_WAIT_MS);
-        let mut settled = false;
-        while self.alive() && self.revision() == revision && std::time::Instant::now() < deadline {
-            match self.hub.client.snapshot(&run_id) {
-                Ok(next) => {
-                    let done = !next.active();
-                    self.patch(|s| {
-                        if s.revision == revision {
-                            Self::accept(s, next);
-                        }
-                    });
-                    if done {
-                        settled = true;
-                        break;
-                    }
-                }
-                Err(error) if error.terminal() => {
-                    self.patch(|s| {
-                        if s.revision == revision {
-                            s.sending = false;
-                            s.resolving = None;
-                            s.set_error(&error);
-                        }
-                    });
-                    return;
-                }
-                Err(_) => {}
-            }
-            if !self.pause(150) {
-                break;
-            }
-        }
-        self.patch(|s| {
-            if s.revision == revision {
-                s.resolving = None;
-                if !settled {
-                    s.sending = false;
-                }
-            }
-        });
-        if settled && self.alive() && self.revision() == revision {
-            self.submit(text, Vec::new(), None);
-        }
     }
     /// Changes a live session's visibility (`"project"` or `"private"`) on the
     /// server. Pre-send drafts are mutated locally by `set_shared`.
@@ -1599,17 +1523,6 @@ impl Core {
     }
 }
 
-/// Coarse lifecycle badge for a Cloud task's top bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CloudTaskStatus {
-    #[default]
-    Draft,
-    Running,
-    WaitingApproval,
-    Done,
-    Failed,
-}
-
 /// `CloudAgentState`: what a hosted chat shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CloudAgentState {
@@ -1625,6 +1538,8 @@ pub struct CloudAgentState {
     pub taken_over_notice: Option<String>,
     pub pending: Option<Submission>,
     pub draft: String,
+    /// See [`CoreState::draft_revision`].
+    pub draft_revision: u64,
     pub runs: Vec<Run>,
     pub loading: bool,
     pub submitting: bool,
@@ -1714,45 +1629,6 @@ impl CloudAgentState {
                     .map(|uid| uid.chars().take(8).collect())
             })
     }
-    /// Task status shown next to the title in the task header bar.
-    pub fn task_status(&self) -> CloudTaskStatus {
-        if self.runs.is_empty() && !self.submitting {
-            return CloudTaskStatus::Draft;
-        }
-        if let Some(last) = self.runs.last() {
-            match last.state.as_str() {
-                "waiting_approval" => CloudTaskStatus::WaitingApproval,
-                "queued" | "running" | "publishing" => CloudTaskStatus::Running,
-                "failed" | "conflict" | "outcome_unknown" => CloudTaskStatus::Failed,
-                _ => CloudTaskStatus::Done,
-            }
-        } else {
-            CloudTaskStatus::Running
-        }
-    }
-    /// Whether the currently active run was started by a teammate rather than
-    /// the signed-in user.
-    pub fn active_run_is_teammate(&self) -> bool {
-        let Some(run) = self.runs.last().filter(|r| r.active()) else {
-            return false;
-        };
-        let Some(me) = self.current_user.as_deref().filter(|s| !s.is_empty()) else {
-            return false;
-        };
-        run.user_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .is_some_and(|uid| uid != me)
-    }
-    /// Display name of the person who owns the currently active run, if any.
-    pub fn active_sender_name(&self) -> Option<String> {
-        let run = self.runs.last().filter(|r| r.active())?;
-        run.sender_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-    }
 }
 
 /// `CloudAgentController`: one tab's conversation. Opening a tab, a new chat
@@ -1762,9 +1638,8 @@ pub struct CloudAgentController {
 }
 
 impl CloudAgentController {
-    /// `key` names this tab's persisted receipts within the target; a
-    /// History `session` opens it (`prepare(id, session)`), unless another
-    /// tab has it open.
+    /// Tests: a private chat (see [`Self::new_with_shared`]).
+    #[cfg(test)]
     pub fn new(
         hub: Arc<Hub>,
         key: &str,
@@ -1774,8 +1649,10 @@ impl CloudAgentController {
         Self::new_with_shared(hub, key, session, false, wake)
     }
 
-    /// Like [`CloudAgentController::new`], optionally starting a fresh session
-    /// as a project-shared team channel (`shared = true`).
+    /// `key` names this tab's persisted receipts within the target; a
+    /// History `session` opens it (`prepare(id, session)`), unless another
+    /// tab has it open. `shared` starts a fresh session as a project-shared
+    /// team channel.
     pub fn new_with_shared(
         hub: Arc<Hub>,
         key: &str,
@@ -1859,6 +1736,7 @@ impl CloudAgentController {
                 saved,
                 seed_title,
                 runs: initial_runs,
+                draft_revision: u64::from(!draft.is_empty()),
                 draft,
                 loading: true,
                 ..Default::default()
@@ -1897,6 +1775,7 @@ impl CloudAgentController {
             taken_over_notice: s.taken_over_notice.clone(),
             pending: s.saved.pending.clone(),
             draft: s.draft.clone(),
+            draft_revision: s.draft_revision,
             runs: s.runs.clone(),
             loading: s.loading,
             submitting: s.submitting || s.sending,
@@ -1973,15 +1852,6 @@ impl CloudAgentController {
 
     pub fn stop(&self) {
         self.spawn(|core| core.stop());
-    }
-
-    /// Stops the active run (including a teammate's run) and optionally sends
-    /// `prompt` as soon as the stopped run settles.
-    pub fn take_over(&self, prompt: Option<String>) {
-        if prompt.as_ref().is_some_and(|p| !p.trim().is_empty()) {
-            self.core.patch(|s| s.sending = true);
-        }
-        self.spawn(move |core| core.take_over(prompt));
     }
 
     /// `approve(call, allow)`.

@@ -7,7 +7,7 @@ use super::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     AgentSessionPort, AttachmentKind, DurableRunState, DurableToolCall, InlineAttachment,
-    InputPart, MachineKind, ProviderCapability, RunEventKind, SessionControlAction,
+    InputPart, MachineKind, ProviderCapability, RunEventKind, RunSource, SessionControlAction,
     SessionPortError, SessionPortErrorCode, SubmitTurn, apply_run_event, project_durable_runs,
 };
 use crate::workspace::hosts::agent_session::test_harness::*;
@@ -61,7 +61,7 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     // Channel 1: open `puppyone-agent-session` on the EXACT SAME SSH connection
     // and drive it through the unified `AgentSessionPort` trait!
     let client = access.agent_session().await.expect("open Channel 1");
-    let port: Arc<dyn AgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
+    let port: Arc<RemoteAgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
 
     let caps = port.capabilities();
     assert_eq!(caps.machine_kind, MachineKind::RemoteHost);
@@ -386,7 +386,7 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
     let (_host, access) = connect_pair(folders.clone(), Some(service)).await;
 
     let client = access.agent_session().await.expect("open Channel 1");
-    let port: Arc<dyn AgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
+    let port: Arc<RemoteAgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
 
     // 1. Submit MUST return immediately while run is still Running (sequence == 0).
     let port_submit = port.clone();

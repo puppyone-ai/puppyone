@@ -834,8 +834,8 @@ impl UnifiedChatConversation {
     ) -> Self {
         use crate::agent::contract::session_port::{
             AgentSessionPort, DisplayRead, DurableRun, DurableRunState, MachineCapabilities,
-            RunEvent, RunSessions, SessionControlAction, SessionPortError, SessionStatus,
-            SessionSummary, SessionVisibility, SubmitTurn,
+            RunEvent, RunSessions, RunSource, SessionControlAction, SessionPortError,
+            SessionStatus, SessionSummary, SessionVisibility, SubmitTurn,
         };
         use crate::features::chat_session::{
             ChatMessageOrigin, ChatSyncState, UnifiedSessionController,
@@ -857,35 +857,8 @@ impl UnifiedChatConversation {
             ) -> Result<Vec<SessionSummary>, SessionPortError> {
                 Ok(Vec::new())
             }
-            fn get_runs(&self, _session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-                Ok(vec![DurableRun {
-                    id: "run-slack-1".into(),
-                    session_id: "sess-slack-1".into(),
-                    request_id: "req-slack-1".into(),
-                    prompt: "[Slack · #launch · Alex]\nUpdate pricing.md to $29".into(),
-                    state: DurableRunState::Succeeded,
-                    sequence: 2,
-                    assistant_text: "Updated `pricing.md` monthly price to $29.".into(),
-                    created_at: "2026-12-08T00:00:00Z".into(),
-                    updated_at: "2026-12-08T00:01:00Z".into(),
-                    sender_id: Some("user-alex".into()),
-                    sender_name: Some("Alex".into()),
-                    visibility: SessionVisibility::Project,
-                    ..Default::default()
-                }])
-            }
             fn submit(&self, _turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
                 Err(SessionPortError::unsupported("lab fixture"))
-            }
-            fn receipt(&self, _request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-                Ok(None)
-            }
-            fn poll_events(
-                &self,
-                _run_id: &str,
-                _after_seq: u64,
-            ) -> Result<Vec<RunEvent>, SessionPortError> {
-                Ok(Vec::new())
             }
             fn control(
                 &self,
@@ -903,6 +876,32 @@ impl UnifiedChatConversation {
                 after_revision: u64,
             ) -> Result<DisplayRead, SessionPortError> {
                 self.sessions.read_display(self, session_id, after_revision)
+            }
+        }
+        impl RunSource for ChatSyncLabPort {
+            fn get_runs(&self, _session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+                Ok(vec![DurableRun {
+                    id: "run-slack-1".into(),
+                    session_id: "sess-slack-1".into(),
+                    request_id: "req-slack-1".into(),
+                    prompt: "[Slack · #launch · Alex]\nUpdate pricing.md to $29".into(),
+                    state: DurableRunState::Succeeded,
+                    sequence: 2,
+                    assistant_text: "Updated `pricing.md` monthly price to $29.".into(),
+                    created_at: "2026-12-08T00:00:00Z".into(),
+                    updated_at: "2026-12-08T00:01:00Z".into(),
+                    sender_id: Some("user-alex".into()),
+                    sender_name: Some("Alex".into()),
+                    visibility: SessionVisibility::Project,
+                    ..Default::default()
+                }])
+            }
+            fn poll_events(
+                &self,
+                _run_id: &str,
+                _after_seq: u64,
+            ) -> Result<Vec<RunEvent>, SessionPortError> {
+                Ok(Vec::new())
             }
         }
 

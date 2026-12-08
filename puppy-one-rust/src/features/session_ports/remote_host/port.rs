@@ -4,7 +4,7 @@
 //! reports runs; their display is built here ([`RunSessions`]).
 use crate::agent::contract::session_port::{
     AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSessions,
-    SessionControlAction, SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
+    RunSource, SessionControlAction, SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::workspace::hosts::agent_session::RemoteAgentSessionClient;
 use crate::workspace::hosts::remote::runtime;
@@ -58,22 +58,10 @@ impl AgentSessionPort for RemoteAgentSessionPort {
         self.run_async(self.client.list_sessions(limit))
     }
 
-    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        self.run_async(self.client.get_runs(session_id.to_owned()))
-    }
-
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let run = self.run_async(self.client.submit(turn))?;
         self.sessions.track(&run);
         Ok(run)
-    }
-
-    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        self.run_async(self.client.receipt(request_id.to_owned()))
-    }
-
-    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        self.run_async(self.client.poll_events(run_id.to_owned(), after_seq))
     }
 
     fn control(
@@ -96,5 +84,16 @@ impl AgentSessionPort for RemoteAgentSessionPort {
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
         self.sessions.read_display(self, session_id, after_revision)
+    }
+}
+
+/// The other computer reports its sessions' turns as runs.
+impl RunSource for RemoteAgentSessionPort {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.run_async(self.client.get_runs(session_id.to_owned()))
+    }
+
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        self.run_async(self.client.poll_events(run_id.to_owned(), after_seq))
     }
 }

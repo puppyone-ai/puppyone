@@ -13,10 +13,10 @@
 //!   diffs each new display against the last and keeps the patches.
 //! - [`RunSessions`]: for a machine that reports runs rather than a display
 //!   (another computer's session server, the memory port); it follows each
-//!   session's runs by sequence and builds their display
-//!   ([`project_durable_runs`]).
-use super::port::{AgentSessionPort, SessionStatus, apply_run_event, project_durable_runs};
-use super::types::{DurableRun, DurableRunState, SessionPortError, SessionVisibility};
+//!   session's runs by sequence from its [`RunSource`] and builds their
+//!   display ([`project_durable_runs`]).
+use super::port::{SessionStatus, apply_run_event, project_durable_runs};
+use super::types::{DurableRun, DurableRunState, RunEvent, SessionPortError, SessionVisibility};
 use super::wake::TeamSessionMeta;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::dto::{AgentProjection, DisplayPatch};
@@ -156,6 +156,18 @@ impl SnapshotDisplayFeed {
     }
 }
 
+/// A machine that reports a session's turns as runs, each read by sequence.
+/// It is how such a machine's adapter reads it; the chat's contract has no
+/// runs beyond the receipts of what it sends and controls.
+pub trait RunSource {
+    /// The session's runs, oldest first.
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError>;
+
+    /// The run's events strictly after `after_seq`, in order. May wait a
+    /// while for new ones.
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError>;
+}
+
 /// Sessions of a machine that reports runs rather than a display: each
 /// session's runs, followed by sequence, and the display built from them.
 pub struct RunSessions {
@@ -236,7 +248,7 @@ impl RunSessions {
     /// A reader behind the display gets what it missed without waiting.
     pub fn read_display(
         &self,
-        port: &dyn AgentSessionPort,
+        port: &dyn RunSource,
         session_id: Option<&str>,
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {

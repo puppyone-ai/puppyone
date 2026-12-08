@@ -1,5 +1,5 @@
 use super::*;
-use crate::features::session_ports::project_cloud_agent_runs;
+use crate::features::session_ports::cloud_hosted::projection::project_cloud_agent_runs;
 use crate::{
     cloud::auth::model::ApiRequest,
     workspace::cloud::agent::{Error, Event, Transport},
@@ -418,12 +418,15 @@ fn a_submission_names_this_projects_workbench_and_its_prompt() {
 fn a_refusal_keeps_the_draft_and_a_late_receipt_keeps_later_edits() {
     let s = setup(Fake::new(|_| Err(status(403))));
     let c = controller(&s.hub, "tab-1");
-    c.set_draft("Edit notes".into());
+    // The chat empties its composer as the prompt goes out.
+    c.set_draft(String::new());
     c.submit("Edit notes".into());
     settle(&c, "the refusal", |state| {
         state.error.is_some() && !state.submitting
     });
+    // The refused prompt is handed back, once.
     assert_eq!(c.snapshot().draft, "Edit notes");
+    assert_eq!(c.snapshot().draft_revision, 1);
     assert!(c.snapshot().pending.is_none());
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = Mutex::new(held);
@@ -781,104 +784,6 @@ fn shared_channel_submission_sends_project_visibility_and_idle_sync_picks_up_tea
 }
 
 #[test]
-fn take_over_stops_teammate_run_and_submits_followup_once_settled() {
-    let stopped = Arc::new(AtomicBool::new(false));
-    let stopped_flag = stopped.clone();
-    let fake = Fake::new(move |r| {
-        if r.path == "/agents/sessions/session-team/runs" {
-            let state = if stopped_flag.load(Ordering::SeqCst) {
-                "stopped"
-            } else {
-                "running"
-            };
-            return Ok(json!([{
-                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
-                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
-                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
-                "prompt": "Long task", "state": state, "stop_requested": stopped_flag.load(Ordering::SeqCst),
-                "sequence": 1, "snapshot": {"text": "Working…"},
-                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:01Z"
-            }]));
-        }
-        if r.path == "/agents/runs/run-alice/stop" {
-            stopped_flag.store(true, Ordering::SeqCst);
-            return Ok(json!({
-                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
-                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
-                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
-                "prompt": "Long task", "state": "stopped", "stop_requested": true,
-                "sequence": 2, "snapshot": {"text": "Working…"},
-                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:02Z"
-            }));
-        }
-        if r.path == "/agents/runs/run-alice" {
-            let is_stopped = stopped_flag.load(Ordering::SeqCst);
-            return Ok(json!({
-                "id": "run-alice", "project_id": "project-a", "workbench_id": "wb-1",
-                "agent_id": "agent-1", "session_id": "session-team", "request_id": "req-alice",
-                "user_id": "user-alice", "sender_name": "Alice", "session_visibility": "project",
-                "prompt": "Long task", "state": if is_stopped { "stopped" } else { "running" },
-                "stop_requested": is_stopped, "sequence": if is_stopped { 2 } else { 1 },
-                "snapshot": {"text": "Working…"},
-                "created_at": "2026-12-02T05:00:00Z", "updated_at": "2026-12-02T05:00:02Z"
-            }));
-        }
-        if r.path == "/agents/runs" {
-            let body = r.body.as_ref().unwrap();
-            let req = body["request_id"].as_str().unwrap();
-            return Ok(json!({
-                "id": "run-bob", "project_id": "project-a", "workbench_id": "wb-1",
-                "agent_id": "agent-1", "session_id": "session-team", "request_id": req,
-                "user_id": "user-bob", "sender_name": "Bob", "session_visibility": "project",
-                "prompt": body["prompt"].as_str().unwrap(), "state": "succeeded",
-                "sequence": 2, "snapshot": {"text": "Bob took over"},
-                "created_at": "2026-12-02T05:01:00Z", "updated_at": "2026-12-02T05:01:01Z"
-            }));
-        }
-        Ok(json!([]))
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let hub = Hub::new_with_user(
-        Client::new(fake.clone(), "project-a".into(), "wb-1".into()),
-        "puppyone-cloud://api/user-bob/project-a/root/".into(),
-        dir.path().to_path_buf(),
-        Some("user-bob".into()),
-        Box::new(|| {}),
-    );
-    let session = Session {
-        id: "session-team".into(),
-        agent_id: "agent-1".into(),
-        title: Some("Team Standup".into()),
-        mode: "cloud_pi".into(),
-        visibility: Some("project".into()),
-        owner_user_id: Some("user-alice".into()),
-        owner_name: Some("Alice".into()),
-        updated_at: "2026-12-02T05:00:00Z".into(),
-    };
-    let (wake, _rx) = Wake::channel();
-    let c = CloudAgentController::new(hub, "team-tab", Some(session), wake).unwrap();
-    settle(&c, "alice's active run loaded", |s| {
-        s.running() && s.active_run_is_teammate()
-    });
-    assert_eq!(c.snapshot().active_sender_name().as_deref(), Some("Alice"));
-
-    // Bob takes over with a follow-up prompt.
-    c.take_over(Some("My turn now".into()));
-    settle(&c, "bob's takeover run completed", |s| {
-        s.runs
-            .iter()
-            .any(|r| r.id == "run-bob" && r.prompt == "My turn now")
-    });
-    assert_eq!(fake.count("POST", "/agents/runs/run-alice/stop"), 1);
-    assert_eq!(fake.bodies("/agents/runs").len(), 1);
-    assert!(
-        fake.bodies("/agents/runs")[0]
-            .get("session_visibility")
-            .is_none()
-    );
-}
-
-#[test]
 fn history_discovers_project_agents_when_cache_is_empty() {
     let fake = Fake::new(|r| {
         if r.path == "/projects/project-a/access/surfaces" {
@@ -1121,7 +1026,6 @@ fn update_visibility_and_takeover_task_update_owner_visibility_and_history() {
     assert!(snap.is_teammate_task());
     assert!(snap.is_shared());
     assert_eq!(snap.owner_display_name().as_deref(), Some("Alice"));
-    assert_eq!(snap.task_status(), CloudTaskStatus::Done);
 
     // Bob takes over Alice's task.
     ctrl.takeover_task();

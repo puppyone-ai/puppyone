@@ -1,9 +1,9 @@
 //! The engine's state as the session port reports it: the session's status
-//! (with the engine's whole state), plus the run-level view every machine
-//! shares. Its display goes out through the port's display feed.
+//! (with the engine's Agent state) and the session as a list entry. Its
+//! display goes out through the port's display feed.
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentControllerState, DraftOverride, DurableRun, DurableRunState,
-    SessionBindingMode, SessionStatus, SessionSummary,
+    AgentControllerPhase, AgentControllerState, DraftOverride, SessionBindingMode, SessionStatus,
+    SessionSummary,
 };
 
 /// The status the port hands the session client for `state`.
@@ -72,45 +72,4 @@ pub(super) fn session_summary(state: &AgentControllerState) -> Option<SessionSum
         updated_at: session.updated_at.clone(),
         ..SessionSummary::default()
     })
-}
-
-/// The session's turns as runs: each turn's prompt and answer, and how it
-/// ended.
-pub(super) fn durable_runs(state: &AgentControllerState) -> Vec<DurableRun> {
-    let session_id = state.session_id().unwrap_or_default().to_owned();
-    let projection = &state.projection;
-    projection
-        .turns
-        .iter()
-        .map(|turn| {
-            let text = |role: &str| {
-                projection
-                    .messages
-                    .iter()
-                    .filter(|m| m.role == role && m.turn_id.as_deref() == Some(turn.id.as_str()))
-                    .map(|m| m.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            };
-            DurableRun {
-                id: turn.id.clone(),
-                session_id: session_id.clone(),
-                prompt: text("user"),
-                assistant_text: text("assistant"),
-                state: turn_state(&turn.status),
-                provider_id: state.session.as_ref().and_then(|s| s.runtime_id.clone()),
-                ..DurableRun::default()
-            }
-        })
-        .collect()
-}
-
-fn turn_state(status: &str) -> DurableRunState {
-    match status {
-        "running" => DurableRunState::Running,
-        "outcome-unknown" => DurableRunState::OutcomeUnknown,
-        "interrupted" | "cancelled" => DurableRunState::Stopped,
-        "failed" | "provider-exited" => DurableRunState::Failed,
-        _ => DurableRunState::Succeeded,
-    }
 }

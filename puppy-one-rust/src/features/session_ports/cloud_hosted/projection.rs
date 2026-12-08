@@ -139,6 +139,7 @@ fn tool_status(tool: &Tool) -> &'static str {
 }
 
 /// `projectCloudAgentRuns(runs)`.
+#[cfg(test)]
 pub fn project_cloud_agent_runs(runs: &[Run]) -> AgentProjection {
     project_cloud_agent_runs_with_context(runs, None, false)
 }
@@ -154,6 +155,7 @@ pub fn project_cloud_agent_runs_with_context(
     let mut messages = Vec::new();
     let mut activities = Vec::new();
     let mut approvals = Vec::new();
+    let mut turns = Vec::new();
     let current = runs.last();
     let active = current.is_some_and(Run::active);
     let distinct_senders = {
@@ -215,6 +217,7 @@ pub fn project_cloud_agent_runs_with_context(
         let user_created_at_ms = crate::clock::date_parse(&run.created_at);
         let assistant_created_at_ms =
             crate::clock::date_parse(&run.updated_at).or(user_created_at_ms);
+        let mut part_ids = vec![format!("{}:user", run.id)];
         messages.push(json!({
             "turnId": run.id, "itemId": null, "updatedSequence": updated,
             "id": format!("{}:user", run.id), "role": "user", "submissionId": run.request_id,
@@ -231,6 +234,7 @@ pub fn project_cloud_agent_runs_with_context(
             detail["tool"] = Value::from(tool.name.as_str());
             let at = sequence + 2 + tool_index as u64;
             let media = tool_media(tool);
+            part_ids.push(format!("{}:{}", run.id, tool.call_id));
             activities.push(json!({
                 "turnId": run.id, "itemId": null, "updatedSequence": updated,
                 "id": format!("{}:{}", run.id, tool.call_id), "kind": tool_kind(tool),
@@ -252,6 +256,7 @@ pub fn project_cloud_agent_runs_with_context(
         }
         // `addReply`.
         if let Some(text) = run.snapshot.text.as_deref().filter(|t| !t.is_empty()) {
+            part_ids.push(format!("{}:assistant", run.id));
             messages.push(json!({
                 "turnId": run.id, "itemId": null, "updatedSequence": updated,
                 "id": format!("{}:assistant", run.id), "role": "assistant", "text": text,
@@ -260,6 +265,21 @@ pub fn project_cloud_agent_runs_with_context(
                 "sequence": sequence + 999,
             }));
         }
+        // Each run is a turn, listed with how it went.
+        let status = if run.state == "outcome_unknown" {
+            "outcome-unknown"
+        } else if run.active() {
+            "running"
+        } else {
+            terminal_state(run).unwrap_or("completed")
+        };
+        turns.push(json!({
+            "id": run.id,
+            "status": status,
+            "startedAtSequence": sequence,
+            "completedAtSequence": (!run.active()).then_some(sequence + 999),
+            "partIds": part_ids,
+        }));
     }
     let full = runs.len() == 100;
     let value = json!({
@@ -272,7 +292,7 @@ pub fn project_cloud_agent_runs_with_context(
         "messages": messages,
         "activities": activities,
         "approvals": approvals,
-        "questions": [], "turns": [], "parts": [], "rows": [],
+        "questions": [], "turns": turns, "parts": [], "rows": [],
         "connectionStatus": null,
         "runningTurnId": if active { current.map(|run| Value::from(run.id.as_str())).unwrap_or(Value::Null) } else { Value::Null },
         "terminalState": current.and_then(terminal_state),
@@ -332,12 +352,17 @@ mod unit_tests {
             assert_eq!(projection.activities[0].output, "Permission denied");
             assert!(projection.activities[2].output.contains("declined"));
             let presentation = projection.presentation.as_ref().unwrap();
+            let turn = &projection.turns[0];
+            assert_eq!(turn.id, "run");
+            assert_eq!(turn.part_ids.len(), 6, "prompt, four tools, reply");
             if state == "succeeded" {
                 assert_eq!(presentation.terminal_state, "completed");
                 assert_eq!(projection.running_turn_id, None);
+                assert_eq!(turn.status, "completed");
             } else {
                 assert_eq!(presentation.terminal_state, "running");
                 assert_eq!(projection.running_turn_id.as_deref(), Some("run"));
+                assert_eq!(turn.status, "running");
             }
         }
     }
