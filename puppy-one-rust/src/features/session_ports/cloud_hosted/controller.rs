@@ -988,6 +988,7 @@ impl Core {
         self: &Arc<Self>,
         prompt: String,
         attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+        request_id: Option<String>,
     ) {
         // A send while the tab is still loading waits for it (the composer
         // has already handed over its text).
@@ -1032,7 +1033,9 @@ impl Core {
                     None
                 };
                 Submission {
-                    request_id: uuid::Uuid::new_v4().to_string(),
+                    request_id: request_id
+                        .clone()
+                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                     prompt: effective_prompt.clone(),
                     session_id: s.saved.session_id.clone(),
                     agent_id: s.saved.agent_id.clone(),
@@ -1139,7 +1142,7 @@ impl Core {
         };
         let Some((run_id, already_stopping)) = active_run else {
             if let Some(text) = prompt {
-                self.submit(text, Vec::new());
+                self.submit(text, Vec::new(), None);
             }
             return;
         };
@@ -1215,7 +1218,7 @@ impl Core {
             }
         });
         if settled && self.alive() && self.revision() == revision {
-            self.submit(text, Vec::new());
+            self.submit(text, Vec::new(), None);
         }
     }
     /// Changes a live session's visibility (`"project"` or `"private"`) on the
@@ -1953,7 +1956,19 @@ impl CloudAgentController {
         // The view reads the state right after handing a prompt over: it
         // must already say so.
         self.core.patch(|s| s.sending = true);
-        self.spawn(move |core| core.submit(prompt, attachments));
+        self.spawn(move |core| core.submit(prompt, attachments, None));
+    }
+
+    /// Submits a turn the caller names by `request_id`, the key the Cloud
+    /// dedupes it on and its receipt is found by.
+    pub fn submit_request(
+        &self,
+        request_id: String,
+        prompt: String,
+        attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+    ) {
+        self.core.patch(|s| s.sending = true);
+        self.spawn(move |core| core.submit(prompt, attachments, Some(request_id)));
     }
 
     pub fn stop(&self) {

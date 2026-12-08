@@ -8,6 +8,7 @@
 //! thread the way it reaches every other machine.
 mod capabilities;
 mod port;
+mod runs;
 mod snapshot;
 #[cfg(test)]
 mod tests;

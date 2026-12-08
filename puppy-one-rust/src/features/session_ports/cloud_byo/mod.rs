@@ -2,6 +2,8 @@
 //! Code, OpenCode, Pi) behind [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort).
 mod port;
 mod store;
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub(crate) use port::apply_byo_stream_update;

@@ -13,7 +13,7 @@ use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, DurableToolCall,
     MachineCapabilities, RunEvent, RunEventKind, SessionBackendSnapshot, SessionBindingMode,
     SessionControlAction, SessionDiagnostic, SessionPortError, SessionPortErrorCode,
-    SessionSummary, SessionVisibility, SubmitTurn, TeamSessionMeta,
+    SessionSummary, SessionVisibility, SnapshotRunFeed, SubmitTurn, TeamSessionMeta,
 };
 use crate::cloud::auth::Cancellation;
 use crate::wake::Wake;
@@ -21,6 +21,7 @@ use crate::workspace::cloud::agent::{
     Client, CloudAttachment, Error as CloudError, Event as CloudEvent, Run as CloudRun,
     Session as CloudSession, Submission, Tool as CloudTool,
 };
+use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -98,6 +99,10 @@ fn hosted_title_hint(chat: &CloudAgentState, history: &CloudHistory) -> String {
 
 struct HostedBridge {
     controller: CloudAgentController,
+    /// Turns sent through the port, by request id, until the Cloud names
+    /// their runs.
+    sent: Mutex<HashMap<String, DurableRun>>,
+    feed: SnapshotRunFeed,
     listeners: Arc<Mutex<Vec<(u64, Arc<dyn Fn() + Send + Sync>)>>>,
     next_listener: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -150,6 +155,8 @@ impl CloudHostedSessionPort {
         Ok(Self {
             bridge: Arc::new(HostedBridge {
                 controller,
+                sent: Mutex::default(),
+                feed: SnapshotRunFeed::default(),
                 listeners,
                 next_listener: AtomicU64::new(1),
                 closed,
@@ -196,18 +203,46 @@ impl AgentSessionPort for CloudHostedSessionPort {
             .into_iter()
             .map(map_session)
             .collect();
+        // This tab's own session, before the History catalog has it.
+        let chat = self.bridge.controller.snapshot();
+        if let Some(id) = chat.session_id.clone()
+            && !sessions.iter().any(|s| s.id == id)
+        {
+            sessions.insert(
+                0,
+                SessionSummary {
+                    id,
+                    title: chat.seed_title.clone(),
+                    provider_id: Some(HOSTED_RUNTIME_ID.into()),
+                    updated_at: chat
+                        .runs
+                        .last()
+                        .map(|r| r.updated_at.clone())
+                        .unwrap_or_default(),
+                    ..SessionSummary::default()
+                },
+            );
+        }
         if limit > 0 {
             sessions.truncate(limit);
         }
         Ok(sessions)
     }
 
-    fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let snap = self.bridge.controller.snapshot();
-        Ok(snap.runs.into_iter().map(map_run).collect())
+        Ok(snap
+            .runs
+            .into_iter()
+            .map(map_run)
+            .filter(|r| session_id.is_empty() || r.session_id == session_id)
+            .collect())
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        if let Some(run) = self.receipt(&turn.request_id)? {
+            return Ok(run);
+        }
         let caps = self.capabilities();
         turn.validate_for(&caps)?;
         let prompt = turn.prompt_text();
@@ -221,28 +256,66 @@ impl AgentSessionPort for CloudHostedSessionPort {
                 data_base64: att.data_base64.clone(),
             })
             .collect();
-        self.bridge
-            .controller
-            .submit_with_attachments(prompt, attachments);
-        Ok(DurableRun {
+        let run = DurableRun {
+            id: turn.request_id.clone(),
             session_id: self
                 .bridge
                 .controller
                 .snapshot()
                 .session_id
                 .unwrap_or_default(),
-            request_id: turn.request_id,
+            request_id: turn.request_id.clone(),
+            provider_id: Some(HOSTED_RUNTIME_ID.into()),
+            prompt: prompt.clone(),
             state: DurableRunState::Queued,
             ..Default::default()
-        })
+        };
+        self.bridge
+            .sent
+            .lock()
+            .unwrap()
+            .insert(turn.request_id.clone(), run.clone());
+        self.bridge
+            .controller
+            .submit_request(turn.request_id, prompt, attachments);
+        Ok(run)
     }
 
-    fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        Ok(None)
+    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
+        let chat = self.bridge.controller.snapshot();
+        if let Some(run) = chat.runs.into_iter().find(|r| r.request_id == request_id) {
+            return Ok(Some(map_run(run)));
+        }
+        Ok(self.bridge.sent.lock().unwrap().get(request_id).cloned())
     }
 
-    fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        Ok(Vec::new())
+    /// The run read back from the Cloud, one event per change.
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        let chat = self.bridge.controller.snapshot();
+        let current = match chat
+            .runs
+            .into_iter()
+            .find(|r| r.id == run_id || r.request_id == run_id)
+        {
+            Some(run) => map_run(run),
+            None => {
+                let Some(mut sent) = self.bridge.sent.lock().unwrap().get(run_id).cloned() else {
+                    return Err(SessionPortError::not_found("No such run in this chat."));
+                };
+                let pending = chat
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.request_id == run_id);
+                // The Cloud refused it (or the chat was busy): it ends
+                // without running.
+                if !chat.submitting && !pending {
+                    sent.state = DurableRunState::Failed;
+                    sent.error_code = Some("cloud_refused".into());
+                }
+                sent
+            }
+        };
+        Ok(self.bridge.feed.read(run_id, &current, after_seq))
     }
 
     fn control(

@@ -11,6 +11,7 @@ mod capabilities;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 mod controls;
+mod feed;
 mod interaction;
 mod port;
 mod session_state;
@@ -40,6 +41,7 @@ pub use controls::{
     SessionBindingMode, SessionClosePolicy, SessionControlChoice, SessionControlKind,
     SessionControlSpec, SessionRouteSelection, SlashCommandSpec,
 };
+pub use feed::SnapshotRunFeed;
 pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
 pub use port::{
     AgentSessionPort, CommandReply, DraftOverride, SessionBackendSnapshot, apply_run_event, project_durable_runs,

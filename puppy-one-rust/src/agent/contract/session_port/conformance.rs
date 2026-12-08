@@ -2,10 +2,9 @@
 //! pass, whichever machine it reaches. A port joins by handing [`check_port`]
 //! a fixture that builds fresh ports and says how its Agent runs turns.
 //!
-//! A port that streams its runs as events ([`AgentSessionPort::poll_events`])
-//! is followed by cursor; one that streams its whole state instead
-//! ([`AgentSessionPort::live_snapshot`]) is followed through that snapshot
-//! and its runs. Either way the same behaviours must hold.
+//! Every port is followed the same way: by the cursor-ordered events of its
+//! runs ([`AgentSessionPort::poll_events`]), whatever richer live state it
+//! also offers.
 use super::{
     AgentSessionPort, DurableRun, DurableRunState, InputPart, MachineCapabilities, RunEvent,
     SessionControlAction, SubmitTurn, apply_run_event,
@@ -48,13 +47,18 @@ fn turn(request_id: &str, prompt: &str) -> SubmitTurn {
     }
 }
 
-fn streams_state(port: &dyn AgentSessionPort) -> bool {
-    port.live_snapshot().is_some()
-}
-
 /// Reads events until the run is terminal (or [`SETTLE`] passes), applying
 /// them to `run` the way the session client does.
 fn follow_events(port: &dyn AgentSessionPort, run: &mut DurableRun) -> Vec<RunEvent> {
+    follow_until(port, run, |run| run.state.is_terminal())
+}
+
+/// Reads events until `done` holds for the run (or [`SETTLE`] passes).
+fn follow_until(
+    port: &dyn AgentSessionPort,
+    run: &mut DurableRun,
+    done: impl Fn(&DurableRun) -> bool,
+) -> Vec<RunEvent> {
     let deadline = Instant::now() + SETTLE;
     let mut seen: Vec<RunEvent> = Vec::new();
     // A run the port already finished at submit still has its events to
@@ -63,7 +67,7 @@ fn follow_events(port: &dyn AgentSessionPort, run: &mut DurableRun) -> Vec<RunEv
     loop {
         let events = port.poll_events(&run.id, cursor).expect("poll_events");
         if events.is_empty() {
-            if run.state.is_terminal() || Instant::now() >= deadline {
+            if done(run) || Instant::now() >= deadline {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -75,53 +79,6 @@ fn follow_events(port: &dyn AgentSessionPort, run: &mut DurableRun) -> Vec<RunEv
         }
     }
     seen
-}
-
-/// The run of the session's turn sent with `prompt`, as the port lists it
-/// once its streamed state settles (or [`SETTLE`] passes).
-fn follow_state(port: &dyn AgentSessionPort, prompt: &str) -> Option<DurableRun> {
-    let deadline = Instant::now() + SETTLE;
-    loop {
-        let live = port.live_snapshot().expect("a streamed state");
-        let run = live.session_id.as_deref().and_then(|session| {
-            port.get_runs(session)
-                .expect("get_runs")
-                .into_iter()
-                .rev()
-                .find(|r| r.prompt.contains(prompt))
-        });
-        let settled = !live.running && !live.submitting;
-        if run
-            .as_ref()
-            .is_some_and(|r| r.state.is_terminal() && settled)
-            || Instant::now() >= deadline
-        {
-            return run;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// Waits until the port's streamed state shows a turn under way.
-fn wait_running(port: &dyn AgentSessionPort) -> bool {
-    let deadline = Instant::now() + SETTLE;
-    while Instant::now() < deadline {
-        if port.live_snapshot().is_some_and(|live| live.running) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    false
-}
-
-/// Submits `prompt` and follows it until it settles.
-fn send_and_follow(port: &dyn AgentSessionPort, request_id: &str, prompt: &str) -> DurableRun {
-    let mut run = port.submit(turn(request_id, prompt)).expect("submit");
-    if streams_state(port) {
-        return follow_state(port, prompt).expect("the turn is listed");
-    }
-    follow_events(port, &mut run);
-    run
 }
 
 fn capabilities_are_stable(f: &Fixture) {
@@ -173,22 +130,13 @@ fn receipt_finds_a_submitted_turn(f: &Fixture) {
 
 fn a_quick_turn_finishes_and_its_events_come_in_order(f: &Fixture) {
     let port = (f.make)();
-    if streams_state(port.as_ref()) {
-        let run = send_and_follow(port.as_ref(), "req-order", f.quick_prompt);
-        assert_eq!(
-            run.state,
-            DurableRunState::Succeeded,
-            "{}: a quick turn finishes on its own",
-            f.name
-        );
-        return;
-    }
     let mut run = port
         .submit(turn("req-order", f.quick_prompt))
         .expect("submit");
     let events = follow_events(port.as_ref(), &mut run);
-    assert!(
-        run.state.is_terminal(),
+    assert_eq!(
+        run.state,
+        DurableRunState::Succeeded,
         "{}: a quick turn finishes on its own",
         f.name
     );
@@ -209,7 +157,10 @@ fn a_quick_turn_finishes_and_its_events_come_in_order(f: &Fixture) {
 
 fn a_finished_turn_is_listed_with_its_session(f: &Fixture) {
     let port = (f.make)();
-    let run = send_and_follow(port.as_ref(), "req-list", f.quick_prompt);
+    let mut run = port
+        .submit(turn("req-list", f.quick_prompt))
+        .expect("submit");
+    follow_events(port.as_ref(), &mut run);
     let sessions = port.list_sessions(20).expect("list_sessions");
     let session = sessions
         .iter()
@@ -228,30 +179,18 @@ fn stop_settles_a_running_turn(f: &Fixture) {
     let mut run = port
         .submit(turn("req-stop", f.endless_prompt))
         .expect("submit");
-    if streams_state(port.as_ref()) {
-        assert!(
-            wait_running(port.as_ref()),
-            "{}: an endless turn runs",
-            f.name
-        );
-        let session = port.live_snapshot().and_then(|l| l.session_id);
-        port.control(
-            session.as_deref().unwrap_or_default(),
-            SessionControlAction::Stop,
-        )
-        .expect("stop");
-        let run = follow_state(port.as_ref(), f.endless_prompt).expect("the turn is listed");
-        assert!(
-            run.state.is_terminal() && run.state != DurableRunState::Succeeded,
-            "{}: a stopped turn ends without succeeding, got {:?}",
-            f.name,
-            run.state
-        );
-        return;
-    }
     assert!(
         !run.state.is_terminal(),
-        "{}: an endless turn is still running after submit",
+        "{}: an endless turn is not over when it is sent",
+        f.name
+    );
+    follow_until(port.as_ref(), &mut run, |run| {
+        run.state == DurableRunState::Running
+    });
+    assert_eq!(
+        run.state,
+        DurableRunState::Running,
+        "{}: an endless turn runs",
         f.name
     );
     port.control(&run.id, SessionControlAction::Stop)

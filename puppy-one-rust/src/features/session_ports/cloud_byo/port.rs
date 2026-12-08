@@ -5,6 +5,7 @@
 use super::store::{self as byo_store, ByoSessionRecord};
 use crate::agent::contract::session_port::{
     AgentSessionPort, ComputeWakeState, DurableRun, DurableRunState, MachineCapabilities,
+    SnapshotRunFeed,
     ProviderCapability, RunEvent, SessionBackendSnapshot, SessionBindingMode, SessionControlAction,
     SessionDiagnostic, SessionPortError, SessionSummary, SubmitTurn, TeamSessionMeta,
 };
@@ -53,8 +54,16 @@ struct ByoState {
     draft: String,
 }
 
+/// Tests: starts a turn from a script instead of the user's cloud computer.
+#[cfg(test)]
+pub(crate) type ScriptedTurns = Arc<dyn Fn(PersonalAgentRunRequest) -> PersonalByoStreamHandle + Send + Sync>;
+
 struct ByoCore {
     hub: Arc<Hub>,
+    /// Feeds the runs' events, read back as snapshots.
+    feed: SnapshotRunFeed,
+    #[cfg(test)]
+    scripted: Mutex<Option<ScriptedTurns>>,
     actor: u64,
     state: Mutex<ByoState>,
     exec_ctx: Mutex<ByoExecContext>,
@@ -175,6 +184,12 @@ pub struct CloudByoSessionPort {
 }
 
 impl CloudByoSessionPort {
+    /// Tests: turns run from `start` instead of the user's cloud computer.
+    #[cfg(test)]
+    pub(crate) fn script_turns(&self, start: ScriptedTurns) {
+        *self.core.scripted.lock().unwrap() = Some(start);
+    }
+
     pub fn new_fresh(
         hub: Arc<Hub>,
         cli: CliAgentId,
@@ -187,6 +202,9 @@ impl CloudByoSessionPort {
         Ok(Self {
             core: Arc::new(ByoCore {
                 hub,
+                feed: SnapshotRunFeed::default(),
+                #[cfg(test)]
+                scripted: Mutex::default(),
                 actor,
                 state: Mutex::new(ByoState {
                     session_id,
@@ -238,6 +256,9 @@ impl CloudByoSessionPort {
         let port = Self {
             core: Arc::new(ByoCore {
                 hub,
+                feed: SnapshotRunFeed::default(),
+                #[cfg(test)]
+                scripted: Mutex::default(),
                 actor,
                 state: Mutex::new(ByoState {
                     session_id: record.session_id,
@@ -368,10 +389,11 @@ impl AgentSessionPort for CloudByoSessionPort {
         Ok(out)
     }
 
-    fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let s = self.core.state.lock().unwrap();
         Ok(s.runs
             .iter()
+            .filter(|r| session_id.is_empty() || r.session_id == session_id)
             .cloned()
             .map(crate::features::session_ports::cloud_hosted::map_run)
             .collect())
@@ -382,8 +404,16 @@ impl AgentSessionPort for CloudByoSessionPort {
         if prompt.is_empty() {
             return Err(SessionPortError::invalid_input("Prompt cannot be empty."));
         }
+        if let Some(run) = self.receipt(&turn.request_id)? {
+            return Ok(run);
+        }
         let exec_ctx = self.core.exec_ctx.lock().unwrap().clone();
-        let Some(client) = exec_ctx.client else {
+        #[cfg(test)]
+        let scripted = self.core.scripted.lock().unwrap().clone();
+        #[cfg(not(test))]
+        let scripted: Option<fn(PersonalAgentRunRequest) -> PersonalByoStreamHandle> = None;
+        let client = exec_ctx.client.clone();
+        if client.is_none() && scripted.is_none() {
             let msg = "Sign in to PuppyOne Cloud first.".to_owned();
             self.core.state.lock().unwrap().error = Some(msg.clone());
             self.core.notify();
@@ -472,14 +502,18 @@ impl AgentSessionPort for CloudByoSessionPort {
             session_id: Some(session_id),
             run_id: Some(run_id.clone()),
         };
-        let handle = agent_compute::spawn_personal_byo_stream_turn(
-            exec_ctx.broker_and_binding,
-            client,
-            project_id,
-            exec_ctx.vm_known_running,
-            request,
-            provider_session_id,
-        );
+        let handle = match (scripted, client) {
+            (Some(start), _) => start(request),
+            (None, Some(client)) => agent_compute::spawn_personal_byo_stream_turn(
+                exec_ctx.broker_and_binding,
+                client,
+                project_id,
+                exec_ctx.vm_known_running,
+                request,
+                provider_session_id,
+            ),
+            (None, None) => unreachable!("checked above"),
+        };
         let updates_rx = handle.updates.clone();
         self.core.state.lock().unwrap().active_stream = Some(handle);
 
@@ -561,12 +595,28 @@ impl AgentSessionPort for CloudByoSessionPort {
         ))
     }
 
-    fn receipt(&self, _: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        Ok(None)
+    fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
+        let s = self.core.state.lock().unwrap();
+        Ok(s.runs
+            .iter()
+            .find(|r| r.request_id == request_id)
+            .cloned()
+            .map(crate::features::session_ports::cloud_hosted::map_run))
     }
 
-    fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        Ok(Vec::new())
+    /// The run read back from the personal transcript, one event per change.
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        let current = {
+            let s = self.core.state.lock().unwrap();
+            s.runs
+                .iter()
+                .find(|r| r.id == run_id || r.request_id == run_id)
+                .cloned()
+                .map(crate::features::session_ports::cloud_hosted::map_run)
+        };
+        let current =
+            current.ok_or_else(|| SessionPortError::not_found("No such run in this chat."))?;
+        Ok(self.core.feed.read(run_id, &current, after_seq))
     }
 
     fn control(

@@ -5,6 +5,8 @@
 mod controller;
 mod port;
 mod projection;
+#[cfg(test)]
+mod tests;
 mod transcript_cache;
 
 #[cfg(test)]

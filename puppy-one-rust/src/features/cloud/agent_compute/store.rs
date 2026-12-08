@@ -634,6 +634,20 @@ pub struct PersonalByoStreamHandle {
 }
 
 impl PersonalByoStreamHandle {
+    /// Tests: a turn whose updates a script sends; `stop` hears the Stop.
+    #[cfg(test)]
+    pub(crate) fn scripted(
+        updates: async_channel::Receiver<RemoteByoUpdate>,
+        stop: tokio::sync::oneshot::Sender<()>,
+    ) -> Self {
+        Self {
+            updates,
+            stop_tx: Some(stop),
+            cancel: Cancellation::default(),
+            used_legacy_http: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     /// Signals cancellation for this turn.
     ///
     /// Returns `true` when the turn fell back to the legacy blocking HTTP

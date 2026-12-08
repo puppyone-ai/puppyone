@@ -8,6 +8,7 @@
 //! The window thread copies the engine's state into the port whenever it
 //! changes.
 use super::capabilities::derive_local_machine_capabilities;
+use super::runs::RunLog;
 use super::snapshot::{backend_snapshot, durable_runs, session_summary};
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::protocol::{ApprovalDecision, StageFile};
@@ -53,8 +54,9 @@ struct Shared {
     latest: Mutex<Latest>,
     listeners: Mutex<Vec<(u64, Listener)>>,
     next_listener: AtomicU64,
-    /// Turns sent through [`AgentSessionPort::submit`], by request id.
-    submitted: Mutex<HashMap<String, DurableRun>>,
+    /// Turns sent through [`AgentSessionPort::submit`], as runs with their
+    /// events.
+    runs: Mutex<RunLog>,
 }
 
 /// The engine's state at its last change.
@@ -100,6 +102,11 @@ impl Engine {
             return;
         };
         let state = self.controller.get_snapshot();
+        let runs = {
+            let mut log = shared.runs.lock().unwrap();
+            log.observe(&state.projection, state.session_id());
+            log.merge(durable_runs(&state), state.session_id())
+        };
         let draft = (state.draft.clone(), state.draft_mentions.clone());
         if draft != *self.seen_draft.borrow() {
             if draft != *self.sent_draft.borrow() {
@@ -124,7 +131,7 @@ impl Engine {
             .collect();
         let latest = Latest {
             capabilities: derive_local_machine_capabilities(&state),
-            runs: durable_runs(&state),
+            runs,
             sessions: session_summary(&state).into_iter().collect(),
             snapshot: backend_snapshot(state, self.draft_override.borrow().clone(), previews),
         };
@@ -255,7 +262,7 @@ impl LocalHostSessionPort {
             latest: Mutex::default(),
             listeners: Mutex::default(),
             next_listener: AtomicU64::new(1),
-            submitted: Mutex::default(),
+            runs: Mutex::default(),
         });
         let engine = Rc::new(Engine {
             controller: controller.clone(),
@@ -412,36 +419,45 @@ impl AgentSessionPort for LocalHostSessionPort {
         if let Some(run) = self.receipt(&turn.request_id)? {
             return Ok(run);
         }
-        let session_id = self.latest(|l| l.snapshot.session_id.clone());
-        let run = accepted_run(session_id, turn.request_id.clone());
-        self.shared
-            .submitted
-            .lock()
-            .unwrap()
-            .insert(turn.request_id.clone(), run.clone());
         let text = turn.prompt_text();
+        let (session_id, baseline) =
+            self.latest(|l| (l.snapshot.session_id.clone(), l.snapshot.projection.clone()));
+        let mut run = accepted_run(session_id, turn.request_id.clone());
+        run.prompt = text.clone();
+        run.provider_id = turn.provider_id.clone();
+        self.shared.runs.lock().unwrap().start(run.clone(), &baseline);
         let mentions = turn.mentions;
+        let request_id = turn.request_id;
         self.run(move |engine| {
             engine.set_draft(&text, &mentions);
-            drop(engine.controller.submit(&text));
+            let sending = engine.controller.submit(&text);
+            let shared = engine.shared.clone();
+            engine.runtime.spawn(Box::pin(async move {
+                // The engine turned the turn down (busy, references not
+                // ready): it ends without running.
+                if !matches!(sending.await, Ok(true))
+                    && let Some(shared) = shared.upgrade()
+                {
+                    shared.runs.lock().unwrap().refuse(&request_id);
+                }
+            }));
         })?;
         Ok(run)
     }
 
     fn receipt(&self, request_id: &str) -> Result<Option<DurableRun>, SessionPortError> {
-        Ok(self
-            .shared
-            .submitted
-            .lock()
-            .unwrap()
-            .get(request_id)
-            .cloned())
+        Ok(self.shared.runs.lock().unwrap().receipt(request_id))
     }
 
-    /// The engine streams its display into the snapshot instead
-    /// ([`AgentSessionPort::live_snapshot`]); runs carry no events.
-    fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        Ok(Vec::new())
+    /// The run's events, read from the engine's display. The chat itself
+    /// follows the richer display in the live snapshot.
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        self.shared
+            .runs
+            .lock()
+            .unwrap()
+            .events(run_id, after_seq)
+            .ok_or_else(|| SessionPortError::not_found("No such run on this computer."))
     }
 
     fn control(
@@ -450,7 +466,10 @@ impl AgentSessionPort for LocalHostSessionPort {
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
         match action {
-            SessionControlAction::Stop => self.run(|engine| drop(engine.controller.stop()))?,
+            SessionControlAction::Stop => {
+                self.shared.runs.lock().unwrap().stop_requested();
+                self.run(|engine| drop(engine.controller.stop()))?
+            }
             SessionControlAction::ResolveApproval {
                 allow, decision, ..
             } => {
