@@ -9,7 +9,7 @@ use crate::ui::components::ComputerIdentity;
 use crate::workspace::cloud::catalog::CloudEntry;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
 };
 
@@ -345,7 +345,50 @@ pub struct Library {
     /// Custom computer names, shapes, and colors keyed by `"local"` or Cloud project id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub computer_identities: HashMap<String, ComputerIdentity>,
+    /// Cloud Machines whose look (shape, color, banner) was chosen here and is
+    /// not yet confirmed saved in the cloud. Kept across launches until the
+    /// cloud accepts it, so a failed save is retried instead of lost, and the
+    /// cloud's older copy never overwrites it meanwhile.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unsynced_appearances: BTreeSet<String>,
+    /// Looks for the listed Cloud Machines nobody customised, chosen from the
+    /// whole list so two machines never share a color (derived; not saved).
+    #[serde(skip)]
+    default_identities: DefaultIdentities,
 }
+
+/// [`Library::default_identities`]: recomputed from the Cloud list on every
+/// sync, so it takes no part in comparing two saved libraries.
+#[derive(Clone, Debug, Default)]
+struct DefaultIdentities(HashMap<String, ComputerIdentity>);
+impl PartialEq for DefaultIdentities {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// `preferred` when no one uses it yet, else the next unused entry of
+/// `palette` after it; once every entry is used a new round starts.
+fn first_unused<T: Copy + Eq + std::hash::Hash>(
+    palette: &[T],
+    preferred: T,
+    used: &mut HashSet<T>,
+) -> T {
+    if palette.iter().all(|item| used.contains(item)) {
+        used.retain(|item| !palette.contains(item));
+    }
+    let start = palette
+        .iter()
+        .position(|item| *item == preferred)
+        .unwrap_or(0);
+    let pick = (0..palette.len())
+        .map(|step| palette[(start + step) % palette.len()])
+        .find(|item| !used.contains(item))
+        .unwrap_or(preferred);
+    used.insert(pick);
+    pick
+}
+
 impl Library {
     pub fn set_computer_identity(&mut self, key: String, mut identity: ComputerIdentity) {
         identity.name = identity
@@ -357,12 +400,24 @@ impl Library {
 
     /// Hydrates cloud-persisted visual identities (`projects.appearance`) from
     /// `CloudCatalog` into local `computer_identities` cache. Cloud is the
-    /// single source of truth whenever `entry.appearance` is present; existing
+    /// single source of truth whenever `entry.appearance` is present, except
+    /// for a look chosen here that the cloud has not accepted yet; existing
     /// local display aliases (`name`) are preserved.
+    ///
+    /// A machine the user may manage that has a look here but none in the
+    /// cloud (chosen while saving failed, or before the cloud kept looks) is
+    /// queued to be saved. Uncustomised machines get collision-free defaults.
     pub fn sync_cloud_appearances(&mut self, entries: &[CloudEntry]) -> bool {
         let mut changed = false;
         for entry in entries {
+            if self.unsynced_appearances.contains(&entry.id) {
+                continue;
+            }
             let Some(appearance) = entry.appearance.as_ref() else {
+                if entry.can_rename && self.computer_identities.contains_key(&entry.id) {
+                    self.unsynced_appearances.insert(entry.id.clone());
+                    changed = true;
+                }
                 continue;
             };
             let existing = self.computer_identities.get(&entry.id);
@@ -372,15 +427,72 @@ impl Library {
                 changed = true;
             }
         }
+        changed |= self.choose_default_identities(entries);
         changed
+    }
+
+    /// Gives every listed Cloud Machine without a look of its own a default
+    /// that no other listed machine wears: its stable hashed color and shape
+    /// when free, else the next free one in palette order. Machines are taken
+    /// oldest first (ids sort by creation), so a new machine never repaints the
+    /// existing ones. Colors repeat only once all of them are in use.
+    fn choose_default_identities(&mut self, entries: &[CloudEntry]) -> bool {
+        use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
+        let mut ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut colors = HashSet::new();
+        let mut shapes = HashSet::new();
+        for identity in ids
+            .iter()
+            .filter_map(|id| self.computer_identities.get(*id))
+        {
+            colors.insert(identity.color);
+            shapes.insert(identity.shape);
+        }
+        let mut defaults = HashMap::new();
+        for id in ids {
+            if self.computer_identities.contains_key(id) {
+                continue;
+            }
+            let mut identity = ComputerIdentity::cloud_deterministic(id);
+            identity.color = first_unused(&COMPUTER_COLORS[1..], identity.color, &mut colors);
+            identity.shape = first_unused(
+                &ComputerShape::CLOUD_PICKER_ORDER,
+                identity.shape,
+                &mut shapes,
+            );
+            defaults.insert(id.to_owned(), identity);
+        }
+        if defaults == self.default_identities.0 {
+            return false;
+        }
+        self.default_identities.0 = defaults;
+        true
+    }
+
+    /// Cloud Machines whose look still waits to be saved, in a stable order.
+    pub fn unsynced_appearances(&self) -> impl Iterator<Item = &str> {
+        self.unsynced_appearances.iter().map(String::as_str)
+    }
+
+    /// Queues `project_id`'s look to be saved in the cloud.
+    pub fn mark_appearance_unsynced(&mut self, project_id: &str) -> bool {
+        project_id != "local" && self.unsynced_appearances.insert(project_id.to_owned())
+    }
+
+    /// The cloud has `project_id`'s look (or will never take it).
+    pub fn mark_appearance_synced(&mut self, project_id: &str) -> bool {
+        self.unsynced_appearances.remove(project_id)
     }
 
     /// Resolves the identity for `"local"` and every visible Cloud Computer id.
     ///
     /// Priority for each Cloud Computer:
     /// 1. Persisted / cloud-synced identity in `computer_identities`.
-    /// 2. Deterministic order-independent hash fallback (`cloud_deterministic(id)`)
-    ///    so legacy Cloud Machines never shift icons across devices or re-sorts.
+    /// 2. The collision-free default chosen from the whole Cloud list.
+    /// 3. Deterministic order-independent hash fallback (`cloud_deterministic(id)`)
+    ///    for a machine not in the list yet.
     pub fn resolve_computer_identities(
         &self,
         cloud_ids: &[&str],
@@ -396,11 +508,22 @@ impl Library {
             let identity = self
                 .computer_identities
                 .get(*id)
+                .or_else(|| self.default_identities.0.get(*id))
                 .cloned()
                 .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(id));
             resolved.insert((*id).to_owned(), identity);
         }
         resolved
+    }
+
+    /// Looks every listed Cloud Machine wears right now (its own or its
+    /// default), for picking fresh ones for a new machine.
+    pub fn cloud_identities_in_use(&self) -> impl Iterator<Item = &ComputerIdentity> {
+        self.computer_identities
+            .iter()
+            .filter(|(key, _)| key.as_str() != "local")
+            .map(|(_, identity)| identity)
+            .chain(self.default_identities.0.values())
     }
 
     /// Cards whose Space is gone fall back to their machine's loose cards.
@@ -1227,6 +1350,7 @@ impl Library {
             .partition(|c| c.machine == machine);
         self.cards = kept;
         self.computer_identities.remove(project_id);
+        self.unsynced_appearances.remove(project_id);
         self.dismissed_cloud
             .retain(|entry| entry.project_id != project_id);
         removed
@@ -1323,8 +1447,7 @@ pub(super) mod legacy {
                 version: VERSION,
                 spaces: self.spaces,
                 cards: self.elements.into_iter().map(Element::into_card).collect(),
-                dismissed_cloud: Vec::new(),
-                computer_identities: HashMap::new(),
+                ..Default::default()
             }
         }
     }
@@ -1988,5 +2111,132 @@ mod unit_tests {
         assert_eq!(alpha.shape, ComputerShape::MacPro13);
         assert_eq!(alpha.color, COMPUTER_COLORS[5]);
         assert_eq!(alpha.banner, Some(ComputerBanner::Neutral));
+    }
+
+    fn cloud_entry(id: &str, manage: bool, color: Option<u32>) -> CloudEntry {
+        use crate::workspace::cloud::services::ProjectAppearance;
+        CloudEntry {
+            id: id.into(),
+            name: id.into(),
+            can_rename: manage,
+            appearance: color.map(|c| ProjectAppearance {
+                version: 1,
+                shape: Some("macpro13".into()),
+                color: Some(format!("#{c:06X}")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn identity_colored(id: &str, color: u32) -> ComputerIdentity {
+        ComputerIdentity {
+            color,
+            ..ComputerIdentity::cloud_deterministic(id)
+        }
+    }
+
+    #[test]
+    fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
+        use crate::ui::components::COMPUTER_COLORS;
+        let (rose, sage) = (COMPUTER_COLORS[5], COMPUTER_COLORS[3]);
+        let mut lib = Library::default();
+        lib.set_computer_identity("proj-a".into(), identity_colored("proj-a", rose));
+        assert!(lib.mark_appearance_unsynced("proj-a"));
+        assert!(
+            !lib.mark_appearance_unsynced("local"),
+            "This Mac has no cloud copy"
+        );
+
+        // The cloud still has the older look: the one chosen here stays.
+        let older = [cloud_entry("proj-a", true, Some(sage))];
+        lib.sync_cloud_appearances(&older);
+        assert_eq!(lib.computer_identities["proj-a"].color, rose);
+        assert_eq!(lib.unsynced_appearances().collect::<Vec<_>>(), ["proj-a"]);
+
+        // Kept across launches.
+        let saved = super::super::persistence::to_saved(&lib).unwrap();
+        let reread = super::super::persistence::read_library(saved).unwrap();
+        assert_eq!(
+            reread.unsynced_appearances().collect::<Vec<_>>(),
+            ["proj-a"]
+        );
+
+        // Once saved, the cloud is the source of truth again.
+        assert!(lib.mark_appearance_synced("proj-a"));
+        lib.sync_cloud_appearances(&older);
+        assert_eq!(lib.computer_identities["proj-a"].color, sage);
+    }
+
+    #[test]
+    fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
+        use crate::ui::components::COMPUTER_COLORS;
+        let mut lib = Library::default();
+        lib.set_computer_identity("mine".into(), identity_colored("mine", COMPUTER_COLORS[5]));
+        lib.set_computer_identity("team".into(), identity_colored("team", COMPUTER_COLORS[2]));
+        lib.set_computer_identity(
+            "saved".into(),
+            identity_colored("saved", COMPUTER_COLORS[4]),
+        );
+        let entries = [
+            cloud_entry("mine", true, None),
+            // A teammate's machine this account may not manage stays local.
+            cloud_entry("team", false, None),
+            cloud_entry("saved", true, Some(COMPUTER_COLORS[4])),
+            // Nothing chosen here: nothing to save.
+            cloud_entry("fresh", true, None),
+        ];
+        assert!(lib.sync_cloud_appearances(&entries));
+        assert_eq!(lib.unsynced_appearances().collect::<Vec<_>>(), ["mine"]);
+
+        // Forgetting the machine forgets its queued look.
+        lib.remove_cloud_machine("mine");
+        assert_eq!(lib.unsynced_appearances().count(), 0);
+    }
+
+    #[test]
+    fn uncustomised_cloud_machines_never_share_a_color() {
+        use crate::ui::components::COMPUTER_COLORS;
+        let ids: Vec<String> = (0..7).map(|n| format!("01a2-proj-{n}")).collect();
+        let entries: Vec<CloudEntry> = ids.iter().map(|id| cloud_entry(id, true, None)).collect();
+        let hashed: HashSet<u32> = ids
+            .iter()
+            .map(|id| ComputerIdentity::cloud_deterministic(id).color)
+            .collect();
+        assert!(hashed.len() < ids.len(), "the hash alone repeats colors");
+
+        let mut lib = Library::default();
+        lib.sync_cloud_appearances(&entries);
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let resolved = lib.resolve_computer_identities(&id_refs);
+        let colors: HashSet<u32> = ids.iter().map(|id| resolved[id].color).collect();
+        assert_eq!(colors.len(), ids.len(), "seven machines, seven colors");
+        let shapes: HashSet<_> = ids.iter().map(|id| resolved[id].shape).collect();
+        assert_eq!(shapes.len(), ids.len());
+        // The oldest machine keeps its hashed look; nothing here is saved.
+        assert_eq!(
+            resolved[&ids[0]],
+            ComputerIdentity::cloud_deterministic(&ids[0])
+        );
+        assert!(lib.computer_identities.is_empty());
+        assert_eq!(lib.unsynced_appearances().count(), 0);
+
+        // A look someone chose is never handed out as a default.
+        let mut lib = Library::default();
+        let taken = ComputerIdentity::cloud_deterministic(&ids[1]).color;
+        lib.set_computer_identity(ids[0].clone(), identity_colored(&ids[0], taken));
+        lib.sync_cloud_appearances(&entries[..2]);
+        let resolved = lib.resolve_computer_identities(&id_refs[..2]);
+        assert_eq!(resolved[&ids[0]].color, taken);
+        assert_ne!(resolved[&ids[1]].color, taken);
+
+        // A newer machine never repaints the older ones.
+        let mut lib = Library::default();
+        lib.sync_cloud_appearances(&entries[..3]);
+        let before = lib.resolve_computer_identities(&id_refs[..3]);
+        lib.sync_cloud_appearances(&entries);
+        let after = lib.resolve_computer_identities(&id_refs[..3]);
+        assert_eq!(before, after);
+        assert!(COMPUTER_COLORS[1..].contains(&after[&ids[2]].color));
     }
 }

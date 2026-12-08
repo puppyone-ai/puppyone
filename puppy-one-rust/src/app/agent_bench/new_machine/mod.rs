@@ -511,10 +511,7 @@ impl NewCloudMachine {
     fn existing_cloud_appearances(&self, cx: &App) -> (HashSet<ComputerShape>, HashSet<u32>) {
         let mut shapes = HashSet::new();
         let mut colors = HashSet::new();
-        for (key, identity) in &self.sessions.read(cx).library().computer_identities {
-            if key == "local" {
-                continue;
-            }
+        for identity in self.sessions.read(cx).library().cloud_identities_in_use() {
             shapes.insert(identity.shape);
             colors.insert(identity.color);
         }
