@@ -208,7 +208,7 @@ mod integration_tests {
         root
     }
     fn read(root: &Path) -> Option<String> {
-        let root = crate::platform::paths::canonical_user_path(root).unwrap();
+        let root = root.canonicalize().unwrap();
         snapshot(&root, &root.join(".git"), &root.join(".git"))
     }
     #[test]
@@ -244,7 +244,7 @@ mod integration_tests {
     #[test]
     fn entry_budget_refuses_the_scan_instead_of_returning_a_partial_fingerprint() {
         let directory = fixture();
-        let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
+        let root = directory.path().canonicalize().unwrap();
         let git = root.join(".git");
         assert!(snapshot_with(&root, &git, &git, &AtomicBool::new(false), 2).is_none());
         assert!(snapshot_with(&root, &git, &git, &AtomicBool::new(false), 32).is_some());

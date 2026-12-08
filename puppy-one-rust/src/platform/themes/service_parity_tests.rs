@@ -5,7 +5,7 @@ use core::prelude::v1::test;
 
 fn fresh() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let path = dir.path().canonicalize().unwrap();
     (dir, path)
 }
 fn themes(data: &Path) -> PathBuf {

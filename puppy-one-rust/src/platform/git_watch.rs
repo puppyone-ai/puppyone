@@ -91,7 +91,7 @@ mod integration_tests {
     #[test]
     fn ref_changes_invalidate_and_lock_files_do_not() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+        let root = dir.path().canonicalize().unwrap();
         let cancel = AtomicBool::new(false);
         git(&root, &["init", "-q"], None, &cancel).unwrap();
         let count = Arc::new(AtomicUsize::new(0));
@@ -137,7 +137,7 @@ mod integration_tests {
     #[test]
     fn the_metadata_snapshot_moves_with_refs_and_not_with_locks() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+        let root = dir.path().canonicalize().unwrap();
         git(&root, &["init", "-q"], None, &AtomicBool::new(false)).unwrap();
         let (git_dir, common) = directories(&root).unwrap();
         let read = || snapshot(&root, &git_dir, &common).unwrap();
@@ -154,7 +154,7 @@ mod integration_tests {
     #[test]
     fn a_later_git_init_is_noticed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+        let root = dir.path().canonicalize().unwrap();
         let count = Arc::new(AtomicUsize::new(0));
         let seen = count.clone();
         let _watch = watch(

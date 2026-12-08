@@ -189,7 +189,7 @@ fn pending_subfolders_converge_on_one_parent_repository_without_merging_nested_r
 #[test]
 fn linked_worktrees_receive_shared_ref_changes_and_one_closing_does_not_stop_the_other() {
     let directory = tempfile::tempdir().unwrap();
-    let root = crate::platform::paths::canonical_user_path(directory.path()).unwrap();
+    let root = directory.path().canonicalize().unwrap();
     init(&root);
     let command = |args: &[&str]| {
         crate::platform::git::git(&root, args, None, &AtomicBool::new(false)).unwrap()
@@ -201,7 +201,7 @@ fn linked_worktrees_receive_shared_ref_changes_and_one_closing_does_not_stop_the
     command(&["add", "a.txt"]);
     command(&["commit", "-qm", "initial"]);
     let destination = tempfile::tempdir().unwrap();
-    let linked = crate::platform::paths::canonical_user_path(destination.path()).unwrap().join("linked");
+    let linked = destination.path().canonicalize().unwrap().join("linked");
     let linked_arg = linked.to_string_lossy();
     let linked_arg = linked_arg.strip_prefix(r"\\?\").unwrap_or(&linked_arg);
     command(&["worktree", "add", "-q", "-b", "linked", linked_arg]);
